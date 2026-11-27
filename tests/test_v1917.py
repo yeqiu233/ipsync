@@ -121,3 +121,40 @@ def test_session_restart_and_logout(tmp_path):
     s,t,url=serve()
     try:assert requests.get(url+'/api/system-update',cookies={'ipsync_session':token},timeout=5).status_code==401
     finally:close(s,t)
+
+
+def test_manual_idle_does_not_fetch_even_with_old_or_missing_state(installation,monkeypatch):
+    a,project,state,remote,calls=installation
+    def forbidden():pytest.fail('idle timer must not contact GitHub')
+    monkeypatch.setattr(a,'fetch',forbidden)
+    for initial in ({},{'phase':'available','last_check':0,'latest':'1.9.17'},{'phase':'ready','check_mode':'manual','last_check':0}):
+        a.status=initial.copy()
+        a.tick()
+        assert a.status['check_mode']=='manual' and a.status['phase']=='ready'
+        assert a.status['heartbeat']>0
+        assert not calls
+
+
+def test_manual_check_never_installs_then_confirmed_install(installation):
+    a,project,state,remote,calls=installation
+    a.tick()
+    assert a.status['phase']=='ready'
+    update_manager.request(project/'data',{'action':'check'})
+    a.tick()
+    assert a.status['phase']=='available' and not calls and a.current()=='1.9.15'
+    sha=a.status['sha']
+    a.status['last_check']=0
+    a.tick()
+    assert a.status['phase']=='available' and not calls
+    update_manager.request(project/'data',{'action':'install','sha':sha})
+    a.tick()
+    assert a.current()=='1.9.17' and a.status['phase']=='success'
+    assert calls==[('stop','webdav-github-sync'),('start','webdav-github-sync')]
+
+
+def test_update_panel_replaces_security_notice():
+    html=(ROOT/'app/static/index.html').read_text()
+    assert '认证信息安全管理' not in html
+    assert html.count('id="systemUpdatePanel"')==1
+    assert html.index('id="advancedPanel"')<html.index('id="systemUpdatePanel"')<html.index('id="logsView"')
+    assert '仅手动检查更新、手动确认升级' in html

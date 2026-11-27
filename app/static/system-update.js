@@ -4,7 +4,7 @@ let systemUpdate=null, updatePolling=false, updateRequested=false;
 function showUpdateState(s){
   systemUpdate=s;
   $('updateVersions').textContent='当前版本 V'+s.current+(s.latest?' · 最新版本 V'+s.latest:'');
-  $('updateMessage').textContent=s.message||'等待检测';
+  $('updateMessage').textContent=(s.check_mode!=='manual'&&!['unconfigured','offline'].includes(s.phase)?'宿主机升级服务仍为旧版，请按安装说明更新一次。 ': '')+(s.message||'等待检测');
   const busy=['unconfigured','offline','queued','checking','installing'].includes(s.phase);
   $('updateCheck').disabled=busy;
   $('updateInstall').disabled=s.phase!=='available';

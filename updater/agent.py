@@ -19,7 +19,6 @@ REPO = 'https://github.com/yeqiu233/ipsync.git'
 HOME = Path('/etc/ipsync-updater')
 STATE = Path('/var/lib/ipsync-updater')
 RUNTIME = ('Dockerfile', 'requirements.txt')
-CHECK_INTERVAL = 3600
 VERSION_RE = re.compile(r"server_version\s*=\s*['\"]SyncConsole/(\d+\.\d+\.\d+)['\"]")
 SHA_RE = re.compile(r'[0-9a-f]{40}')
 
@@ -134,7 +133,7 @@ class Agent:
         return version((self.project/'app/webui.py').read_text())
 
     def report(self, **fields):
-        self.status.update(fields, updated=int(time.time()),heartbeat=int(time.time()))
+        self.status.update(fields, updated=int(time.time()),heartbeat=int(time.time()),check_mode='manual')
         publish(self.project, self.status)
 
     def fetch(self):
@@ -253,8 +252,14 @@ class Agent:
         self.recover()
         req=consume(self.project)
         if bootstrap: req={'action':'bootstrap'}
-        if not req and time.time()-self.status.get('last_check',0)<CHECK_INTERVAL:
-            self.report();return
+        if not req:
+            # Timer only services local requests and publishes a heartbeat; no network I/O.
+            if self.status.get('check_mode') != 'manual' or self.status.get('phase') not in ('ready','available','success','error','rolled_back'):
+                self.status = {}
+                self.report(phase='ready',current=self.current(),message='请点击检查更新')
+            else:
+                self.report()
+            return
         old=self.current()
         self.report(phase='checking',current=old,message='正在检查 GitHub 版本')
         try:

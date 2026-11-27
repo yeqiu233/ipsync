@@ -1,48 +1,52 @@
-# IP Sync V1.9.17
+# IP Sync V1.9.18
 
-## 一、首次安装
+## 首次安装
 
-需要 Linux、Docker Compose v2、Git、Python 3.10+ 和 systemd。在有权访问私有仓库的服务器上：
+宿主机需要 Linux、Docker Compose v2、Git、Python 3.10+、systemd。使用有权访问私有仓库的账号：
 
 ```bash
 cd /opt
-git clone https://github.com/yeqiu233/ipsync.git webdav-github-sync
-cd webdav-github-sync
+git clone https://github.com/yeqiu233/ipsync.git wgsync
+cd wgsync
 cp .env.example .env
 chmod 600 .env
 nano .env
 mkdir -p data
 sudo chown -R 10001:10001 data
 docker compose up -d --build
-sudo bash updater/install.sh /opt/webdav-github-sync
+sudo bash updater/install.sh "$PWD"
 ```
 
-设置 `WEBUI_PASSWORD`（至少 12 字符），默认用户名 `admin`；管理地址 `http://127.0.0.1:8080`。远程访问使用 SSH 隧道或 HTTPS 反代。也可解压完整安装包后执行同样的初始化步骤。升级服务需本仓库 Contents 只读 Token（首次设置一次），不使用业务同步 Token。
+在 `.env` 中设置 `WEBUI_PASSWORD`（至少12字符）；默认用户名 admin，默认管理地址 `http://127.0.0.1:8080`。首次安装升级服务输入本仓库 Contents 只读 Token。远程访问使用 HTTPS 反代或 SSH 隧道。
 
-## 二、现有版本首次接入在线升级（V1.9.15 / V1.9.16 → V1.9.17）
+## 已有部署首次接入 / V1.9.17 升级服务迁移
 
-保存并关闭全部文件编辑窗口。以 root 在宿主机执行整段命令；输入仓库只读 GitHub Token（不回显）：
+V1.9.17 的宿主机服务包含定时检查逻辑，必须更新一次。保存并关闭文件编辑窗口，在宿主机以 root 执行：
 
 ```bash
 bash <<'IPSYNC'
 set -euo pipefail
 umask 077
-[[ $(id -u) == 0 ]] || { echo '请切换 root 后重试'; exit 1; }
-read -rsp 'GitHub 只读 Token: ' IPSYNC_UPDATE_TOKEN </dev/tty; echo
-export IPSYNC_UPDATE_TOKEN
-export LC_ALL=C
+if [[ -s /etc/ipsync-updater/token ]]; then
+  IPSYNC_UPDATE_TOKEN=$(cat /etc/ipsync-updater/token)
+else
+  read -rsp 'GitHub 只读 Token: ' IPSYNC_UPDATE_TOKEN </dev/tty; echo
+fi
+export IPSYNC_UPDATE_TOKEN LC_ALL=C
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"; unset IPSYNC_UPDATE_TOKEN' EXIT
-cat > "$TMP/askpass" <<'EOF'
+cat > "$TMP/askpass" <<'ASK'
 #!/bin/sh
-case "$1" in *Username*) printf '%s\n' 'yeqiu233';; *Password*) printf '%s\n' "$IPSYNC_UPDATE_TOKEN";; *) exit 1;; esac
-EOF
+case "$1" in *Username*) echo yeqiu233;; *Password*) echo "$IPSYNC_UPDATE_TOKEN";; *) exit 1;; esac
+ASK
 chmod 700 "$TMP/askpass"
 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$TMP/askpass" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c credential.helper= clone --depth 1 --branch main https://github.com/yeqiu233/ipsync.git "$TMP/source"
-bash "$TMP/source/updater/install.sh" /opt/webdav-github-sync
+bash "$TMP/source/updater/install.sh"
 IPSYNC
 ```
 
-## 三、后续升级
+自动识别部署目录、复用已保存的 Token，升级程序并同步宿主机服务。V1.9.15/16 也可直接接入。两个宿主机分别执行一次。
 
-打开 **系统设置 → 系统更新 → 检查更新 → 立即升级**。每小时自动检查，不会自动安装。升级前关闭文件编辑窗口；程序自动下载、备份、重启和检查，失败回滚。成功后自动刷新；首次从旧版升级需重新登录。保留 `.env`、`config.yaml`、`compose.yaml`、`data/`。运行依赖或升级协议变化时会阻止自动升级，按对应版本说明更新。两台服务器分别首次接入一次即可。
+## 后续升级
+
+系统设置底部 → **系统更新 → 检查更新 → 立即升级**。仅手动检查、手动确认升级；自动备份、重启、健康检查及失败回滚。成功后刷新页面，原有配置和数据不覆盖。普通源码更新不重建镜像；运行环境或升级协议变化需按对应版本说明操作。
