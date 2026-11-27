@@ -25,6 +25,7 @@ import file_browser
 import file_manage
 import storage_manager
 import media_preview
+import share_links
 import editor_bridge
 import update_manager
 import mimetypes
@@ -1086,6 +1087,7 @@ def make_handler(console, username, password):
     failures = []
     bridge = editor_bridge.Bridge(console)
     if getattr(console,'auto_editor_assets',False): threading.Thread(target=bridge.assets.loop,args=(console.stop,),daemon=True).start()
+    shares = share_links.Shares(console)
     media_links = {}
     media_lock = threading.Lock()
     def prune_media_links():
@@ -1093,7 +1095,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.9.19'
+        server_version = 'SyncConsole/1.9.20'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
@@ -1203,9 +1205,10 @@ def make_handler(console, username, password):
                 if not isinstance(token,str): raise core.SyncError('播放地址无效')
                 with media_lock: media_links.pop(token,None)
                 return {'ok':True}
-            if action!='create' or set(obj)-{'action','service','profile_id','owner','repo','branch','path'}:
+            if action!='create' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','minutes'}:
                 raise core.SyncError('媒体请求参数无效')
-            args={k:v for k,v in obj.items() if k!='action'}
+            seconds=share_links.duration(obj)
+            args={k:v for k,v in obj.items() if k not in ('action','minutes')}
             if any(not isinstance(v,str) for v in args.values()): raise core.SyncError('媒体请求参数无效')
             query=urlencode(args);scope,p,_,_=media_preview.request_args(query)
             frozen=storage_manager.saved(console,scope,scope['service'])
@@ -1213,10 +1216,17 @@ def make_handler(console, username, password):
             with media_lock:
                 prune_media_links()
                 if len(media_links)>=128: raise core.SyncError('限时播放地址数量已达上限，请撤销旧地址或等待过期')
-                media_links[token]=(time.monotonic()+7200,query,frozen,self.session_id())
-            return {'token':token,'path':'/api/storage/play/'+token,'expires_in':7200}
+                media_links[token]=(time.monotonic()+seconds,query,frozen,self.session_id())
+            return {'token':token,'path':'/api/storage/play/'+token,'expires_in':seconds}
         def do_GET(self):
             path = urlsplit(self.path).path
+            if path.startswith('/share/'):
+                try:
+                    status,raw,kind,attachment=shares.serve(path[len('/share/'):],urlsplit(self.path).query)
+                    self.send(status,raw,kind,attachment=attachment,csp="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+                except Exception:
+                    self.send(400,{'error':'分享内容不可用或超过下载限制'})
+                return
             if path.startswith('/api/storage/play/'):
                 self.media_capability(path);return
             if path in ('/login','/login.css','/login.js') or (path=='/' and not self.authenticated()):
@@ -1331,6 +1341,7 @@ def make_handler(console, username, password):
                 elif path == '/api/files/browse': self.send(200, console.browse_files(obj))
                 elif path == '/api/files/manage': self.send(200, console.manage_file(obj))
                 elif path == '/api/editors': self.send(200,bridge.handle(obj))
+                elif path == '/api/storage/share': self.send(200,shares.manage(obj))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
                 elif path == '/api/storage/files':
                     result=storage_manager.handle(console,obj)

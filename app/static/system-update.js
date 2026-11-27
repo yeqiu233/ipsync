@@ -4,7 +4,7 @@ let systemUpdate=null, updatePolling=false, updateRequested=false, updateSending
 function updateDisplay(s){
   const mismatch=s.check_mode!=='manual'&&!['unconfigured','offline'].includes(s.phase);
   const states={unconfigured:['未配置','warn','尚未启用升级服务。'],offline:['服务离线','bad','升级服务未响应。'],queued:['等待处理','busy','正在等待升级服务…'],checking:['检查中','busy','正在检查更新…'],installing:['升级中','busy','正在升级，请勿关闭服务器。'],available:['发现新版本','warn','有新版本可用。'],ready:s.last_check?['已是最新','good','当前已是最新版本。']:['未检查','neutral','尚未检查更新。'],success:['升级成功','good','已升级至最新版本。'],rolled_back:['已回滚','bad','升级失败，已恢复上一版本。'],error:['操作失败','bad','操作失败，请查看详情。']};
-  return mismatch?['服务待更新','warn','请按安装说明更新宿主机服务。']:(states[s.phase]||['状态未知','neutral','暂时无法读取更新状态。']);
+  return mismatch?['服务需修复','warn',s.current===s.latest?'程序已是最新；升级服务仍为旧版。':'宿主机升级服务仍为旧版。']:(states[s.phase]||['状态未知','neutral','暂时无法读取更新状态。']);
 }
 function showUpdateState(s){
   systemUpdate=s;
@@ -16,6 +16,9 @@ function showUpdateState(s){
   $('updateLastCheck').textContent=s.last_check?new Date(s.last_check*1000).toLocaleString():'—';
   $('updateService').textContent=s.check_mode==='manual'&&!['offline','unconfigured'].includes(s.phase)?'就绪 · 手动模式':label;
   $('updateDetailMessage').textContent=s.message||'—';
+  $('updateRepair').hidden=s.check_mode==='manual'&&!['offline','unconfigured'].includes(s.phase);
+  $('updateLatest').classList.toggle('updateSameVersion',!!s.latest&&s.latest===s.current);
+  $('updateInstall').hidden=s.phase!=='available';
   const busy=updateSending||['unconfigured','offline','queued','checking','installing'].includes(s.phase)||s.check_mode!=='manual';
   $('updateCheck').disabled=busy;
   $('updateInstall').disabled=busy||s.phase!=='available';

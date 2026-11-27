@@ -465,3 +465,29 @@ body:has(#filesView:not([hidden])) main{width:100%;max-width:none;margin:0;align
 #systemUpdatePanel .updateDetails a svg{width:14px;height:14px;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 @container (max-width:580px){#systemUpdatePanel .updateBody{grid-template-columns:minmax(0,1fr);gap:12px;padding:15px}#systemUpdatePanel .updateActions{grid-column:1;grid-row:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#systemUpdatePanel .updateActions button{min-width:0;padding-inline:7px}#systemUpdatePanel .updateVersions{gap:16px}#systemUpdatePanel .updateHeader{padding:12px 15px;gap:9px}#systemUpdatePanel .updateVersions strong{font-size:20px}}
 @container (max-width:280px){#systemUpdatePanel .updateActions{grid-template-columns:1fr}#systemUpdatePanel .updateVersions{gap:10px}#systemUpdatePanel .updateVersions strong{font-size:17px}}
+
+/* V1.9.20 — compact updates and bottom workspace dock. */
+#systemUpdatePanel .updateHeader{min-height:50px;padding:9px 15px;gap:8px;background:var(--surface)}
+#systemUpdatePanel .updateIcon{width:30px;height:30px;border-radius:9px}
+#systemUpdatePanel .updateTitle{font-size:15px}
+#systemUpdatePanel .updateBody{padding:13px 15px;gap:8px 16px}
+#systemUpdatePanel .updateVersions{gap:12px}
+#systemUpdatePanel .updateVersions strong{font-size:19px;line-height:1.25}
+#systemUpdatePanel .updateSameVersion{color:var(--text)!important}
+#systemUpdatePanel .updateRepair{color:var(--accent);font-size:12px;grid-column:1/-1;width:fit-content}
+#systemUpdatePanel .updateDetails{padding-top:7px;margin-top:0}
+#systemUpdatePanel .updateActions button{min-height:36px;padding:6px 11px;border-radius:8px}
+@container (max-width:580px){#systemUpdatePanel .updateBody{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:11px 13px}#systemUpdatePanel .updateVersions{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:9px 12px}#systemUpdatePanel .updateVersions strong{font-size:18px}#systemUpdatePanel .updateHeader{padding:9px 13px}#systemUpdatePanel .updateActions{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}#systemUpdatePanel .updateActions:has(#updateInstall[hidden]){grid-template-columns:1fr}#systemUpdatePanel .updateActions button{min-height:38px;font-size:12px}#systemUpdatePanel .updateMessage{font-size:12px;line-height:1.5}#systemUpdatePanel .updateDetails{font-size:11px}}
+#filesView .fmDesktopBar{justify-content:flex-end;background:transparent;box-shadow:none;border:0;padding:0}
+#filesView .fmDesktopActions{padding:0;border:0}
+#filesView .fmDock{display:flex;align-items:center;gap:9px;flex:none;min-width:0;padding:6px 8px;margin-top:7px;border:1px solid var(--line);border-radius:11px;background:var(--surface);box-shadow:var(--shadow)}
+#filesView .fmDockLabel,#filesView .fmDockCount{font-size:11px;color:var(--muted);flex:none}
+#filesView .fmDockCount{background:var(--surface2);border-radius:8px;padding:2px 7px}
+#filesView .fmDock .fmWindowTab{display:flex;align-items:center;gap:6px;min-height:34px;max-width:200px;flex:none}
+#filesView .fmDock .fmWindowTab svg{width:17px;height:17px;color:var(--accent)}
+#filesView .fmDock .fmWindowTab span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#filesView .fmDock .fmWindowTab.minimized{opacity:.7;background:var(--surface2);border-color:var(--line)}
+#filesView .fmDock .fmWindowTab.active{box-shadow:inset 0 -2px var(--accent)}
+.fmExpiryRow{display:grid;grid-template-columns:1fr 110px;gap:8px}.fmShareList{display:grid;gap:8px}.fmShareRow{display:flex;align-items:center;gap:6px;border:1px solid var(--line);padding:10px;border-radius:10px;min-width:0}.fmShareRow>div{flex:1;min-width:0;overflow-wrap:anywhere}.fmShareRow small{display:block;font-size:11px;margin-top:3px}
+@media(max-width:680px){#filesView .fmPageHead{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:5px}#filesView .fmDesktopActions{gap:3px}#filesView .fmDesktopActions button{font-size:10px;padding:4px 6px}#filesView .fmDock{padding:4px 6px;gap:6px;margin-top:4px}#filesView .fmDock .fmWindowTab{max-width:125px;min-height:31px;font-size:11px;padding:4px 7px}#filesView .fmDockLabel{display:none}}
+#filesView .fmDock .fmWindowTab svg{stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
