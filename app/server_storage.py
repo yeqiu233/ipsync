@@ -12,6 +12,7 @@ import re
 import secrets
 import shutil
 import ssl
+import socket
 import stat
 import subprocess
 import sys
@@ -73,7 +74,7 @@ def profiles(data):
 
 
 def public(ident,c):
-    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout','fingerprint')} | {'id':ident,'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
+    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout')} | {'id':ident,'auth_mode':c.get('auth_mode','key' if c.get('private_key') else 'password'),'host_trusted':bool(c.get('fingerprint')),'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
 
 
 def saved(data, ident):
@@ -83,9 +84,10 @@ def saved(data, ident):
 
 
 def validate(obj, previous):
-    allowed={'label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links'}
+    allowed={'label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links','auth_mode'}
     if not isinstance(obj,dict) or set(obj)-allowed:raise core.SyncError('服务器配置字段无效')
     c=dict(previous);c.update(obj)
+    c.setdefault('auth_mode','key' if c.get('private_key') else 'password')
     for k in ('label','protocol','host','username','root','fingerprint','password','private_key','passphrase'):
         v=c.setdefault(k,'')
         if not isinstance(v,str) or len(v)>(32768 if k=='private_key' else 4096) or '\x00' in v or (k!='private_key' and any(ch in v for ch in '\r\n')):raise core.SyncError('服务器配置格式无效')
@@ -94,12 +96,35 @@ def validate(obj, previous):
     c['root']=posixpath.normpath(c['root']); c['root']='/' + c['root'].lstrip('/')
     c.setdefault('port',22 if c['protocol']=='sftp' else 21);c.setdefault('timeout',30)
     if type(c['port']) is not int or not 1<=c['port']<=65535 or type(c['timeout']) is not int or not 3<=c['timeout']<=120:raise core.SyncError('端口或超时时间无效')
-    if c['protocol']=='sftp' and not re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}',c['fingerprint']):raise core.SyncError('请填写通过可信渠道核对的 SSH 主机 SHA256 指纹')
-    if c['protocol']!='sftp': c['private_key']=c['passphrase']=c['fingerprint']=''
+    if previous and any(c.get(k)!=previous.get(k) for k in ('protocol','host','port')):c['fingerprint']=''
+    if c['fingerprint'] and not re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}',c['fingerprint']):raise core.SyncError('SSH 主机密钥记录无效')
+    if c['auth_mode'] not in ('password','key'):raise core.SyncError('认证方式无效')
+    if c['protocol']!='sftp':
+        c['private_key']=c['passphrase']=c['fingerprint']='';c['auth_mode']='password'
+    if c['auth_mode']=='key' and not c['private_key']:raise core.SyncError('请填写 SSH 私钥')
     c.setdefault('public_links',False)
     if type(c['public_links']) is not bool:raise core.SyncError('分享设置无效')
     c['max_download_mb']=100
     return c
+
+
+def host_fingerprint(key):
+    return 'SHA256:'+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
+
+
+def probe_host_key(c,data):
+    # Only negotiate SSH and read its public key. Never send a password or private key.
+    if dependency(data,True)!='ready':raise core.SyncError('SFTP 组件准备中，请稍后重新检测')
+    import paramiko
+    try:
+        with socket.create_connection((c['host'],c['port']),timeout=c['timeout']) as sock:
+            transport=paramiko.Transport(sock)
+            try:
+                transport.banner_timeout=c['timeout']
+                transport.start_client(timeout=c['timeout'])
+                return host_fingerprint(transport.get_remote_server_key())
+            finally:transport.close()
+    except Exception as exc:raise core.SyncError('SSH 主机验证失败：'+type(exc).__name__) from None
 
 
 def manage(console,obj):
@@ -124,6 +149,16 @@ def manage(console,obj):
         if action!='test':
             core.atomic_write(Path(data)/'server-connections.json',json.dumps(items,ensure_ascii=False).encode());os.chmod(Path(data)/'server-connections.json',0o600)
     if action=='test':
+        if c['protocol']=='sftp' and not c.get('fingerprint'):
+            actual=probe_host_key(c,data)
+            accepted=obj.get('trust_fingerprint')
+            if accepted is None:return {'ok':False,'trust_required':True,'fingerprint':actual}
+            if not isinstance(accepted,str) or not secrets.compare_digest(accepted,actual):raise core.SyncError('SSH 主机密钥已变化，请重新检测')
+            with console.lock:
+                items=profiles(data)
+                if items.get(ident)!=c:raise core.SyncError('连接配置已变化，请重新检测')
+                c['fingerprint']=actual;items[ident]=c
+                core.atomic_write(Path(data)/'server-connections.json',json.dumps(items,ensure_ascii=False).encode());os.chmod(Path(data)/'server-connections.json',0o600)
         with Remote(c,data) as remote: count=len(remote.list(''))
         return {'ok':True,'count':count}
     if action=='save' and c['protocol']=='sftp':dependency(data,True)
@@ -138,19 +173,21 @@ class Remote:
             if c['protocol']=='sftp':
                 if dependency(self.data,True)!='ready':raise core.SyncError('SFTP 组件未就绪，已请求自动安装，请稍后重试')
                 import paramiko
-                expected=c['fingerprint']
+                expected=c.get('fingerprint')
+                if not expected:raise core.SyncError('请先在服务器管理中检测连接并确认首次信任')
                 class Pin(paramiko.MissingHostKeyPolicy):
                     def missing_host_key(self,client,hostname,key):
-                        actual='SHA256:'+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
+                        actual=host_fingerprint(key)
                         if not secrets.compare_digest(actual,expected):raise core.SyncError('SSH 主机密钥指纹不匹配，连接已拒绝')
                 self.ssh=paramiko.SSHClient();self.ssh.set_missing_host_key_policy(Pin())
                 pkey=None
-                if c.get('private_key'):
+                mode=c.get('auth_mode','key' if c.get('private_key') else 'password')
+                if mode=='key':
                     for cls in (paramiko.Ed25519Key,paramiko.ECDSAKey,paramiko.RSAKey):
                         try:pkey=cls.from_private_key(io.StringIO(c['private_key']),password=c.get('passphrase') or None);break
                         except Exception:continue
                     if pkey is None:raise core.SyncError('SSH 私钥或口令无效')
-                self.ssh.connect(c['host'],port=c['port'],username=c['username'],password=c.get('password') or None,pkey=pkey,allow_agent=False,look_for_keys=False,timeout=c['timeout'],banner_timeout=c['timeout'],auth_timeout=c['timeout'])
+                self.ssh.connect(c['host'],port=c['port'],username=c['username'],password=(c.get('password') or None) if mode=='password' else None,pkey=pkey,allow_agent=False,look_for_keys=False,timeout=c['timeout'],banner_timeout=c['timeout'],auth_timeout=c['timeout'])
                 self.conn=self.ssh.open_sftp();self.conn.get_channel().settimeout(c['timeout'])
                 if self.conn.normalize(c['root'])!=c['root'] or not stat.S_ISDIR(self.conn.lstat(c['root']).st_mode):raise core.SyncError('根目录不存在或包含符号链接')
             else:

@@ -62,9 +62,10 @@ def test_read_write_copy_delete(saved):
     assert call('download',path='new/copied/b.txt')[0]==b'b'
     with pytest.raises(core.SyncError):call('move',path='folder',target='new/moved',directory=True,version=snap['version'],confirm=True)
 
-def test_sftp_requires_fingerprint_and_no_traversal():
+def test_sftp_saved_without_manual_fingerprint_and_no_traversal():
     base=dict(label='a',host='example.com',username='u',root='/root',protocol='sftp')
-    with pytest.raises(core.SyncError):ss.validate(base,{})
+    assert ss.validate(base,{})['fingerprint']==''
+    assert ss.validate(base,{})['auth_mode']=='password'
     with pytest.raises(core.SyncError):ss.validate(dict(base,root='/a/../b',fingerprint='SHA256:'+'a'*43),{})
     assert ss.validate(dict(base,fingerprint='SHA256:'+'a'*43),{})['port']==22
 

@@ -13,19 +13,18 @@ try:
         if path=='/api/config' and body is not None:calls.append(body)
         r=case.get(path) if body is None else case.post(path,body)
         return {'ok':r.ok,'status':r.status_code,'data':r.json()}
-    html=re.sub(r'<link rel="stylesheet"[^>]+>','',case.get('/').text);html=re.sub(r'<script src="/ui.js[^>]+></script>','',html)
+    html=re.sub(r'<link rel="stylesheet"[^>]+>','',case.get('/').text);html=re.sub(r'<script src="[^>]+></script>','',html)
     with sync_playwright() as p:
         b=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
         def setup(state=None,local=None):
             page=b.new_page(viewport={'width':1440,'height':900});page.set_default_timeout(10000);page.on('pageerror',lambda e:errors.append(str(e)));page.expose_function('bridgeApi',bridge);page.set_content(html);page.add_style_tag(content=case.get('/ui.css').text)
             page.evaluate("""([state,local])=>{window.testStorage=state||{};window.testLocal=local||{};Object.defineProperty(window,'localStorage',{value:{getItem:k=>testLocal[k]??null,setItem:(k,v)=>testLocal[k]=v,removeItem:k=>delete testLocal[k]}});Object.defineProperty(window,'sessionStorage',{value:{getItem:k=>testStorage[k]??null,setItem:(k,v)=>testStorage[k]=v,removeItem:k=>delete testStorage[k]}});window.holdConfig=false;window.fetch=async(path,opt)=>{const r=await bridgeApi(path,opt?.body?JSON.parse(opt.body):null);if(path==='/api/config'&&opt?.method==='POST'&&holdConfig)await new Promise(resolve=>window.releaseSave=resolve);return {ok:r.ok,status:r.status,json:async()=>r.data};};}""",[state,local])
-            page.add_script_tag(content=case.get('/ui.js').text);page.wait_for_function('typeof cfg!=="undefined" && !!cfg && savedConfig!==null');return page
+            page.add_script_tag(content=case.get('/ui.js').text);page.wait_for_function('typeof cfg!=="undefined" && !!cfg && savedConfig!==null');page.add_script_tag(content=case.get('/system-update.js').text);page.add_script_tag(content=case.get('/server-settings.js').text);return page
         def recreate(page):
             state,local=page.evaluate('[testStorage,testLocal]');page.close();return setup(state,local)
         def saved():page.wait_for_function('!saving && !dirty && savedConfig!==null')
         def stored():return case.get('/api/config').json()['config']
-        page=setup();page.locator('#overview').wait_for();page.locator('[data-view=settings]').click();mon=page.locator('[data-settings-kind=monitor]');toggle=mon.locator('.settingsToggle')
-        if toggle.get_attribute('aria-expanded')!='true':toggle.click();saved()
+        page=setup();page.locator('#overview').wait_for();page.locator('[data-view=settings]').click();page.locator('[data-tool=monitor]').click();mon=page.locator('dialog[open] #monitorTool')
         interval=mon.get_by_label('监控间隔（分钟）');retry=mon.get_by_label('失败重试次数')
         n=len(calls);interval.fill('6');page.wait_for_timeout(250);interval.fill('60');page.wait_for_timeout(250);assert len(calls)==n,'saved before blur'
         interval.press('Tab');page.wait_for_function("document.querySelector('#autoSaveStatus').dataset.state==='saved'");assert stored()['monitor']['interval']==3600 and len(calls)==n+1;assert page.locator('#settings').is_visible()
@@ -35,10 +34,11 @@ try:
         interval.fill('0');interval.press('Tab');page.wait_for_function("document.querySelector('#autoSaveStatus').dataset.state==='error'");assert stored()['monitor']['interval']==3660;assert interval.input_value()=='0'
         interval.fill('60');interval.press('Tab');saved();assert stored()['monitor']['interval']==3600
         check=mon.get_by_label('首次运行立即同步');check.uncheck();saved();assert stored()['monitor']['process_on_start'] is False
+        page.get_by_role('button',name='完成',exact=True).click();page.wait_for_function('!settingsToolDialog');saved()
         dav=page.locator('[data-profile-service=webdav]');dt=dav.locator('.settingsToggle');
         if dt.get_attribute('aria-expanded')!='true':dt.click();saved()
         secret=dav.get_by_label('WebDAV 账号');secret.fill('test-user');secret.press('Tab');saved();assert case.console.credentials({'revision':case.console.config()['revision']})['credentials']['webdav']['username']=='test-user';assert secret.input_value()=='test-user'
-        page.locator('#reload').click();page.wait_for_function('!loadingConfig');assert page.locator('#settings').is_visible();page=recreate(page);page.locator('#settings').wait_for();saved();assert page.get_by_label('监控间隔（分钟）').input_value()=='60'
+        assert page.locator('#reload').count()==0;page=recreate(page);page.locator('#settings').wait_for();saved();page.locator('[data-tool=monitor]').click();assert page.get_by_label('监控间隔（分钟）').input_value()=='60';page.get_by_role('button',name='完成',exact=True).click();page.wait_for_function('!settingsToolDialog')
         page.locator('[data-view=tasksView]').click();page.locator('#tasks>.task').first.get_by_role('button',name='设置',exact=True).click();d=page.locator('dialog.taskSettingsDialog');d.wait_for();taskInterval=d.get_by_label('轮询间隔（分钟）');
         if not taskInterval.is_visible():d.get_by_label('展开或收起任务监控策略').click();saved()
         taskInterval.fill('15');taskInterval.press('Tab');saved();assert d.is_visible();assert stored()['tasks'][0]['monitor']['interval']==900

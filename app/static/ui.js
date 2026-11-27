@@ -326,8 +326,7 @@ function settingsPanel(panel,key){
 function render(){cfg.monitor??={};cfg.webdav??={};cfg.github??={};cfg.tasks??=[];cfg.cloudflare??={};cfg.dns_tasks??=[];
   $('globals').replaceChildren(
     ...['webdav','github','cloudflare'].map(connectionGroupPanel));
-  $('monitorTool').replaceChildren(settingsPanel(group('监控策略','轮询时间、失败重试与首次启动行为。',minuteField('监控间隔（分钟）',cfg.monitor,'interval',60,5),field('失败重试次数',cfg.monitor,'retry_count','number',3),minuteField('重试间隔（分钟）',cfg.monitor,'retry_interval',10,1),check('首次运行立即同步',cfg.monitor,'process_on_start',true)),'monitor'));
-  settingsPanel($('advancedPanel'),'advanced');
+  $('monitorTool').replaceChildren(group('监控策略','轮询时间、失败重试与首次启动行为。',minuteField('监控间隔（分钟）',cfg.monitor,'interval',60,5),field('失败重试次数',cfg.monitor,'retry_count','number',3),minuteField('重试间隔（分钟）',cfg.monitor,'retry_interval',10,1),check('首次运行立即同步',cfg.monitor,'process_on_start',true)));
   renderTasks();renderDnsTasks();$('advanced').value=JSON.stringify(cfg,null,2);saveIndicator();
 }
 function taskMonitorPanel(task){
@@ -868,7 +867,7 @@ renderFlow();
 let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark');
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go)));
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
-on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('dismissNotice',()=>$('notice').hidden=true);on('runAll',()=>run(null));on('refresh',refresh);on('refreshLogs',logs);on('reload',()=>load());on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy(logText));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
+on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('dismissNotice',()=>$('notice').hidden=true);on('runAll',()=>run(null));on('refresh',refresh);on('refreshLogs',logs);on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy(logText));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
 on('saveDns',save);on('autoSaveStatus',ensureSaved);on('addDnsTask',addDnsTask);
 on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
 on('applyAdvanced',()=>{const v=JSON.parse($('advanced').value);if(!v||typeof v!=='object'||!Array.isArray(v.tasks))throw new Error('JSON 必须包含 tasks 数组');cfg=stripSecrets(v);render();changed();notice('JSON 已应用至表单，正在自动保存。');});on('exportConfig',()=>{if(!cfg)throw new Error('请先加载配置');const u=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)],{type:'application/json'}));const a=el('a');a.href=u;a.download='config.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);});
@@ -1711,7 +1710,7 @@ on('fmOpenWith',()=>fmOpenWith(fmChosen()[0]));on('fmEditorSettings',editorSetti
 
   fmRenderRows();return {state:fmState,open:openStorageManager};
 }
-on('editorSettingsGlobal',editorSettings);
+
 
 // V1.9.8: contextual help, without occupying a toolbar slot.
 const pageHelpContent={
