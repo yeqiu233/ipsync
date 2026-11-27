@@ -13,11 +13,22 @@ import main as core
 import profiles
 import file_browser as browse
 import file_manage as fm
+import server_storage as servers
 
 
 
 class ManagedStorage(fm.Storage):
+    def __enter__(self):
+        if self.kind == 'server':
+            self.remote = servers.Remote(self.cfg,self.data).__enter__()
+        return self
+
+    def __exit__(self,*args):
+        if self.kind == 'server': return self.remote.__exit__(*args)
+        return super().__exit__(*args)
+
     def read(self, path, missing=False):
+        if self.kind == 'server': return self.remote.read(path,min(self.max_bytes,servers.MAX_BYTES),missing)
         if self.kind != 'github':
             return super().read(path, missing)
         # File workspace is independent of the automatic TXT sync size policy.
@@ -54,6 +65,7 @@ class ManagedStorage(fm.Storage):
 
     def apply(self,p,raw,version,delete=False,create=False):
         if not delete: self.bounded(raw)
+        if self.kind == "server": return self.remote.apply(p,raw,version,min(self.max_bytes,servers.MAX_BYTES),delete,create)
         return super().apply(p,raw,version,delete=delete,create=create)
 
 
@@ -69,6 +81,7 @@ def saved(console, obj, service):
     if not isinstance(ident, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', ident):
         raise core.SyncError('连接组无效')
     with console.lock:
+        if service=='server': return servers.saved(console.data,ident)
         stored = yaml.safe_load(console.path().read_bytes())
         settings = dict(profiles.get(stored, service, ident))
         if service == 'github':
@@ -92,10 +105,13 @@ def connections(console):
         out[service] = [dict(id=ident,label=s.get('label') or ('默认' if ident=='default' else ident),
                              **({'owner':s.get('owner',''),'repo':s.get('repo',''),'branch':s.get('branch','main')} if service=='github' else {}))
                         for ident,s in [('default',cfg.get(service,{})),*cfg.get('profiles',{}).get(service,{}).items()]]
+    with console.lock:
+        out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol']} for i,c in servers.profiles(console.data).items()]
     return out
 
 
 def limit_for(service,cfg):
+    if service=='server': return servers.MAX_BYTES
     return float('inf')  # no application size ceiling for workspace transfers
 
 
@@ -149,6 +165,7 @@ def transfer(source, destination, obj):
 
 
 def children(storage, folder):
+    if storage.kind=='server': return storage.remote.list(folder)
     rows = (browse.github(storage.cfg, folder, metadata=True, strict=True)
             if storage.kind == 'github' else browse.webdav(storage.cfg, folder, metadata=True, strict=True))
     return rows
@@ -162,13 +179,17 @@ def tree(storage, root):
     e=find_entry(storage,root)
     if not e or not e['directory']: raise core.SyncError('源文件夹不存在，请刷新')
     dirs, files = [root], {}
+    total=0
     for folder in dirs:
         for e in children(storage,folder):
             p=path(e['path'])
             if p.rpartition('/')[0]!=folder: raise core.SyncError('目录返回非法路径')
+            if storage.kind=='server' and len(dirs)+len(files)>=2000:raise core.SyncError('服务器目录超过2000项，请缩小范围')
             if e['directory']: dirs.append(p)
             else:
                 raw, ver=storage.read(p)
+                total+=len(raw)
+                if storage.kind=='server' and total>servers.MAX_BYTES:raise core.SyncError('服务器目录超过100 MiB，请分批操作')
                 files[p]=(raw,ver)
     return dirs,files
 
@@ -185,6 +206,7 @@ def dav_account(storage):
 def same_scope(a,b):
     if a is b: return True
     if a.kind!=b.kind: return False
+    if a.kind=='server': return all(a.cfg.get(k)==b.cfg.get(k) for k in ('protocol','host','port','username','root'))
     if a.kind=='github': return all(str(a.cfg.get(k,'')).lower()==str(b.cfg.get(k,'')).lower() for k in ('owner','repo')) and a.cfg.get('branch')==b.cfg.get('branch')
     return a.cfg.get('url','').rstrip('/')==b.cfg.get('url','').rstrip('/') and dav_account(a)==dav_account(b) and core.configured_secret(a.cfg,'password','WEBDAV_PASSWORD',required=False)==core.configured_secret(b.cfg,'password','WEBDAV_PASSWORD',required=False)
 
@@ -227,6 +249,11 @@ def transfer_tree(source,destination,obj):
     if source.kind==destination.kind=='webdav' and hasattr(source,'cfg') and hasattr(destination,'cfg') and dav_account(source)==dav_account(destination):
         a=core.source_url(source.cfg['url'],p).rstrip('/');b=core.source_url(destination.cfg['url'],target).rstrip('/')
         if b==a or b.startswith(a+'/'): raise core.SyncError('不能传输到自身或子目录')
+    if action=='move' and source.kind=='server': raise core.SyncError('服务器目录暂仅支持复制；避免非原子递归删除，请使用服务器工具移动')
+    if source.kind==destination.kind=='server' and all(source.cfg.get(k)==destination.cfg.get(k) for k in ('host','port','username')):
+        import posixpath
+        a=posixpath.join(source.cfg['root'],p); b=posixpath.join(destination.cfg['root'],target)
+        if b==a or b.startswith(a.rstrip('/')+'/'): raise core.SyncError('不能传输到自身或子目录')
     snapshot=tree(source,p);dirs,files=snapshot
     if manifest(snapshot)!=obj.get('version'): raise core.SyncError('源文件夹已变化，请刷新并重新确认')
     if find_entry(destination,target): raise core.SyncError('目标已存在，不允许覆盖')
@@ -247,7 +274,7 @@ def transfer_tree(source,destination,obj):
     def dest(q):return target+q[len(p):]
     try:
         for folder in dirs:
-            if destination.kind=='webdav': operate(destination,{'action':'mkdir','path':dest(folder),'confirm':True})
+            if destination.kind in ('webdav','server'): operate(destination,{'action':'mkdir','path':dest(folder),'confirm':True})
             elif not any(q.rpartition('/')[0]==folder for q in [*dirs,*files]):
                 create(destination,dest(folder)+'/.gitkeep',b'')
         for q,(raw,ver) in files.items(): create(destination,dest(q),raw)
@@ -348,6 +375,8 @@ def operate(storage, obj):
             return {'ok':True}
         action='mkdir'
     if action == 'mkdir':
+        if storage.kind=='server':
+            storage.remote.mkdir(p);return {'ok':True}
         if storage.kind=='github':
             # A Git folder is represented by a tracked marker; never reuse an existing directory.
             parent=p.rpartition('/')[0]
@@ -379,7 +408,7 @@ def handle(console,obj):
     action=obj.get('action')
     if action=='connections': return connections(console)
     service=obj.get('service')
-    if service not in ('github','webdav'): raise core.SyncError('请选择存储连接')
+    if service not in ('github','webdav','server'): raise core.SyncError('请选择存储连接')
     if action in ('repos','branches'):
         if service!='github': raise core.SyncError('仅 GitHub 支持仓库和分支')
         ident=obj.get('profile_id','default')
@@ -391,7 +420,7 @@ def handle(console,obj):
         return console.github_discover({'profile_id':ident,'mode':action,'owner':obj.get('owner'),'repo':obj.get('repo')})
     if 'destination' in obj:
         dest=obj['destination']
-        if action not in ('copy','move') or not isinstance(dest,dict) or dest.get('service') not in ('github','webdav'):
+        if action not in ('copy','move') or not isinstance(dest,dict) or dest.get('service') not in ('github','webdav','server'):
             raise core.SyncError('目标存储连接无效')
         if obj.get('confirm') is not True:
             raise core.SyncError('请确认文件传输操作')
@@ -406,7 +435,9 @@ def handle(console,obj):
     cap=limit_for(service,cfg)
     if action=='list':
         folder=path(obj.get('path',''),root=True)
-        items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
+        if service=='server':
+            with ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage: items=children(storage,folder)
+        else: items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
         return {'path':folder,'entries':sorted(items,key=lambda e:(not e['directory'],e['name'].casefold())),
                 'truncated':False,'max_bytes':None,'github_limit':service=='github' and len(items)>=1000}
     with console.file_write_lock, ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:

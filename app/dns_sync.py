@@ -251,6 +251,9 @@ def validate(cfg, all_names=None):
             raise core.SyncError('IP、国家、日期、网速列必须不同')
         if t.get('source_kind') == 'local':
             tables.validate_local_name(t.get('source'))
+        elif t.get('source_kind') == 'server':
+            import server_storage
+            if not server_storage.parse_reference(t.get('source')) or Path(t['source']).suffix.lower() not in ('.xlsx','.xlsm','.csv','.xls'):raise core.SyncError('请选择服务器表格文件')
         elif t.get('source_kind') == 'webdav':
             if not isinstance(t.get('source'),str) or not t['source']: raise core.SyncError('DNS 源文件路径不能为空')
             core.source_url(profiles.get(cfg,'webdav',t.get('webdav_profile','default'))['url'], t['source'])
@@ -536,6 +539,9 @@ def read_source(task,cfg,data_dir):
     if task['source_kind']=='local':
         path=tables.local_path(data_dir,{'target':task['source']})
         return tables.local_read(path,{'create_if_missing':True},cfg['webdav']['max_download_mb']*1024*1024)
+    if task['source_kind']=='server':
+        import server_storage
+        return server_storage.download_reference(task['source'],data_dir)
     dav=core.WebDAV(profiles.get(cfg,'webdav',task.get('webdav_profile','default')))
     try: return dav.download(task['source'])
     except core.SyncError as exc:

@@ -6,7 +6,7 @@ import re
 import tempfile
 import time
 
-VERSION = '1.9.20'
+VERSION = '1.9.21'
 
 
 def state(data):

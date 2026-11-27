@@ -21,7 +21,7 @@ def request_args(query):
     if set(values)-{'service','profile_id','owner','repo','branch','path','download'} or any(len(v)!=1 for v in values.values()):
         raise core.SyncError('媒体请求参数无效')
     obj = {k:v[0] for k,v in values.items()}
-    if obj.get('service') not in ('webdav','github') or obj.get('download','0') not in ('0','1'):
+    if obj.get('service') not in ('webdav','github','server') or obj.get('download','0') not in ('0','1'):
         raise core.SyncError('媒体请求参数无效')
     p = sm.path(obj.get('path',''))
     name = PurePosixPath(p).name
@@ -69,9 +69,10 @@ def header_int(response,key):
 def open_media(console,obj,path,range_value,frozen_cfg=None):
     r=parse_range(range_value)
     service=obj['service']; cfg=frozen_cfg if frozen_cfg is not None else sm.saved(console,obj,service)
+    if service=='server' and frozen_cfg is not None and (not cfg.get('public_links') or sm.saved(console,obj,service)!=cfg):raise core.SyncError('服务器外链播放授权已失效')
     # Read-only request: do not hold the file write lock during playback.
     with sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf')) as storage:
-        if service=='github':
+        if service in ('github','server'):
             raw,_=storage.read(path)
             yield (*bytes_response(raw,r),True)
             return

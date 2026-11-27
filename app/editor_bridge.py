@@ -103,7 +103,7 @@ class Bridge:
         if kind in ('code','text') and ext not in TEXT and Path(p).name.lower() not in ('.env','dockerfile','makefile','.gitignore','.dockerignore'): raise core.SyncError('不支持的文本格式')
         if kind not in ('office','monaco','code','text'): raise core.SyncError('未知编辑器')
         scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
-        if scope.get('service') not in ('github','webdav'): raise core.SyncError('存储连接无效')
+        if scope.get('service') not in ('github','webdav','server'): raise core.SyncError('存储连接无效')
         cfg=sm.saved(self.console,scope,scope['service']);cap=min(MAX,cfg['max_file_bytes'] if scope['service']=='github' else cfg['max_download_mb']*1024*1024,1024*1024 if kind!='office' else MAX)
         with self.lock,self.console.file_write_lock,sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=cap) as storage:
             for k,v in list(self.sessions.items()):

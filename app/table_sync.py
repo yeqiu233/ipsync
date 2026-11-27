@@ -519,8 +519,8 @@ def write_local(dav,task,labels,rows,day,data_dir):
 def run(task,cfg,dav,state,data_dir,force=False,progress=None):
     key=core.task_key(task,cfg)
     previous=state.data.get(key,{})
-    if progress is not None: progress['phase']='读取 WebDAV 源文件'
-    raw=dav.download(task['source']); raw_hash=core.digest(raw)
+    if progress is not None: progress['phase']='读取服务器源文件' if task['source'].startswith('server://') else '读取 WebDAV 源文件'
+    raw=core.read_task_source(task,dav,data_dir); raw_hash=core.digest(raw)
     if progress is not None: progress['phase']='解析源表格'
     if not force and raw_hash==previous.get('file_sha256'):
         return 'unchanged'

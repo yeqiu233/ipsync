@@ -491,3 +491,14 @@ body:has(#filesView:not([hidden])) main{width:100%;max-width:none;margin:0;align
 .fmExpiryRow{display:grid;grid-template-columns:1fr 110px;gap:8px}.fmShareList{display:grid;gap:8px}.fmShareRow{display:flex;align-items:center;gap:6px;border:1px solid var(--line);padding:10px;border-radius:10px;min-width:0}.fmShareRow>div{flex:1;min-width:0;overflow-wrap:anywhere}.fmShareRow small{display:block;font-size:11px;margin-top:3px}
 @media(max-width:680px){#filesView .fmPageHead{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:5px}#filesView .fmDesktopActions{gap:3px}#filesView .fmDesktopActions button{font-size:10px;padding:4px 6px}#filesView .fmDock{padding:4px 6px;gap:6px;margin-top:4px}#filesView .fmDock .fmWindowTab{max-width:125px;min-height:31px;font-size:11px;padding:4px 7px}#filesView .fmDockLabel{display:none}}
 #filesView .fmDock .fmWindowTab svg{stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+
+/* V1.9.21: compact system-tool strip, with full-width expanded settings. */
+#serverPanel{margin-top:16px;padding:16px 20px}#serverPanel>.heading{margin:0}#serverPanel h2{font-size:15px}
+.settingsToolGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.settingsTool{min-width:0;display:flex;align-items:center;justify-content:center;gap:9px;padding:15px 9px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
+.settingsTool>span{width:32px;height:32px;flex:none;border-radius:9px;display:grid;place-items:center;background:var(--soft);color:var(--accent);font-size:21px}.settingsTool>strong{font-size:14px;min-width:0;overflow-wrap:anywhere}.settingsTool:hover,.settingsTool.active{border-color:var(--accent);background:var(--soft)}
+.serverFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}.serverFields label:has(textarea){grid-column:1/-1}.serverFields textarea{min-height:100px}.serverList{display:grid;gap:9px;margin-top:12px}.serverRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line);border-radius:10px;flex-wrap:wrap}.serverRow>div:first-child{min-width:0;overflow-wrap:anywhere}.serverRow small{display:block;margin-top:3px}
+@media(max-width:1000px){.settingsTool{flex-direction:column;gap:5px;padding:10px 4px}.settingsTool>strong{font-size:12px}}
+@media(max-width:680px){.settingsToolGrid{gap:6px}.settingsTool>span{width:27px;height:27px;font-size:18px}.settingsTool>strong{font-size:11px}.serverFields{grid-template-columns:1fr}#serverPanel{padding:13px}}
+
+@media(max-width:680px){.pathControl{flex-wrap:wrap}.pathControl input{flex-basis:100%}}

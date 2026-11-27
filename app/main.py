@@ -208,6 +208,9 @@ def load_config(path, allow_no_tasks=False):
         source, target = task.get('source'), task.get('target')
         if not isinstance(source, str) or not source or not isinstance(target, str) or not target:
             raise SyncError(f'{name}: 必须设置 source 和 target')
+        if source.startswith('server://'):
+            import server_storage
+            server_storage.parse_reference(source)
         kind = task.get('sync_type', 'github')
         selected = profiles.scoped(cfg, task)
         dav, gh = selected['webdav'], selected['github']
@@ -625,14 +628,22 @@ def task_key(task, cfg):
     return digest(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode('utf-8'))
 
 
+def read_task_source(task,dav,data_dir):
+    source=task['source']
+    if source.startswith('server://'):
+        import server_storage
+        return server_storage.download_reference(source,data_dir)
+    return dav.download(source)
+
+
 def run_task(task, cfg, dav, gh, state, data_dir, force=False, progress=None):
     if task.get('sync_type','github') in ('webdav_table', 'local_table'):
         from table_sync import run
         return run(task,cfg,dav,state,data_dir,force,progress)
     key = task_key(task, cfg)
     previous = state.data.get(key, {})
-    if progress is not None: progress['phase'] = '读取 WebDAV 源文件'
-    raw = dav.download(task['source'])
+    if progress is not None: progress['phase'] = '读取服务器源文件' if task['source'].startswith('server://') else '读取 WebDAV 源文件'
+    raw = read_task_source(task,dav,data_dir)
     if progress is not None: progress['phase'] = '解析源表格'
     raw_hash = digest(raw)
     if not force and raw_hash == previous.get('file_sha256'):

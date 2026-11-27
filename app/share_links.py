@@ -48,17 +48,18 @@ class Shares:
         if action != 'create' or set(obj) - {'action','service','profile_id','owner','repo','branch','path','directory','minutes'}:
             raise core.SyncError('分享参数无效')
         service = obj.get('service')
-        if service not in ('webdav','github') or type(obj.get('directory')) is not bool:
+        if service not in ('webdav','github','server') or type(obj.get('directory')) is not bool:
             raise core.SyncError('分享参数无效')
         p = sm.path(obj.get('path',''))
         seconds = duration(obj)
         cfg = sm.saved(self.console,obj,service)
+        if service=='server' and not cfg.get('public_links'):raise core.SyncError('请先在服务器管理中启用外链分享')
         with sm.ManagedStorage(service,cfg,self.console.data,max_bytes=MAX_BYTES) as storage:
             entry = sm.find_entry(storage,p)
             if not entry or entry['directory'] != obj['directory']:
                 raise core.SyncError('文件或文件夹不存在，请刷新')
         token = secrets.token_urlsafe(32)
-        e = {'service':service,'cfg':cfg,'path':p,'directory':obj['directory'],'expires':time.time()+seconds}
+        e = {'service':service,'cfg':cfg,'profile_id':obj.get('profile_id'),'path':p,'directory':obj['directory'],'expires':time.time()+seconds}
         with self.lock:
             self.prune()
             if len(self.items) >= 128: raise core.SyncError('分享数量已达上限，请撤销旧分享')
@@ -119,6 +120,7 @@ class Shares:
     def serve(self, token, query):
         e=self.get(token)
         if e is None: return 404,b'\xe5\x88\x86\xe4\xba\xab\xe5\xb7\xb2\xe5\xa4\xb1\xe6\x95\x88','text/plain; charset=utf-8',None
+        if e['service']=='server' and sm.saved(self.console,{'profile_id':e['profile_id']},'server')!=e['cfg']:raise core.SyncError('服务器配置已变化，分享已失效')
         args=parse_qs(query,keep_blank_values=True,max_num_fields=2)
         if set(args)-{'path','download'} or any(len(v)!=1 for v in args.values()) or args.get('download',['0'])[0] not in ('0','1'):
             raise core.SyncError('分享请求无效')

@@ -1,0 +1,257 @@
+"""Saved remote server connections. Never expose secrets or execute remote commands."""
+import base64
+import errno
+import ftplib
+import hashlib
+import io
+import json
+import os
+import platform
+import posixpath
+import re
+import secrets
+import shutil
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+import main as core
+import file_browser as browse
+
+PROTOCOLS = ('ftp', 'ftps', 'sftp')
+MAX_BYTES = 100 * 1024 * 1024
+PACKAGE = 'paramiko==5.1.0'
+_dep_lock = threading.Lock()
+_dep_state = {}
+
+
+def dependency(data, start=False):
+    """Install wheels into a versioned persistent directory, not the image."""
+    root = Path(data)/'python-packages'/('paramiko-5.1.0-'+sys.implementation.cache_tag+'-'+platform.machine())
+    key = str(root)
+    with _dep_lock:
+        if (root/'.ready').is_file():
+            if str(root) not in sys.path: sys.path.append(str(root))
+            return 'ready'
+        current = _dep_state.get(key, ('missing',0))
+        if start and current[0] != 'installing' and (current[0]=='missing' or time.monotonic()-current[1]>60):
+            _dep_state[key] = ('installing',time.monotonic())
+            def worker():
+                status='error'
+                try:
+                    root.parent.mkdir(parents=True, exist_ok=True)
+                    with tempfile.TemporaryDirectory(dir=root.parent,prefix='wheel-') as d:
+                        target=Path(d)/'packages'
+                        env={k:v for k,v in os.environ.items() if not k.startswith(('PIP_','PYTHONPATH'))}
+                        env['PIP_CONFIG_FILE']=os.devnull
+                        subprocess.run([sys.executable,'-m','pip','--isolated','install','--disable-pip-version-check','--no-input','--no-cache-dir','--only-binary=:all:','--index-url','https://pypi.org/simple','--target',str(target),PACKAGE],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=240,check=True)
+                        subprocess.run([sys.executable,'-I','-c','import sys;sys.path.insert(0,sys.argv[1]);import paramiko',str(target)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=True)
+                        (target/'.ready').write_text(PACKAGE)
+                        if root.exists(): shutil.rmtree(root)
+                        os.replace(target,root)
+                        status='ready'
+                except Exception: pass
+                finally:
+                    with _dep_lock: _dep_state[key]=(status,time.monotonic())
+            threading.Thread(target=worker,daemon=True,name='sftp-dependency').start()
+            return 'installing'
+        return current[0]
+
+
+def profiles(data):
+    p=Path(data)/'server-connections.json'
+    if not p.exists():return {}
+    try:
+        obj=json.loads(p.read_text())
+        if not isinstance(obj,dict):raise ValueError()
+        return obj
+    except (ValueError,OSError):raise core.SyncError('服务器配置无法读取') from None
+
+
+def public(ident,c):
+    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout','fingerprint')} | {'id':ident,'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
+
+
+def saved(data, ident):
+    c=profiles(data).get(ident)
+    if not isinstance(c,dict):raise core.SyncError('服务器连接不存在')
+    return dict(c)
+
+
+def validate(obj, previous):
+    allowed={'label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links'}
+    if not isinstance(obj,dict) or set(obj)-allowed:raise core.SyncError('服务器配置字段无效')
+    c=dict(previous);c.update(obj)
+    for k in ('label','protocol','host','username','root','fingerprint','password','private_key','passphrase'):
+        v=c.setdefault(k,'')
+        if not isinstance(v,str) or len(v)>(32768 if k=='private_key' else 4096) or '\x00' in v or (k!='private_key' and any(ch in v for ch in '\r\n')):raise core.SyncError('服务器配置格式无效')
+    if c['protocol'] not in PROTOCOLS or not c['label'].strip() or not re.fullmatch(r'[A-Za-z0-9_.:\-]+',c['host']) or not c['username']:raise core.SyncError('请填写服务器名称、主机、协议和用户名')
+    if not c['root'].startswith('/') or any(x in ('.','..') for x in c['root'].split('/')) or '\\' in c['root']:raise core.SyncError('根目录必须是绝对路径，不能包含 ..')
+    c['root']=posixpath.normpath(c['root']); c['root']='/' + c['root'].lstrip('/')
+    c.setdefault('port',22 if c['protocol']=='sftp' else 21);c.setdefault('timeout',30)
+    if type(c['port']) is not int or not 1<=c['port']<=65535 or type(c['timeout']) is not int or not 3<=c['timeout']<=120:raise core.SyncError('端口或超时时间无效')
+    if c['protocol']=='sftp' and not re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}',c['fingerprint']):raise core.SyncError('请填写通过可信渠道核对的 SSH 主机 SHA256 指纹')
+    if c['protocol']!='sftp': c['private_key']=c['passphrase']=c['fingerprint']=''
+    c.setdefault('public_links',False)
+    if type(c['public_links']) is not bool:raise core.SyncError('分享设置无效')
+    c['max_download_mb']=100
+    return c
+
+
+def manage(console,obj):
+    action=obj.get('action');data=console.data
+    if action=='list':
+        with console.lock: items=profiles(data)
+        return {'entries':[public(i,c) for i,c in items.items()],'sftp':dependency(data,any(c['protocol']=='sftp' for c in items.values()))}
+    if action=='prepare':return {'sftp':dependency(data,True)}
+    ident=obj.get('id')
+    if action=='save' and ident is None:ident=secrets.token_hex(10)
+    if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('服务器标识无效')
+    with console.lock:
+        items=profiles(data)
+        if action=='test':c=saved(data,ident)
+        elif action=='save':
+            if len(items)>=50 and ident not in items:raise core.SyncError('最多50个服务器连接')
+            c=validate(obj.get('config'),items.get(ident,{}));items[ident]=c
+        elif action=='delete':
+            if obj.get('confirm') is not True:raise core.SyncError('请确认删除连接')
+            items.pop(ident,None)
+        else:raise core.SyncError('未知服务器操作')
+        if action!='test':
+            core.atomic_write(Path(data)/'server-connections.json',json.dumps(items,ensure_ascii=False).encode());os.chmod(Path(data)/'server-connections.json',0o600)
+    if action=='test':
+        with Remote(c,data) as remote: count=len(remote.list(''))
+        return {'ok':True,'count':count}
+    if action=='save' and c['protocol']=='sftp':dependency(data,True)
+    return {'ok':True,'id':ident}
+
+
+class Remote:
+    def __init__(self,cfg,data):self.cfg=cfg;self.data=data;self.conn=None;self.ssh=None
+    def __enter__(self):
+        c=self.cfg
+        try:
+            if c['protocol']=='sftp':
+                if dependency(self.data,True)!='ready':raise core.SyncError('SFTP 组件未就绪，已请求自动安装，请稍后重试')
+                import paramiko
+                expected=c['fingerprint']
+                class Pin(paramiko.MissingHostKeyPolicy):
+                    def missing_host_key(self,client,hostname,key):
+                        actual='SHA256:'+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
+                        if not secrets.compare_digest(actual,expected):raise core.SyncError('SSH 主机密钥指纹不匹配，连接已拒绝')
+                self.ssh=paramiko.SSHClient();self.ssh.set_missing_host_key_policy(Pin())
+                pkey=None
+                if c.get('private_key'):
+                    for cls in (paramiko.Ed25519Key,paramiko.ECDSAKey,paramiko.RSAKey):
+                        try:pkey=cls.from_private_key(io.StringIO(c['private_key']),password=c.get('passphrase') or None);break
+                        except Exception:continue
+                    if pkey is None:raise core.SyncError('SSH 私钥或口令无效')
+                self.ssh.connect(c['host'],port=c['port'],username=c['username'],password=c.get('password') or None,pkey=pkey,allow_agent=False,look_for_keys=False,timeout=c['timeout'],banner_timeout=c['timeout'],auth_timeout=c['timeout'])
+                self.conn=self.ssh.open_sftp();self.conn.get_channel().settimeout(c['timeout'])
+                if self.conn.normalize(c['root'])!=c['root'] or not stat.S_ISDIR(self.conn.lstat(c['root']).st_mode):raise core.SyncError('根目录不存在或包含符号链接')
+            else:
+                self.conn=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=c['timeout']) if c['protocol']=='ftps' else ftplib.FTP(timeout=c['timeout'])
+                self.conn.connect(c['host'],c['port']);self.conn.login(c['username'],c.get('password',''))
+                if c['protocol']=='ftps':self.conn.prot_p()
+                self.conn.cwd(c['root'])
+            self.list('') # require MLSD, no ambiguous legacy listing fallback
+            return self
+        except Exception as exc:
+            self.__exit__()
+            if isinstance(exc,core.SyncError):raise
+            raise core.SyncError('服务器连接失败：'+type(exc).__name__) from None
+    def __exit__(self,*_):
+        if self.conn:
+            try:self.conn.close()
+            except Exception:pass
+        if self.ssh:self.ssh.close()
+    @property
+    def sftp(self):return self.cfg['protocol']=='sftp'
+    def absolute(self,p):
+        p=browse.directory(p)
+        if any(ord(ch)<32 or ord(ch)==127 for ch in p):raise core.SyncError('文件路径无效')
+        return posixpath.join(self.cfg['root'],p) if p else self.cfg['root']
+    def _list(self,p):
+        a=self.absolute(p);rows=[]
+        if self.sftp:
+            for v in self.conn.listdir_attr(a):
+                if stat.S_ISDIR(v.st_mode) or stat.S_ISREG(v.st_mode):rows.append((v.filename,stat.S_ISDIR(v.st_mode),v.st_size))
+        else:
+            for name,f in self.conn.mlsd(a):
+                kind=f.get('type','').lower()
+                if kind in ('file','dir') and 'symlink' not in str(f).lower():rows.append((name,kind=='dir',int(f['size']) if f.get('size','').isdigit() else None))
+        out=[]
+        for name,directory,size in rows:
+            if name in ('.','..') or '/' in name or '\\' in name or any(ord(ch)<32 or ord(ch)==127 for ch in name):continue
+            q=(p+'/' if p else '')+name
+            out.append(browse.entry(q,directory)|{'size':None if directory else size})
+        if len(out)>10000:raise core.SyncError('目录条目超过10000项，请缩小范围')
+        return out
+    def verify(self,p,missing=False,directory=False):
+        p=browse.directory(p);parent='';parts=p.split('/') if p else []
+        for i,name in enumerate(parts):
+            q=(parent+'/' if parent else '')+name
+            e=next((x for x in self._list(parent) if x['path']==q),None)
+            if e is None:
+                if missing and i==len(parts)-1:return False
+                raise core.SyncError('路径不存在或不是普通文件/目录')
+            want_dir=i<len(parts)-1 or directory
+            if e['directory']!=want_dir:raise core.SyncError('路径类型不正确')
+            if self.sftp and self.conn.normalize(self.absolute(q))!=self.absolute(q):raise core.SyncError('禁止通过符号链接访问')
+            parent=q
+        return True
+    def list(self,p):
+        self.verify(p,directory=True)
+        return self._list(p)
+    def read(self,p,limit,missing=False):
+        if not self.verify(p,missing=missing):return None,None
+        raw=bytearray()
+        def add(chunk):
+            if len(raw)+len(chunk)>limit:raise core.SyncError('文件超过大小上限')
+            raw.extend(chunk)
+        if self.sftp:
+            with self.conn.open(self.absolute(p),'rb') as f:
+                while chunk:=f.read(65536):add(chunk)
+        else:self.conn.retrbinary('RETR '+self.absolute(p),add)
+        return bytes(raw),core.digest(raw)
+    def mkdir(self,p):
+        self.verify(p.rpartition('/')[0],directory=True)
+        if any(x['path']==p for x in self.list(p.rpartition('/')[0])):raise core.SyncError('目标已存在')
+        (self.conn.mkdir if self.sftp else self.conn.mkd)(self.absolute(p))
+    def apply(self,p,raw,version,limit,delete=False,create=False):
+        old,ver=self.read(p,limit,missing=create)
+        if create and old is not None or not create and ver!=version:raise core.SyncError('文件已变化或目标已存在')
+        a=self.absolute(p)
+        if delete:
+            (self.conn.remove if self.sftp else self.conn.delete)(a);return
+        tmp=(p.rpartition('/')[0]+'/' if '/' in p else '')+'.ipsync-'+secrets.token_hex(16)
+        t=self.absolute(tmp)
+        try:
+            if self.sftp:
+                with self.conn.open(t,'wx') as f:f.write(raw)
+            else:self.conn.storbinary('STOR '+t,io.BytesIO(raw))
+            if self.read(tmp,limit)[0]!=raw:raise core.SyncError('临时文件校验失败')
+            if self.read(p,limit,missing=create)[1]!=ver:raise core.SyncError('目标已变化')
+            if self.sftp and not create:self.conn.posix_rename(t,a)
+            else:self.conn.rename(t,a)
+            if self.read(p,limit)[0]!=raw:raise core.SyncError('写入后校验失败，请刷新核对')
+        finally:
+            try:(self.conn.remove if self.sftp else self.conn.delete)(t)
+            except Exception:pass
+
+
+def parse_reference(value):
+    """References contain only a saved connection ID and relative path, no secrets."""
+    if not isinstance(value,str) or not value.startswith('server://'):return None
+    m=re.fullmatch(r'server://([a-f0-9]{20})/(.+)',value)
+    if not m or browse.directory(m[2])!=m[2] or any(ord(c)<32 or ord(c)==127 for c in m[2]):raise core.SyncError('服务器文件引用无效')
+    return m[1],m[2]
+
+
+def download_reference(value,data):
+    ident,p=parse_reference(value)
+    with Remote(saved(data,ident),data) as remote:return remote.read(p,MAX_BYTES)[0]

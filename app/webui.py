@@ -24,6 +24,7 @@ import table_sync as tables
 import file_browser
 import file_manage
 import storage_manager
+import server_storage
 import media_preview
 import share_links
 import editor_bridge
@@ -204,9 +205,14 @@ class Console:
             tmp.write(raw); tmp.flush()
             checked = core.load_config(tmp.name, allow_no_tasks=True)
             for task in checked['tasks']:
-                core.source_url(profiles.get(checked,'webdav',task.get('webdav_profile','default'))['url'], task['source'])
+                if task['source'].startswith('server://'):
+                    ident,_=server_storage.parse_reference(task['source']);server_storage.saved(self.data,ident)
+                else: core.source_url(profiles.get(checked,'webdav',task.get('webdav_profile','default'))['url'], task['source'])
                 if Path(task['source']).suffix.lower() not in ('.csv', '.xls', '.xlsx', '.xlsm'):
                     raise core.SyncError('源文件扩展名必须是 csv/xls/xlsx/xlsm')
+            for task in checked.get('dns_tasks',[]):
+                if task.get('enabled',True) and task.get('source_kind')=='server':
+                    ident,_=server_storage.parse_reference(task['source']);server_storage.saved(self.data,ident)
         return raw
 
     def import_config(self, obj):
@@ -440,11 +446,15 @@ class Console:
             selected['output_fields'] = []
         candidate = {'webdav': {'url':'https://example.invalid'}, 'github': {'owner':'placeholder','repo':'placeholder'}, 'tasks':[selected]}
         if not formatting:
-            candidate['webdav'] = obj.get('webdav')
-            edits = obj.get('credentials', {})
-            with self.lock:
-                _,stored=self.scoped_request(obj,'webdav')
-                candidate = with_credentials(candidate, stored, {'webdav': edits} )
+            if str(selected.get('source','')).startswith('server://'):
+                ident,_=server_storage.parse_reference(selected['source']);server_storage.saved(self.data,ident)
+                candidate['webdav']={'url':'https://example.invalid'}
+            else:
+                candidate['webdav'] = obj.get('webdav')
+                edits = obj.get('credentials', {})
+                with self.lock:
+                    _,stored=self.scoped_request(obj,'webdav')
+                    candidate = with_credentials(candidate, stored, {'webdav': edits} )
         with tempfile.NamedTemporaryFile(dir=self.data, suffix='.yaml') as tmp:
             tmp.write(yaml.safe_dump(candidate).encode()); tmp.flush()
             return core.load_config(tmp.name)
@@ -452,11 +462,12 @@ class Console:
     def test_file(self, obj):
         cfg = self.preview_config(obj)
         task = cfg['tasks'][0]
-        dav = core.WebDAV(cfg['webdav'])
-        try:
-            raw = dav.download(task['source'])
-        finally:
-            dav.session.close()
+        if task['source'].startswith('server://'):
+            raw=server_storage.download_reference(task['source'],self.data)
+        else:
+            dav = core.WebDAV(cfg['webdav'])
+            try: raw = dav.download(task['source'])
+            finally: dav.session.close()
         start = task['start_row']
         header, samples = [], []
         count = valid = width = data_width = 0
@@ -701,6 +712,9 @@ class Console:
         if task.get('source_kind')=='local':
             path=tables.local_path(self.data,{'target':task.get('source')})
             raw=tables.local_read(path,{},30*1024*1024)
+        elif task.get('source_kind')=='server':
+            if not server_storage.parse_reference(task.get('source')):raise core.SyncError('请选择服务器文件')
+            raw=server_storage.download_reference(task['source'],self.data)
         elif task.get('source_kind')=='webdav':
             settings=obj.get('webdav')
             if not isinstance(settings,dict): raise core.SyncError('WebDAV 配置无效')
@@ -1095,7 +1109,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.9.20'
+        server_version = 'SyncConsole/1.9.21'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
@@ -1212,6 +1226,7 @@ def make_handler(console, username, password):
             if any(not isinstance(v,str) for v in args.values()): raise core.SyncError('媒体请求参数无效')
             query=urlencode(args);scope,p,_,_=media_preview.request_args(query)
             frozen=storage_manager.saved(console,scope,scope['service'])
+            if scope['service']=='server' and not frozen.get('public_links'):raise core.SyncError('请先在服务器管理中启用外链播放')
             token=secrets.token_urlsafe(32)
             with media_lock:
                 prune_media_links()
@@ -1267,7 +1282,7 @@ def make_handler(console, username, password):
                     if not file.is_relative_to(root) or not file.is_file() or file.suffix not in ('.js','.mjs','.bcmap','.pfb','.ttf','.otf','.css') or file.stat().st_size>32*1024*1024: self.send(404,{'error':'资源未安装'});return
                     kind='application/javascript' if file.suffix in ('.mjs','.js') else mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
                     self.send(200,file.read_bytes(),kind);return
-                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
+                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
                 if path in static:
                     filename, kind = static[path]; self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8')
                 elif path == '/api/status': self.send(200, console.snapshot())
@@ -1341,6 +1356,7 @@ def make_handler(console, username, password):
                 elif path == '/api/files/browse': self.send(200, console.browse_files(obj))
                 elif path == '/api/files/manage': self.send(200, console.manage_file(obj))
                 elif path == '/api/editors': self.send(200,bridge.handle(obj))
+                elif path == '/api/server-connections': self.send(200,server_storage.manage(console,obj))
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
                 elif path == '/api/storage/files':
