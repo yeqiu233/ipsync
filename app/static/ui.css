@@ -426,3 +426,42 @@ body:has(#filesView:not([hidden])) main{width:100%;max-width:none;margin:0;align
 
 /* Office health-check status stays visible directly below its action. */
 .officeTestStatus{padding:10px 12px;border:1px solid var(--line);border-radius:9px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.55;color:var(--muted);background:var(--surface2)}.officeTestStatus[data-state=pending]{color:var(--accent);border-color:var(--accent)}.officeTestStatus[data-state=good]{color:#168653;border-color:#16865366}.officeTestStatus[data-state=error]{color:#c93648;border-color:#c9364866}[data-theme=dark] .officeTestStatus[data-state=good]{color:#6ddca5}[data-theme=dark] .officeTestStatus[data-state=error]{color:#ff9aa8}
+
+/* Compact online update card; shared light/dark palette. */
+#systemUpdatePanel{padding:0;overflow:hidden;container-type:inline-size}
+#systemUpdatePanel .updateShell{color:var(--text);font-size:13px}
+#systemUpdatePanel .updateHeader{display:flex;align-items:center;gap:12px;margin:0;padding:14px 18px;list-style:none;background:var(--surface2);cursor:pointer;min-height:60px}
+#systemUpdatePanel summary::-webkit-details-marker{display:none}
+#systemUpdatePanel .updateHeader::marker{content:''}
+#systemUpdatePanel .updateHeader:focus-visible{outline-offset:-4px}
+#systemUpdatePanel .updateIdentity{display:flex;gap:10px;align-items:center;min-width:0;flex:1}
+#systemUpdatePanel .updateIcon{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--soft);color:var(--accent);flex:none}
+#systemUpdatePanel svg{width:18px;height:18px;flex:none}
+#systemUpdatePanel .updateTitle{font-size:16px;font-weight:750;white-space:nowrap}
+#systemUpdatePanel .updateBadge{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
+#systemUpdatePanel .updateBadge::before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}
+#systemUpdatePanel .updateBadge[data-tone=good]{color:var(--good)}
+#systemUpdatePanel .updateBadge[data-tone=warn]{color:var(--warn)}
+#systemUpdatePanel .updateBadge[data-tone=bad]{color:var(--bad)}
+#systemUpdatePanel .updateBadge[data-tone=busy]{color:var(--busy)}
+#systemUpdatePanel .updateChevron{width:8px;height:8px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);margin:0 3px 3px;flex:none}
+#systemUpdatePanel .updateShell[open]>.updateHeader .updateChevron{transform:rotate(225deg);margin-bottom:-4px}
+#systemUpdatePanel .updateBody{padding:18px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 24px;align-items:center}
+#systemUpdatePanel .updateVersions{display:flex;align-items:center;gap:22px;min-width:0}
+#systemUpdatePanel .updateVersions div{min-width:0}
+#systemUpdatePanel .updateVersions span:not(.updateArrow){display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
+#systemUpdatePanel .updateVersions strong{display:block;font-size:22px;font-weight:730;line-height:1.3;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#systemUpdatePanel #updateLatest{color:var(--accent)}
+#systemUpdatePanel .updateArrow{color:var(--muted);font-size:17px}
+#systemUpdatePanel .updateMessage{color:var(--muted);font-size:12px;grid-column:1;grid-row:2;overflow-wrap:anywhere}
+#systemUpdatePanel .updateActions{display:flex;gap:9px;grid-column:2;grid-row:1/3;align-items:center}
+#systemUpdatePanel .updateActions button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;border-radius:10px;padding:9px 16px;min-width:122px}
+#systemUpdatePanel .updateActions .primary:disabled{box-shadow:none}
+#systemUpdatePanel .updateDetails{grid-column:1/-1;border-top:1px solid var(--line);padding-top:10px;margin-top:3px;min-width:0;font-size:12px}
+#systemUpdatePanel .updateDetails summary{margin:0;font-weight:500;width:fit-content}
+#systemUpdatePanel .updateDetails dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 14px;margin:12px 0}
+#systemUpdatePanel .updateDetails dd{margin:0;color:var(--text);overflow-wrap:anywhere;white-space:pre-wrap}
+#systemUpdatePanel .updateDetails a{color:var(--accent);display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+#systemUpdatePanel .updateDetails a svg{width:14px;height:14px;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+@container (max-width:580px){#systemUpdatePanel .updateBody{grid-template-columns:minmax(0,1fr);gap:12px;padding:15px}#systemUpdatePanel .updateActions{grid-column:1;grid-row:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#systemUpdatePanel .updateActions button{min-width:0;padding-inline:7px}#systemUpdatePanel .updateVersions{gap:16px}#systemUpdatePanel .updateHeader{padding:12px 15px;gap:9px}#systemUpdatePanel .updateVersions strong{font-size:20px}}
+@container (max-width:280px){#systemUpdatePanel .updateActions{grid-template-columns:1fr}#systemUpdatePanel .updateVersions{gap:10px}#systemUpdatePanel .updateVersions strong{font-size:17px}}

@@ -157,4 +157,6 @@ def test_update_panel_replaces_security_notice():
     assert '认证信息安全管理' not in html
     assert html.count('id="systemUpdatePanel"')==1
     assert html.index('id="advancedPanel"')<html.index('id="systemUpdatePanel"')<html.index('id="logsView"')
-    assert '仅手动检查更新、手动确认升级' in html
+    assert 'id="updateCheck"' in html and 'id="updateInstall"' in html
+    assert '<details class="updateDetails" id="updateDetails">' in html
+    assert '每小时自动检查' not in html

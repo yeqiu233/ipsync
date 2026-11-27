@@ -1,37 +1,56 @@
 'use strict';
-// Host update service: authenticated fixed commands, no credentials in browser.
-let systemUpdate=null, updatePolling=false, updateRequested=false;
+// Only explicit POST requests check GitHub or install. GET polls local status.
+let systemUpdate=null, updatePolling=false, updateRequested=false, updateSending=false, updateGeneration=0;
+function updateDisplay(s){
+  const mismatch=s.check_mode!=='manual'&&!['unconfigured','offline'].includes(s.phase);
+  const states={unconfigured:['未配置','warn','尚未启用升级服务。'],offline:['服务离线','bad','升级服务未响应。'],queued:['等待处理','busy','正在等待升级服务…'],checking:['检查中','busy','正在检查更新…'],installing:['升级中','busy','正在升级，请勿关闭服务器。'],available:['发现新版本','warn','有新版本可用。'],ready:s.last_check?['已是最新','good','当前已是最新版本。']:['未检查','neutral','尚未检查更新。'],success:['升级成功','good','已升级至最新版本。'],rolled_back:['已回滚','bad','升级失败，已恢复上一版本。'],error:['操作失败','bad','操作失败，请查看详情。']};
+  return mismatch?['服务待更新','warn','请按安装说明更新宿主机服务。']:(states[s.phase]||['状态未知','neutral','暂时无法读取更新状态。']);
+}
 function showUpdateState(s){
   systemUpdate=s;
-  $('updateVersions').textContent='当前版本 V'+s.current+(s.latest?' · 最新版本 V'+s.latest:'');
-  $('updateMessage').textContent=(s.check_mode!=='manual'&&!['unconfigured','offline'].includes(s.phase)?'宿主机升级服务仍为旧版，请按安装说明更新一次。 ': '')+(s.message||'等待检测');
-  const busy=['unconfigured','offline','queued','checking','installing'].includes(s.phase);
+  const [label,tone,message]=updateDisplay(s);
+  $('updateBadge').textContent=label;$('updateBadge').dataset.tone=tone;
+  $('updateCurrent').textContent='V'+s.current;
+  $('updateLatest').textContent=s.latest?'V'+s.latest:'—';
+  $('updateMessage').textContent=message;
+  $('updateLastCheck').textContent=s.last_check?new Date(s.last_check*1000).toLocaleString():'—';
+  $('updateService').textContent=s.check_mode==='manual'&&!['offline','unconfigured'].includes(s.phase)?'就绪 · 手动模式':label;
+  $('updateDetailMessage').textContent=s.message||'—';
+  const busy=updateSending||['unconfigured','offline','queued','checking','installing'].includes(s.phase)||s.check_mode!=='manual';
   $('updateCheck').disabled=busy;
-  $('updateInstall').disabled=s.phase!=='available';
+  $('updateInstall').disabled=busy||s.phase!=='available';
   if(updateRequested&&['success','rolled_back','error','ready'].includes(s.phase)){
     updateRequested=false;
     if(s.phase==='success')location.reload();
   }
 }
 async function refreshSystemUpdate(){
-  if(updatePolling||(!updateRequested&&activeView!=='settings'))return;
+  if(updatePolling||updateSending||(!updateRequested&&activeView!=='settings'))return;
   updatePolling=true;
+  const generation=updateGeneration;
   try{
-    // Do not clear the remembered page during a transient backend restart.
     const r=await fetch('/api/system-update',{cache:'no-store'});
     if(r.status===401&&updateRequested){location.reload();return;}
     if(!r.ok)throw Error('更新服务暂不可用');
-    showUpdateState(await r.json());
-  }catch(e){$('updateMessage').textContent=updateRequested?'升级中，正在等待服务恢复…':e.message;}
+    const s=await r.json();if(!updateSending&&generation===updateGeneration)showUpdateState(s);
+  }catch(e){if(!updateSending&&generation===updateGeneration){$('updateBadge').textContent=updateRequested?'等待恢复':'连接异常';$('updateBadge').dataset.tone=updateRequested?'busy':'bad';$('updateMessage').textContent=updateRequested?'升级中，正在等待服务恢复…':'暂时无法读取更新状态。';$('updateDetailMessage').textContent=e.message;$('updateCheck').disabled=true;$('updateInstall').disabled=true;}}
   finally{updatePolling=false;}
 }
 async function sendUpdate(action){
-  if(action==='install'){
-    if(dirty||saving||saveFlight){notice('请先完成当前配置保存',true);return;}
-    if(!systemUpdate||!await uiConfirm('升级到 V'+systemUpdate.latest+'？请先关闭全部文件编辑窗口。服务会短暂重启。',{title:'系统更新',confirmText:'立即升级',tone:'warning'}))return;
-  }
-  const s=await api('/api/system-update',{action,...(action==='install'?{sha:systemUpdate.sha}:{})});
-  updateRequested=action==='install';showUpdateState(s);
+  if(updateSending||!systemUpdate)return;
+  if(action==='install'&&(systemUpdate.phase!=='available'||$('updateInstall').disabled))return;
+  if(action==='check'&&$('updateCheck').disabled)return;
+  updateSending=true;updateGeneration++;
+  $('updateCheck').disabled=true;$('updateInstall').disabled=true;
+  try{
+    if(action==='install'){
+      if(dirty||saving||saveFlight){notice('请先完成当前配置保存',true);return;}
+      if(!await uiConfirm('升级到 V'+systemUpdate.latest+'？请先关闭全部文件编辑窗口。服务会短暂重启。',{title:'在线更新',confirmText:'立即升级',tone:'warning'}))return;
+    }
+    const s=await api('/api/system-update',{action,...(action==='install'?{sha:systemUpdate.sha}:{})});
+    updateRequested=action==='install';systemUpdate=s;
+  }catch(e){$('updateDetails').open=true;throw e;}
+  finally{updateSending=false;showUpdateState(systemUpdate);refreshSystemUpdate();}
 }
 on('updateCheck',()=>sendUpdate('check'));on('updateInstall',()=>sendUpdate('install'));
 setInterval(refreshSystemUpdate,3000);refreshSystemUpdate();
