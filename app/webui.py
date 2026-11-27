@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 from urllib.parse import quote
 import fcntl
 import hmac
+import hashlib
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import file_manage
 import storage_manager
 import media_preview
 import editor_bridge
+import update_manager
 import mimetypes
 import secrets
 from http.cookies import SimpleCookie
@@ -1065,7 +1067,21 @@ class Console:
 
 def make_handler(console, username, password):
     expected = ('Basic ' + base64.b64encode((username + ':' + password).encode()).decode()).encode()
-    sessions = {}
+    session_path = Path(console.data)/'web-sessions.json'
+    def session_key(token):
+        return hmac.new(expected, token.encode(), hashlib.sha256).hexdigest() if token else ''
+    try:
+        with session_path.open('rb') as f: raw_sessions=json.loads(f.read(65536))
+        sessions={k:v for k,v in raw_sessions.items() if re.fullmatch(r'[0-9a-f]{64}',k) and isinstance(v,(int,float)) and time.time()<v<=time.time()+86400} if isinstance(raw_sessions,dict) else {}
+        sessions=dict(list(sessions.items())[-256:])
+    except (OSError,ValueError): sessions={}
+    def persist_sessions():
+        # Called only while holding session_lock. Persist revocations as well.
+        with tempfile.NamedTemporaryFile(dir=session_path.parent,mode='w',encoding='utf-8',delete=False) as f:
+            temp=Path(f.name);json.dump(sessions,f)
+        try:
+            os.chmod(temp,0o600);os.replace(temp,session_path)
+        finally:temp.unlink(missing_ok=True)
     session_lock = threading.Lock()
     failures = []
     bridge = editor_bridge.Bridge(console)
@@ -1077,7 +1093,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.9.16'
+        server_version = 'SyncConsole/1.9.17'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
@@ -1096,12 +1112,12 @@ def make_handler(console, username, password):
         def session_id(self):
             try:
                 jar=SimpleCookie();jar.load(self.headers.get('Cookie',''))
-                return jar['ipsync_session'].value if 'ipsync_session' in jar else ''
+                return session_key(jar['ipsync_session'].value) if 'ipsync_session' in jar else ''
             except Exception: return ''
         def authenticated(self):
             if hmac.compare_digest(self.headers.get('Authorization','').encode(), expected): return True
             with session_lock:
-                return sessions.get(self.session_id(),0)>time.monotonic()
+                return sessions.get(self.session_id(),0)>time.time()
         def authorized(self):
             if not self.authenticated():
                 self.send(401, {'error':'登录已失效，请重新登录'}); return False
@@ -1122,10 +1138,13 @@ def make_handler(console, username, password):
                 if not valid:
                     failures.append(t);self.send(401,{'error':'用户名或密码错误'});return
                 for k,v in list(sessions.items()):
-                    if v<=t: sessions.pop(k,None)
+                    if v<=time.time(): sessions.pop(k,None)
                 sessions.pop(self.session_id(),None)
                 if len(sessions)>=256: sessions.pop(next(iter(sessions)),None)
-                token=secrets.token_urlsafe(32);sessions[token]=t+86400
+                token=secrets.token_urlsafe(32);sessions[session_key(token)]=time.time()+86400
+                try:persist_sessions()
+                except OSError:
+                    sessions.pop(session_key(token),None);self.send(500,{'error':'无法保存登录会话，请检查数据目录权限'});return
             self.send(200,{'ok':True},cookie=self.cookie(token,86400))
         def serve_media(self,query,head=False,frozen_cfg=None):
             started=False
@@ -1238,10 +1257,11 @@ def make_handler(console, username, password):
                     if not file.is_relative_to(root) or not file.is_file() or file.suffix not in ('.js','.mjs','.bcmap','.pfb','.ttf','.otf','.css') or file.stat().st_size>32*1024*1024: self.send(404,{'error':'资源未安装'});return
                     kind='application/javascript' if file.suffix in ('.mjs','.js') else mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
                     self.send(200,file.read_bytes(),kind);return
-                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
+                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
                 if path in static:
                     filename, kind = static[path]; self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8')
                 elif path == '/api/status': self.send(200, console.snapshot())
+                elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary())
                 elif path == '/api/config': self.send(200, console.config())
                 elif path == '/api/logs': self.send(200, {'text':console.logs()})
@@ -1276,12 +1296,16 @@ def make_handler(console, username, password):
                 if path == '/api/login': self.login(obj)
                 elif path == '/api/logout':
                     sid=self.session_id()
-                    with session_lock: sessions.pop(sid,None)
+                    with session_lock:
+                        sessions.pop(sid,None);persist_sessions()
                     with media_lock:
                         for key,entry in list(media_links.items()):
                             if entry[3]==sid: media_links.pop(key,None)
                     self.send(200,{'ok':True},cookie=self.cookie('',0))
                 elif path == '/api/config': self.send(200, console.save(obj))
+                elif path == '/api/system-update':
+                    try:self.send(202, update_manager.request(console.data,obj))
+                    except ValueError as exc:raise core.SyncError(str(exc)) from exc
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary(obj))
                 elif path == '/api/credentials': self.send(200, console.credentials(obj))
                 elif path == '/api/github/token': self.send(200, console.save_token(obj))
