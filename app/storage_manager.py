@@ -1,0 +1,413 @@
+"""Standalone file workspace: saved connections, scoped paths and verified transfers."""
+import base64
+import hashlib
+import io
+import json
+import zipfile
+import xml.etree.ElementTree as ET
+import binascii
+import re
+from pathlib import Path
+import yaml
+import main as core
+import profiles
+import file_browser as browse
+import file_manage as fm
+
+
+
+class ManagedStorage(fm.Storage):
+    def read(self, path, missing=False):
+        if self.kind != 'github':
+            return super().read(path, missing)
+        # File workspace is independent of the automatic TXT sync size policy.
+        # GitHub Contents returns metadata but no Base64 for files over 1 MB.
+        client = self.client
+        params = {'ref': self.cfg['branch']}
+        response = client.get(client.endpoint(path), params=params, timeout=self.cfg['timeout'],
+                              headers={'Accept':'application/vnd.github.object+json'})
+        if response.status_code == 404 and missing:
+            branch = client.get(client.base + '/branches/' + core.quote(self.cfg['branch'], safe=''), timeout=self.cfg['timeout'])
+            if branch.status_code != 200: raise core.SyncError('GitHub 分支不可访问')
+            return None, None
+        if response.status_code != 200: raise core.SyncError('GitHub 文件读取失败 HTTP '+str(response.status_code))
+        obj = response.json()
+        if not isinstance(obj,dict) or obj.get('type') != 'file' or not re.fullmatch(r'[0-9a-f]{40}',str(obj.get('sha',''))):
+            raise core.SyncError('GitHub 目标不是普通文件')
+        sha = obj['sha']
+        if type(obj.get('size')) is not int or obj['size']<0 or obj['size']>self.max_bytes: raise core.SyncError('文件超过大小上限')
+        if obj.get('encoding') == 'base64':
+            try: raw = base64.b64decode(''.join(obj['content'].split()), validate=True)
+            except (KeyError,ValueError,TypeError,binascii.Error): raise core.SyncError('GitHub 文件编码无效') from None
+        else:
+            # Read the immutable blob by SHA, avoiding races with branch changes.
+            with client.get(client.base+'/git/blobs/'+sha, headers={'Accept':'application/vnd.github.raw+json'},timeout=self.cfg['timeout'],stream=True) as r:
+                if r.status_code != 200: raise core.SyncError('GitHub 大文件读取失败 HTTP '+str(r.status_code))
+                chunks=bytearray()
+                for chunk in r.iter_content(1024*1024):
+                    chunks.extend(chunk);self.bounded(chunks)
+                raw=bytes(chunks)
+        digest=hashlib.sha1(f'blob {len(raw)}\0'.encode());digest.update(raw)
+        if len(raw)!=obj.get('size') or digest.hexdigest()!=sha:
+            raise core.SyncError('GitHub 文件内容校验失败')
+        return raw, sha
+
+    def apply(self,p,raw,version,delete=False,create=False):
+        if not delete: self.bounded(raw)
+        return super().apply(p,raw,version,delete=delete,create=create)
+
+
+def path(value, root=False):
+    p = browse.directory(value)
+    if (not p and not root) or any(ord(c) < 32 or ord(c) == 127 for c in p):
+        raise core.SyncError('文件路径无效')
+    return p
+
+
+def saved(console, obj, service):
+    ident = obj.get('profile_id', 'default')
+    if not isinstance(ident, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', ident):
+        raise core.SyncError('连接组无效')
+    with console.lock:
+        stored = yaml.safe_load(console.path().read_bytes())
+        settings = dict(profiles.get(stored, service, ident))
+        if service == 'github':
+            for key in ('owner', 'repo'):
+                value = obj.get(key, settings.get(key))
+                if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', value) or value in ('.', '..'):
+                    raise core.SyncError('请选择有效的 GitHub 仓库')
+                settings[key] = value
+            branch = obj.get('branch', settings.get('branch','main'))
+            if not isinstance(branch,str) or not branch or len(branch)>255 or any(ord(c)<32 for c in branch):
+                raise core.SyncError('请选择有效的 GitHub 分支')
+            settings['branch'] = branch
+        return console.file_settings({'profile_id':ident, service:settings},service)
+
+
+def connections(console):
+    with console.lock:
+        cfg = yaml.safe_load(console.path().read_bytes())
+    out = {}
+    for service in ('webdav','github'):
+        out[service] = [dict(id=ident,label=s.get('label') or ('默认' if ident=='default' else ident),
+                             **({'owner':s.get('owner',''),'repo':s.get('repo',''),'branch':s.get('branch','main')} if service=='github' else {}))
+                        for ident,s in [('default',cfg.get(service,{})),*cfg.get('profiles',{}).get(service,{}).items()]]
+    return out
+
+
+def limit_for(service,cfg):
+    return float('inf')  # no application size ceiling for workspace transfers
+
+
+def existing(storage, p, obj):
+    raw, version = storage.read(p)
+    if obj.get('version') != core.digest(raw):
+        raise core.SyncError('文件已变化，请刷新并重新确认')
+    return raw, version
+
+
+def create(storage, p, raw):
+    storage.bounded(raw)
+    current, _ = storage.read(p, True)
+    if current is not None:
+        raise core.SyncError('目标已存在，不允许覆盖')
+    storage.apply(p, raw, None, create=True)
+
+
+def transfer(source, destination, obj):
+    """Copy bytes between saved scopes, verify destination before deleting source."""
+    action = obj.get('action')
+    if action not in ('copy', 'move') or obj.get('confirm') is not True:
+        raise core.SyncError('请确认文件传输操作')
+    p = path(obj.get('path',''))
+    target = path(obj.get('target',''))
+    if source is destination and p == target:
+        raise core.SyncError('源和目标路径相同')
+    raw, version = existing(source, p, obj)
+    if action == 'move' and source.kind == 'webdav' and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)):
+        raise core.SyncError('WebDAV 未提供强 ETag，不能安全移动；可单独复制')
+    if action == 'move' and source.kind == 'github' and not version:
+        raise core.SyncError('源文件缺少版本标识，不能安全移动')
+    destination.bounded(raw)
+    create(destination, target, raw)
+    # Verify explicitly even when the destination adapter already verifies writes.
+    actual, _ = destination.read(target)
+    if actual != raw:
+        raise core.SyncError('目标文件校验失败，源文件未删除，请检查目标')
+    if action == 'move':
+        try:
+            actual,current=source.read(p)
+            if actual!=raw or current!=version:
+                raise core.SyncError('源文件已变化')
+            source.apply(p,None,version,delete=True)
+        except Exception as exc:
+            raise core.SyncError('目标已复制，源文件删除未确认，请刷新检查；'+core.safe_error(exc)) from None
+    return {'ok':True}
+
+
+# Directory operations fail closed on incomplete listings; no recursive deletion without a lock.
+
+
+def children(storage, folder):
+    rows = (browse.github(storage.cfg, folder, metadata=True, strict=True)
+            if storage.kind == 'github' else browse.webdav(storage.cfg, folder, metadata=True, strict=True))
+    return rows
+
+
+def find_entry(storage, p):
+    return next((e for e in children(storage,p.rpartition('/')[0]) if e['path']==p),None)
+
+
+def tree(storage, root):
+    e=find_entry(storage,root)
+    if not e or not e['directory']: raise core.SyncError('源文件夹不存在，请刷新')
+    dirs, files = [root], {}
+    for folder in dirs:
+        for e in children(storage,folder):
+            p=path(e['path'])
+            if p.rpartition('/')[0]!=folder: raise core.SyncError('目录返回非法路径')
+            if e['directory']: dirs.append(p)
+            else:
+                raw, ver=storage.read(p)
+                files[p]=(raw,ver)
+    return dirs,files
+
+
+def manifest(snapshot):
+    dirs,files=snapshot
+    return core.digest(json.dumps([sorted(dirs),[(p,core.digest(raw),ver) for p,(raw,ver) in sorted(files.items())]],ensure_ascii=False).encode())
+
+
+def dav_account(storage):
+    return core.configured_secret(storage.cfg,'username','WEBDAV_USERNAME',required=False)
+
+
+def same_scope(a,b):
+    if a is b: return True
+    if a.kind!=b.kind: return False
+    if a.kind=='github': return all(str(a.cfg.get(k,'')).lower()==str(b.cfg.get(k,'')).lower() for k in ('owner','repo')) and a.cfg.get('branch')==b.cfg.get('branch')
+    return a.cfg.get('url','').rstrip('/')==b.cfg.get('url','').rstrip('/') and dav_account(a)==dav_account(b) and core.configured_secret(a.cfg,'password','WEBDAV_PASSWORD',required=False)==core.configured_secret(b.cfg,'password','WEBDAV_PASSWORD',required=False)
+
+
+def dav_request(storage,method,p,**kwargs):
+    c=storage.cfg
+    return storage.client.session.request(method,core.source_url(c['url'],p)+'/',timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False,**kwargs)
+
+
+def remove_dav_tree(storage,p,snapshot):
+    # Depth-infinity exclusive lock prevents newly added files from being lost.
+    payload=b'<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>'
+    with dav_request(storage,'LOCK',p,headers={'Depth':'infinity','Timeout':'Second-600','Content-Type':'application/xml'},data=payload) as r:
+        token=r.headers.get('Lock-Token','')
+        if r.status_code!=200 or not re.fullmatch(r'<[^<>\s]+>',token):
+            raise core.SyncError('WebDAV 不支持安全目录锁，请手动核对并删除源目录')
+        lock_info=r.content
+    try:
+        try:
+            if len(lock_info)>65536 or b'<!DOCTYPE' in lock_info.upper() or b'<!ENTITY' in lock_info.upper(): raise ValueError()
+            locks=ET.fromstring(lock_info).findall('.//{DAV:}activelock')
+            if not any(x.findtext('{DAV:}depth','').lower()=='infinity' and x.find('{DAV:}lockscope/{DAV:}exclusive') is not None and x.findtext('{DAV:}locktoken/{DAV:}href')==token[1:-1] for x in locks): raise ValueError()
+        except (ValueError,ET.ParseError): raise core.SyncError('WebDAV 未确认递归独占锁，保留源目录') from None
+        if manifest(tree(storage,p))!=manifest(snapshot): raise core.SyncError('源目录在传输期间发生变化')
+        with dav_request(storage,'DELETE',p,headers={'If':'('+token+')'}) as r:
+            if r.status_code not in (200,204): raise core.SyncError('目录删除未确认 HTTP '+str(r.status_code))
+        if find_entry(storage,p): raise core.SyncError('源目录仍存在')
+    finally:
+        try:
+            with dav_request(storage,'UNLOCK',p,headers={'Lock-Token':token}): pass
+        except Exception: pass
+
+
+def transfer_tree(source,destination,obj):
+    p,target=path(obj.get('path','')),path(obj.get('target',''))
+    action=obj.get('action')
+    if action not in ('copy','move') or obj.get('confirm') is not True: raise core.SyncError('请确认文件夹操作')
+    if same_scope(source,destination) and (target==p or target.startswith(p+'/')): raise core.SyncError('不能传输到自身或子目录')
+    # Also reject overlapping WebDAV roots even when configured as different profiles.
+    if source.kind==destination.kind=='webdav' and hasattr(source,'cfg') and hasattr(destination,'cfg') and dav_account(source)==dav_account(destination):
+        a=core.source_url(source.cfg['url'],p).rstrip('/');b=core.source_url(destination.cfg['url'],target).rstrip('/')
+        if b==a or b.startswith(a+'/'): raise core.SyncError('不能传输到自身或子目录')
+    snapshot=tree(source,p);dirs,files=snapshot
+    if manifest(snapshot)!=obj.get('version'): raise core.SyncError('源文件夹已变化，请刷新并重新确认')
+    if find_entry(destination,target): raise core.SyncError('目标已存在，不允许覆盖')
+    # Native same-space WebDAV MOVE renames the collection without re-uploading.
+    # Overwrite:F is mandatory; verify both sides after the server operation.
+    if action=='move' and source.kind=='webdav' and same_scope(source,destination):
+        if manifest(tree(source,p))!=manifest(snapshot): raise core.SyncError('源文件夹已变化')
+        url=core.source_url(destination.cfg['url'],target)+'/'
+        with dav_request(source,'MOVE',p,headers={'Destination':url,'Overwrite':'F'}) as r:
+            if r.status_code not in (201,204): raise core.SyncError('WebDAV 目录移动未确认 HTTP '+str(r.status_code)+'，请刷新源和目标')
+        dd,ff=tree(destination,target)
+        if find_entry(source,p) or set(dd)!={target+q[len(p):] for q in dirs} or {q:raw for q,(raw,_) in ff.items()}!={target+q[len(p):]:raw for q,(raw,_) in files.items()}:
+            raise core.SyncError('目录移动后校验不一致，请检查源和目标')
+        return {'ok':True,'files':len(files)}
+    for raw,ver in files.values():
+        destination.bounded(raw)
+        if action=='move' and source.kind=='github' and not ver: raise core.SyncError('源文件缺少版本标识')
+    def dest(q):return target+q[len(p):]
+    try:
+        for folder in dirs:
+            if destination.kind=='webdav': operate(destination,{'action':'mkdir','path':dest(folder),'confirm':True})
+            elif not any(q.rpartition('/')[0]==folder for q in [*dirs,*files]):
+                create(destination,dest(folder)+'/.gitkeep',b'')
+        for q,(raw,ver) in files.items(): create(destination,dest(q),raw)
+        # Verify all bytes and directory membership before deleting anything.
+        dd,ff=tree(destination,target)
+        expected={dest(q):raw for q,(raw,_) in files.items()}
+        if destination.kind=='github':
+            for folder in dirs:
+                if not any(q.rpartition('/')[0]==folder for q in [*dirs,*files]): expected[dest(folder)+'/.gitkeep']=b''
+        if set(dd)!=set(map(dest,dirs)) or {q:raw for q,(raw,_) in ff.items()}!=expected:
+            raise core.SyncError('目标文件夹完整性校验失败')
+    except Exception as exc:
+        raise core.SyncError('文件夹复制未完成，源目录未删除；目标可能有部分文件：'+core.safe_error(exc)) from None
+    if action=='move':
+        try:
+            if manifest(tree(source,p))!=manifest(snapshot): raise core.SyncError('源目录已变化')
+            check_dirs,check_files=tree(destination,target)
+            if set(check_dirs)!=set(dd) or {q:raw for q,(raw,_) in check_files.items()}!=expected: raise core.SyncError('目标目录在传输期间发生变化')
+            if source.kind=='webdav': remove_dav_tree(source,p,snapshot)
+            else:
+                for q,(raw,ver) in files.items():
+                    if source.read(q)!=(raw,ver): raise core.SyncError('源文件已变化')
+                    source.apply(q,None,ver,delete=True)
+                if find_entry(source,p): raise core.SyncError('源目录仍有文件，请检查')
+        except Exception as exc:
+            raise core.SyncError('目标已完整复制，源目录清理未完成，请刷新核对；'+core.safe_error(exc)) from None
+    return {'ok':True,'files':len(files)}
+
+
+def directory_download(storage,p):
+    dirs,files=tree(storage,p)
+    out=io.BytesIO();prefix=p.rpartition('/')[0];offset=len(prefix)+1 if prefix else 0
+    with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+        for q in dirs:z.writestr(q[offset:]+'/',b'')
+        for q,(raw,_) in files.items():z.writestr(q[offset:],raw)
+    return out.getvalue(),p.rsplit('/',1)[-1]+'.zip'
+
+
+def operate(storage, obj):
+    action = obj.get('action')
+    p = path(obj.get('path',''))
+    if obj.get('directory') is True:
+        if action=='stat':
+            snapshot=tree(storage,p)
+            return {'version':manifest(snapshot),'size':sum(len(raw) for raw,_ in snapshot[1].values())}
+        if action=='download': return directory_download(storage,p)
+        if action in ('copy','move'): return transfer_tree(storage,storage,obj)
+        raise core.SyncError('当前操作不支持文件夹')
+    if action=='office_preview':
+        storage.max_bytes=min(storage.max_bytes,10*1024*1024)
+        raw,_=storage.read(p)
+        ext=Path(p).suffix.lower()
+        if ext in fm.EXCEL:
+            result=fm.describe(raw,p,obj.get('sheet',0),1,100);result['editable']=False;return result
+        if ext not in ('.docx','.pptx'): raise core.SyncError('该格式仅支持下载原文件')
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            infos=z.infolist()
+            if len(infos)>2000 or sum(x.file_size for x in infos)>32*1024*1024: raise core.SyncError('文档解压体积过大')
+            names=['word/document.xml'] if ext=='.docx' else sorted((x.filename for x in infos if re.fullmatch(r'ppt/slides/slide\d+\.xml',x.filename)),key=lambda n:int(re.search(r'(\d+)\.xml$',n).group(1)))[:100]
+            lines=[];remaining=60000
+            for n in names:
+                data=z.read(n)
+                if b'<!DOCTYPE' in data.upper() or b'<!ENTITY' in data.upper(): raise core.SyncError('不支持含 DTD 的文档')
+                root=ET.fromstring(data)
+                if ext=='.pptx': lines.append('—— 幻灯片 '+str(len([v for v in lines if v.startswith('—— 幻灯片')])+1)+' ——')
+                for para in root.iter():
+                    if para.tag.rsplit('}',1)[-1]!='p': continue
+                    line=''.join(t.text or '' for t in para.iter() if t.tag.rsplit('}',1)[-1]=='t')
+                    if line:
+                        lines.append(line[:remaining]);remaining-=len(line)
+                        if remaining<=0: break
+                if remaining<=0: break
+            return {'kind':'text','text':'\n'.join(lines),'truncated':remaining<=0,'editable':False}
+    if action in ('read','save'):
+        # Use existing editor limits, not the larger transfer limit.
+        storage.max_bytes=min(storage.max_bytes,fm.MAX)
+        return fm.operate(storage,obj)
+    if action == 'stat':
+        raw,_=storage.read(p)
+        return {'size':len(raw),'version':core.digest(raw)}
+    if action in ('download','preview_download'):
+        if action=='preview_download':
+            if Path(p).suffix.lower() not in ('.pdf','.png','.jpg','.jpeg','.gif','.webp','.bmp','.ico','.avif'): raise core.SyncError('不支持此预览格式')
+            storage.max_bytes=min(storage.max_bytes,32*1024*1024)
+        raw,_=storage.read(p)
+        return raw,p.rsplit('/',1)[-1]
+    if obj.get('confirm') is not True:
+        raise core.SyncError('请确认文件操作')
+    if action=='ensure_dir':
+        if storage.kind=='github':
+            marker=p+'/.gitkeep'
+            raw,_=storage.read(marker,True)
+            if raw is None: create(storage,marker,b'')
+            return {'ok':True}
+        e=find_entry(storage,p)
+        if e:
+            if not e['directory']: raise core.SyncError('同名文件存在，不能创建目录')
+            return {'ok':True}
+        action='mkdir'
+    if action == 'mkdir':
+        if storage.kind=='github':
+            # A Git folder is represented by a tracked marker; never reuse an existing directory.
+            parent=p.rpartition('/')[0]
+            if any(e['path']==p for e in browse.github(storage.cfg,parent)):
+                raise core.SyncError('目标已存在')
+            create(storage,p+'/.gitkeep',b'')
+        else:
+            c=storage.cfg
+            with storage.client.session.request('MKCOL',core.source_url(c['url'],p),timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as r:
+                if r.status_code!=201: raise core.SyncError(f'WebDAV 新建目录失败 HTTP {r.status_code}')
+        return {'ok':True}
+    if action in ('upload','create'):
+        if action=='upload':
+            try: raw=base64.b64decode(obj.get('content',''),validate=True)
+            except (ValueError,TypeError,binascii.Error): raise core.SyncError('上传文件编码无效') from None
+        else:
+            raw=fm.new_file(p,obj) if Path(p).suffix.lower() in fm.EXT else b''
+        create(storage,p,raw)
+    elif action == 'delete':
+        _,version=existing(storage,p,obj)
+        storage.apply(p,None,version,delete=True)
+    elif action in ('copy','move'):
+        return transfer(storage,storage,obj)
+    else: raise core.SyncError('未知文件操作')
+    return {'ok':True}
+
+
+def handle(console,obj):
+    action=obj.get('action')
+    if action=='connections': return connections(console)
+    service=obj.get('service')
+    if service not in ('github','webdav'): raise core.SyncError('请选择存储连接')
+    if action in ('repos','branches'):
+        if service!='github': raise core.SyncError('仅 GitHub 支持仓库和分支')
+        ident=obj.get('profile_id','default')
+        # Validate that the saved profile exists before using discovery.
+        with console.lock:
+            stored=yaml.safe_load(console.path().read_bytes())
+            if not isinstance(ident,str): raise core.SyncError('连接组无效')
+            profiles.get(stored,service,ident)
+        return console.github_discover({'profile_id':ident,'mode':action,'owner':obj.get('owner'),'repo':obj.get('repo')})
+    if 'destination' in obj:
+        dest=obj['destination']
+        if action not in ('copy','move') or not isinstance(dest,dict) or dest.get('service') not in ('github','webdav'):
+            raise core.SyncError('目标存储连接无效')
+        if obj.get('confirm') is not True:
+            raise core.SyncError('请确认文件传输操作')
+        dest_service=dest['service']
+        # Both scopes are resolved exclusively from saved credentials, under one lock.
+        with console.lock:
+            cfg=saved(console,obj,service)
+            dest_cfg=saved(console,dest,dest_service)
+        with console.file_write_lock, ManagedStorage(service,cfg,console.data,max_bytes=limit_for(service,cfg)) as source, ManagedStorage(dest_service,dest_cfg,console.data,max_bytes=limit_for(dest_service,dest_cfg)) as destination:
+            return (transfer_tree if obj.get('directory') is True else transfer)(source,destination,obj)
+    cfg=saved(console,obj,service)
+    cap=limit_for(service,cfg)
+    if action=='list':
+        folder=path(obj.get('path',''),root=True)
+        items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
+        return {'path':folder,'entries':sorted(items,key=lambda e:(not e['directory'],e['name'].casefold())),
+                'truncated':False,'max_bytes':None,'github_limit':service=='github' and len(items)>=1000}
+    with console.file_write_lock, ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
+        return operate(storage,obj)

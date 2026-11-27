@@ -1,0 +1,18 @@
+.env
+.env.*
+data
+.git
+__pycache__
+.pytest_cache
+.venv
+tests
+README.md
+
+# Application code is mounted, never baked into runtime image.
+app/
+main.py
+config.yaml
+compose.yaml
+
+app.*.bak/
+compose.yaml.*.bak

@@ -1,0 +1,18 @@
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+import re, yaml, os
+root=Path(__file__).resolve().parents[1];static=root/'app/static'
+cfg=yaml.safe_load((root/'config.yaml').read_text())
+audit={'stage':'complete','write_state':'acknowledged','verified':True,'upload_mode':'conservative','old_ips':['1.1.1.1','2.2.2.2'],'selected_ips':['3.3.3.3'],'fallback_ips':['1.1.1.1'],'removed_ips':['2.2.2.2'],'added_ips':['3.3.3.3'],'final_ips':['1.1.1.1','3.3.3.3'],'selection_details':[{'ip':'3.3.3.3','date':'2026-11-26','speed':'15.2'}],'date_from':'2026-11-24','date_to':'2026-11-26'}
+row={'id':1,'finished':'2026-11-26T23:50:00+08:00','sync_type':'dns','target':'ip.example.com · A','trigger':'manual','result':'synced','old_count':2,'selected_count':1,'removed':1,'added':1,'total':2,'ip_details':audit}
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/usr/bin/chromium'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage']);page=b.new_page(viewport={'width':1440,'height':1000});page.set_default_timeout(5000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ def route(path,payload):
+  if path=='/api/config':return {'config':cfg,'revision':'r','managed':True,'credential_status':{}}
+  if path=='/api/credentials':return {'credentials':{}}
+  if path=='/api/status':return {'tasks':{},'dns_tasks':{},'running':False}
+  if path=='/api/logs':return {'text':''}
+  if path=='/api/history':return {'records':[row,{**row,'id':2,'ip_details':None},{**row,'id':3,'result':'error','ip_details':{**audit,'stage':'submit','write_state':'unknown','verified':False,'removed_ips':None,'added_ips':None,'final_ips':None,'planned_removed_ips':['2.2.2.2'],'planned_added_ips':['3.3.3.3'],'desired_ips':['3.3.3.3','1.1.1.1']}}],'page':1,'pages':1,'total':3,'retention_days':30}
+  return {}
+ page.expose_function('mockApi',route);html=(static/'index.html').read_text();html=re.sub(r'<link rel="stylesheet"[^>]+>','',html);html=re.sub(r'<script src="/ui.js[^>]+></script>','',html);page.set_content(html);page.add_style_tag(content=(static/'ui.css').read_text());page.evaluate("window.fetch=async(path,opt)=>({ok:true,json:async()=>await window.mockApi(path,opt?.body?JSON.parse(opt.body):null)})");page.add_script_tag(content=(static/'ui.js').read_text());page.wait_for_function('typeof cfg !== "undefined" && !!cfg');page.evaluate("showHistory('测试DNS',1,false,'dns')");assert page.locator('#historyRetention').inner_text()=='最近 30 天';page.get_by_role('button',name='IP 明细',exact=True).first.click();dialog=page.locator('dialog[open]');assert dialog.locator('.dnsAuditCard').count()==6;assert dialog.locator('.dnsAuditCard.removed').inner_text().find('2.2.2.2')>=0;assert dialog.locator('.dnsAuditCard.final').inner_text().find('3.3.3.3')>=0
+ page.screenshot(path='/mnt/data/ip-sync-v1.8.23-history.png');page.set_viewport_size({'width':390,'height':844});assert dialog.evaluate('(d)=>d.getBoundingClientRect().right<=window.innerWidth');assert dialog.locator('.dnsAuditBody').evaluate('(e)=>e.scrollHeight>e.clientHeight');page.screenshot(path='/mnt/data/ip-sync-v1.8.23-mobile.png');dialog.get_by_role('button',name='关闭',exact=True).last.click();page.get_by_role('button',name='IP 明细',exact=True).nth(1).click();assert '旧版' in page.locator('dialog[open]').inner_text();page.locator('dialog[open]').get_by_role('button',name='关闭',exact=True).last.click();page.get_by_role('button',name='IP 明细',exact=True).nth(2).click();assert '计划删除（未确认）' in page.locator('dialog[open]').inner_text();assert '提交结果未知' in page.locator('dialog[open]').inner_text();assert not errors,errors;print('PASS: history detail, legacy rows, uncertain submission, mobile layout');b.close()

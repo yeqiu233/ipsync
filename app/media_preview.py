@@ -1,0 +1,97 @@
+"""Authenticated, read-only media response from an existing saved storage scope."""
+from contextlib import contextmanager
+from pathlib import PurePosixPath
+import re
+from urllib.parse import parse_qs
+import main as core
+import storage_manager as sm
+
+TYPES = {
+    'mp4':'video/mp4','m4v':'video/mp4','webm':'video/webm','ogv':'video/ogg',
+    'mov':'video/quicktime','mkv':'video/x-matroska','avi':'video/x-msvideo',
+    'mpeg':'video/mpeg','mpg':'video/mpeg','ts':'video/mp2t','flv':'video/x-flv','wmv':'video/x-ms-wmv',
+    'mp3':'audio/mpeg','m4a':'audio/mp4','aac':'audio/aac','wav':'audio/wav',
+    'ogg':'audio/ogg','opus':'audio/ogg','flac':'audio/flac','wma':'audio/x-ms-wma',
+    'aif':'audio/aiff','aiff':'audio/aiff',
+}
+
+
+def request_args(query):
+    values = parse_qs(query, keep_blank_values=True, max_num_fields=8)
+    if set(values)-{'service','profile_id','owner','repo','branch','path','download'} or any(len(v)!=1 for v in values.values()):
+        raise core.SyncError('媒体请求参数无效')
+    obj = {k:v[0] for k,v in values.items()}
+    if obj.get('service') not in ('webdav','github') or obj.get('download','0') not in ('0','1'):
+        raise core.SyncError('媒体请求参数无效')
+    p = sm.path(obj.get('path',''))
+    name = PurePosixPath(p).name
+    kind = TYPES.get(PurePosixPath(p).suffix.lower().lstrip('.'))
+    if not kind: raise core.SyncError('仅支持音频和视频文件预览')
+    return obj,p,name,kind
+
+
+def parse_range(value):
+    if not value: return None
+    m = re.fullmatch(r'bytes=(\d{0,20})-(\d{0,20})',value)
+    if not m or not any(m.groups()): raise core.SyncError('仅支持单个字节范围请求')
+    a,b=m.groups()
+    return (int(a) if a else None,int(b) if b else None)
+
+
+def bounds(r,total):
+    if r is None: return None
+    a,b=r
+    if not total: return None
+    if a is None:
+        if not b: return None
+        return max(0,total-b),total-1
+    if a>=total or (b is not None and b<a): return None
+    return a,min(total-1,b if b is not None else total-1)
+
+
+def bytes_response(raw,r):
+    total=len(raw)
+    if r is None: return 200,total,None,(raw,)
+    span=bounds(r,total)
+    if span is None: return 416,0,f'bytes */{total}',()
+    a,b=span
+    return 206,b-a+1,f'bytes {a}-{b}/{total}',(memoryview(raw)[a:b+1],)
+
+
+def header_int(response,key):
+    value=response.headers.get(key)
+    if value is None: return None
+    if not re.fullmatch(r'\d{1,20}',value): raise core.SyncError('WebDAV 媒体响应长度无效')
+    return int(value)
+
+
+@contextmanager
+def open_media(console,obj,path,range_value,frozen_cfg=None):
+    r=parse_range(range_value)
+    service=obj['service']; cfg=frozen_cfg if frozen_cfg is not None else sm.saved(console,obj,service)
+    # Read-only request: do not hold the file write lock during playback.
+    with sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf')) as storage:
+        if service=='github':
+            raw,_=storage.read(path)
+            yield (*bytes_response(raw,r),True)
+            return
+        headers={'Accept-Encoding':'identity','Cache-Control':'no-cache'}
+        if r is not None: headers['Range']=range_value
+        with storage.client.session.get(core.source_url(cfg['url'],path),headers=headers,timeout=cfg['timeout'],verify=cfg['verify_ssl'],allow_redirects=False,stream=True) as response:
+            status=response.status_code
+            if status==416 and r is not None:
+                cr=response.headers.get('Content-Range','')
+                if not re.fullmatch(r'bytes \*/\d{1,20}',cr): raise core.SyncError('WebDAV 范围响应无效')
+                yield (416,0,cr,(),True);return
+            if status not in (200,206): raise core.SyncError(f'WebDAV 媒体读取失败 HTTP {status}')
+            if response.headers.get('Content-Encoding','identity').lower()!='identity': raise core.SyncError('WebDAV 媒体响应使用了不支持的压缩方式')
+            length=header_int(response,'Content-Length'); cr=None
+            if status==206:
+                cr=response.headers.get('Content-Range','')
+                m=re.fullmatch(r'bytes (\d{1,20})-(\d{1,20})/(\d{1,20})',cr)
+                if not m or r is None: raise core.SyncError('WebDAV 范围响应无效')
+                a,b,total=map(int,m.groups())
+                if bounds(r,total)!=(a,b) or length not in (None,b-a+1): raise core.SyncError('WebDAV 范围响应与请求不一致')
+                length=b-a+1
+            # If a server ignores Range, send a normal full response instead of falsely claiming 206.
+            yield (status,length,cr,response.iter_content(64*1024),status==206 or response.headers.get('Accept-Ranges','').lower()=='bytes')

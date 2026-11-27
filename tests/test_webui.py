@@ -1,0 +1,66 @@
+import base64
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from http.server import ThreadingHTTPServer
+from unittest.mock import Mock
+import requests
+import main
+from webui import Console, make_handler
+
+ROOT=Path(__file__).resolve().parents[1]
+
+class WebTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.data=Path(self.tmp.name)
+        self.console=Console(ROOT/'config.yaml', self.data)
+        self.server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.console,'admin','test-password-long'))
+        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True); self.thread.start()
+        self.addCleanup(self.close)
+        self.url='http://127.0.0.1:'+str(self.server.server_port)
+        self.auth=('admin','test-password-long');self.headers={'X-Sync-Console':'1'}
+    def close(self):
+        self.server.shutdown();self.server.server_close();self.thread.join()
+    def get(self,p): return requests.get(self.url+p,auth=self.auth,timeout=5)
+    def post(self,p,obj): return requests.post(self.url+p,auth=self.auth,headers=self.headers,json=obj,timeout=5)
+    def test_auth_and_static(self):
+        self.assertEqual(requests.get(self.url+'/api/config',timeout=5).status_code,401)
+        self.assertEqual(self.get('/').status_code,200)
+        self.assertIn('同步管理控制台',self.get('/').text)
+        self.assertEqual(self.get('/ui.js').status_code,200)
+        self.assertEqual(self.get('/../main.py').status_code,404)
+        self.assertEqual(requests.post(self.url+'/api/run',auth=self.auth,json={},timeout=5).status_code,403)
+    def test_save_revision_and_disabled_tasks(self):
+        obj=self.get('/api/config').json(); self.assertFalse(obj['managed'])
+        obj['config']['tasks'][0]['output_fields']=[{'column':'AA','suffix':'ms'}]
+        r=self.post('/api/config',obj); self.assertEqual(r.status_code,200,r.text)
+        self.assertTrue(r.json()['managed']);self.assertEqual(len(r.json()['config']['tasks']),2)
+        self.assertEqual(main.load_config(self.console.managed)['tasks'][0]['output_fields'][0]['column'],'AA')
+        self.assertEqual(self.post('/api/config',obj).status_code,400)
+        reloaded=Console(ROOT/'config.yaml',self.data); self.assertTrue(reloaded.config()['managed'])
+    def test_invalid_config_not_written(self):
+        obj=self.get('/api/config').json();obj['config']['tasks'][0]['output_fields']=[{'column':'XFE'}]
+        self.assertEqual(self.post('/api/config',obj).status_code,400)
+        self.assertFalse(self.console.managed.exists())
+    def test_trigger_and_preview(self):
+        task=self.console.config()['config']['tasks'][0];name=task['name']
+        self.assertEqual(self.post('/api/run',{'name':name}).status_code,202)
+        self.assertIn(name,self.console.pending)
+        self.assertEqual(self.post('/api/run',{'name':'不存在'}).status_code,400)
+        p=self.data/'output'/task['target'];p.parent.mkdir();p.write_text('1.1.1.1 #HKG\n')
+        self.assertIn('1.1.1.1',self.post('/api/preview',{'name':name}).json()['text'])
+    def test_all_disabled(self):
+        obj=self.get('/api/config').json()
+        for t in obj['config']['tasks']:t['enabled']=False
+        self.assertEqual(self.post('/api/config',obj).status_code,200)
+        self.assertEqual(main.load_config(self.console.managed,allow_no_tasks=True)['tasks'],[])
+        self.assertEqual(self.post('/api/run',{}).status_code,400)
+    def test_force_bypasses_unchanged(self):
+        cfg=main.load_config(ROOT/'config.yaml');task=dict(cfg['tasks'][0],source='x.csv')
+        raw=b'a,b,c,d,e,f,g,h\n1.1.1.1,,,,,2,,HKG\n';dav=Mock();dav.download.return_value=raw;gh=Mock();state=main.State(self.data/'state.json')
+        self.assertEqual(main.run_task(task,cfg,dav,gh,state,self.data),'synced')
+        self.assertEqual(main.run_task(task,cfg,dav,gh,state,self.data),'unchanged')
+        self.assertEqual(main.run_task(task,cfg,dav,gh,state,self.data,force=True),'synced')
+        self.assertEqual(gh.write.call_count,2)

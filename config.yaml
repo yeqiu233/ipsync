@@ -1,0 +1,82 @@
+# 修改 WebDAV 根地址、GitHub 仓库及 tasks 即可。
+monitor:
+  interval: 60             # 每个任务完成后等待秒数
+  retry_count: 3           # 每轮每任务最多尝试次数
+  retry_interval: 10       # 重试间隔（逐次增加）
+  process_on_start: true   # 首次运行立即同步；false 则首次仅建立基线
+
+webdav:
+  url: "https://dav.example.com/dav"
+  username_env: WEBDAV_USERNAME
+  password_env: WEBDAV_PASSWORD
+  timeout: 30
+  verify_ssl: true
+  max_download_mb: 30
+
+github:
+  owner: "YOUR_GITHUB_USERNAME"
+  repo: "YOUR_REPO"
+  branch: "main"
+  token_env: GITHUB_TOKEN
+  proxy_mode: "off"  # off/relay/forward；公共中转需要主动启用
+  proxy_url: "https://gh-proxy.com"  # 默认预填；正向代理填写 HTTP(S) 代理地址
+  timeout: 30
+  max_file_bytes: 1000000  # Contents API 小文件模式，超限拒绝写入
+
+tasks:
+  - name: "IP测速结果"
+    enabled: true
+    source: "/测速结果/Cloudflare.xlsx"  # 相对于上面的 WebDAV 根地址，不是本地文件
+    target: "ip.txt"                     # 相对于 GitHub 仓库根目录
+    # 可选：每项单独覆盖全局 monitor，省略即继承。
+    # monitor:
+    #   interval: 300
+    #   retry_count: 3
+    #   retry_interval: 15
+    #   process_on_start: false
+    sheet: 0                            # 底层索引 0 对应网页第 1 张；也可写工作表名称
+    start_row: 2
+    # IP 始终读取 A 列，其他字段按下面的顺序组合；空值整项跳过。
+    field_separator: " "
+    output_fields:
+      - column: H
+      - column: F
+        decimals: 2
+        suffix: "MB/S"
+    # 可增加任意列，如：
+    # - column: D
+    #   prefix: "延迟:"
+    #   suffix: "ms"
+    #   decimals: 0
+    # 只输出 IP 时，将 output_fields 设置为 []。
+    csv_encoding: "utf-8-sig"           # CSV 若为 GBK 可改 gb18030
+    csv_delimiter: ","
+    keep: last                         # last 保留最后一行；first 保留第一行
+    remove_empty_lines: true
+    create_if_missing: false           # 默认防止路径写错；设 true 可创建新文件
+
+  # 第二个任务示例，启用时请修改源及目标路径（目标不能与其他任务重复）
+  - name: "备用IP测速"
+    enabled: false
+    source: "/测速结果/备用.xlsx"
+    target: "backup-ip.txt"
+    sheet: 0
+    keep: last
+
+logging:
+  level: INFO
+  max_size_mb: 10
+  backup_count: 3
+
+# V1.8 DNS 托管设置（推荐网页配置，不填写凭据到源码仓库）
+cloudflare:
+  provider: cloudflare
+  timeout: 30
+  zones: []
+dns_tasks: []
+
+# 连接组通过各服务配置顶部的页签添加；未指定组的任务继续使用默认配置。
+profiles:
+  webdav: {}
+  github: {}
+  cloudflare: {}

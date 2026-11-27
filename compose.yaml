@@ -1,0 +1,48 @@
+services:
+  webdav-github-sync:
+    # 复用 V1.1 镜像：Python 运行环境与依赖完全相同。
+    # 首次部署没有镜像时才需要构建。
+    build: .
+    image: webdav-github-sync:1.1
+    container_name: webdav-github-sync
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Shanghai
+      CONFIG_PATH: /app/config.yaml
+      DATA_DIR: /data
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: ["python", "/app/source/webui.py"]
+    ports:
+      - "${WEBUI_BIND:-127.0.0.1}:${WEBUI_PORT:-8080}:8080"
+    volumes:
+      # 目录挂载：替换目录内文件后，重启即可加载新源码。
+      - type: bind
+        source: ./app
+        target: /app/source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./config.yaml
+        target: /app/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
