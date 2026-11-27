@@ -1,25 +1,4 @@
 'use strict';
-const settingsToolTargets={monitor:'monitorTool',advanced:'advancedPanel',update:'systemUpdatePanel'};
-const settingsToolTitles={monitor:'监控策略',advanced:'高级配置',update:'在线更新'};
-let settingsToolDialog=null;
-async function selectSettingsTool(key){
-  if(settingsToolDialog?.open)return;
-  if(key==='editor')return editorSettings();
-  const panel=$(settingsToolTargets[key]);if(!panel)return;
-  const {d,body,footer}=editorModal(settingsToolTitles[key],'');
-  d.classList.add('settingsToolDialog');d.dataset.tool=key;settingsToolDialog=d;
-  const trigger=$('settingsToolGrid').querySelector('[data-tool="'+key+'"]');
-  trigger.setAttribute('aria-expanded','true');trigger.classList.add('active');
-  body.append(panel);footer.append(button('完成',()=>d.close(),'primary'));
-  d.addEventListener('close',()=>{
-    $('settingsToolBody').append(panel);settingsToolDialog=null;trigger.setAttribute('aria-expanded','false');trigger.classList.remove('active');trigger.focus({preventScroll:true});editingConfigField=null;queueAutoSave();
-  },{once:true});
-  if(key==='update')refreshSystemUpdate();
-}
-for(const b of $('settingsToolGrid').querySelectorAll('button')){
-  b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-expanded','false');
-  b.addEventListener('click',()=>Promise.resolve(selectSettingsTool(b.dataset.tool)).catch(fail));
-}
 const serverApi=(action,extra={})=>api('/api/server-connections',{action,...extra});
 const serverProtocols=[['sftp','SFTP（SSH）'],['ftps','FTPS（TLS）'],['ftp','FTP']];
 function serverField(form,label,key,type,value,options=[]){
@@ -91,10 +70,7 @@ async function loadServers(preferred){
 }
 on('serverManage',()=>serverEdit(null,loadServers));
 on('serverToggle',()=>{const body=$('serverBody'),hidden=!body.hidden;body.hidden=hidden;$('serverPanel').classList.toggle('settingsCollapsed',hidden);$('serverToggle').setAttribute('aria-expanded',String(!hidden));$('serverToggle').firstElementChild.textContent=hidden?'展开':'收起';if(!hidden)loadServers();});
-for(const b of document.querySelectorAll('[data-view=settings]'))b.addEventListener('click',()=>loadServers());
-renderServers();if(activeView==='settings')loadServers();
-// A restored settings page may be selected asynchronously by the initial configuration load.
-new MutationObserver(()=>{if(!$('settings').hidden&&!serverLoaded&&!serverLoading)loadServers();}).observe($('settings'),{attributes:true,attributeFilter:['hidden']});
+renderServers();if(activeView==='settings'&&activeSetting==='server')loadServers();
 async function pickServerSource(choose){
   const {d,body,footer}=editorModal('选择服务器文件','选择 CSV、XLS、XLSX 或 XLSM 表格');
   const select=el('select'),nav=el('div',undefined,'actions'),list=el('div',undefined,'serverList'),msg=el('p','正在读取服务器…','muted');body.append(select,nav,msg,list);

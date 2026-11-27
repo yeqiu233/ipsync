@@ -71,8 +71,9 @@ def test_sftp_saved_without_manual_fingerprint_and_no_traversal():
 
 def test_layout():
     html=(Path(__file__).resolve().parents[1]/'app/static/index.html').read_text()
-    assert html.index('id="globals"')<html.index('id="serverPanel"')<html.index('id="settingsToolGrid"')
-    for key in ('monitor','editor','advanced','update'):assert html.count('data-tool="'+key+'"')==1
+    assert html.index('id="globals"')<html.index('id="serverPanel"')<html.index('id="settingsToolBody"')
+    for key in ('webdav','github','cloudflare','server','monitor','editor','advanced','update'):assert html.count('data-setting="'+key+'"')==1
+    assert 'id="settingsToolGrid"' not in html
 
 
 def test_source_reference(saved):

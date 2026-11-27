@@ -28,7 +28,7 @@ function showUpdateState(s){
   }
 }
 async function refreshSystemUpdate(){
-  if(updatePolling||updateSending||(!updateRequested&&activeView!=='settings'))return;
+  if(updatePolling||updateSending||(!updateRequested&&(activeView!=='settings'||activeSetting!=='update')))return;
   updatePolling=true;
   const generation=updateGeneration;
   try{
