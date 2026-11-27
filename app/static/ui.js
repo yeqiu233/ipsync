@@ -1112,6 +1112,17 @@ function connectionGroupPanel(service){
     function draw(){body.hidden=cfg.ui_settings_collapsed?.[foldKey]===true;fold.textContent=body.hidden?'展开 ▾':'收起 ▴';fold.setAttribute('aria-expanded',String(!body.hidden));}
     heading.append(text,fold);panel.insertBefore(accountBox,tools);body.append(tools,grid);accountBox.append(heading,body);draw();
   }
+  // Separate configuration by purpose, retaining the original input nodes and handlers.
+  if(service==='webdav'||service==='github'){
+    const grid=panel.querySelector('.formgrid'), fields=[...grid.children];
+    const card=(title,items)=>{const section=el('section',undefined,'configCard'),body=el('div',undefined,'configCardFields');section.append(el('h3',title),body);body.append(...items);return section;};
+    grid.classList.add('configCardGrid');
+    if(service==='webdav'){
+      grid.append(card('连接信息',[tools,fields[0]]),card('身份认证',fields.slice(1,3)),card('连接选项',fields.slice(3)));
+    }else{
+      grid.append(card('连接组',[tools]),card('身份认证',fields.slice(0,2)),card('仓库与分支',fields.slice(2,4)),card('代理与超时',fields.slice(4)));
+    }
+  }
   return settingsPanel(panel,id==='default'?service:service+'_'+id);
 }
 function recordDialog(settings,existing,submit){
