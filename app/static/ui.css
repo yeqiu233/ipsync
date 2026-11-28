@@ -1720,3 +1720,50 @@ button.fmAudioQueuePick{flex:1;min-width:0;text-align:left;background:none;borde
 @media(max-width:900px){#joplinView #jpEditArea.jpCodeMode .CodeMirror{height:52dvh}#joplinView .jpMenuPop{position:fixed;top:95px;left:10px;max-width:calc(100vw - 20px)}}
 
 #joplinView .jpFolderRow.active .jpFolder{color:var(--accent)}
+
+/* Desktop menus and settings */
+#joplinView{zoom:var(--jp-zoom,1)}
+#joplinView .jpMenuBar{min-height:30px;padding:0 8px;background:var(--surface2)}
+#joplinView .jpMenu summary{padding:5px 11px;border-radius:0}
+#joplinView .jpMenuPop{min-width:236px;border-radius:3px;max-height:min(78dvh,650px);overflow:visible;padding:4px}
+#joplinView .jpMenuPop button,.jpSubmenuPop button{display:flex;justify-content:space-between;gap:18px;align-items:center;min-height:27px;padding:4px 10px;font-size:12px}
+#joplinView .jpMenuPop button[hidden]{display:none}
+#joplinView .jpMenuPop hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+#joplinView .jpMenuPop kbd{font:11px system-ui;color:var(--muted);white-space:nowrap}
+#joplinView .jpChecked>span:before{content:'✓ ';color:var(--accent)}
+#joplinView .jpSubmenu{position:relative}
+#joplinView .jpSubmenu>summary{display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:4px 10px;min-height:27px;font-weight:400}
+#joplinView .jpSubmenuPop{position:absolute;top:-4px;left:100%;min-width:190px;background:var(--surface);border:1px solid var(--line);box-shadow:0 5px 20px #0002;padding:4px;z-index:100;border-radius:3px}
+#joplinView .jpSideTags{max-height:26dvh;overflow:auto}
+#joplinView #jpTagTree button{font-size:12px;min-height:25px}
+#joplinView .jpTagItem.active{background:var(--soft);color:var(--accent)}
+#joplinView #jpTagFilter[hidden]{display:none!important}
+.jpOptionShell{display:grid;grid-template-columns:190px minmax(0,1fr);min-height:360px;gap:0}
+.jpOptionNav{border-right:1px solid var(--line);padding:8px;display:flex;flex-direction:column;gap:3px}
+.jpOptionNav button{border:0;background:transparent;text-align:left;font-size:13px;padding:8px 10px;box-shadow:none}
+.jpOptionNav button.active{background:var(--soft);color:var(--accent)}
+.jpOptionPage{padding:16px 20px;min-width:0;overflow:auto}
+.jpOptionPage h3{margin:0 0 16px;font-size:19px}
+.jpOptionRow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.jpOptionRow select{width:170px;max-width:55%}
+.jpOptionRow input[type=checkbox]{flex:none;width:auto}
+.jpOptionRow button{flex:none}
+.jpCommandResults{max-height:55dvh;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.jpCommandResults button{text-align:left;background:transparent;border:0;box-shadow:none}
+@media(max-width:900px){#joplinView .jpMenuPop{max-height:75dvh;overflow:auto}#joplinView .jpSubmenuPop{position:static;box-shadow:none;border:0;padding-left:14px}.jpOptionShell{grid-template-columns:1fr;min-height:0}.jpOptionNav{flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}.jpOptionNav button{white-space:nowrap}.jpOptionPage{padding:10px}}
+
+#joplinView .jpMenu[open]>.jpMenuPop .jpSubmenu>summary{background:transparent;color:var(--text)}#joplinView .jpMenu[open]>.jpMenuPop .jpSubmenu[open]>summary,#joplinView .jpMenu[open]>.jpMenuPop .jpSubmenu>summary:hover{background:var(--soft);color:var(--accent)}#joplinView .jpFolderRow.jpDropTarget{outline:2px solid var(--accent);outline-offset:-2px;background:var(--soft)}
+
+#joplinView.jpRichActive #jpBody,#joplinView.jpRichActive #jpPreview,#joplinView.jpRichActive #jpFormat{display:none!important}
+#joplinView.jpRichActive #jpEditArea{display:flex!important;flex-direction:column}
+#joplinView #jpRichHost{display:flex;flex-direction:column;flex:1;min-height:0;background:var(--surface)}
+#joplinView #jpRichHost[hidden]{display:none!important}
+#joplinView .jpInlineRichBar{display:flex;flex-wrap:wrap;gap:3px;align-items:center;padding:5px 12px;border-bottom:1px solid var(--line);background:var(--surface2)}
+#joplinView .jpInlineRichBar button{background:transparent;border:0;border-radius:3px;min-height:29px;padding:4px 9px;font-size:13px}
+#joplinView .jpInlineRichBar button:hover{background:var(--soft);color:var(--accent)}
+#joplinView .jpInlineRichBody{flex:1;min-height:0;overflow:auto;padding:20px 25px;outline:none;font-size:15px;line-height:1.75;overflow-wrap:anywhere}
+#joplinView .jpInlineRichBody p{margin:0.6em 0}#joplinView .jpInlineRichBody h2{font-size:21px}#joplinView .jpInlineRichBody blockquote{border-left:3px solid var(--line);margin-left:0;padding-left:12px}
+#joplinView .jpFontLarge .jpInlineRichBody{font-size:18px}#joplinView .jpFontSmall .jpInlineRichBody{font-size:13px}
+@media(max-width:900px){#joplinView .jpInlineRichBody{min-height:48dvh;padding:12px}}
+
+#joplinView #jpEditArea #jpBody,#joplinView #jpEditArea.jpCodeMode .CodeMirror{font-family:var(--jp-editor-font,ui-monospace,Consolas,monospace)}#joplinView.jpCompactList .jpNote{min-height:34px;padding:7px 10px}#joplinView.jpCompactList .jpNote small{display:none}#joplinView.jpCompactList .jpNote strong{-webkit-line-clamp:1}.jpOptionSearch{margin:0 0 8px;max-width:400px}.jpOptionPage h3:not(:first-child){margin-top:22px}@media(min-width:901px) and (max-width:1200px){#joplinView .jpMenuBar{flex-wrap:wrap}#joplinView .jpMenuRight{margin-left:auto}#joplinView .jpMenu summary{padding:5px 7px}}
