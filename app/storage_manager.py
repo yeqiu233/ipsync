@@ -7,6 +7,7 @@ import zipfile
 import tarfile
 import stat
 import secrets
+import tempfile
 import xml.etree.ElementTree as ET
 import binascii
 import re
@@ -142,6 +143,8 @@ def transfer(source, destination, obj):
     target = path(obj.get('target',''))
     if source is destination and p == target:
         raise core.SyncError('源和目标路径相同')
+    if source.kind==destination.kind=='server' and str(obj.get('version','')).startswith(('native:','stream:')):
+        return server_transfer(source,destination,obj,False)
     raw, version = existing(source, p, obj)
     if action == 'move' and source.kind == 'webdav' and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)):
         raise core.SyncError('WebDAV 未提供强 ETag，不能安全移动；可单独复制')
@@ -244,6 +247,107 @@ def remove_dav_tree(storage,p,snapshot):
         except Exception: pass
 
 
+
+def server_snapshot(remote,p,directory):
+    # Only metadata is retained; data is streamed separately, one file at a time.
+    if not directory:return [('',False,remote.entry_token(p))]
+    rows=[('',True,remote.directory_token(p))]
+    for rel,is_dir,_ in rows:
+        if not is_dir:continue
+        folder=p+('/'+rel if rel else '')
+        for e in sorted(remote.strict_list(folder),key=lambda x:x['name']):
+            q=path(e['path'])
+            if q.rpartition('/')[0]!=folder:raise core.SyncError('目录返回非法路径')
+            d=e['directory'];rows.append((q[len(p)+1:],d,remote.entry_token(q,d)))
+    return rows
+
+def server_manifest(rows):
+    return 'stream:'+core.digest(json.dumps(sorted(rows),ensure_ascii=False).encode())
+
+def server_stage(p,kind):
+    parent=p.rpartition('/')[0]
+    return (parent+'/' if parent else '')+'ipsync-'+kind+'-'+secrets.token_hex(12)
+
+def server_copy_file(source,destination,p,q,token):
+    if source.entry_token(p)!=token:raise core.SyncError('源文件已变化')
+    expected=hashlib.sha256()
+    with tempfile.TemporaryFile() as spool:
+        def add(chunk):expected.update(chunk);spool.write(chunk)
+        source.stream_read(p,add)
+        if source.entry_token(p)!=token:raise core.SyncError('源文件在读取期间发生变化')
+        spool.seek(0);destination.stream_create(q,spool)
+    actual=hashlib.sha256();destination.stream_read(q,actual.update)
+    if expected.digest()!=actual.digest():raise core.SyncError('目标文件内容校验失败')
+
+def server_transfer(source,destination,obj,directory):
+    p,target=path(obj.get('path','')),path(obj.get('target',''))
+    action=obj.get('action');a,b=source.remote,destination.remote
+    if action not in ('copy','move') or obj.get('confirm') is not True:raise core.SyncError('请确认文件操作')
+    if all(source.cfg.get(k)==destination.cfg.get(k) for k in ('host','port','username')):
+        aa=a.absolute(p);bb=b.absolute(target)
+        if aa==bb or bb.startswith(aa.rstrip('/')+'/'):raise core.SyncError('不能传输到自身或子目录')
+    version=obj.get('version')
+    if action=='move' and same_scope(source,destination):
+        if not isinstance(version,str) or not version.startswith('native:') or a.entry_token(p,directory)!=version:raise core.SyncError('源路径已变化，请刷新并重新确认')
+        a.rename_entry(p,target,directory)
+        return {'ok':True,'native':True}
+    rows=server_snapshot(a,p,directory)
+    if server_manifest(rows)!=version:raise core.SyncError('源路径已变化，请刷新并重新确认')
+    b.verify(target.rpartition('/')[0],directory=True)
+    if b.occupied(target):raise core.SyncError('目标已存在，不允许覆盖')
+    stage=server_stage(target,'copy-temp')
+    def join(root,rel):return root+('/'+rel if rel else '')
+    try:
+        for rel,d,token in rows:
+            q=join(stage,rel)
+            if d:b.mkdir(q)
+            else:server_copy_file(a,b,join(p,rel),q,token)
+        if server_snapshot(a,p,directory)!=rows:raise core.SyncError('源路径在复制期间发生变化')
+        if {(r,d) for r,d,_ in server_snapshot(b,stage,directory)}!={(r,d) for r,d,_ in rows}:raise core.SyncError('目标目录结构校验失败')
+        # Publish only after every copied file and directory has been verified.
+        b.rename_entry(stage,target,directory)
+    except Exception as exc:
+        raise core.SyncError('复制未完成，源数据未删除；请检查目标及临时路径 /'+stage+'：'+core.safe_error(exc)) from None
+    if action=='move':
+        try:
+            if server_snapshot(a,p,directory)!=rows:raise core.SyncError('源路径在传输期间发生变化')
+            backup=server_stage(p,'move-backup');a.rename_entry(p,backup,directory)
+            return {'ok':True,'recovery_path':backup}
+        except Exception as exc:raise core.SyncError('目标已复制，源路径移动未确认：'+core.safe_error(exc)) from None
+    return {'ok':True,'files':sum(not d for _,d,_ in rows)}
+
+def delete_tree(storage,p,obj):
+    if obj.get('confirm') is not True:raise core.SyncError('请确认递归删除')
+    if storage.kind=='server':
+        a=storage.remote;rows=server_snapshot(a,p,True)
+        if server_manifest(rows)!=obj.get('version'):raise core.SyncError('源目录已变化，请刷新并重新确认')
+        backup=server_stage(p,'delete-temp')
+        a.rename_directory(p,backup)
+        count=0
+        try:
+            # Revalidate after rename; do not delete newly added or changed entries.
+            if server_snapshot(a,backup,True)!=rows:raise core.SyncError('目录在删除前发生变化')
+            for rel,d,token in reversed(rows):
+                q=backup+('/'+rel if rel else '')
+                if not d and a.entry_token(q)!=token:raise core.SyncError('文件在删除期间发生变化')
+                a.remove_entry(q,d);count+=1
+        except Exception as exc:raise core.SyncError('已删除 '+str(count)+' 项，剩余数据位于 /'+backup+'；'+core.safe_error(exc)) from None
+        return {'ok':True,'deleted':count}
+    snapshot=tree(storage,p)
+    if manifest(snapshot)!=obj.get('version'):raise core.SyncError('源目录已变化，请刷新并重新确认')
+    if storage.kind=='webdav':
+        remove_dav_tree(storage,p,snapshot)
+        return {'ok':True}
+    count=0
+    try:
+        for q,(raw,ver) in snapshot[1].items():
+            if not ver or storage.read(q)!=(raw,ver):raise core.SyncError('源文件已变化')
+            storage.apply(q,None,ver,delete=True);count+=1
+        if find_entry(storage,p):raise core.SyncError('目录仍有文件')
+    except Exception as exc:raise core.SyncError('已删除 '+str(count)+' 个文件，剩余文件保留；'+core.safe_error(exc)) from None
+    return {'ok':True,'deleted':count}
+
+
 def transfer_tree(source,destination,obj):
     p,target=path(obj.get('path','')),path(obj.get('target',''))
     action=obj.get('action')
@@ -257,6 +361,8 @@ def transfer_tree(source,destination,obj):
         import posixpath
         a=posixpath.join(source.cfg['root'],p); b=posixpath.join(destination.cfg['root'],target)
         if b==a or b.startswith(a.rstrip('/')+'/'): raise core.SyncError('不能传输到自身或子目录')
+    if source.kind==destination.kind=='server' and str(obj.get('version','')).startswith(('native:','stream:')):
+        return server_transfer(source,destination,obj,True)
     if action=='move' and source.kind=='server' and same_scope(source,destination):
         version=obj.get('version')
         if isinstance(version,str) and version.startswith('native:'):
@@ -266,7 +372,7 @@ def transfer_tree(source,destination,obj):
         source.remote.rename_directory(p,target)
         return {'ok':True,'native':True}
     server_move=action=='move' and source.kind=='server'
-    snapshot=tree(source,p,strict_server=server_move);dirs,files=snapshot
+    snapshot=tree(source,p,strict_server=source.kind=='server');dirs,files=snapshot
     if manifest(snapshot)!=obj.get('version'): raise core.SyncError('源文件夹已变化，请刷新并重新确认')
     if find_entry(destination,target): raise core.SyncError('目标已存在，不允许覆盖')
     # Native same-space WebDAV MOVE renames the collection without re-uploading.
@@ -436,11 +542,14 @@ def operate(storage, obj):
     if action in ('compress','extract'):return archive_operation(storage,p,obj)
     if obj.get('directory') is True:
         if action=='stat':
+            if storage.kind=='server' and obj.get('stream_tree') is True:
+                return {'version':server_manifest(server_snapshot(storage.remote,p,True)),'size':None}
             if storage.kind=='server' and obj.get('native_move') is True:
                 return {'version':storage.remote.directory_token(p),'size':None}
-            snapshot=tree(storage,p,strict_server=storage.kind=='server' and obj.get('move_check') is True)
+            snapshot=tree(storage,p,strict_server=storage.kind=='server')
             return {'version':manifest(snapshot),'size':sum(len(raw) for raw,_ in snapshot[1].values())}
         if action=='download': return directory_download(storage,p)
+        if action=='delete': return delete_tree(storage,p,obj)
         if action in ('copy','move'): return transfer_tree(storage,storage,obj)
         raise core.SyncError('当前操作不支持文件夹')
     if action=='office_preview':
@@ -473,6 +582,8 @@ def operate(storage, obj):
         storage.max_bytes=min(storage.max_bytes,fm.MAX)
         return fm.operate(storage,obj)
     if action == 'stat':
+        if storage.kind=='server' and obj.get('native_move') is True:return {'version':storage.remote.entry_token(p),'size':None}
+        if storage.kind=='server' and obj.get('stream_tree') is True:return {'version':server_manifest(server_snapshot(storage.remote,p,False)),'size':None}
         raw,_=storage.read(p)
         return {'size':len(raw),'version':core.digest(raw)}
     if action in ('download','preview_download'):
@@ -516,6 +627,9 @@ def operate(storage, obj):
             raw=fm.new_file(p,obj) if Path(p).suffix.lower() in fm.EXT else b''
         create(storage,p,raw)
     elif action == 'delete':
+        if storage.kind=='server' and str(obj.get('version','')).startswith('native:'):
+            if storage.remote.entry_token(p)!=obj['version']:raise core.SyncError('源文件已变化，请刷新')
+            storage.remote.remove_entry(p);return {'ok':True}
         _,version=existing(storage,p,obj)
         storage.apply(p,None,version,delete=True)
     elif action in ('copy','move'):

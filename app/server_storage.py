@@ -288,22 +288,24 @@ class Remote:
         else:
             names=[n for n,f in self.conn.mlsd(self.absolute(p)) if f.get('type','').lower() not in ('cdir','pdir')]
         if len(names)!=len(rows) or set(names)!={e['name'] for e in rows}:
-            raise core.SyncError('目录包含链接、特殊文件或无法完整读取的项目；请在同一服务器内移动')
+            raise core.SyncError('目录包含链接、特殊文件或无法完整读取的项目，已停止操作，未忽略任何项目')
         return rows
 
-    def directory_token(self,p):
-        self.verify(p,directory=True)
+    def entry_token(self,p,directory=False):
+        self.verify(p,directory=directory)
         a=self.absolute(p)
         if self.sftp:
             v=self.conn.lstat(a)
-            if not stat.S_ISDIR(v.st_mode):raise core.SyncError('源目录类型已变化')
+            if not (stat.S_ISDIR(v.st_mode) if directory else stat.S_ISREG(v.st_mode)):raise core.SyncError('源路径类型已变化')
             fields=[v.st_mode,v.st_uid,v.st_gid,v.st_size,v.st_mtime]
         else:
             name=p.rsplit('/',1)[-1]
             facts=next((f for n,f in self.conn.mlsd(self.absolute(p.rpartition('/')[0])) if n==name),None)
-            if not facts or facts.get('type','').lower()!='dir':raise core.SyncError('源目录不存在')
+            if not facts or facts.get('type','').lower()!=('dir' if directory else 'file'):raise core.SyncError('源路径不存在或类型已变化')
             fields=[facts.get(k) for k in ('type','unique','modify','size')]
-        return 'native:'+core.digest(json.dumps([p,fields],ensure_ascii=False).encode())
+        return 'native:'+core.digest(json.dumps([fields],ensure_ascii=False).encode())
+
+    def directory_token(self,p):return self.entry_token(p,True)
 
     def occupied(self,p):
         if self.sftp:
@@ -314,10 +316,10 @@ class Remote:
         name=p.rsplit('/',1)[-1]
         return any(n==name for n,_ in self.conn.mlsd(self.absolute(p.rpartition('/')[0])))
 
-    def rename_directory(self,p,target):
+    def rename_entry(self,p,target,directory=False):
         p=browse.directory(p);target=browse.directory(target)
         if not p or not target or target==p or target.startswith(p+'/'):raise core.SyncError('不能移动根目录、移动到自身或子目录')
-        self.verify(p,directory=True)
+        self.verify(p,directory=directory)
         self.verify(target.rpartition('/')[0],directory=True)
         if self.occupied(target):raise core.SyncError('目标已存在，不允许覆盖')
         try:
@@ -326,9 +328,36 @@ class Remote:
             self.conn.rename(self.absolute(p),self.absolute(target))
         except Exception as exc:
             raise core.SyncError('服务器目录移动未确认，请刷新源和目标；'+core.safe_error(exc)) from None
-        if self.occupied(p) or not self.verify(target,directory=True):
+        if self.occupied(p) or not self.verify(target,directory=directory):
             raise core.SyncError('目录移动后校验未通过，请刷新源和目标')
         return True
+
+    def rename_directory(self,p,target):return self.rename_entry(p,target,True)
+
+    def stream_read(self,p,write):
+        self.verify(p)
+        if self.sftp:
+            with self.conn.open(self.absolute(p),'rb') as f:
+                while chunk:=f.read(1024*1024):write(chunk)
+        else:self.conn.retrbinary('RETR '+self.absolute(p),write,blocksize=1024*1024)
+
+    def stream_create(self,p,stream):
+        self.verify(p.rpartition('/')[0],directory=True)
+        if self.occupied(p):raise core.SyncError('目标已存在，不允许覆盖')
+        a=self.absolute(p)
+        if self.sftp:
+            with self.conn.open(a,'wx') as f:
+                while chunk:=stream.read(1024*1024):f.write(chunk)
+        else:self.conn.storbinary('STOR '+a,stream,blocksize=1024*1024)
+
+    def remove_entry(self,p,directory=False):
+        if not browse.directory(p):raise core.SyncError('禁止删除根目录')
+        self.verify(p,directory=directory)
+        if directory:
+            if self.strict_list(p):raise core.SyncError('目录新增了项目，已停止删除')
+            self.conn.rmdir(self.absolute(p))
+        else:(self.conn.remove if self.sftp else self.conn.delete)(self.absolute(p))
+        if self.occupied(p):raise core.SyncError('删除未确认，请刷新')
 
     def read(self,p,limit,missing=False):
         if not self.verify(p,missing=missing):return None,None
