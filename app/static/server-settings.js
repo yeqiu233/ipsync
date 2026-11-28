@@ -1,5 +1,14 @@
 'use strict';
 const serverApi=(action,extra={})=>api('/api/server-connections',{action,...extra});
+async function serverCheck(action,args,hostname){
+ let r=await serverApi(action,args);
+ if(r.trust_required){
+  if(!await uiConfirm('请核对 '+hostname+' 的主机密钥：'+r.fingerprint,{title:'信任此服务器？',confirmText:'信任并连接',tone:'warning'}))return null;
+  r=await serverApi(action,{...args,trust_fingerprint:r.fingerprint});
+ }
+ if(!r.ok)throw Error('连接检测未通过');
+ return r;
+}
 const serverProtocols=[['sftp','SFTP（SSH）'],['ftps','FTPS（TLS）'],['ftp','FTP']];
 function serverField(form,label,key,type,value,options=[]){
   const wrap=el('label',undefined,'field');wrap.append(el('span',label));const i=el(type==='textarea'?'textarea':type==='select'?'select':'input');i.name=key;i.autocomplete='off';i.spellcheck=false;
@@ -34,20 +43,42 @@ function serverEdit(existing,refresh){
   const hint=el('p','','muted serverFormHint');body.append(hint);const error=el('p','','errorText');error.setAttribute('role','alert');error.hidden=true;body.append(error);
   function sync(reset=false){if(reset)port.value=protocol.value==='sftp'?22:21;const ssh=protocol.value==='sftp';mode.parentElement.hidden=!ssh;if(!ssh)mode.value='password';const useKey=ssh&&mode.value==='key';pwd.closest('.field').hidden=useKey;key.parentElement.hidden=!useKey;pass.closest('.field').hidden=!useKey;hint.textContent=(protocol.value==='ftp'?'FTP 为明文协议，仅用于可信网络。':ssh?'首次检测连接时确认信任服务器。':'FTPS 自动验证 TLS 证书。')+(publicCheck.checked?' 分享仅限根目录已隔离的账号。':'');}
   protocol.addEventListener('change',()=>sync(true));mode.addEventListener('change',()=>sync());publicCheck.addEventListener('change',()=>sync());sync();
-  let busy=false;const saveBtn=button('保存',async()=>{if(busy)return;busy=true;saveBtn.disabled=true;error.hidden=true;try{
-    const config={group:group.value.trim(),description:description.value.trim(),label:name.value.trim(),protocol:protocol.value,host:host.value.trim(),port:Number(port.value),username:user.value,root:rootDir.value.trim(),timeout:Number(timeout.value),auth_mode:mode.value,public_links:publicCheck.checked};
+  const testArea=el('div',undefined,'serverTestArea'),testStatus=el('span','可在保存前检测连接','serverTestStatus muted');testStatus.setAttribute('role','status');testStatus.setAttribute('aria-live','polite');
+  const fields=[name,group,description,protocol,host,port,user,mode,pwd,key,pass,rootDir,timeout,publicCheck];let busy=false,verified=null;
+  function readConfig(testing=false){
+    const config={group:group.value.trim(),description:description.value.trim(),label:name.value.trim()||(testing?host.value.trim():''),protocol:protocol.value,host:host.value.trim(),port:Number(port.value),username:user.value,root:rootDir.value.trim(),timeout:Number(timeout.value),auth_mode:mode.value,public_links:publicCheck.checked};
     if(!config.label||!config.host||!config.username)throw Error('请填写连接名称、主机地址和用户名');
     if(mode.value==='password'){if(pwd.value||!existing)config.password=pwd.value;}
     else {if(key.value||!existing)config.private_key=key.value;if(pass.value||!existing||key.value)config.passphrase=pass.value;}
-    const r=await serverApi('save',{...(existing?{id:existing.id}:{}),config});d.close();await refresh(r.id);notice('服务器配置已保存');
-  }catch(e){error.textContent=e.message;error.hidden=false;}finally{busy=false;saveBtn.disabled=false;}},'primary');
-  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});footer.append(button('取消',()=>{if(!busy)d.close();},'secondary'),saveBtn);
+    return config;
+  }
+  function connectionKey(config){const {label,group,description,public_links,...identity}=config;return JSON.stringify(identity);}
+  function status(text,kind=''){testStatus.textContent=text;testStatus.className='serverTestStatus '+(kind?'tag '+kind:'muted');}
+  function setBusy(value){busy=value;for(const field of fields)field.disabled=value;saveBtn.disabled=testBtn.disabled=cancelBtn.disabled=value;const close=d.querySelector('.externalEditorHead button');if(close)close.disabled=value;}
+  function invalidate(){verified=null;status('配置已修改，可重新检测');error.hidden=true;}
+  for(const field of fields)if(![name,group,description,publicCheck].includes(field)){field.addEventListener('input',invalidate);field.addEventListener('change',invalidate);}
+  const args=existing?{id:existing.id}:{};
+  const testBtn=button('检测连接',async()=>{if(busy)return;verified=null;error.hidden=true;setBusy(true);status('正在检测…');try{
+    const config=readConfig(true),r=await serverCheck('test_draft',{...args,config},config.host);
+    if(!d.open)return;if(!r){status('已取消检测');return;}
+    verified={key:connectionKey(config),fingerprint:r.fingerprint||''};status('连接成功 · '+r.count+' 项','good');
+  }catch(e){if(d.open){status('检测失败','bad');error.textContent=e.message;error.hidden=false;}}finally{setBusy(false);}},'secondary serverTestButton');
+  const saveBtn=button('保存',async()=>{if(busy)return;setBusy(true);error.hidden=true;try{
+    const config=readConfig(),trusted=verified&&verified.key===connectionKey(config)&&verified.fingerprint;
+    const r=await serverApi('save',{...args,config,...(trusted?{trust_fingerprint:trusted}:{})});
+    d.close();await refresh(r.id);if(verified&&verified.key===connectionKey(config)){serverResults.set(r.id,['连接成功','good']);renderServers();}notice('服务器配置已保存');
+  }catch(e){error.textContent=e.message;error.hidden=false;}finally{setBusy(false);}},'primary');
+  const cancelBtn=button('取消',()=>{if(!busy)d.close();},'secondary');
+  testArea.append(testBtn,testStatus);auth.append(testArea);
+  function testLayout(){testArea.classList.toggle('serverWide',mode.value==='key'||protocol.value!=='sftp');}
+  mode.addEventListener('change',testLayout);protocol.addEventListener('change',testLayout);testLayout();
+  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});footer.append(cancelBtn,saveBtn);
 }
 let serverGroups=[],serverSelection='',serverEntries=[],serverLoading=false,serverLoaded=false,serverSftp='',serverTestBusy=false;
 const serverResults=new Map(),serverSelected=new Set(),serverPage={page:1,size:20};
 function renderServers(){
  const content=$('serverContent');content.replaceChildren();$('serverSummary').textContent=serverEntries.length+' 个主机 · FTP / FTPS / SFTP';const q=$('serverSearch').value.trim().toLowerCase();const gf=$('serverGroupFilter'),old=gf.value;gf.replaceChildren();for(const g of ['',...serverGroups]){const o=el('option',g||'全部分组');o.value=g;gf.append(o);}gf.value=[...gf.options].some(o=>o.value===old)?old:'';const rows=serverEntries.filter(c=>(!gf.value||c.group===gf.value)&&[c.label,c.host,c.username,c.protocol,c.description].some(v=>String(v||'').toLowerCase().includes(q))),visible=pageSlice(rows,serverPage);$('serverRefresh').disabled=!serverSelected.size;
- const wrap=el('div',undefined,'termHostTableWrap'),table=el('table',undefined,'termHostTable'),head=el('thead'),tr=el('tr');const selectAll=el('input');selectAll.type='checkbox';selectAll.disabled=!visible.length;selectAll.checked=!!visible.length&&visible.every(c=>serverSelected.has(c.id));selectAll.onchange=()=>{for(const c of visible)if(selectAll.checked)serverSelected.add(c.id);else serverSelected.delete(c.id);renderServers();};const checkHead=el('th');checkHead.append(selectAll);tr.append(checkHead);for(const label of ['主机地址','用户名','端口','协议','分组','名称','描述','根目录','状态','操作'])tr.append(el('th',label));head.append(tr);table.append(head);const body=el('tbody');if(!visible.length){const row=el('tr'),cell=el('td','暂无数据','managementEmptyCell');cell.colSpan=11;row.append(cell);body.append(row);}for(const c of visible){const row=el('tr'),check=el('input'),td=el('td');check.type='checkbox';check.checked=serverSelected.has(c.id);check.onchange=()=>{if(check.checked)serverSelected.add(c.id);else serverSelected.delete(c.id);$('serverRefresh').disabled=!serverSelected.size;};td.append(check);row.append(td);for(const v of [c.host,c.username,c.port,c.protocol.toUpperCase(),c.group||'未分组',c.label,c.description||'—',c.root,serverResults.get(c.id)?.[0]||(c.host_trusted?'已验证':'未检测')])row.append(el('td',String(v)));const cell=el('td'),acts=el('div',undefined,'actions');const test=button('检测',async()=>{if(serverTestBusy)return;serverTestBusy=true;serverResults.set(c.id,['检测中','busy']);renderServers();try{let r=await serverApi('test',{id:c.id});if(r.trust_required){if(!await uiConfirm('请核对 '+c.host+' 的主机密钥：'+r.fingerprint,{title:'信任此服务器？',confirmText:'信任并连接',tone:'warning'})){serverResults.delete(c.id);return;}r=await serverApi('test',{id:c.id,trust_fingerprint:r.fingerprint});}serverResults.set(c.id,['连接成功','good']);await loadServers();}catch(e){serverResults.set(c.id,[e.message,'bad']);}finally{serverTestBusy=false;renderServers();}},'secondary');test.disabled=serverTestBusy;acts.append(test,button('编辑',()=>serverEdit(c,loadServers)),button('删除',async()=>{if(await uiConfirm('删除连接 '+c.label+'？不会删除服务器文件。',{title:'删除主机',confirmText:'删除',tone:'danger'})){await serverApi('delete',{id:c.id,confirm:true});await loadServers();}},'danger'));if(c.protocol==='sftp')acts.append(button('连接',async()=>{await window.ipTerminal.refreshHosts();return window.ipTerminal.connectHost(c.id);}));cell.append(acts);row.append(cell);body.append(row);}table.append(body);wrap.append(table);content.append(wrap,listPager(rows.length,serverPage,renderServers));
+ const wrap=el('div',undefined,'termHostTableWrap'),table=el('table',undefined,'termHostTable'),head=el('thead'),tr=el('tr');const selectAll=el('input');selectAll.type='checkbox';selectAll.disabled=!visible.length;selectAll.checked=!!visible.length&&visible.every(c=>serverSelected.has(c.id));selectAll.onchange=()=>{for(const c of visible)if(selectAll.checked)serverSelected.add(c.id);else serverSelected.delete(c.id);renderServers();};const checkHead=el('th');checkHead.append(selectAll);tr.append(checkHead);for(const label of ['主机地址','用户名','端口','协议','分组','名称','描述','根目录','状态','操作'])tr.append(el('th',label));head.append(tr);table.append(head);const body=el('tbody');if(!visible.length){const row=el('tr'),cell=el('td','暂无数据','managementEmptyCell');cell.colSpan=11;row.append(cell);body.append(row);}for(const c of visible){const row=el('tr'),check=el('input'),td=el('td');check.type='checkbox';check.checked=serverSelected.has(c.id);check.onchange=()=>{if(check.checked)serverSelected.add(c.id);else serverSelected.delete(c.id);$('serverRefresh').disabled=!serverSelected.size;};td.append(check);row.append(td);for(const v of [c.host,c.username,c.port,c.protocol.toUpperCase(),c.group||'未分组',c.label,c.description||'—',c.root,serverResults.get(c.id)?.[0]||(c.host_trusted?'已验证':'未检测')])row.append(el('td',String(v)));const cell=el('td'),acts=el('div',undefined,'actions');const test=button('检测',async()=>{if(serverTestBusy)return;serverTestBusy=true;serverResults.set(c.id,['检测中','busy']);renderServers();try{const r=await serverCheck('test',{id:c.id},c.host);if(!r){serverResults.delete(c.id);return;}serverResults.set(c.id,['连接成功','good']);await loadServers();}catch(e){serverResults.set(c.id,[e.message,'bad']);}finally{serverTestBusy=false;renderServers();}},'secondary');test.disabled=serverTestBusy;acts.append(test,button('编辑',()=>serverEdit(c,loadServers)),button('删除',async()=>{if(await uiConfirm('删除连接 '+c.label+'？不会删除服务器文件。',{title:'删除主机',confirmText:'删除',tone:'danger'})){await serverApi('delete',{id:c.id,confirm:true});await loadServers();}},'danger'));if(c.protocol==='sftp')acts.append(button('连接',async()=>{await window.ipTerminal.refreshHosts();return window.ipTerminal.connectHost(c.id);}));cell.append(acts);row.append(cell);body.append(row);}table.append(body);wrap.append(table);content.append(wrap,listPager(rows.length,serverPage,renderServers));
 }
 async function loadServers(preferred){
   if(serverLoading)return;serverLoading=true;try{const r=await serverApi('list');serverEntries=r.entries||[];serverGroups=r.groups||[...new Set(serverEntries.map(c=>c.group).filter(Boolean))];for(const id of serverSelected)if(!serverEntries.some(c=>c.id===id))serverSelected.delete(id);serverSftp=r.sftp;serverLoaded=true;if(typeof preferred==='string'){serverSelection=preferred;serverResults.delete(preferred);}}catch(e){$('serverContent').textContent=e.message;return;}finally{serverLoading=false;}renderServers();

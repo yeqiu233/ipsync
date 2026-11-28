@@ -162,6 +162,17 @@ def change_group(console,obj):
         os.chmod(Path(data)/'server-groups.json',0o600)
     return {'ok':True}
 
+
+def test_connection(c,data,accepted=None):
+    c=dict(c)
+    if c['protocol']=='sftp' and not c.get('fingerprint'):
+        actual=probe_host_key(c,data)
+        if accepted is None:return {'ok':False,'trust_required':True,'fingerprint':actual}
+        if not isinstance(accepted,str) or not secrets.compare_digest(accepted,actual):raise core.SyncError('SSH 主机密钥已变化，请重新检测')
+        c['fingerprint']=actual
+    with Remote(c,data) as remote:count=len(remote.list(''))
+    return {'ok':True,'count':count,'fingerprint':c.get('fingerprint','')}
+
 def manage(console,obj):
     action=obj.get('action');data=console.data
     if action=='list':
@@ -170,6 +181,26 @@ def manage(console,obj):
     if action=='groups':return change_group(console,obj)
     if action=='prepare':return {'sftp':dependency(data,True)}
     ident=obj.get('id')
+    if action=='test_draft':
+        if ident is not None and (not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident)):raise core.SyncError('服务器标识无效')
+        draft=obj.get('config')
+        if not isinstance(draft,dict) or 'fingerprint' in draft:raise core.SyncError('检测配置无效')
+        with console.lock:
+            previous=saved(data,ident) if ident is not None else {}
+            c=validate(draft,previous)
+        return test_connection(c,data,obj.get('trust_fingerprint'))
+    # Only accept a newly trusted fingerprint after a fresh verification of that endpoint.
+    accepted=obj.get('trust_fingerprint') if action=='save' else None
+    checked_previous=None;checked_config=None
+    if accepted is not None:
+        if not isinstance(accepted,str) or not re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}',accepted):raise core.SyncError('SSH 主机密钥记录无效')
+        with console.lock:
+            checked_previous=saved(data,ident) if ident is not None else {}
+            checked_config=validate(obj.get('config'),checked_previous)
+        if checked_config['protocol']!='sftp' or (checked_config.get('fingerprint') and checked_config['fingerprint']!=accepted):raise core.SyncError('SSH 主机密钥已变化，请重新检测')
+        result=test_connection(checked_config,data,accepted)
+        if not result.get('ok') or result.get('fingerprint')!=accepted:raise core.SyncError('SSH 主机密钥已变化，请重新检测')
+        checked_config['fingerprint']=accepted
     if action=='save' and ident is None:ident=secrets.token_hex(10)
     if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('服务器标识无效')
     with console.lock:
@@ -177,7 +208,11 @@ def manage(console,obj):
         if action=='test':c=saved(data,ident)
         elif action=='save':
             if len(items)>=50 and ident not in items:raise core.SyncError('最多50个服务器连接')
-            c=validate(obj.get('config'),items.get(ident,{}));items[ident]=c
+            if checked_config is not None:
+                if items.get(ident,{})!=checked_previous:raise core.SyncError('连接配置已变化，请重新检测')
+                c=checked_config
+            else:c=validate(obj.get('config'),items.get(ident,{}))
+            items[ident]=c
         elif action=='delete':
             if obj.get('confirm') is not True:raise core.SyncError('请确认删除连接')
             items.pop(ident,None)
@@ -185,18 +220,14 @@ def manage(console,obj):
         if action!='test':
             core.atomic_write(Path(data)/'server-connections.json',json.dumps(items,ensure_ascii=False).encode());os.chmod(Path(data)/'server-connections.json',0o600)
     if action=='test':
-        if c['protocol']=='sftp' and not c.get('fingerprint'):
-            actual=probe_host_key(c,data)
-            accepted=obj.get('trust_fingerprint')
-            if accepted is None:return {'ok':False,'trust_required':True,'fingerprint':actual}
-            if not isinstance(accepted,str) or not secrets.compare_digest(accepted,actual):raise core.SyncError('SSH 主机密钥已变化，请重新检测')
+        result=test_connection(c,data,obj.get('trust_fingerprint'))
+        if result.get('ok') and result.get('fingerprint') and not c.get('fingerprint'):
             with console.lock:
                 items=profiles(data)
                 if items.get(ident)!=c:raise core.SyncError('连接配置已变化，请重新检测')
-                c['fingerprint']=actual;items[ident]=c
+                c['fingerprint']=result['fingerprint'];items[ident]=c
                 core.atomic_write(Path(data)/'server-connections.json',json.dumps(items,ensure_ascii=False).encode());os.chmod(Path(data)/'server-connections.json',0o600)
-        with Remote(c,data) as remote: count=len(remote.list(''))
-        return {'ok':True,'count':count}
+        return result
     if action=='save' and c['protocol']=='sftp':dependency(data,True)
     return {'ok':True,'id':ident}
 

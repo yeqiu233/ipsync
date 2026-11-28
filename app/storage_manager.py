@@ -223,11 +223,17 @@ def dav_request(storage,method,p,**kwargs):
     return storage.client.session.request(method,core.source_url(c['url'],p)+'/',timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False,**kwargs)
 
 
-def remove_dav_tree(storage,p,snapshot):
+def remove_dav_tree(storage,p,snapshot,allow_unlocked=False):
     # Depth-infinity exclusive lock prevents newly added files from being lost.
     payload=b'<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>'
     with dav_request(storage,'LOCK',p,headers={'Depth':'infinity','Timeout':'Second-600','Content-Type':'application/xml'},data=payload) as r:
         token=r.headers.get('Lock-Token','')
+        if allow_unlocked and r.status_code in (405,501):
+            if manifest(tree(storage,p))!=manifest(snapshot):raise core.SyncError('源目录已变化，请刷新并重新确认')
+            with dav_request(storage,'DELETE',p) as deleted:
+                if deleted.status_code not in (200,204):raise core.SyncError('WebDAV 目录删除未完全确认 HTTP '+str(deleted.status_code)+'，请刷新检查')
+            if find_entry(storage,p):raise core.SyncError('源目录仍存在，请刷新检查')
+            return
         if r.status_code!=200 or not re.fullmatch(r'<[^<>\s]+>',token):
             raise core.SyncError('WebDAV 不支持安全目录锁，请手动核对并删除源目录')
         lock_info=r.content
@@ -337,7 +343,7 @@ def delete_tree(storage,p,obj):
     snapshot=tree(storage,p)
     if manifest(snapshot)!=obj.get('version'):raise core.SyncError('源目录已变化，请刷新并重新确认')
     if storage.kind=='webdav':
-        remove_dav_tree(storage,p,snapshot)
+        remove_dav_tree(storage,p,snapshot,allow_unlocked=obj.get('allow_unlocked_delete') is True)
         return {'ok':True}
     count=0
     try:

@@ -1435,3 +1435,14 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
  .themePaletteDialog .externalEditorBody{padding:10px}
 }
 @media(prefers-reduced-motion:reduce){.themeChoice{transition:none}}
+
+/* V1.10.34: connection check in the host form and grouped file context menus. */
+.serverFormCard .serverTestArea{display:flex;align-items:center;align-self:end;gap:7px;flex-wrap:wrap;min-height:40px;min-width:0}
+.serverFormCard .serverTestButton{height:40px;min-height:40px;white-space:nowrap;padding:5px 12px;color:var(--accent);background:var(--soft);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line))}
+.serverFormCard .serverTestStatus{font-size:11px;line-height:1.4;overflow-wrap:anywhere;max-width:100%;margin:0}
+.fmContextMenu{min-width:185px;max-width:calc(100vw - 8px);padding:5px}
+.fmContextMenu .sshContextItem{min-height:30px;padding:6px 11px;line-height:1.35;font-size:12px;white-space:nowrap}
+.fmContextMenu .fmContextDivider{height:1px;background:var(--line);margin:4px 5px}
+.fmContextMenu .sshContextItem.fmContextDanger{color:var(--bad)}
+.fmContextMenu .sshContextItem.fmContextDanger:hover,.fmContextMenu .sshContextItem.fmContextDanger:focus-visible{background:var(--badBg);color:var(--bad)}
+@media(max-width:680px){.serverFormCard .serverTestArea{grid-column:1/-1;min-height:0}.serverFormCard .serverTestButton{height:36px;min-height:36px}.fmContextMenu .sshContextItem{min-height:38px;font-size:13px}.fmContextMenu{min-width:180px}}
