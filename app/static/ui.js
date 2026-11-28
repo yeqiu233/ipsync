@@ -1008,9 +1008,47 @@ on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refres
 on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('dismissNotice',()=>$('notice').hidden=true);on('refreshLogs',logs);on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy(logText));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
 on('saveDns',save);on('autoSaveStatus',ensureSaved);on('addDnsTask',addDnsTask);
 on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
-on('applyAdvanced',()=>{const v=JSON.parse($('advanced').value);if(!v||typeof v!=='object'||!Array.isArray(v.tasks))throw new Error('JSON 必须包含 tasks 数组');cfg=stripSecrets(v);render();changed();notice('JSON 已应用至表单，正在自动保存。');});on('exportConfig',()=>{if(!cfg)throw new Error('请先加载配置');const u=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)],{type:'application/json'}));const a=el('a');a.href=u;a.download='config.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);});
+
+const migrationGroups=[
+ ['在线终端',[['hosts','主机管理与分组'],['terminalPrefs','终端配置（含默认主机、快捷入口）'],['terminalCommands','快速命令与分组']]],
+ ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['dns_filters','DNS 读取分组'],['link_rules','批量链接映射与命名']]],
+ ['系统设置',[['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['office','Office 编辑器']]],
+ ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','主题、分页及折叠偏好']]]
+];
+const migrationLocal={terminalPrefs:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};
+function migrationReadLocal(k){const out={};for(const n of migrationLocal[k]){const v=localStorage.getItem(n);if(v!==null)out[n]=v;}return out;}
+function migrationValidateLocal(k,v){
+ if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(n=>!migrationLocal[k].includes(n))||Object.values(v).some(x=>typeof x!=='string'||x.length>2*1024*1024))throw Error('浏览器配置格式无效');
+ for(const [n,s] of Object.entries(v)){if(n==='ipsync.terminalPrefs'){const p=JSON.parse(s);if(!p||typeof p!=='object'||Array.isArray(p))throw Error('终端配置无效');}if(n==='ipsync.terminalCommands'){const p=JSON.parse(s);if(!Array.isArray(p)||p.length>5000||p.some(x=>!x||typeof x.name!=='string'||typeof x.command!=='string'||(x.group!=null&&typeof x.group!=='string')))throw Error('快速命令无效');}if(n==='ipsync.commandGroups'){const p=JSON.parse(s);if(!Array.isArray(p)||p.length>200||p.some(x=>typeof x!=='string'))throw Error('命令分组无效');}}
+}
+function migrationDownload(data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='ipsync-settings-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function migrationDialog(bundle=null){
+ const importing=!!bundle,available=new Set(importing?Object.keys(bundle.sections):migrationGroups.flatMap(([,items])=>items.map(([k])=>k))),{d,body,footer}=editorModal(importing?'选择导入模块':'选择导出模块','选择单项或整个模块，未选择的模块不直接修改。');d.classList.add('migrationDialog');
+ const top=el('div',undefined,'migrationSelectTools'),grid=el('div',undefined,'migrationGroupGrid'),checks=new Map(),parents=[],count=el('span','','muted'),secret=el('input'),secretLabel=el('label',undefined,'check migrationSecret');secret.type='checkbox';secretLabel.append(secret,el('span',importing?'同时应用包内认证信息':'同时导出认证信息（明文密码、Token、SSH 私钥、JWT）'));secretLabel.hidden=importing&&!bundle.includes_secrets;
+ const action=button(importing?'导入所选':'导出所选',run,'primary');
+ function update(){for(const [p,children] of parents){p.checked=children.every(x=>x.checked);p.indeterminate=!p.checked&&children.some(x=>x.checked);}const n=[...checks.values()].filter(x=>x.checked).length;count.textContent='已选择 '+n+' 项';action.disabled=!n;}
+ top.append(button('全选',()=>{for(const x of checks.values())x.checked=true;update();}),button('取消全选',()=>{for(const x of checks.values())x.checked=false;update();}),count);
+ for(const [title,items] of migrationGroups){const valid=items.filter(([k])=>available.has(k));if(!valid.length)continue;const group=el('section',undefined,'migrationGroup'),header=el('label',undefined,'check migrationGroupHead'),parent=el('input'),children=[];parent.type='checkbox';header.append(parent,el('strong',title));group.append(header);for(const [k,name] of valid){const row=el('label',undefined,'check migrationItem'),input=el('input');input.type='checkbox';input.checked=importing;row.append(input,el('span',name));group.append(row);checks.set(k,input);children.push(input);input.onchange=update;}parent.onchange=()=>{for(const x of children)x.checked=parent.checked;update();};parents.push([parent,children]);grid.append(group);}
+ body.append(top,grid,secretLabel,el('p',importing?'同步 / DNS 任务列表替换；连接、主机按 ID 合并，同 ID 更新。关联任务可能受连接变动影响。':'默认不含认证信息，不含运行日志、文件内容及实时会话；新 SSH 主机需要重新验证指纹。','muted migrationTip'));footer.append(button('取消',()=>d.close()),action);update();
+ async function run(){
+  const selected=[...checks].filter(([,x])=>x.checked).map(([k])=>k);if(!selected.length)return;
+  if(importing&&!await uiConfirm('确认导入所选 '+selected.length+' 项？任务列表会替换，连接与主机按 ID 合并。',{title:'确认配置迁移',confirmText:'导入',tone:'warning'}))return;
+  if(secret.checked&&!await uiConfirm(importing?'确认应用包内认证信息？':'认证信息将以明文保存，请妥善保管。确认继续？',{title:'敏感认证信息',confirmText:'确认',tone:'warning'}))return;
+  action.disabled=true;try{await ensureSaved();const server=selected.filter(k=>!migrationLocal[k]),local=selected.filter(k=>migrationLocal[k]);
+   if(!importing){const data=server.length?(await api('/api/config/migrate',{action:'export',sections:server,include_secrets:secret.checked})).sections:{};for(const k of local)data[k]=migrationReadLocal(k);migrationDownload({format:'ipsync-settings',version:1,includes_secrets:secret.checked,sections:data});d.close();notice('已导出所选配置');return;}
+   for(const k of local)migrationValidateLocal(k,bundle.sections[k]);
+   const backup={};for(const k of local)for(const n of migrationLocal[k])backup[n]=localStorage.getItem(n);
+   let result={messages:[]};
+   try{for(const k of local)for(const [n,v] of Object.entries(bundle.sections[k]))localStorage.setItem(n,v);if(server.length)result=await api('/api/config/migrate',{action:'import',sections:server,data:Object.fromEntries(server.map(k=>[k,bundle.sections[k]])),include_secrets:secret.checked&&bundle.includes_secrets===true,revision,confirm:true});}
+   catch(e){for(const [n,v] of Object.entries(backup)){if(v===null)localStorage.removeItem(n);else localStorage.setItem(n,v);}throw e;}
+   d.close();if(local.length){alert('配置迁移完成，页面将刷新。'+(result.messages||[]).join('；'));location.reload();}else{await load(true);await loadQuality();editorPageReady=false;window.ipTerminal?.refreshHosts();notice('配置迁移完成。'+(result.messages||[]).join('；'));}
+  }finally{action.disabled=false;}
+ }
+}
+
+on('applyAdvanced',()=>{const v=JSON.parse($('advanced').value);if(!v||typeof v!=='object'||!Array.isArray(v.tasks))throw new Error('JSON 必须包含 tasks 数组');cfg=stripSecrets(v);render();changed();notice('JSON 已应用至表单，正在自动保存。');});on('exportConfig',()=>{if(!cfg)throw Error('请先加载配置');migrationDialog();});
 on('importConfig',()=>{if(saving)return;$('configFile').value='';$('configFile').click();});
-$('configFile').addEventListener('change',async()=>{const f=$('configFile').files[0];if(!f)return;try{if(saveFlight)try{await saveFlight;}catch(_){}if(saving)throw new Error('配置正在保存，请稍后导入');if(f.size>480*1024)throw new Error('配置文件超过 480 KB');let imported;try{imported=JSON.parse(await f.text());}catch(_){throw new Error('配置文件不是有效 JSON，请选择通过「下载配置」导出的文件。');}const result=await api('/api/config/import',{config:imported});if(!(await uiConfirm('将导入的配置应用到表单？会替换现有任务和系统设置，保留当前账号、密码及 Token；确认后将自动保存并生效。',{"title":"导入配置","confirmText":"导入到表单","tone":"warning"})))return;cfg=stripSecrets(result.config);render();changed();notice('配置已导入表单，正在自动保存。');}catch(e){fail(e);}finally{$('configFile').value='';}});
+$('configFile').addEventListener('change',async()=>{const f=$('configFile').files[0];if(!f)return;try{if(saveFlight)try{await saveFlight;}catch(_){}if(saving)throw new Error('配置正在保存，请稍后导入');if(f.size>4*1024*1024)throw new Error('配置文件超过 4 MiB');let imported;try{imported=JSON.parse(await f.text());}catch(_){throw new Error('配置文件不是有效 JSON，请选择通过「下载配置」导出的文件。');}if(imported?.format==='ipsync-settings'){if(imported.version!==1||!imported.sections||typeof imported.sections!=='object'||Array.isArray(imported.sections))throw Error('迁移包格式或版本无效');migrationDialog(imported);return;}if(f.size>480*1024)throw Error('旧版配置文件超过 480 KB');const result=await api('/api/config/import',{config:imported});if(!(await uiConfirm('将导入的配置应用到表单？会替换现有任务和系统设置，保留当前账号、密码及 Token；确认后将自动保存并生效。',{"title":"导入配置","confirmText":"导入到表单","tone":"warning"})))return;cfg=stripSecrets(result.config);render();changed();notice('配置已导入表单，正在自动保存。');}catch(e){fail(e);}finally{$('configFile').value='';}});
 let cfGroups=[],cfGroupSignature='',dnsStatuses={},cfKeyword='';
 function cfSignature(id='default'){return JSON.stringify([profileSettings('cloudflare',id)?.zones||[],profileEdits('cloudflare',id),credentialValues[profileKey('cloudflare',id)]||{}]);}
 const cfCache=new Map();
@@ -1566,7 +1604,7 @@ function linkGeneratorPanel(id,request,hasConditions){
   });
   const copy=button('复制全部',async()=>{if(!fresh()||!output.value)throw new Error('请先生成链接');try{await navigator.clipboard.writeText(output.value);status.textContent='已复制';}catch{output.focus();output.select();status.textContent='请手动复制选中的内容';}});
   const download=button('下载 TXT',()=>{if(!fresh()||!output.value)throw new Error('请先生成链接');const url=URL.createObjectURL(new Blob([output.value+'\n'],{type:'text/plain;charset=utf-8'}));const a=el('a');a.href=url;a.download='dns-links.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
-  const actions=el('div',undefined,'actions');actions.append(read,paste,generate,copy,download);body.append(label('原始链接模板',template),tools,actions,status,preview,label('生成结果（一行一条）',output),el('p','仅替换 @ 后地址（域名或 IP）和 # 后 URL 编码名称。SNI、Host、端口及其他参数不变。映射与规则完成修改后自动保存，IP 列表、链接模板和结果不会保存。','muted'));updatePreview();return panel;
+  const actions=el('div',undefined,'actions dnsLinkActionBar');actions.append(read,paste,generate,copy,download);body.append(label('原始链接模板',template),tools,actions,status,preview,label('生成结果（一行一条）',output),el('p','仅替换 @ 后地址（域名或 IP）和 # 后 URL 编码名称。SNI、Host、端口及其他参数不变。映射与规则完成修改后自动保存，IP 列表、链接模板和结果不会保存。','muted'));updatePreview();return panel;
 }
 $('logout')?.addEventListener('click',async()=>{try{await ensureSaved();await api('/api/logout',{});clearConsoleView();location.replace('/login');}catch(e){fail(e);}});
 

@@ -1197,3 +1197,22 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
  #qualityStatusModule .qualityAutoPager{gap:3px;padding-inline:5px}
  #qualityStatusModule .qualityAutoPager button{width:24px;min-width:24px}
 }
+
+/* V1.10.27: terminal-style DNS toolbars and scoped migration dialog */
+.dnsReadActions,.dnsCreateActions,.dnsLinkActionBar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-start}
+.dnsReadActions>button,.dnsCreateActions>button,.dnsLinkActionBar>button{height:34px;min-height:34px;padding:5px 13px;border-radius:6px;font-size:12px;white-space:nowrap;flex:0 0 auto;margin:0;color:var(--accent);background:var(--soft);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line))}
+.dnsReadActions>button.primary,.dnsCreateActions>button.primary,.dnsLinkActionBar>button.primary{color:#fff;background:var(--accent);border-color:var(--accent)}
+.dnsLinkActionBar{padding:7px 0}
+.migrationDialog{width:min(720px,calc(100vw - 24px))}
+.migrationSelectTools{display:flex;align-items:center;gap:7px;margin-bottom:10px}
+.migrationSelectTools>.muted{margin-left:auto;font-size:12px}
+.migrationGroupGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.migrationGroup{border:1px solid var(--line);border-radius:8px;min-width:0;overflow:hidden}
+.migrationGroupHead,.migrationItem{display:flex;align-items:center;gap:8px;padding:9px 12px;margin:0;font-size:13px}
+.migrationGroupHead{background:var(--surface2);border-bottom:1px solid var(--line)}
+.migrationItem{border-bottom:1px solid var(--line)}
+.migrationItem:last-child{border-bottom:0}
+.migrationGroup input,.migrationSecret input{width:auto;flex:none}
+.migrationSecret{margin-top:12px;font-size:12px}
+.migrationTip{font-size:12px;line-height:1.6;margin-top:10px}
+@media(max-width:680px){.dnsReadActions>button,.dnsCreateActions>button,.dnsLinkActionBar>button{height:31px;min-height:31px;padding:4px 8px;font-size:11px;flex:0 0 auto}.migrationGroupGrid{grid-template-columns:1fr}}

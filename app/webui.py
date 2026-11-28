@@ -116,6 +116,134 @@ def now():
     return datetime.now().astimezone().isoformat(timespec='seconds')
 
 
+
+# Selective configuration migration; never exports runtime sessions or histories.
+MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','hosts','quality','monitor','office'}
+HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links'}
+HOST_SECRETS={'password','private_key','passphrase'}
+
+def migrate_settings(console,bridge,obj):
+    keys=obj.get('sections')
+    if not isinstance(keys,list) or not keys or any(not isinstance(k,str) or k not in MIGRATION_KEYS for k in keys) or len(set(keys))!=len(keys):raise core.SyncError('迁移模块无效')
+    sensitive=obj.get('include_secrets') is True
+    with console.quality_lock,bridge.lock,console.lock:
+        raw=console.path().read_bytes();stored=yaml.safe_load(raw);cfg=copy.deepcopy(stored)
+        items=server_storage.profiles(console.data)
+        def cf_entries():return [('default',cfg.get('cloudflare',{})),*cfg.get('profiles',{}).get('cloudflare',{}).items()]
+        def clean(service,value):
+            value=copy.deepcopy(value)
+            if service=='cloudflare':
+                value.pop('record_filter',None);value.pop('link_naming',None)
+            if not sensitive:
+                for k in CREDENTIALS[service]:value.pop(k,None);value.pop(k+'_env',None)
+            return value
+        if obj.get('action')=='export':
+            out={}
+            for k in keys:
+                if k in CREDENTIALS:out[k]={'default':clean(k,cfg.get(k,{})),'groups':{i:clean(k,v) for i,v in cfg.get('profiles',{}).get(k,{}).items()}}
+                elif k in ('sync','dns'):out[k]=cfg.get('tasks' if k=='sync' else 'dns_tasks',[])
+                elif k=='monitor':out[k]={x:cfg.get(x,{}) for x in ('monitor','logging')}
+                elif k in ('dns_filters','link_rules'):
+                    field='record_filter' if k=='dns_filters' else 'link_naming';out[k]={i:v[field] for i,v in cf_entries() if field in v}
+                elif k=='hosts':
+                    fields=HOST_FIELDS|(HOST_SECRETS if sensitive else set());out[k]={'entries':{i:{x:v for x,v in h.items() if x in fields} for i,h in items.items()},'groups':server_storage.group_names(console.data,items)}
+                elif k=='office':
+                    old=bridge.settings();out[k]={x:old.get(x,'') for x in ('office_url','sync_url')+(('secret',) if sensitive else ())}
+                elif k=='quality':
+                    cache=quality_summary.read_cache(console.quality_path);out[k]={x:cache.get(x,[] if x=='manual_sources' else {}) for x in ('manual_sources','layouts','table_layouts')}
+            return {'sections':out}
+        data=obj.get('data')
+        if obj.get('action')!='import' or obj.get('confirm') is not True or not isinstance(data,dict) or any(k not in data for k in keys):raise core.SyncError('请确认迁移操作')
+        if obj.get('revision')!=core.digest(raw):raise core.SyncError('配置已变化，请重新加载')
+        writes={};messages=[]
+        if 'hosts' in keys:
+            b=data['hosts']
+            if not isinstance(b,dict) or not isinstance(b.get('entries'),dict) or not isinstance(b.get('groups'),list):raise core.SyncError('主机配置格式无效')
+            if any(not isinstance(g,str) or not g.strip() or len(g)>64 or any(ord(ch)<32 for ch in g) for g in b['groups']):raise core.SyncError('主机分组无效')
+            groups=sorted(set(b['groups'])|set(server_storage.group_names(console.data,items)))
+            for i,h in b['entries'].items():
+                if not re.fullmatch(r'[a-f0-9]{20}',i) or not isinstance(h,dict) or set(h)-(HOST_FIELDS|HOST_SECRETS):raise core.SyncError('主机配置无效')
+                prev=items.get(i,{})
+                if prev and any(h.get(k)!=prev.get(k) for k in ('protocol','host','port','username','root')):raise core.SyncError('主机 ID 冲突且连接身份不同')
+                draft={k:v for k,v in h.items() if k in HOST_FIELDS or sensitive and k in HOST_SECRETS}
+                missing=draft.get('auth_mode',prev.get('auth_mode'))=='key' and not draft.get('private_key',prev.get('private_key',''))
+                if missing:draft['private_key']='migration-placeholder'
+                item=server_storage.validate(draft,prev)
+                if missing:item['private_key']=''
+                if not prev:item['fingerprint']=''
+                items[i]=item
+            if len(items)>50 or len(groups)>200:raise core.SyncError('主机或分组超出上限')
+            writes[console.data/'server-connections.json']=json.dumps(items,ensure_ascii=False).encode()
+            writes[console.data/'server-groups.json']=json.dumps(groups,ensure_ascii=False).encode()
+            messages.append('新主机需重新验证 SSH 指纹，缺少凭据时需补填')
+        for service in CREDENTIALS:
+            if service not in keys:continue
+            b=data[service]
+            if not isinstance(b,dict) or set(b)!={'default','groups'} or not isinstance(b['default'],dict) or not isinstance(b['groups'],dict):raise core.SyncError('连接组格式无效')
+            for i,v in [('default',b['default']),*b['groups'].items()]:
+                if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',i) or not isinstance(v,dict):raise core.SyncError('连接组无效')
+                dest=cfg.setdefault(service,{}) if i=='default' else cfg.setdefault('profiles',{}).setdefault(service,{}).setdefault(i,{})
+                dest.update(clean(service,v))
+        for k,field in [('dns_filters','record_filter'),('link_rules','link_naming')]:
+            if k in keys:
+                if not isinstance(data[k],dict):raise core.SyncError('DNS 配置格式无效')
+                for i,v in data[k].items():profiles.get(cfg,'cloudflare',i)[field]=copy.deepcopy(v)
+        for k,field in [('sync','tasks'),('dns','dns_tasks')]:
+            if k in keys:
+                if not isinstance(data[k],list):raise core.SyncError('任务列表格式无效')
+                cfg[field]=copy.deepcopy(data[k])
+        if 'monitor' in keys:
+            b=data['monitor']
+            if not isinstance(b,dict) or set(b)!={'monitor','logging'} or any(not isinstance(v,dict) for v in b.values()):raise core.SyncError('监控配置无效')
+            cfg.update(b)
+        if set(keys)&{'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','monitor'}:
+            # Validate credentials using the existing configuration contract.
+            edits={}
+            if sensitive:
+                for section,fields in credential_sections(cfg).items():
+                    service=section.split(':')[0]
+                    if service in keys:
+                        dest=profiles.secret_section(cfg,section)
+                        edits[section]={k:dest[k] for k in fields if k in dest}
+            cfg=with_credentials(cfg,stored,edits)
+            writes[console.managed]=console.validate_config(cfg,server_items=items)
+        if 'quality' in keys:
+            b=data['quality']
+            if not isinstance(b,dict) or set(b)!={'manual_sources','layouts','table_layouts'} or not isinstance(b['manual_sources'],list):raise core.SyncError('优选统计配置无效')
+            cache=quality_summary.read_cache(console.quality_path);manual={}
+            for t in [*cache.get('manual_sources',[]),*b['manual_sources']]:
+                if not isinstance(t,dict):raise core.SyncError('统计来源无效')
+                manual[quality_summary.source_entry(cfg,t,True)['id']]=t
+            if len(manual)>100:raise core.SyncError('最多100个手动来源')
+            cache['manual_sources']=list(manual.values())
+            for k,validate in [('layouts',quality_summary.validate_layout),('table_layouts',quality_summary.validate_table_layout)]:
+                if not isinstance(b[k],dict):raise core.SyncError('统计字段配置无效')
+                for i,v in b[k].items():
+                    if not re.fullmatch(r'[a-f0-9]{64}',i):raise core.SyncError('统计来源 ID 无效')
+                    cache.setdefault(k,{})[i]=validate(v);cache['snapshots'].pop(i,None)
+            writes[console.quality_path]=json.dumps(cache,ensure_ascii=False).encode()
+        if 'office' in keys:
+            b=data['office']
+            if not isinstance(b,dict) or set(b)-{'office_url','sync_url','secret'}:raise core.SyncError('Office 配置无效')
+            old=bridge.settings();o=b.get('office_url','');u=b.get('sync_url','');o=editor_bridge.origin(o) if o else '';u=editor_bridge.origin(u) if u else ''
+            key=b.get('secret',old.get('secret','')) if sensitive else old.get('secret','')
+            if not isinstance(key,str) or len(key)>4096 or any(ch in key for ch in '\r\n\x00'):raise core.SyncError('JWT 密钥无效')
+            if o and (not u or o==u or u.startswith('https:') and o.startswith('http:') or len(key)<16):raise core.SyncError('Office 地址无效或缺少 JWT 密钥，请先设置凭据')
+            writes[bridge.settings_path]=json.dumps({'office_url':o,'sync_url':u,'secret':key,'local_enabled':False}).encode()
+        previous={p:p.read_bytes() if p.exists() else None for p in writes};done=[]
+        try:
+            for p,v in writes.items():
+                core.atomic_write(p,v);done.append(p);os.chmod(p,0o600)
+        except Exception:
+            for p in reversed(done):
+                if previous[p] is None:p.unlink(missing_ok=True)
+                else:core.atomic_write(p,previous[p]);os.chmod(p,0o600)
+            raise
+        if 'office' in keys:bridge.sessions.clear()
+        if console.managed in writes:console.wake.set()
+        return {'ok':True,'messages':messages}
+
+
 class Console:
     def __init__(self, config, data):
         self.seed = Path(config)
@@ -200,20 +328,20 @@ class Console:
             # The regular monitor will pick up the Token on its next cycle.
             return self.config()
 
-    def validate_config(self, cfg):
+    def validate_config(self, cfg, server_items=None):
         raw = yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False).encode()
         with tempfile.NamedTemporaryFile(dir=self.data, suffix='.yaml') as tmp:
             tmp.write(raw); tmp.flush()
             checked = core.load_config(tmp.name, allow_no_tasks=True)
             for task in checked['tasks']:
                 if task['source'].startswith('server://'):
-                    ident,_=server_storage.parse_reference(task['source']);server_storage.saved(self.data,ident)
+                    ident,_=server_storage.parse_reference(task['source']);server_storage.saved(self.data,ident) if server_items is None else (server_items[ident] if ident in server_items else (_ for _ in ()).throw(core.SyncError('服务器连接不存在：'+ident)))
                 else: core.source_url(profiles.get(checked,'webdav',task.get('webdav_profile','default'))['url'], task['source'])
                 if Path(task['source']).suffix.lower() not in ('.csv', '.xls', '.xlsx', '.xlsm'):
                     raise core.SyncError('源文件扩展名必须是 csv/xls/xlsx/xlsm')
             for task in checked.get('dns_tasks',[]):
                 if task.get('enabled',True) and task.get('source_kind')=='server':
-                    ident,_=server_storage.parse_reference(task['source']);server_storage.saved(self.data,ident)
+                    ident,_=server_storage.parse_reference(task['source']);server_storage.saved(self.data,ident) if server_items is None else (server_items[ident] if ident in server_items else (_ for _ in ()).throw(core.SyncError('服务器连接不存在：'+ident)))
         return raw
 
     def import_config(self, obj):
@@ -1119,7 +1247,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.26'
+        server_version = 'SyncConsole/1.10.27'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
@@ -1327,7 +1455,7 @@ def make_handler(console, username, password):
                 self.send(403, {'error':'请求来源校验失败'}); return
             try:
                 size = int(self.headers.get('Content-Length','0'))
-                if size <= 0 or (path != '/api/storage/files' and size > (7*1024*1024 if path=='/api/editors' else 2*1024*1024 if path=='/api/files/manage' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
+                if size <= 0 or (path != '/api/storage/files' and size > (4*1024*1024 if path=='/api/config/migrate' else 7*1024*1024 if path=='/api/editors' else 2*1024*1024 if path=='/api/files/manage' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
                 obj = json.loads(self.rfile.read(size))
                 if not isinstance(obj, dict): raise core.SyncError('请求格式无效')
                 path = urlsplit(self.path).path
@@ -1365,6 +1493,7 @@ def make_handler(console, username, password):
                 elif path == '/api/dns/preview': self.send(200, console.dns_preview(obj))
                 elif path == '/api/dns/run': self.send(202, console.trigger_dns(obj))
                 elif path == '/api/config/import': self.send(200, console.import_config(obj))
+                elif path == '/api/config/migrate': self.send(200,migrate_settings(console,bridge,obj))
                 elif path == '/api/test-connection': self.send(200, console.test_connection(obj))
                 elif path == '/api/github/discover': self.send(200, console.github_discover(obj))
                 elif path == '/api/logs/clear': self.send(200, console.clear_logs(obj))
