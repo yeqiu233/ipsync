@@ -1216,3 +1216,54 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .migrationSecret{margin-top:12px;font-size:12px}
 .migrationTip{font-size:12px;line-height:1.6;margin-top:10px}
 @media(max-width:680px){.dnsReadActions>button,.dnsCreateActions>button,.dnsLinkActionBar>button{height:31px;min-height:31px;padding:4px 8px;font-size:11px;flex:0 0 auto}.migrationGroupGrid{grid-template-columns:1fr}}
+
+/* V1.10.28: consistent compact controls, clean DNS record workspace and connection tabs. */
+#settings .dnsManagedBody>.dnsResults:not(:empty){display:flex;flex-direction:column;gap:0;background:var(--surface);padding:0;margin:8px 0 0;border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0;box-shadow:none}
+#settings .dnsManagedBody>.dnsResults:empty{display:none!important}
+#settings .dnsResults>.dnsBulkBar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 11px;margin:0;border:0;border-bottom:1px solid var(--line);background:var(--surface)}
+#settings .dnsListInfo{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;line-height:1.4}
+#settings .dnsListInfo strong{font-size:13px;font-weight:650;white-space:nowrap}
+#settings .dnsRecordTotal{font-size:12px;color:var(--muted);white-space:nowrap}
+#settings .dnsSelectedCount{display:inline-flex;align-items:center;min-height:23px;padding:3px 7px;border-radius:5px;background:var(--surface2);color:var(--muted);white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}
+#settings .dnsSelectedCount.hasSelection{color:var(--accent);background:var(--soft)}
+#settings .dnsBulkActions,.ipgGroupActions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;min-width:0}
+#settings .dnsBulkActions>button,.ipgSectionHead .ipgGroupActions>button,.ipgSideControls>.ipgNew{height:34px;min-height:34px;padding:5px 12px;margin:0;border-radius:6px;font-size:12px;line-height:1.3;font-weight:550;white-space:nowrap;background:var(--soft);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));box-shadow:none}
+#settings .dnsBulkActions>button.danger,.ipgSectionHead .ipgGroupActions>button.danger{color:var(--bad);background:var(--surface);border-color:color-mix(in srgb,var(--bad) 30%,var(--line))}
+.ipgSectionHead .ipgGroupActions>button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+#settings .dnsBulkActions>button.dnsFilterToggle.active{background:var(--accent);border-color:var(--accent);color:#fff}
+#settings .dnsBulkActions>button:disabled,.ipgSectionHead .ipgGroupActions>button:disabled{opacity:.48;cursor:not-allowed}
+#settings .dnsResults>.dnsRecordScroll{border:0;border-radius:0;box-shadow:none;margin:0;padding:0;max-width:100%;background:var(--surface)}
+#settings .dnsRecordTable{min-width:990px;table-layout:auto;margin:0}
+#settings .dnsRecordTable :is(th,td){padding:8px 10px;vertical-align:middle}
+#settings .dnsRecordTable thead :is(th,th:first-child){background:var(--surface2)}
+#settings .dnsRecordTable thead .dnsActionHead{width:1%;white-space:nowrap;text-align:center}
+#settings .dnsRecordTable .dnsActionCell{width:1%;min-width:178px;white-space:nowrap}
+#settings .dnsRowActions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:nowrap;gap:5px}
+#settings .dnsRowActions>button{height:28px;min-height:28px;min-width:43px;padding:3px 7px;margin:0;border-radius:5px;font-size:11px;line-height:1.3;font-weight:550;color:var(--accent);background:var(--soft);border:1px solid color-mix(in srgb,var(--accent) 32%,var(--line));box-shadow:none;white-space:nowrap}
+#settings .dnsRowActions>button:first-child{min-width:61px}
+#settings .dnsRowActions>button[aria-expanded=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+#settings .dnsRowActions>button.danger{color:var(--bad);background:var(--surface);border:1px solid color-mix(in srgb,var(--bad) 28%,var(--line))}
+#settings .dnsRowActions>button.danger:hover:not(:disabled),#settings .dnsBulkActions>button.danger:hover:not(:disabled),.ipgSectionHead .ipgGroupActions>button.danger:hover:not(:disabled){background:var(--badBg);border-color:var(--bad)}
+#settings .dnsRowActions>button:not(.danger):not([aria-expanded=true]):hover:not(:disabled),#settings .dnsBulkActions>button.secondary:not(.active):hover:not(:disabled),.ipgSectionHead .ipgGroupActions>button.secondary:hover:not(:disabled){border-color:var(--accent)}
+#settings .dnsRecordTable .dnsEmptyCell{height:65px;text-align:center;color:var(--muted);font-size:12px;background:var(--surface);position:static}
+#settings .dnsResults>.errorText{padding:8px 11px;margin:0;border-top:1px solid var(--line)}
+.ipgSectionHead{align-items:center}
+.ipgSectionHead>.ipgGroupActions{flex:0 1 auto}
+.ipgSideControls>.ipgNew{width:100%;margin-bottom:8px}
+#settings .settingsIntro>.profileTabs{display:flex;align-items:center;gap:8px;grid-column:1/-1;min-width:0;width:100%;margin:9px 0 0;padding:8px 0 0;border-top:1px solid var(--line);flex-wrap:nowrap}
+#settings .profileTabList{display:flex;align-items:center;gap:4px;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:thin;padding:3px;background:var(--surface2);border:1px solid var(--line);border-radius:7px}
+#settings .profileTabs .profileTab{height:30px;min-height:30px;padding:4px 13px;line-height:1.3;border:1px solid transparent;border-radius:5px;white-space:nowrap;font-size:12px;font-weight:550;max-width:190px;overflow:hidden;text-overflow:ellipsis;flex:none;color:var(--muted);background:transparent;box-shadow:none;margin:0}
+#settings .profileTabList>.profileTab.active{background:var(--surface);border-color:color-mix(in srgb,var(--accent) 42%,var(--line));color:var(--accent);font-weight:650}
+#settings .profileTabList>.profileTab:not(.active):hover{color:var(--accent);background:var(--soft)}
+#settings .profileTabs>.profileAdd{height:32px;min-height:32px;padding:4px 11px;background:var(--soft);border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));color:var(--accent);border-radius:6px;font-weight:600;flex:none}
+#settings .profileTabs>.profileAdd:hover{border-color:var(--accent)}
+@media(max-width:680px){
+ #settings .dnsResults>.dnsBulkBar{padding:8px;gap:7px}
+ #settings .dnsListInfo{width:100%;gap:7px}
+ #settings .dnsBulkActions,.ipgSectionHead>.ipgGroupActions{width:100%;justify-content:flex-start;gap:5px}
+ #settings .dnsBulkActions>button,.ipgSectionHead .ipgGroupActions>button,.ipgSideControls>.ipgNew{height:31px;min-height:31px;padding:4px 8px;font-size:11px}
+ #settings .settingsIntro>.profileTabs{gap:6px;margin-top:7px;padding-top:7px}
+ #settings .profileTabList{flex:0 1 auto}
+ #settings .profileTabs .profileTab{max-width:130px;padding-inline:9px}
+ #settings .profileTabs>.profileAdd{max-width:none;padding-inline:8px;font-size:11px}
+}
