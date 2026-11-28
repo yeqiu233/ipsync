@@ -1066,3 +1066,36 @@ button.danger:disabled{border-color:var(--line)}
 #qualityStatusModule .qualityRankActions button{min-height:27px;height:27px;padding:3px 8px;font-size:11px;border-radius:5px;margin:0}
 @container (min-width:900px){#qualityStatusModule .qualityRankGrid:has(>.qualityRankGroup:nth-child(2)){grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:0 14px}#qualityStatusModule .qualityRankGroup:has(+.qualityRankGroup){border-right:1px solid var(--line);padding-right:16px}#qualityStatusModule .qualityRankGroup .qualityRankRow:last-child{border-bottom:0}}
 @media(max-width:480px){#qualityStatusModule .qualityRankGrid{padding:0 7px}#qualityStatusModule .qualityRankRow{grid-template-columns:23px minmax(0,1fr) auto;gap:6px;padding:8px 2px;min-height:54px}#qualityStatusModule .qualityRankNumber{width:22px;height:24px}#qualityStatusModule .qualityRankStats{gap:5px}#qualityStatusModule .qualityRankShare{min-width:35px;font-size:10px}#qualityStatusModule .qualityRankActions{gap:3px}#qualityStatusModule .qualityRankActions button{padding:3px 5px;min-width:0}#qualityStatusModule .qualityRankName{font-size:12px}#qualityStatusModule .qualityListHead{padding:10px}}
+
+/* V1.10.24: viewport-aware rank paging and structured runtime log workspace */
+#qualityStatusModule .qualityRankGrid{display:grid;grid-template-columns:repeat(var(--rank-cols,1),minmax(0,1fr));grid-template-rows:repeat(var(--rank-rows,1),54px);grid-auto-flow:column;align-content:start;gap:0 14px;padding:0 12px}
+#qualityStatusModule .qualityRankGrid>.qualityRankRow{min-height:0;height:54px;padding:6px 4px;gap:8px}
+#qualityStatusModule .qualityAutoPager{justify-content:flex-end;flex-wrap:wrap;margin:0;padding:5px 10px;gap:6px;min-height:36px}
+#qualityStatusModule .qualityAutoPager :is(input,button){height:26px;min-height:26px;margin:0;padding:2px 6px}
+#qualityStatusModule .qualityAutoSize{font-size:11px;color:var(--muted);padding:4px 7px;border:1px solid var(--line);border-radius:5px;background:var(--surface2)}
+body:has(#logsView:not([hidden])){overflow:hidden}
+body:has(#logsView:not([hidden])) .workspace{height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;width:100%;max-width:none;margin:0;overflow:hidden}
+#logsView:not([hidden]){display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}
+#logsView>.logCategoryNav{flex:none;justify-content:flex-start}
+#logsView .logManagement{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;padding:0;margin:0;overflow:hidden}
+#logsView .logToolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;flex:none;flex-wrap:wrap}
+#logsView .logFilters{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin-left:auto}
+#logsView .logToolbar :is(button,input,select){height:32px;min-height:32px;font-size:12px;padding:4px 9px;margin:0;border-radius:6px}
+#logsView .logFilters select{width:126px}
+#logsView .logFilters input{width:190px}
+#logsView .logTableWrap{flex:1 1 0;min-height:0;overflow:auto}
+#logsView .logDataTable{width:100%;min-width:690px;table-layout:fixed;border-collapse:separate;border-spacing:0;text-align:left;font-size:12px;color:var(--text)}
+#logsView .logCategoryCol{width:100px}#logsView .logSourceCol{width:19%}#logsView .logLevelCol{width:80px}#logsView .logTimeCol{width:160px}
+#logsView .logDataTable th{position:sticky;top:0;z-index:1;background:var(--surface2);color:var(--muted);font-weight:550}
+#logsView .logDataTable :is(th,td){padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle;overflow-wrap:anywhere}
+#logsView .logDataTable tbody tr:hover{background:var(--surface2)}
+#logsView .logMessageCell{white-space:pre-wrap;line-height:1.5}
+#logsView .logTimeCell{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+#logsView .logDataTable .tag{margin:0;white-space:nowrap;padding:3px 7px;font-size:11px}
+#logsView .logEmpty{text-align:center;color:var(--muted);height:60px}
+#logsView .logFooter{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;flex:none;padding:4px 10px;border-top:1px solid var(--line);font-size:11px}
+#logsView #logPager{margin-left:auto;min-width:0}
+#logsView #logPager .listPager{border:0;padding:0;background:transparent}
+#logsView #logPager .listPager :is(input,select,button){min-height:28px;height:28px;margin:0;padding:3px 6px;font-size:11px}
+@media(max-width:680px){#logsView .logToolbar{padding:6px 8px}#logsView .logFilters{margin-left:0;justify-content:flex-start}#logsView .logFilters input{width:120px}#logsView .logFilters select{width:105px}#logsView .logDataTable :is(td,th){padding:8px}#qualityStatusModule .qualityRankGrid{padding:0 6px}#qualityStatusModule .qualityRankGrid>.qualityRankRow{gap:5px}}
