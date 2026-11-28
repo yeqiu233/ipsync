@@ -8,6 +8,29 @@ import time
 import main as core
 import server_storage as servers
 
+
+def permission_targets(remote,p):
+    # Preflight the whole tree, never follow symbolic links or special files.
+    root=remote.absolute(p);targets=[];pending=[root];skipped=0;seen=set()
+    while pending:
+        a=pending.pop()
+        if a in seen:raise core.SyncError('目录包含重复路径')
+        seen.add(a)
+        if len(seen)>2000:raise core.SyncError('递归操作最多2000项')
+        info=remote.conn.lstat(a)
+        if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+            skipped+=1;continue
+        if remote.conn.normalize(a)!=a:raise core.SyncError('禁止通过符号链接访问')
+        targets.append((a,info))
+        if stat.S_ISDIR(info.st_mode):
+            for child in remote.conn.listdir_attr(a):
+                n=child.filename
+                if n in ('.','..') or '/' in n or '\\' in n or any(ord(x)<32 or ord(x)==127 for x in n):raise core.SyncError('目录包含非法名称')
+                pending.append(a.rstrip('/')+'/'+n)
+            if len(pending)+len(seen)>2000:raise core.SyncError('递归操作最多2000项')
+    return targets,skipped
+
+
 class Terminals:
     def __init__(self, console):
         self.console=console
@@ -84,7 +107,7 @@ class Terminals:
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             ch=s['channel']
             if not ch:raise core.SyncError('终端尚未连接')
-            if action in ('permissions','chmod'):
+            if action in ('permissions','chmod','properties'):
                 remote=s['remote'];path=obj.get('path')
                 if not isinstance(path,str) or not path:raise core.SyncError('请选择文件或目录')
                 remote.verify(path,directory=obj.get('directory') is True)
@@ -92,9 +115,24 @@ class Terminals:
                 info=remote.conn.lstat(absolute)
                 if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):raise core.SyncError('不支持此路径类型')
                 mode=stat.S_IMODE(info.st_mode)
+                if action=='properties':
+                    result={'path':absolute,'name':path.rsplit('/',1)[-1],'directory':stat.S_ISDIR(info.st_mode),'size':None if stat.S_ISDIR(info.st_mode) else info.st_size,'mode':mode,'uid':info.st_uid,'gid':info.st_gid,'modified':info.st_mtime}
+                    if result['directory'] and obj.get('calculate') is True:
+                        targets,skipped=permission_targets(remote,path);result.update(size=sum(x.st_size for _,x in targets if stat.S_ISREG(x.st_mode)),files=sum(stat.S_ISREG(x.st_mode) for _,x in targets),folders=sum(stat.S_ISDIR(x.st_mode) for _,x in targets)-1,skipped=skipped)
+                    return result
                 if action=='chmod':
                     value=obj.get('mode')
                     if obj.get('confirm') is not True or type(value) is not int or not 0<=value<=0o7777 or obj.get('previous')!=mode:raise core.SyncError('权限已变化或参数无效，请重新确认')
+                    if obj.get('recursive') is True:
+                        if not stat.S_ISDIR(info.st_mode):raise core.SyncError('仅目录支持递归权限')
+                        targets,skipped=permission_targets(remote,path);changed=0
+                        for a,old in reversed(targets):
+                            try:
+                                now=remote.conn.lstat(a)
+                                if now.st_mode!=old.st_mode or remote.conn.normalize(a)!=a:raise core.SyncError('路径已变化')
+                                remote.conn.chmod(a,value);changed+=1
+                            except Exception as exc:raise core.SyncError('递归修改未完成，已修改 '+str(changed)+' 项：'+core.safe_error(exc)) from None
+                        return {'mode':value,'uid':info.st_uid,'gid':info.st_gid,'changed':changed,'skipped':skipped}
                     remote.conn.chmod(absolute,value);mode=stat.S_IMODE(remote.conn.lstat(absolute).st_mode)
                 return {'mode':mode,'uid':info.st_uid,'gid':info.st_gid}
             if action=='resize':

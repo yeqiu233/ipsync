@@ -1009,3 +1009,34 @@ button.danger:disabled{border-color:var(--line)}
 
 /* V1.10.21: separate system overview and quality statistics tabs. */
 #overviewMetrics[hidden],#statusPanel>.statusModule[hidden]{display:none!important}
+
+/* V1.10.22: compact statistics dashboard and file property dialogs */
+#statusPanel>#qualityStatusModule{background:transparent;border:0;box-shadow:none}
+#qualityStatusModule .moduleHeading[hidden]{display:none!important}
+#statusPanel #qualityStatusModule .qualityBody{padding:0;gap:8px}
+#statusPanel #qualityStatusModule .qualityToolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px;padding:12px 14px;background:var(--surface)}
+#qualityStatusModule .qualitySourceField{max-width:none;min-width:0;margin:0}
+#qualityStatusModule .qualitySourceControl{display:flex;flex-wrap:wrap;gap:6px}
+#qualityStatusModule .qualitySourceControl select{flex:1 1 200px;min-width:0;height:34px;min-height:34px;padding:5px 9px;font-size:12px}
+#qualityStatusModule .qualitySourceActions{display:flex;gap:6px;margin:0}
+#qualityStatusModule .qualitySourceActions:not(:has(button:not([hidden]))){display:none}
+#qualityStatusModule .qualitySourceControl button,#qualityStatusModule .qualityDays button{height:34px;min-height:34px;padding:5px 10px;font-size:12px}
+#qualityStatusModule .qualityDays{padding:0;gap:2px;border:0;background:transparent}
+#statusPanel #qualityStatusModule .qualityMeta{padding:6px 10px;background:var(--surface);font-size:11px}
+#qualityStatusModule .qualityMetrics{gap:8px;margin-bottom:8px}
+#qualityStatusModule .qualityMetric{padding:12px 15px;gap:3px;border-radius:8px}
+#qualityStatusModule .qualityMetric strong{font-size:25px}
+#qualityStatusModule .qualityRow{grid-template-columns:minmax(100px,190px) minmax(40px,1fr) 58px 60px 100px;gap:10px;padding:7px 14px;min-height:40px}
+#qualityStatusModule .qualityColumnHead{background:var(--surface2);color:var(--muted);font-size:12px;min-height:32px}
+#qualityStatusModule .qualityColumnHead span:nth-child(3),#qualityStatusModule .qualityColumnHead span:nth-child(4){text-align:right}
+#qualityStatusModule .qualityColumnHead span:last-child{text-align:center}
+#qualityStatusModule .qualityRowActions{gap:5px}
+#qualityStatusModule .qualityRowActions button{min-height:28px;padding:3px 8px;font-size:12px}
+#qualityStatusModule .panelFoot{background:transparent;padding:6px 10px;color:var(--muted);font-size:11px}
+.filePropertyGrid{display:grid;grid-template-columns:minmax(80px,125px) minmax(0,1fr);border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.filePropertyLabel,.filePropertyValue{padding:9px 12px;border-bottom:1px solid var(--line);min-width:0;overflow-wrap:anywhere;font-size:13px}
+.filePropertyLabel{background:var(--surface2);color:var(--muted);border-right:1px solid var(--line)}
+.filePropertyGrid>div:nth-last-child(-n+2){border-bottom:0}
+.filePropertyValue button{min-height:27px;padding:3px 8px;font-size:12px}
+@media(max-width:900px){#statusPanel #qualityStatusModule .qualityToolbar{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:680px){#qualityStatusModule .qualityRow{grid-template-columns:minmax(62px,1fr) minmax(25px,1fr) 34px 42px;gap:6px;padding:7px 8px}#qualityStatusModule .qualityRowActions{grid-column:1/-1}#qualityStatusModule .qualityColumnHead span:last-child{display:none}#qualityStatusModule .qualityDays{display:flex;flex-wrap:wrap}#qualityStatusModule .qualityDays button{flex:1}#qualityStatusModule .qualityMetric strong{font-size:21px}.filePropertyLabel,.filePropertyValue{padding:7px 8px}}

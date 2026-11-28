@@ -4,6 +4,8 @@ import hashlib
 import io
 import json
 import zipfile
+import tarfile
+import stat
 import xml.etree.ElementTree as ET
 import binascii
 import re
@@ -313,9 +315,109 @@ def directory_download(storage,p):
     return out.getvalue(),p.rsplit('/',1)[-1]+'.zip'
 
 
+
+# Archive operations are bounded and never overwrite existing destinations.
+ARCHIVE_LIMIT=100*1024*1024
+ARCHIVE_ITEMS=2000
+
+def metadata_tree(storage,root):
+    dirs=[root];files=[];seen={root}
+    for folder in dirs:
+        for e in children(storage,folder):
+            q=path(e['path'])
+            if q.rpartition('/')[0]!=folder or q in seen:raise core.SyncError('目录返回非法或重复路径')
+            seen.add(q)
+            if len(seen)>ARCHIVE_ITEMS:raise core.SyncError('目录超过2000项')
+            if e['directory']:dirs.append(q)
+            else:files.append(e)
+    return dirs,files
+
+def properties(storage,p,calculate=False):
+    e=find_entry(storage,p)
+    if not e:raise core.SyncError('文件或目录不存在')
+    result={**e,'service':storage.kind}
+    if storage.kind=='github':
+        result.update(repository=storage.cfg['owner']+'/'+storage.cfg['repo'],branch=storage.cfg['branch'])
+    if e['directory'] and calculate:
+        dirs,files=metadata_tree(storage,p)
+        result.update(size=sum(f['size'] for f in files) if all(type(f.get('size')) is int for f in files) else None,files=len(files),folders=len(dirs)-1)
+    return result
+
+def archive_operation(storage,p,obj):
+    if obj.get('confirm') is not True:raise core.SyncError('请确认压缩或解压')
+    storage.max_bytes=min(storage.max_bytes,ARCHIVE_LIMIT)
+    target=path(obj.get('target',''))
+    if target==p or target.rpartition('/')[0]!=p.rpartition('/')[0]:raise core.SyncError('目标必须位于源文件同一目录')
+    if find_entry(storage,target):raise core.SyncError('目标已存在，不允许覆盖')
+    if obj['action']=='compress':
+        if not target.lower().endswith('.zip'):raise core.SyncError('压缩文件须使用 .zip 后缀')
+        e=find_entry(storage,p)
+        if not e:raise core.SyncError('源不存在')
+        dirs,files=metadata_tree(storage,p) if e['directory'] else ([],[e])
+        if sum(f.get('size') or 0 for f in files)>ARCHIVE_LIMIT:raise core.SyncError('压缩源超过100 MiB')
+        out=io.BytesIO();offset=len(p.rpartition('/')[0])+1 if '/' in p else 0;total=0
+        with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+            for q in dirs:z.writestr(q[offset:]+'/',b'')
+            for f in files:
+                raw,_=storage.read(f['path']);total+=len(raw)
+                if total>ARCHIVE_LIMIT:raise core.SyncError('压缩源超过100 MiB')
+                z.writestr(f['path'][offset:],raw)
+        raw=out.getvalue();create(storage,target,raw)
+        return {'ok':True,'files':len(files)}
+    raw,_=storage.read(p)
+    dirs=set();files={};seen=set();total=0
+    def member(name,is_dir,size,reader):
+        nonlocal total
+        n=name.rstrip('/') if is_dir else name
+        if n in ('.','') and is_dir:return
+        if not n or n.startswith('/') or '\\' in n or re.match(r'^[A-Za-z]:',n) or any(x in ('','.','..') for x in n.split('/')) or any(ord(x)<32 or ord(x)==127 for x in n):raise core.SyncError('压缩包包含不安全路径')
+        if n in seen:raise core.SyncError('压缩包包含重复路径')
+        seen.add(n);total+=size
+        if len(seen)>ARCHIVE_ITEMS or total>ARCHIVE_LIMIT:raise core.SyncError('解压超过2000项或100 MiB')
+        parts=n.split('/')
+        for i in range(1,len(parts)):dirs.add('/'.join(parts[:i]))
+        if is_dir:dirs.add(n)
+        else:
+            data=reader()
+            if len(data)!=size:raise core.SyncError('压缩包内容长度异常')
+            files[n]=data
+        if len(dirs)+len(files)>ARCHIVE_ITEMS:raise core.SyncError('解压超过2000项')
+    try:
+        if p.lower().endswith('.zip'):
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                if len(z.infolist())>ARCHIVE_ITEMS:raise core.SyncError('压缩包超过2000项')
+                for i in z.infolist():
+                    mode=i.external_attr>>16
+                    if stat.S_IFMT(mode) not in (0,stat.S_IFREG,stat.S_IFDIR) or i.flag_bits&1:raise core.SyncError('不支持链接、特殊文件或加密压缩包')
+                    member(i.filename,i.is_dir(),i.file_size,lambda i=i:z.read(i))
+        elif p.lower().endswith(('.tar','.tar.gz','.tgz','.tar.bz2','.tbz2','.tar.xz','.txz')):
+            with tarfile.open(fileobj=io.BytesIO(raw),mode='r:*') as z:
+                for i in z:
+                    if not (i.isdir() or i.isfile()):raise core.SyncError('不支持链接或特殊文件')
+                    member(i.name,i.isdir(),i.size,lambda i=i:z.extractfile(i).read(ARCHIVE_LIMIT+1))
+        else:raise core.SyncError('不支持此压缩格式')
+    except (zipfile.BadZipFile,tarfile.TarError,OSError,RuntimeError,NotImplementedError) as exc:raise core.SyncError('压缩包读取失败或格式不支持') from exc
+    if dirs.intersection(files):raise core.SyncError('压缩包内文件与目录冲突')
+    # Validate entire archive before any destination write; Git has no empty directories.
+    try:
+        if storage.kind!='github':
+            for q in [target,*[target+'/'+n for n in sorted(dirs,key=lambda n:(n.count('/'),n))]]:
+                operate(storage,{'action':'mkdir','path':q,'confirm':True})
+        else:
+            for n in ['',*sorted(dirs)]:
+                prefix=n+'/' if n else ''
+                if not any(q.startswith(prefix) and q!=n for q in [*dirs,*files]):
+                    create(storage,target+'/'+prefix+'.gitkeep',b'')
+        for n,data in files.items():create(storage,target+'/'+n,data)
+    except Exception as exc:raise core.SyncError('解压未完成，原压缩包保留，目标可能有部分文件：'+core.safe_error(exc)) from None
+    return {'ok':True,'files':len(files)}
+
+
 def operate(storage, obj):
     action = obj.get('action')
     p = path(obj.get('path',''))
+    if action=='properties':return properties(storage,p,obj.get('calculate') is True)
+    if action in ('compress','extract'):return archive_operation(storage,p,obj)
     if obj.get('directory') is True:
         if action=='stat':
             snapshot=tree(storage,p)
