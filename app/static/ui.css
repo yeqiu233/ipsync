@@ -1312,3 +1312,25 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
  .terminalTextDialog .externalEditorBody>textarea,.terminalCommandDialog .externalEditorBody>textarea{min-height:95px;height:min(30dvh,240px);resize:none}
  .terminalClipboardMenu .sshContextItem{min-height:38px}
 }
+
+@media(max-width:680px){
+ /* Preserve the user's ability to scroll wide data rather than making the whole page wider. */
+ #overview,#settings,#tasksView,#dnsView,#logsView,#filesView,#terminalView{min-width:0;max-width:100%}
+ #settings .dnsFilterBar,#settings .dnsManagedBody,#settings .dnsLinkBody{min-width:0;max-width:100%}
+ #settings .dnsReadActions,#settings .dnsCreateActions,#settings .dnsLinkActionBar{min-width:0;justify-content:flex-start}
+ #settings .dnsReadActions>button:not([hidden]),#settings .dnsCreateActions>button,#settings .dnsLinkActionBar>button{flex:0 1 auto;min-height:34px}
+ #settings .dnsRecordScroll,.linkNamePreview,.historyScroll,.sampleTableScroll{max-width:100%;overflow:auto;overscroll-behavior-x:contain}
+ #logsView .logToolbar,#logsView .logFilters{min-width:0;width:100%}
+ #logsView .logFilters input{flex:1 1 90px;min-width:0}
+ #logsView .logFilters select{flex:0 1 105px;min-width:0}
+ #logsView .logFooter{align-items:center}
+ #logsView #logPager{max-width:100%}
+ #logsView #logPager .listPager{gap:4px;flex-wrap:wrap}
+ #terminalView .termCommandBar>input:not([type=checkbox]){min-width:60px}
+ #terminalView .termKeyBar{max-width:100%}
+ dialog.windowedDialog[open].resultDialog>.panel{flex:1 1 auto;min-height:0;max-height:100%;overflow:hidden}
+ dialog.windowedDialog .historyScroll{min-height:0}
+ dialog.windowedDialog .recordForm>.actions:last-child{position:sticky;bottom:0;background:var(--surface);padding:7px 0 0;z-index:2}
+ dialog.windowedDialog .terminalQuickChoice{min-height:40px}
+ .terminalTextDialog .externalEditorBody>textarea,.terminalCommandDialog .externalEditorBody>textarea{font-size:16px}
+}

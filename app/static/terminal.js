@@ -50,7 +50,7 @@ function terminalSelection(s){
 function copyTerminalText(value){
   if(!value)return false;
   const previous=document.activeElement,t=el('textarea');t.value=value;t.readOnly=true;t.className='terminalCopyProxy';
-  (document.querySelector('dialog[open]:last-of-type')||document.fullscreenElement||document.body).append(t);
+  (Array.from(document.querySelectorAll('dialog[open]')).at(-1)||document.fullscreenElement||document.body).append(t);
   let ok=false;try{t.focus({preventScroll:true});t.select();t.setSelectionRange(0,value.length);ok=document.execCommand('copy');}catch(_){}finally{t.remove();previous?.focus({preventScroll:true});}
   return ok;
 }
@@ -93,9 +93,9 @@ async function pasteFromClipboard(s){
   footer.append(button('取消',()=>d.close()),button('粘贴',()=>{const value=input.value;d.close();terminalPaste(s,value);},'primary'));input.focus();
 }
 
-function showTerminalMenu(s,x,y){
+function showTerminalMenu(s,x,y,selectionBeforeClick=''){
   document.querySelector('.sshContextMenu')?.dispatchEvent(new Event('dismiss'));
-  const selected=terminalSelection(s),menu=el('div',undefined,'sshContextMenu terminalClipboardMenu');menu.setAttribute('role','menu');
+  const selected=selectionBeforeClick||terminalSelection(s),menu=el('div',undefined,'sshContextMenu terminalClipboardMenu');menu.setAttribute('role','menu');
   const dismiss=()=>{menu.remove();document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',key,true);};
   const outside=e=>{if(!menu.contains(e.target))dismiss();},key=e=>{if(e.key==='Escape')dismiss();};
   menu.addEventListener('dismiss',dismiss,{once:true});
@@ -112,13 +112,13 @@ function setupClipboard(s){
   term.attachCustomKeyEventHandler(e=>{
     if(e.type!=='keydown'||e.altKey||!(e.ctrlKey||e.metaKey))return true;
     const key=e.key.toLowerCase();
-    if(key==='c'&&(term.hasSelection()||e.shiftKey||e.metaKey)){e.preventDefault();terminalCopy(s).catch(fail);return false;}
+    if(key==='c'&&(terminalSelection(s)||e.shiftKey||e.metaKey)){e.preventDefault();terminalCopy(s).catch(fail);return false;}
     if(key==='v')return false;
     return true;
   });
   screen.addEventListener('copy',e=>{const value=terminalSelection(s);if(!value||!e.clipboardData)return;e.clipboardData.setData('text/plain',value);e.preventDefault();e.stopImmediatePropagation();},true);
   screen.addEventListener('paste',e=>{if(!e.clipboardData)return;const value=e.clipboardData.getData('text/plain');e.preventDefault();e.stopImmediatePropagation();terminalPaste(s,value);},true);
-  screen.addEventListener('contextmenu',e=>{e.preventDefault();showTerminalMenu(s,e.clientX,e.clientY);});
+  let rightSelection='';screen.addEventListener('pointerdown',e=>{rightSelection=e.button===2?terminalSelection(s):'';},true);screen.addEventListener('contextmenu',e=>{e.preventDefault();showTerminalMenu(s,e.clientX,e.clientY,rightSelection);rightSelection='';});
 }
 async function poll(s){if(!s.connected||!sessions.has(s.key))return;try{const started=performance.now(),r=await call('poll',{id:s.id});if(!sessions.has(s.key))return;const now=performance.now();if(!s.latencyAt||now-s.latencyAt>=3000){s.latency=Math.round(now-started);s.latencyAt=now;if(s.latencyNode)s.latencyNode.textContent=s.latency+' ms';}if(r.data){const osc=s.oscReports||0;s.term.write(Uint8Array.from(atob(r.data),c=>c.charCodeAt(0)),()=>{if(!sessions.has(s.key))return;if((s.oscReports||0)===osc)readPromptDirectory(s);followDirectory(s);});}followDirectory(s);if(r.closed){s.connected=false;s.term.writeln('\r\n[连接已结束]');draw();return;}}catch(e){s.connected=false;s.term.writeln('\r\n[连接已断开，请重新连接]');status(e.message);draw();return;}s.timer=setTimeout(()=>poll(s),180);}
 async function close(key){const s=sessions.get(key);if(!s)return;if(s.controller?.state.busy){status('文件操作正在进行，请完成后关闭。');return;}sessions.delete(key);s.connected=false;clearTimeout(s.timer);if(s.id)call('close',{id:s.id}).catch(()=>{});s.term.dispose();fitObserver.unobserve(s.screen);s.screen.remove();s.files.remove();if(active===key)active=[...sessions.keys()].at(-1)||null;draw();}
