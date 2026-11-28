@@ -1587,3 +1587,6 @@ button.fmAudioQueuePick{flex:1;min-width:0;text-align:left;background:none;borde
 .fmAudioQueueRow.active .fmAudioQueuePick{font-weight:700}
 .fmAudioQueueRow>.secondary{flex:none}
 @media(max-width:680px){.fmAudioQueueTools>.muted{margin-left:0}.fmAudioQueueList{max-height:28dvh}}
+
+/* Touch file rows use long-press context menus; retain normal scrolling. */
+@media (any-pointer:coarse){.fmTableWrap,.fmTable tbody tr,.fmTable .fmFileName,.fmTable .fmFileName *{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}.fmTable .fmFileName,.fmTable .fmFileName *{-webkit-user-drag:none}}
