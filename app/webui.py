@@ -1289,7 +1289,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.53'
+        server_version = 'SyncConsole/1.10.54'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1406,6 +1406,7 @@ def make_handler(console, username, password):
             self.serve_media(entry[1],head=head,frozen_cfg=entry[2])
         def do_HEAD(self):
             path=urlsplit(self.path).path
+            if path=='/api/joplin/resource': self.do_GET();return
             if path.startswith('/api/storage/play/'):
                 self.media_capability(path,head=True);return
             if path=='/api/storage/media' and self.authorized():
@@ -1491,11 +1492,14 @@ def make_handler(console, username, password):
                     if self.headers.get('Sec-Fetch-Site') == 'cross-site':
                         self.send(403, {'error':'请求来源校验失败'});return
                     q=parse_qs(urlsplit(self.path).query)
-                    conn,response,kind,name,length=joplin_bridge.open_resource(console.data,q)
+                    conn,response,kind,name,length=joplin_bridge.open_resource(console.data,q,self.headers.get('Range'))
                     try:
                         self.close_connection=True
-                        self.send_response(200)
+                        self.send_response(response.status)
                         self.send_header('Content-Type',kind)
+                        content_range=response.getheader('Content-Range','')
+                        if response.status in (206,416) and re.fullmatch(r'bytes (?:\d+-\d+|\*)/\d+',content_range):self.send_header('Content-Range',content_range)
+                        if response.getheader('Accept-Ranges')=='bytes':self.send_header('Accept-Ranges','bytes')
                         if length is not None:self.send_header('Content-Length',str(length))
                         if kind=='application/octet-stream' or q.get('download',[''])[0]=='1':
                             self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(name,safe=''))
@@ -1505,6 +1509,7 @@ def make_handler(console, username, password):
                         self.send_header('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
                         self.send_header('Connection','close')
                         self.end_headers()
+                        if self.command=='HEAD':return
                         try:
                             remaining=joplin_bridge.MAX_STREAM
                             while remaining:

@@ -1,4 +1,6 @@
-# IP Sync V1.10.53
+# IP Sync V1.10.54
+
+Joplin：新增正文待办勾选、查找替换、字数统计、字号及专注编辑、最近访问、笔记模板、高级搜索、缓存统计、附件上传进度及单段 HTTP Range。无 AI 依赖。在线更新后执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件。
 
 Joplin 增强：专业 Markdown 编辑器、受限无损富文本、简单表格编辑、目录、打印/PDF、快捷键、置顶、全局标签管理、空笔记本回收与恢复、属性、冲突对比合并、同步进度、定时 JEX 备份、已有 WebDAV 连接组复用、流式附件传输（默认 5 MiB，可设至 100 MiB）。先在线更新，再执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件，不重构 IP Sync 镜像。实际 Joplin 容器及 WebDAV 兼容性仍需验证。
 

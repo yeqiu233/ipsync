@@ -128,14 +128,19 @@ def upload_stream(data_dir, query, source, size):
     finally:
         conn.close()
 
-def open_resource(data_dir, query):
+def open_resource(data_dir, query, byte_range=None):
     route = '/resource?' + transfer_query(query)
     conn = UnixConnection(Path(data_dir) / 'joplin' / 'bridge.sock')
     conn.timeout = 330
     try:
-        conn.request('GET', route)
+        headers = {}
+        if byte_range:
+            if len(byte_range) > 100 or not re.fullmatch(r'bytes=\d*-\d*', byte_range):
+                raise core.SyncError('仅支持单段附件读取')
+            headers['Range'] = byte_range
+        conn.request('GET', route, headers=headers)
         response = conn.getresponse()
-        if response.status != 200:
+        if response.status not in (200, 206, 416):
             raise core.SyncError(bridge_error(response))
         kind = response.getheader('Content-Type', '')
         kind = kind if INLINE_MIME.fullmatch(kind) else 'application/octet-stream'

@@ -44,7 +44,12 @@ class JoplinPreviewRenderer(PreviewRenderer):
 def render(text, joplin=False):
     md = MarkdownIt('gfm-like2', {'html':False, 'linkify':False, 'alerts':False, 'maxNesting':40}, renderer_cls=JoplinPreviewRenderer if joplin else PreviewRenderer)
     tokens = md.parse(text)
+    lines = text.split('\n')
     for token in tokens:
+        if joplin and token.type == 'list_item_open' and token.map:
+            line = token.map[0]
+            if line < len(lines) and re.match(r'^ {0,3}(?:[-+*]|\d+[.)])[ \t]+\[[ xX]\](?:[ \t]|$)', lines[line]):
+                token.attrSet('data-jp-task', str(line))
         if token.map and token.block and token.nesting >= 0 and token.type != 'inline':
             token.attrSet('data-md-line', str(token.map[0]))
     return md.renderer.render(tokens, md.options, {})

@@ -24,7 +24,7 @@ function interval(p){return [1,5,10,30,60].includes(p?.interval)?p.interval:0;}
 function recordSync(p,ok,automatic){p.syncHistory=[{time:new Date().toISOString(),ok,automatic},...(p.syncHistory||[])].slice(0,30);persist();}
 function changed(p){p.pending=true;if(interval(p))p.nextSync=Date.now()+30000;persist();}
 function attachmentLimit(p){return [5,10,20,50,100].includes(p?.attachmentMiB)?p.attachmentMiB:5;}
-function publicState(){return {ok:true,bridgeVersion:4,backupJob,syncJob,transferBusy,active:state.active,busy,lastError,profiles:Object.fromEntries(Object.entries(state.profiles).map(([k,p])=>[k,{url:p.url,username:p.username,lastSync:p.lastSync||null,configured:!!p.configured,verified:!!p.verified,editing:!!p.editing,interval:interval(p),pending:!!p.pending,nextSync:p.nextSync||null,attachmentMiB:attachmentLimit(p),favorites:Array.isArray(p.favorites)?p.favorites:[],syncHistory:Array.isArray(p.syncHistory)?p.syncHistory:[],backupDays:[0,1,3,7,30].includes(p.backupDays)?p.backupDays:0,backupKeep:[3,5,10,20].includes(p.backupKeep)?p.backupKeep:10,nextBackup:p.nextBackup||null,pins:Array.isArray(p.pins)?p.pins:[]}]))};}
+function publicState(){return {ok:true,bridgeVersion:5,backupJob,syncJob,transferBusy,active:state.active,busy,lastError,profiles:Object.fromEntries(Object.entries(state.profiles).map(([k,p])=>[k,{url:p.url,username:p.username,lastSync:p.lastSync||null,configured:!!p.configured,verified:!!p.verified,editing:!!p.editing,interval:interval(p),pending:!!p.pending,nextSync:p.nextSync||null,attachmentMiB:attachmentLimit(p),favorites:Array.isArray(p.favorites)?p.favorites:[],syncHistory:Array.isArray(p.syncHistory)?p.syncHistory:[],backupDays:[0,1,3,7,30].includes(p.backupDays)?p.backupDays:0,backupKeep:[3,5,10,20].includes(p.backupKeep)?p.backupKeep:10,nextBackup:p.nextBackup||null,pins:Array.isArray(p.pins)?p.pins:[]}]))};}
 function syncProgress(output){
  const progress={},keys={'created remote':'createRemote','updated remote':'updateRemote','deleted remote':'deleteRemote','created local':'createLocal','updated local':'updateLocal','deleted local':'deleteLocal'};
  for(const m of output.matchAll(/\b(Created|Updated|Deleted)\s+(remote|local)\s+items\s*:\s*(\d+)/gi))progress[keys[(m[1]+' '+m[2]).toLowerCase()]]=Number(m[3]);
@@ -125,7 +125,7 @@ async function listAll(t,route,fields){
  throw new Error('项目数量过多');
 }
 const noteTags=(t,n)=>listAll(t,'/notes/'+n+'/tags','id,title');
-const resources=(t,n)=>listAll(t,'/notes/'+n+'/resources','id,title,filename,mime,size,encryption_applied');
+const resources=(t,n)=>listAll(t,'/notes/'+n+'/resources','id,title,filename,mime,size,encryption_applied,encryption_blob_encrypted');
 function fileName(name){check(typeof name==='string'&&name.length>0&&name.length<=200&&!/[\x00-\x1f\x7f/\\]/.test(name),'附件名称无效');return name;}
 function fileData(data,limit=MAX_ATTACHMENT){check(typeof data==='string'&&data.length<=Math.ceil(MAX_ATTACHMENT/3)*4&&data.length%4===0&&/^[A-Za-z0-9+/]*={0,2}$/.test(data),'附件编码无效或过大');const b=Buffer.from(data,'base64');check(b.length>0&&b.length<=limit,'附件超过当前配置的大小上限');return b;}
 async function addResource(t,name,bytes){
@@ -134,7 +134,7 @@ async function addResource(t,name,bytes){
  check(res.ok,'创建附件失败（HTTP '+res.status+'）');const r=await res.json();check(id(r.id),'附件 ID 无效');return r;
 }
 async function readResource(t,r,limit=MAX_ATTACHMENT){
- check(!r.encryption_applied,'附件尚未解密');check(!r.size||Number(r.size)<=limit,'附件超过当前配置的大小上限');await ensureApi(t);
+ check(!r.encryption_applied&&!r.encryption_blob_encrypted,'附件尚未解密');check(!r.size||Number(r.size)<=limit,'附件超过当前配置的大小上限');await ensureApi(t);
  const res=await fetch(base+'/resources/'+r.id+'/file?'+new URLSearchParams({token:configured(t).token}),{signal:AbortSignal.timeout(30000)});
  check(res.ok,'附件读取失败或未同步完成');const reader=res.body.getReader();let size=0,chunks=[];
  try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;check(size<=limit,'附件超过当前配置的大小上限');chunks.push(Buffer.from(value));}}finally{await reader.cancel().catch(()=>{});}
@@ -193,15 +193,35 @@ function transferContext(o){check(mode(o.target)&&o.target===state.active,'同�
 const inlineMime=/^(?:image\/(?:png|jpeg|gif|webp)|audio\/(?:mpeg|ogg|wav|mp4|webm|flac|x-wav)|video\/(?:mp4|webm|ogg)|application\/pdf)$/;
 function safeResourceName(item){return String(item.filename||item.title||item.id).replace(/[\x00-\x1f\x7f/\\]/g,'_').slice(0,200)||'attachment';}
 function byteLimiter(max,expected=null){let total=0;return new Transform({transform(chunk,enc,cb){total+=chunk.length;cb(total>max?Error('附件超过大小限制'):null,total>max?undefined:chunk);},flush(cb){cb(expected!==null&&total!==expected?Error('附件长度不一致'):null);}});}
-async function sendResource(o,res){
+function parseRange(value,size){
+ if(!value)return null;
+ const m=/^bytes=(\d*)-(\d*)$/.exec(value);
+ if(!m||(!m[1]&&!m[2])||!Number.isSafeInteger(size)||size<=0)return false;
+ let start,end;
+ if(!m[1]){const suffix=Number(m[2]);if(!Number.isSafeInteger(suffix)||suffix<=0)return false;start=Math.max(0,size-suffix);end=size-1;}
+ else{start=Number(m[1]);end=m[2]?Number(m[2]):size-1;if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=size||end<start)return false;end=Math.min(end,size-1);}
+ return {start,end,length:end-start+1};
+}
+async function* selectRange(stream,start,length){
+ let skip=start,remaining=length;
+ for await(const chunk of stream){if(skip>=chunk.length){skip-=chunk.length;continue;}const b=chunk.subarray(skip,skip+remaining);skip=0;remaining-=b.length;if(b.length)yield b;if(!remaining)break;}
+ check(remaining===0,'附件内容不完整');
+}
+async function sendResource(o,res,range){
  const p=transferContext(o),t=o.target;check(id(o.resource),'附件 ID 无效');
- const item=(await resources(t,o.id)).find(x=>x.id===o.resource);check(item&&!item.encryption_applied,'附件不属于该笔记或尚未解密');
+ const owner=await japi(t,'GET','/notes/'+o.id,{fields:'id,is_locked,encryption_applied,deleted_time',include_deleted:'1',include_conflicts:'1'});check(owner&&!owner.is_locked&&!owner.encryption_applied,'笔记尚未解密或被锁定');
+ const item=(await resources(t,o.id)).find(x=>x.id===o.resource);check(item&&!item.encryption_applied&&!item.encryption_blob_encrypted,'附件不属于该笔记或尚未解密');
  const limit=attachmentLimit(p)*1024*1024;check(!item.size||Number(item.size)<=limit,'附件超过配置上限');
  await ensureApi(t);const upstream=await fetch(base+'/resources/'+item.id+'/file?'+new URLSearchParams({token:p.token}),{headers:{'Accept-Encoding':'identity'},signal:AbortSignal.timeout(300000)});
  check(upstream.ok&&upstream.body,'附件尚未下载或读取失败');
  const length=upstream.headers.get('content-length');if(length!==null&&(!/^\d+$/.test(length)||Number(length)>limit)){await upstream.body.cancel();throw Error('附件超过配置上限');}
  const mime=inlineMime.test(item.mime||'')?item.mime:'application/octet-stream';
- res.setHeader('Content-Type',mime);res.setHeader('X-Joplin-Name',encodeURIComponent(safeResourceName(item)));if(length!==null)res.setHeader('Content-Length',length);
+ res.setHeader('Content-Type',mime);res.setHeader('X-Joplin-Name',encodeURIComponent(safeResourceName(item)));
+ if(length!==null){const total=Number(length),r=parseRange(range,total);res.setHeader('Accept-Ranges','bytes');
+  if(r===false){await upstream.body.cancel();res.statusCode=416;res.setHeader('Content-Range','bytes */'+total);res.setHeader('Content-Length','0');res.end();return;}
+  if(r){res.statusCode=206;res.setHeader('Content-Range','bytes '+r.start+'-'+r.end+'/'+total);res.setHeader('Content-Length',String(r.length));const source=Readable.fromWeb(upstream.body);await pipeline(Readable.from(selectRange(source,r.start,r.length)),byteLimiter(r.length,r.length),res);return;}
+  res.setHeader('Content-Length',length);
+ }
  await pipeline(Readable.fromWeb(upstream.body),byteLimiter(limit,length===null?null:Number(length)),res);
 }
 async function attachStream(t,p,o,file){
@@ -282,9 +302,15 @@ async function handle(o){
   snapshot(t,n);const result=await japi(t,'PUT','/notes/'+n.id,{}, {title:cleanTitle(o.title),body:cleanBody(o.body)});changed(p);return result;
  }
  if(a==='folders_deleted')return japi(t,'GET','/folders',{fields:folderFields,include_deleted:'1',limit:100,page:page(o.page),order_by:'deleted_time',order_dir:'DESC'});
+ if(a==='health'){
+  const counts=readSafety(t,`SELECT (SELECT count(*) FROM notes WHERE coalesce(deleted_time,0)=0 AND coalesce(is_conflict,0)=0) AS notes,(SELECT count(*) FROM folders WHERE coalesce(deleted_time,0)=0) AS folders,(SELECT count(*) FROM notes WHERE coalesce(deleted_time,0)<>0) AS trash,(SELECT count(*) FROM notes WHERE coalesce(is_conflict,0)<>0 AND coalesce(deleted_time,0)=0) AS conflicts,(SELECT count(*) FROM notes WHERE coalesce(encryption_applied,0)<>0) AS encrypted,(SELECT count(*) FROM resources) AS resources`,[]);return {counts,lastSync:p.lastSync||null,pending:!!p.pending};
+ }
+ if(a==='templates')return {items:Array.isArray(p.templates)?p.templates:[]};
+ if(a==='template_save'){check(typeof o.title==='string'&&o.title.trim()&&o.title.length<=120&&typeof o.body==='string'&&Buffer.byteLength(o.body)<=100000,'模板内容无效或过长');const items=Array.isArray(p.templates)?p.templates:[];const existing=o.key?items.find(x=>x.key===o.key):null;check(!o.key||existing,'模板不存在');check(existing||items.length<30,'最多保存 30 个模板');const item={key:existing?.key||crypto.randomBytes(12).toString('hex'),title:o.title.trim(),body:o.body};p.templates=existing?items.map(x=>x.key===item.key?item:x):[...items,item];persist();return {item};}
+ if(a==='template_delete'){check(o.confirm===true,'请确认删除模板');p.templates=(p.templates||[]).filter(x=>x.key!==o.key);persist();return {ok:true};}
  if(a==='notes'){
   const q=noteQuery(o);
-  if(o.filter==='favorites'||o.filter==='pins'){const ids=(o.filter==='pins'?p.pins||[]:p.favorites||[]).slice().reverse(),slice=ids.slice((q.page-1)*50,q.page*50),items=[];for(const x of slice){if(!id(x))continue;try{const n=await japi(t,'GET','/notes/'+x,{fields,include_deleted:'1',include_conflicts:'1'});if(n&&!n.deleted_time)items.push(n);}catch{}}return {items,has_more:ids.length>q.page*50};}
+  if(['favorites','pins','recent'].includes(o.filter)){const ids=(o.filter==='recent'?p.recent||[]:o.filter==='pins'?p.pins||[]:p.favorites||[]).slice().reverse(),slice=ids.slice((q.page-1)*50,q.page*50),items=[];for(const x of slice){if(!id(x))continue;try{const n=await japi(t,'GET','/notes/'+x,{fields,include_deleted:'1',include_conflicts:'1'});if(n&&!n.deleted_time)items.push(n);}catch{}}return {items,has_more:ids.length>q.page*50};}
   if(o.filter==='trash'||o.filter==='conflicts'){
    const trash=o.filter==='trash',r=await japi(t,'GET','/notes',{...q,include_deleted:trash?'1':'0',include_conflicts:'1',order_by:trash?'deleted_time':'is_conflict',order_dir:'DESC'});
    const items=(r.items||[]).filter(n=>trash?!!n.deleted_time:!!n.is_conflict&&!n.deleted_time);return {items,has_more:!!r.has_more&&items.length===(r.items||[]).length&&items.length>0};
@@ -296,7 +322,7 @@ async function handle(o){
  }
  if(a==='note'){
   check(id(o.id),'笔记 ID 无效');const note=await japi(t,'GET','/notes/'+o.id,{fields:fullFields,include_deleted:'1',include_conflicts:'1'});
-  return {...note,tags:await noteTags(t,o.id)};
+  const tags=await noteTags(t,o.id);if(o.visit===true&&!note.deleted_time&&!note.is_locked&&!note.encryption_applied){p.recent=[...(p.recent||[]).filter(x=>x!==note.id),note.id].slice(-100);persist();}return {...note,tags};
  }
  if(a==='save'){
   const n=await checkedNote(t,p,o);const values={title:cleanTitle(o.title),body:cleanBody(o.body)};if(n.title!==values.title||n.body!==values.body)snapshot(t,n);const result=await japi(t,'PUT','/notes/'+o.id,{fields:fullFields},values);changed(p);return result;
@@ -348,7 +374,7 @@ async function handle(o){
   if(o.parent)await destination(t,o.parent);const result=await japi(t,'PUT','/folders/'+f.id,{}, {deleted_time:0,parent_id:o.parent||''});changed(p);return result;
  }
  if(a==='resources'||a==='resource_file'){
-  check(id(o.id),'笔记 ID 无效');const list=await resources(t,o.id);if(a==='resources')return {items:list};
+  check(id(o.id),'笔记 ID 无效');const owner=await japi(t,'GET','/notes/'+o.id,{fields:'id,is_locked,encryption_applied,deleted_time',include_deleted:'1',include_conflicts:'1'});check(owner&&!owner.is_locked&&!owner.encryption_applied,'笔记尚未解密或被锁定');const list=await resources(t,o.id);if(a==='resources')return {items:list};
   check(id(o.resource),'附件 ID 无效');const item=list.find(x=>x.id===o.resource);check(item,'附件不属于当前笔记');return readResource(t,item,Math.min(MAX_ATTACHMENT,attachmentLimit(p)*1024*1024));
  }
  if(a==='attach'){
@@ -380,7 +406,7 @@ const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost'),oParams=Object.fromEntries(url.searchParams);
   if(req.method==='GET'&&url.pathname==='/resource'){
-   check(!busy&&!stopping,'正在同步，请稍后刷新');await serial(()=>sendResource(oParams,res));return;
+   check(!busy&&!stopping,'正在同步，请稍后刷新');await serial(()=>sendResource(oParams,res,req.headers.range));return;
   }
   if(req.method==='POST'&&url.pathname==='/upload'){
    const result=await receiveResource(oParams,req);res.end(JSON.stringify(result));return;
