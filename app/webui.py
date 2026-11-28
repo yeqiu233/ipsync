@@ -6,6 +6,7 @@ from urllib.parse import quote
 import fcntl
 import hmac
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -1288,7 +1289,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.52'
+        server_version = 'SyncConsole/1.10.53'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1486,6 +1487,33 @@ def make_handler(console, username, password):
                 if self.headers.get('Sec-Fetch-Site')=='cross-site': self.send(403,{'error':'请求来源校验失败'});return
                 self.serve_media(urlsplit(self.path).query);return
             try:
+                if path == '/api/joplin/resource':
+                    if self.headers.get('Sec-Fetch-Site') == 'cross-site':
+                        self.send(403, {'error':'请求来源校验失败'});return
+                    q=parse_qs(urlsplit(self.path).query)
+                    conn,response,kind,name,length=joplin_bridge.open_resource(console.data,q)
+                    try:
+                        self.close_connection=True
+                        self.send_response(200)
+                        self.send_header('Content-Type',kind)
+                        if length is not None:self.send_header('Content-Length',str(length))
+                        if kind=='application/octet-stream' or q.get('download',[''])[0]=='1':
+                            self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(name,safe=''))
+                        self.send_header('Cache-Control','no-store')
+                        self.send_header('X-Content-Type-Options','nosniff')
+                        self.send_header('Referrer-Policy','no-referrer')
+                        self.send_header('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+                        self.send_header('Connection','close')
+                        self.end_headers()
+                        try:
+                            remaining=joplin_bridge.MAX_STREAM
+                            while remaining:
+                                chunk=response.read(min(1024*1024,remaining))
+                                if not chunk:break
+                                self.wfile.write(chunk);remaining-=len(chunk)
+                        except (OSError, http.client.HTTPException):pass
+                    finally:conn.close()
+                    return
                 if path == '/api/joplin/backup-download':
                     if self.headers.get('Sec-Fetch-Site')=='cross-site': self.send(403,{'error':'请求来源校验失败'});return
                     q=parse_qs(urlsplit(self.path).query);target=q.get('target',[''])[0];name=q.get('name',[''])[0]
@@ -1543,6 +1571,15 @@ def make_handler(console, username, password):
                 except Exception: self.send(200,{'error':1})
                 return
             if path!='/api/login' and not self.authorized(): return
+            if path == '/api/joplin/upload':
+                if self.headers.get('X-Sync-Console')!='1' or self.headers.get_content_type()!='application/octet-stream' or self.headers.get('Transfer-Encoding'):
+                    self.close_connection=True;self.send(403,{'error':'请求来源校验失败'});return
+                try:
+                    size=int(self.headers.get('Content-Length','0'));q=parse_qs(urlsplit(self.path).query)
+                    self.send(200,joplin_bridge.upload_stream(console.data,q,self.rfile,size))
+                except Exception as exc:
+                    self.close_connection=True;self.send(400,{'error':core.safe_error(exc)})
+                return
             # Non-simple custom header prevents cross-origin form/fetch CSRF; no CORS is enabled.
             if self.headers.get('X-Sync-Console') != '1' or self.headers.get_content_type() != 'application/json':
                 self.send(403, {'error':'请求来源校验失败'}); return
@@ -1604,7 +1641,7 @@ def make_handler(console, username, password):
                 elif path == '/api/editors': self.send(200,bridge.handle(obj))
                 elif path == '/api/server-connections': self.send(200,server_storage.manage(console,obj))
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
-                elif path == '/api/joplin': self.send(200,joplin_bridge.handle(os.environ.get('DATA_DIR','/data'),obj))
+                elif path == '/api/joplin': self.send(200,joplin_bridge.handle_console(console,obj))
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
                 elif path == '/api/storage/files':
