@@ -106,7 +106,7 @@ def connections(console):
                              **({'owner':s.get('owner',''),'repo':s.get('repo',''),'branch':s.get('branch','main')} if service=='github' else {}))
                         for ident,s in [('default',cfg.get(service,{})),*cfg.get('profiles',{}).get(service,{}).items()]]
     with console.lock:
-        out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol']} for i,c in servers.profiles(console.data).items()]
+        out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol'],'root':c.get('root','/')} for i,c in servers.profiles(console.data).items()]
     return out
 
 
