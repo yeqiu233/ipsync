@@ -1131,3 +1131,69 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 #qualityStatusModule .qualityAutoPager select{width:auto;min-width:128px;max-width:160px;height:28px;min-height:28px;padding:3px 6px;margin:0;font-size:11px}
 @media(max-width:900px){#qualityStatusModule .qualityPeriod{border-left:0;padding-left:0;margin-left:0}#qualityStatusModule .qualitySourceField{flex-basis:100%}}
 @media(max-width:680px){#statusPanel #qualityStatusModule .qualityToolbar{padding:8px;gap:7px}#qualityStatusModule .qualitySourceField{gap:6px}#qualityStatusModule .qualityPeriod{flex:1 1 auto;justify-content:flex-start}#qualityStatusModule .qualityMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}#statusPanel #qualityStatusModule .qualityMetricModern{padding:9px 10px;gap:8px;min-height:65px}#statusPanel #qualityStatusModule .qualityMetricModern.leader{grid-column:1/-1}#qualityStatusModule .qualityMetricIcon{width:34px;height:34px;border-radius:7px}#qualityStatusModule .qualityMetricIcon svg{width:19px;height:19px}#qualityStatusModule .qualityMetricValue strong{font-size:21px}#qualityStatusModule .qualityMetricCaption{font-size:10px}}
+
+/* V1.10.26: dedicated compact mobile quality dashboard. Desktop layout unchanged. */
+#qualityStatusModule .qualitySourceMenu,#qualityStatusModule .qualityMetricShortLabel,#qualityStatusModule .qualityPagerMobileTotal{display:none}
+#qualityStatusModule .qualityRankGrid{grid-template-rows:repeat(var(--rank-rows,1),var(--rank-row-height,54px))}
+@media(max-width:680px){
+ #statusPanel #qualityStatusModule .qualityBody{gap:6px}
+ #statusPanel #qualityStatusModule .qualityToolbar{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding:9px 10px;border-radius:9px}
+ #qualityStatusModule .qualitySourceField{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:center}
+ #qualityStatusModule .qualityToolbarLabel{font-size:11px;font-weight:550}
+ #qualityStatusModule .qualitySourceControl{min-width:0}
+ #qualityStatusModule .qualitySourceControl select{width:100%;text-overflow:ellipsis}
+ #qualityStatusModule .qualityPeriod{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:0;margin:0;border:0}
+ #qualityStatusModule .qualityPeriod>.qualityToolbarLabel{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ #qualityStatusModule .qualityPeriod select{width:100%;min-width:0}
+ #qualityStatusModule .qualityToolbar :is(button,select){height:34px;min-height:34px;font-size:12px;padding:4px 8px}
+ #qualityStatusModule .qualitySourceMenu{display:inline-flex;align-items:center;justify-content:center;gap:4px}
+ #qualityStatusModule .qualitySourceActions{display:none;position:absolute;right:10px;top:calc(100% - 2px);z-index:12;min-width:136px;flex-direction:column;align-items:stretch;gap:3px;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 5px 20px #0c193326}
+ #qualityStatusModule .qualitySourceActions.mobileOpen{display:flex}
+ #qualityStatusModule .qualitySourceActions button{justify-content:flex-start;text-align:left;border:0;background:transparent;padding:6px 9px}
+ #qualityStatusModule .qualityMetrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:0 0 6px;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+ #statusPanel #qualityStatusModule .qualityMetricModern,#statusPanel #qualityStatusModule .qualityMetricModern.leader{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:4px;grid-column:auto;min-width:0;min-height:82px;padding:9px 9px 8px;border:0;border-right:1px solid var(--line);border-radius:0;box-shadow:none;background:transparent}
+ #statusPanel #qualityStatusModule .qualityMetricModern:last-child{border-right:0}
+ #qualityStatusModule .qualityMetricIcon{width:24px;height:24px;border-radius:6px}
+ #qualityStatusModule .qualityMetricIcon svg{width:15px;height:15px}
+ #qualityStatusModule .qualityMetricInfo{width:100%;flex:1;gap:3px}
+ #qualityStatusModule .qualityMetricLabel{font-size:10px;line-height:1.25;white-space:nowrap}
+ #qualityStatusModule .qualityMetricFullLabel{display:none}
+ #qualityStatusModule .qualityMetricShortLabel{display:inline}
+ #qualityStatusModule .qualityMetricValue{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 4px}
+ #qualityStatusModule .qualityMetricValue strong{font-size:21px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+ #qualityStatusModule .qualityMetricModern:not(.leader) .qualityMetricCaption{display:none}
+ #qualityStatusModule .qualityMetricCaption{font-size:9px;white-space:nowrap}
+ #qualityStatusModule .qualityListHead{padding:9px 10px;gap:6px}
+ #qualityStatusModule .qualityListHead h3{font-size:13px}
+ #qualityStatusModule .qualityListHead>.muted{font-size:10px}
+ #qualityStatusModule .qualityRankGrid{gap:0;padding:0 8px;scrollbar-gutter:auto}
+ #qualityStatusModule .qualityRankGrid>.qualityRankRow{grid-template-columns:23px minmax(0,1fr) auto;gap:6px;height:46px;min-height:46px;padding:5px 0}
+ #qualityStatusModule .qualityRankNumber{width:23px;height:23px;font-size:10px}
+ #qualityStatusModule .qualityRankDetail{gap:4px}
+ #qualityStatusModule .qualityRankName{font-size:12px}
+ #qualityStatusModule .qualityRankStats{gap:5px}
+ #qualityStatusModule .qualityRankCount{font-size:13px}
+ #qualityStatusModule .qualityRankShare{min-width:35px;font-size:10px}
+ #qualityStatusModule .qualityRankTrack{height:4px}
+ #qualityStatusModule .qualityRankActions{gap:4px}
+ #qualityStatusModule .qualityRankActions button{height:30px;min-height:30px;padding:3px 6px;font-size:11px;border-radius:6px}
+ #qualityStatusModule .qualityAutoPager{display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:nowrap;min-height:40px;padding:4px 8px}
+ #qualityStatusModule .qualityPagerCount{white-space:nowrap;font-size:10px;order:0}
+ #qualityStatusModule .qualityAutoPager select{order:1;flex:1 1 96px;min-width:0;max-width:128px;height:32px;min-height:32px;padding:3px 4px;font-size:10px}
+ #qualityStatusModule .qualityAutoPager button{order:2;min-width:28px;width:28px;height:32px;min-height:32px}
+ #qualityStatusModule .qualityAutoPager button:nth-of-type(2){order:5}
+ #qualityStatusModule .qualityAutoPager input{order:3;width:34px;max-width:34px;min-width:0;height:32px;min-height:32px;padding:3px;text-align:center;font-size:11px;appearance:textfield}
+ #qualityStatusModule .qualityAutoPager input::-webkit-inner-spin-button,#qualityStatusModule .qualityAutoPager input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+ #qualityStatusModule .qualityPagerMobileTotal{display:inline;order:4;font-size:11px;white-space:nowrap}
+ #qualityStatusModule .qualityPagerDesktopPage,#qualityStatusModule .qualityPagerJumpLabel{display:none}
+ #qualityStatusModule .panelFoot{padding:4px 8px;font-size:10px;line-height:1.4}
+}
+@media(max-width:360px){
+ #qualityStatusModule .qualityToolbar :is(button,select){font-size:11px;padding:4px 6px}
+ #statusPanel #qualityStatusModule .qualityMetricModern{padding:8px 6px}
+ #qualityStatusModule .qualityMetricLabel{font-size:9px}
+ #qualityStatusModule .qualityMetricValue strong{font-size:19px}
+ #qualityStatusModule .qualityRankActions button{padding:3px 4px}
+ #qualityStatusModule .qualityAutoPager{gap:3px;padding-inline:5px}
+ #qualityStatusModule .qualityAutoPager button{width:24px;min-width:24px}
+}
