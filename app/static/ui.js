@@ -624,6 +624,10 @@ function save(){
     refresh().catch(fail);
   })();return saveFlight;
 }
+const taskBatchBusy={sync:false,dns:false};
+function enabledTaskNames(kind){return (kind==='dns'?cfg?.dns_tasks:cfg?.tasks||[])?.filter(t=>t.enabled===true).map(t=>t.name)||[];}
+async function runAllTasks(kind){if(taskBatchBusy[kind])return;const b=$(kind+'RunAll');taskBatchBusy[kind]=true;b.disabled=true;try{if(!cfg)throw Error('请先加载配置');await ensureSaved();const names=enabledTaskNames(kind);if(!names.length){notice('没有启用的'+(kind==='dns'?' DNS ':'')+'任务。');return;}if(!(await uiConfirm('立即执行全部 '+names.length+' 个已启用的'+(kind==='dns'?' DNS ':'同步')+'任务？'+(kind==='dns'?'这可能更新远程 DNS 记录。':'这可能更新远程目标文件。'),{title:'全部执行',confirmText:'确认执行',tone:'warning'})))return;await ensureSaved();if(JSON.stringify(names)!==JSON.stringify(enabledTaskNames(kind)))throw Error('启用任务已变化，请重新确认');const r=kind==='dns'?await api('/api/dns/run',{all:true,confirm:true}):await api('/api/run',{name:null});notice((kind==='dns'?'DNS':'同步')+'执行请求已加入队列'+(Number.isInteger(r.queued)?'（'+r.queued+' 个）':'')+'，由后台串行处理。');await refresh();}finally{taskBatchBusy[kind]=false;b.disabled=false;}}
+for(const kind of ['sync','dns']){on(kind+'TaskOverview',async()=>{const b=$(kind+'TaskOverview');b.disabled=true;try{await ensureSaved();await load();await refresh();notice('任务概览已刷新。');}finally{b.disabled=false;}});on(kind+'TaskManage',()=>{const b=$(kind+'TaskManage'),panel=$(kind+'TaskActions'),expanded=panel.hidden;panel.hidden=!expanded;b.setAttribute('aria-expanded',String(expanded));b.querySelector('span').textContent=expanded?'▴':'▾';b.classList.toggle('active',expanded);});on(kind+'RunAll',()=>runAllTasks(kind));}
 async function run(name){await ensureSaved();if(!(await uiConfirm('立即强制同步'+(name||'全部启用任务')+'？这可能更新远程目标文件。',{"title":"立即同步任务","confirmText":"立即同步","tone":"warning"})))return;await api('/api/run',{name});notice('同步请求已加入队列，任务串行执行。');await refresh();}
 async function downloadTable(name){
   const r=await fetch('/api/local-table/download',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify({name})});

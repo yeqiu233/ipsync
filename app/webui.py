@@ -746,6 +746,14 @@ class Console:
 
     def trigger_dns(self,obj):
         if obj.get('confirm') is not True: raise core.SyncError('请确认 DNS 变更')
+        if obj.get('all') is True:
+            if obj.get('name') is not None: raise core.SyncError('不能同时指定全部任务和单个任务')
+            with self.lock:
+                cfg=core.load_config(self.path(),allow_no_tasks=True)
+                names={t['name'] for t in cfg.get('dns_tasks',[]) if t.get('enabled')}
+                if not names: raise core.SyncError('没有启用的 DNS 任务')
+                self.dns_pending.update(names); self.wake.set()
+            return {'ok':True,'queued':len(names)}
         cfg,task=self.dns_task(obj.get('name'))
         with self.lock:
             self.dns_pending.add(task['name']); self.wake.set()
@@ -1109,7 +1117,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.9.30'
+        server_version = 'SyncConsole/1.9.31'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
