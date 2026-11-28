@@ -62,12 +62,14 @@ class Terminals:
                     if s['closed']:raise core.SyncError('会话已关闭')
                     remote=servers.Remote(cfg,self.console.data)
                     remote.__enter__();s['remote']=remote
+                    try:home=remote.conn.normalize('.')
+                    except Exception:home=None
                     ch=remote.ssh.invoke_shell(term='xterm-256color',width=cols,height=rows)
                     s['channel']=ch;ch.settimeout(2)
                     remote.ssh.get_transport().set_keepalive(15)
                     s['last']=time.monotonic()
                     if not valid():raise core.SyncError('登录已失效')
-                return {'id':token,'root':cfg['root']}
+                return {'id':token,'root':cfg['root'],'home':home}
             except Exception:
                 self.close(token);raise
         token=obj.get('id')
