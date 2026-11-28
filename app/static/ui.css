@@ -1099,3 +1099,35 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 #logsView #logPager .listPager{border:0;padding:0;background:transparent}
 #logsView #logPager .listPager :is(input,select,button){min-height:28px;height:28px;margin:0;padding:3px 6px;font-size:11px}
 @media(max-width:680px){#logsView .logToolbar{padding:6px 8px}#logsView .logFilters{margin-left:0;justify-content:flex-start}#logsView .logFilters input{width:120px}#logsView .logFilters select{width:105px}#logsView .logDataTable :is(td,th){padding:8px}#qualityStatusModule .qualityRankGrid{padding:0 6px}#qualityStatusModule .qualityRankGrid>.qualityRankRow{gap:5px}}
+
+/* V1.10.25: two-column ranking, configurable paging and compact KPI/filter strip. */
+#statusPanel #qualityStatusModule .qualityToolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px}
+#qualityStatusModule .qualitySourceField{display:flex;align-items:center;gap:10px;flex:1 1 300px;max-width:none;min-width:0}
+#qualityStatusModule .qualityToolbarLabel{color:var(--muted);font-size:12px;font-weight:550;white-space:nowrap;flex:none}
+#qualityStatusModule .qualitySourceControl{flex:1;min-width:0}
+#qualityStatusModule .qualitySourceControl select{flex:1 1 0;min-width:0;width:100%;height:34px}
+#qualityStatusModule .qualitySourceActions{flex:none;align-items:center;gap:6px}
+#qualityStatusModule .qualityPeriod{display:flex;align-items:center;gap:8px;flex:none;margin-left:4px;padding-left:12px;border-left:1px solid var(--line)}
+#qualityStatusModule .qualityPeriod select{width:122px;min-width:0}
+#qualityStatusModule .qualityToolbar :is(button,select){height:34px;min-height:34px;padding:4px 10px;margin:0;border-radius:6px;font-size:12px}
+#qualityStatusModule .qualityToolbar button{white-space:nowrap}
+#qualityStatusModule .qualityMetrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 8px}
+#statusPanel #qualityStatusModule .qualityMetricModern{display:flex;align-items:center;gap:13px;min-height:77px;padding:12px 15px;grid-column:auto;border-radius:8px;box-shadow:none}
+#qualityStatusModule .qualityMetricIcon{display:grid;place-items:center;width:42px;height:42px;border-radius:10px;flex:none;color:var(--accent);background:var(--soft)}
+#qualityStatusModule .qualityMetricIcon.regions{color:#16866b;background:color-mix(in srgb,#16866b 12%,var(--surface))}
+#qualityStatusModule .qualityMetricIcon.leader{color:#9b691d;background:color-mix(in srgb,#c4903c 15%,var(--surface))}
+[data-theme=dark] #qualityStatusModule .qualityMetricIcon.regions{color:#70d1b5}
+[data-theme=dark] #qualityStatusModule .qualityMetricIcon.leader{color:#e9ba6a}
+#qualityStatusModule .qualityMetricIcon svg{width:23px;height:23px}
+#qualityStatusModule .qualityMetricInfo{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+#qualityStatusModule .qualityMetricLabel{font-size:12px;color:var(--muted);font-weight:500;line-height:1.35}
+#qualityStatusModule .qualityMetricValue{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;min-width:0}
+#qualityStatusModule .qualityMetricValue strong{font-size:25px;line-height:1.15;font-weight:700;text-align:left;color:var(--text);overflow-wrap:anywhere}
+#qualityStatusModule .qualityMetricModern.ip strong{color:var(--accent)}
+#qualityStatusModule .qualityMetricCaption{font-size:11px;color:var(--muted);line-height:1.4}
+#qualityStatusModule .qualityRankGrid{overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;gap:0 18px}
+#qualityStatusModule .qualityRankGrid>.qualityRankRow{min-width:0;height:54px;min-height:54px}
+#qualityStatusModule .qualityRankName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#qualityStatusModule .qualityAutoPager select{width:auto;min-width:128px;max-width:160px;height:28px;min-height:28px;padding:3px 6px;margin:0;font-size:11px}
+@media(max-width:900px){#qualityStatusModule .qualityPeriod{border-left:0;padding-left:0;margin-left:0}#qualityStatusModule .qualitySourceField{flex-basis:100%}}
+@media(max-width:680px){#statusPanel #qualityStatusModule .qualityToolbar{padding:8px;gap:7px}#qualityStatusModule .qualitySourceField{gap:6px}#qualityStatusModule .qualityPeriod{flex:1 1 auto;justify-content:flex-start}#qualityStatusModule .qualityMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}#statusPanel #qualityStatusModule .qualityMetricModern{padding:9px 10px;gap:8px;min-height:65px}#statusPanel #qualityStatusModule .qualityMetricModern.leader{grid-column:1/-1}#qualityStatusModule .qualityMetricIcon{width:34px;height:34px;border-radius:7px}#qualityStatusModule .qualityMetricIcon svg{width:19px;height:19px}#qualityStatusModule .qualityMetricValue strong{font-size:21px}#qualityStatusModule .qualityMetricCaption{font-size:10px}}

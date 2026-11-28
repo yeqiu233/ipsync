@@ -658,19 +658,35 @@ function ipMetric(label,value){const box=el('div',undefined,'ipMetric');box.appe
 let lastDnsOverview='';
 let qualityData=null, qualitySource='', qualityBusy=false, qualityLoadSerial=0;
 let qualityRankPage=1,qualityRankKey='',qualityRankLayout=null,qualityRankFrame=0,qualityRankObserver=null;
+const qualityPageSizes=['auto','5','10','20','50','100'];let qualityRankSize='auto';try{const saved=localStorage.getItem('ipsync.qualityRankSize');if(qualityPageSizes.includes(saved))qualityRankSize=saved;}catch(_){}
+let qualityPeriodSource='',qualityPeriodValue='7';
 function qualityDate(value){return String(value||'').replaceAll('-','/');}
+
+function qualityMetricIcon(kind){
+  const ns='http://www.w3.org/2000/svg',wrap=el('span',undefined,'qualityMetricIcon '+kind),svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('aria-hidden','true');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.7');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');
+  const paths={ip:['M4 5h16v6H4zM4 13h16v6H4z','M7 8h.01M7 16h.01M11 8h6M11 16h6'],regions:['M3 12h18','M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z','M12 3c-5 5-5 13 0 18m0-18c5 5 5 13 0 18'],leader:['M5 19V12h3v7m2 0V5h4v14m2 0v-9h3v9M3 19h18']};
+  for(const d of paths[kind]){const p=document.createElementNS(ns,'path');p.setAttribute('d',d);svg.append(p);}wrap.append(svg);return wrap;
+}
+
 function renderQuality(){
   const select=$('qualitySource'),results=$('qualityResults'),sources=qualityData?.sources||[];
   if(!sources.some(s=>s.id===qualitySource))qualitySource=sources.find(s=>s.id===qualityData?.last_source)?.id||sources.find(s=>s.target.split('/').at(-1)==='优质IP保留电信.xlsx')?.id||sources[0]?.id||'';
   select.replaceChildren();if(!sources.length){select.append(el('option','暂无汇总来源'));}else for(const source of sources){const o=el('option',source.name===source.target?source.name:source.name+' · '+source.target);o.value=source.id;select.append(o);}select.value=qualitySource;select.disabled=qualityBusy||!sources.length;
   const snap=qualityData?.snapshots?.[qualitySource],source=sources.find(s=>s.id===qualitySource),isText=source?.kind==='github';
   $('qualityLayout').hidden=!source;$('qualityLayout').textContent=isText?'TXT 字段设置':'表格字段设置';$('qualityLayout').title=!isText?(source?.table_layout?'已自定义字段':'当前自动识别字段'):'';$('qualityRemoveSource').hidden=!source?.manual;$('qualityAddSource').disabled=qualityBusy;$('qualityLayout').disabled=qualityBusy;$('qualityRemoveSource').disabled=qualityBusy;
-  $('qualityDays').classList.toggle('qualityTextMode',isText);
-  for(const b of $('qualityDays').querySelectorAll('button')){b.hidden=isText?b.dataset.days!=='all':b.dataset.days==='all';b.disabled=qualityBusy||!qualitySource;const active=!!snap&&(isText?b.dataset.days==='all':snap.days===Number(b.dataset.days));b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}
+  const period=$('qualityDays'),read=$('qualityRead');
+  const allowed=isText?['all']:['1','3','7','15','30'];
+  if(qualityPeriodSource!==qualitySource||!allowed.includes(qualityPeriodValue)){qualityPeriodSource=qualitySource;qualityPeriodValue=isText?'all':allowed.includes(String(snap?.days))?String(snap.days):'7';}
+  period.replaceChildren();for(const value of allowed){const option=el('option',value==='all'?'全部数据':'最近 '+value+' 天');option.value=value;period.append(option);}
+  period.value=qualityPeriodValue;period.disabled=qualityBusy||!qualitySource;read.disabled=qualityBusy||!qualitySource;read.textContent=qualityBusy?'读取中…':'读取统计';
   $('qualityMeta').hidden=!qualityBusy;$('qualityMeta').textContent='正在读取汇总文件…'+(snap?' 下方保留上次统计。':'');
   qualityRankObserver?.disconnect();qualityRankObserver=null;qualityRankLayout=null;results.replaceChildren();if(!snap){results.append(el('p',sources.length?'选择统计周期，查看各国家/地区的 IP 汇总数量。':'请选择已有任务，或点击手动指定添加数据来源。','qualityEmpty'));return;}
   const metrics=el('div',undefined,'qualityMetrics');const top=snap.countries.find(c=>!c.unknown);
-  for(const [title,value,desc] of [['优选 IP 总数',String(snap.total),'全局 IP 去重'],['覆盖国家 / 地区',String(snap.country_count),'不含未填写国家'],['IP 数最多的地区',top?.name||'—',top?top.count+' 个 IP':'暂无有效地区']]){const card=el('article',undefined,'qualityMetric');card.append(el('span',title,'muted'),el('strong',value),el('small',desc,'muted'));metrics.append(card);}results.append(metrics);
+  for(const [kind,title,value,desc] of [['ip','优选 IP 总数',String(snap.total),'全局 IP 去重'],['regions','覆盖国家 / 地区',String(snap.country_count),'不含未填写国家'],['leader','IP 数最多的地区',top?.name||'—',top?top.count+' 个 IP':'暂无有效地区']]){
+    const card=el('article',undefined,'qualityMetric qualityMetricModern '+kind),info=el('div',undefined,'qualityMetricInfo'),label=el('span',title,'qualityMetricLabel'),valueLine=el('div',undefined,'qualityMetricValue');
+    valueLine.append(el('strong',value),el('small',desc,'qualityMetricCaption'));info.append(label,valueLine);card.append(qualityMetricIcon(kind),info);metrics.append(card);
+  }results.append(metrics);
   const listing=el('div',undefined,'qualityListing'),head=el('div',undefined,'qualityListHead');head.append(el('h3','国家 / 地区分布'),el('span',(isText?'全部':snap.days+' 天')+' · '+snap.total+' 个 IP','muted'));listing.append(head);
   if(!snap.countries.length)listing.append(el('p','该时间范围内没有符合条件的 IP。','qualityEmpty'));
   else {
@@ -679,16 +695,17 @@ function renderQuality(){
     const countries=[...snap.countries].sort((a,b)=>b.count-a.count),rows=el('div',undefined,'qualityRankGrid'),pager=el('div',undefined,'listPager qualityAutoPager');
     listing.append(rows,pager);qualityRankLayout={listing,rows,pager,countries,total:snap.total,source:qualitySource,signature:''};
   }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);scheduleQualityRank();}
-  if(snap.needs_country_refresh)results.append(el('p','旧统计含国家连接符，请点击统计周期或读取全部后再查看、删除。','qualityHint'));
+  if(snap.needs_country_refresh)results.append(el('p','旧统计含国家连接符，请重新读取统计后再查看、删除。','qualityHint'));
   if(snap.unparsed)results.append(el('p',`有 ${snap.unparsed} 行无法按 TXT 字段规则识别，已跳过并保护这些行不被删除。`,'muted qualityNotes'));
   if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));
 }
 
 function rankCapacity(width,height,total){
-  const columns=Math.max(1,Math.min(4,Math.floor((width-16)/370),total||1));
+  const columns=width>=680?2:1;
   const rows=Math.max(1,Math.floor(height/54));
   return {columns,rows,size:columns*rows};
 }
+function rankPageSize(mode,capacity){return mode==='auto'?capacity.size:Number(mode);}
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
   const x=qualityRankLayout;if(!x||!x.listing.isConnected||!x.listing.clientWidth||$('overview').hidden||$('qualityStatusModule').hidden)return;
@@ -696,12 +713,12 @@ function drawQualityRank(){
   // Budget includes the heading, pagination and any genuine warning notes below the list.
   const notes=[...$('qualityResults').children].filter(n=>n!==x.listing&&!n.classList.contains('qualityMetrics')).reduce((sum,n)=>sum+n.getBoundingClientRect().height+8,0);
   const h=Math.max(54,Math.floor(Math.min(innerHeight,viewport.bottom)-box.top-x.listing.firstElementChild.offsetHeight-48-notes-22));
-  const {columns,rows,size}=rankCapacity(x.listing.clientWidth,h,x.countries.length);
+  const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
-  const signature=[columns,rows,size,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
+  const signature=[columns,rows,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
-  x.rows.style.setProperty('--rank-cols',String(Math.min(columns,visible.length||1)));
-  x.rows.style.setProperty('--rank-rows',String(usedRows));x.rows.style.minHeight=(rows*54)+'px';x.rows.replaceChildren();
+  x.rows.style.setProperty('--rank-cols',String(columns));
+  x.rows.style.setProperty('--rank-rows',String(usedRows));x.rows.style.height=(rows*54)+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;
   visible.forEach((item,index)=>{
     const rank=start+index+1,pct=x.total?item.count/x.total*100:0,country=item.unknown?'':item.name;
     const row=el('div',undefined,'qualityRankRow'),badge=el('span',String(rank).padStart(2,'0'),'qualityRankNumber'),detail=el('div',undefined,'qualityRankDetail'),line=el('div',undefined,'qualityRankLine'),name=el('strong',item.name,'qualityRankName'),stats=el('div',undefined,'qualityRankStats'),track=el('div',undefined,'qualityRankTrack'),fill=el('div',undefined,'qualityRankFill'),actions=el('div',undefined,'qualityRankActions');
@@ -711,10 +728,13 @@ function drawQualityRank(){
     const view=button('查看',()=>qualityCountryDialog(x.source,country,item.name)),remove=button('删除',()=>qualityCountryDialog(x.source,country,item.name,true),'danger');
     view.setAttribute('aria-label','查看 '+item.name);remove.setAttribute('aria-label','删除 '+item.name);actions.append(view,remove);row.append(badge,detail,actions);x.rows.append(row);
   });
-  const go=n=>{qualityRankPage=Math.max(1,Math.min(pages,n||1));drawQualityRank();},prev=button('‹',()=>go(qualityRankPage-1)),next=button('›',()=>go(qualityRankPage+1)),jump=el('input');
+  const go=n=>{qualityRankPage=Math.max(1,Math.min(pages,Math.trunc(n)||1));drawQualityRank();},prev=button('‹',()=>go(qualityRankPage-1)),next=button('›',()=>go(qualityRankPage+1)),jump=el('input');
   prev.disabled=qualityRankPage<=1;next.disabled=qualityRankPage>=pages;prev.setAttribute('aria-label','上一页');next.setAttribute('aria-label','下一页');
   jump.type='number';jump.min=1;jump.max=pages;jump.value=qualityRankPage;jump.setAttribute('aria-label','跳转页码');jump.onchange=()=>go(Number(jump.value));
-  x.pager.replaceChildren(el('span','共 '+x.countries.length+' 项','muted'),el('span','自动 · '+size+' 项/页','qualityAutoSize'),prev,el('strong',qualityRankPage+' / '+pages),next,el('span','前往','muted'),jump,el('span','页','muted'));
+  const sizeSelect=el('select');sizeSelect.setAttribute('aria-label','每页数量');
+  for(const value of qualityPageSizes){const option=el('option',value==='auto'?'自动 · '+capacity.size+' 项/页':value+' 项/页');option.value=value;sizeSelect.append(option);}
+  sizeSelect.value=qualityRankSize;sizeSelect.onchange=()=>{qualityRankSize=sizeSelect.value;qualityRankPage=1;try{localStorage.setItem('ipsync.qualityRankSize',qualityRankSize);}catch(_){}drawQualityRank();};
+  x.pager.replaceChildren(el('span','共 '+x.countries.length+' 项','muted'),sizeSelect,prev,el('strong',qualityRankPage+' / '+pages),next,el('span','前往','muted'),jump,el('span','页','muted'));
 }
 window.addEventListener('resize',scheduleQualityRank);
 
@@ -1285,7 +1305,7 @@ function countryDialog(t,apply){
 
 on('closeDnsStatusPreview',()=>closeResultDialog('dnsStatusPreview'));
 $('qualitySource').addEventListener('change',()=>{qualitySource=$('qualitySource').value;$('qualityError').hidden=true;renderQuality();});
-for(const btn of $('qualityDays').querySelectorAll('button'))btn.addEventListener('click',()=>refreshQuality(btn.dataset.days==='all'?null:Number(btn.dataset.days)));
+$('qualityDays').addEventListener('change',()=>{qualityPeriodValue=$('qualityDays').value;});on('qualityRead',()=>refreshQuality(qualityPeriodValue==='all'?null:Number(qualityPeriodValue)));
 on('qualityAddSource',qualitySourceDialog);on('qualityLayout',qualityLayoutDialog);on('qualityRemoveSource',async()=>{if(!(await uiConfirm('移除手动来源及其统计缓存？不会删除实际文件。',{"title":"移除统计来源","confirmText":"移除来源","tone":"danger"})))return;await qualityAction({action:'remove_source',source:qualitySource,confirm:true});});
 loadQuality().catch(fail);
 window.addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});load(true).catch(fail).then(()=>{let initial='overview';const saved=sessionRead('activeView');if(Object.hasOwn(titles,saved))initial=saved;return view(initial);}).catch(fail);refresh().catch(fail);logs().catch(fail);setInterval(()=>{refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);},5000);
