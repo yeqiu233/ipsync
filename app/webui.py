@@ -6,7 +6,6 @@ from urllib.parse import quote
 import fcntl
 import hmac
 import hashlib
-import http.client
 import json
 import os
 import re
@@ -32,7 +31,6 @@ import share_links
 import command_library
 import editor_bridge
 import update_manager
-import joplin_bridge
 import mimetypes
 import secrets
 from http.cookies import SimpleCookie
@@ -1289,7 +1287,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.56'
+        server_version = 'SyncConsole/1.10.57'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1406,7 +1404,6 @@ def make_handler(console, username, password):
             self.serve_media(entry[1],head=head,frozen_cfg=entry[2])
         def do_HEAD(self):
             path=urlsplit(self.path).path
-            if path=='/api/joplin/resource': self.do_GET();return
             if path.startswith('/api/storage/play/'):
                 self.media_capability(path,head=True);return
             if path=='/api/storage/media' and self.authorized():
@@ -1488,41 +1485,6 @@ def make_handler(console, username, password):
                 if self.headers.get('Sec-Fetch-Site')=='cross-site': self.send(403,{'error':'请求来源校验失败'});return
                 self.serve_media(urlsplit(self.path).query);return
             try:
-                if path == '/api/joplin/resource':
-                    if self.headers.get('Sec-Fetch-Site') == 'cross-site':
-                        self.send(403, {'error':'请求来源校验失败'});return
-                    q=parse_qs(urlsplit(self.path).query)
-                    conn,response,kind,name,length=joplin_bridge.open_resource(console.data,q,self.headers.get('Range'))
-                    try:
-                        self.close_connection=True
-                        self.send_response(response.status)
-                        self.send_header('Content-Type',kind)
-                        content_range=response.getheader('Content-Range','')
-                        if response.status in (206,416) and re.fullmatch(r'bytes (?:\d+-\d+|\*)/\d+',content_range):self.send_header('Content-Range',content_range)
-                        if response.getheader('Accept-Ranges')=='bytes':self.send_header('Accept-Ranges','bytes')
-                        if length is not None:self.send_header('Content-Length',str(length))
-                        if kind=='application/octet-stream' or q.get('download',[''])[0]=='1':
-                            self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(name,safe=''))
-                        self.send_header('Cache-Control','no-store')
-                        self.send_header('X-Content-Type-Options','nosniff')
-                        self.send_header('Referrer-Policy','no-referrer')
-                        self.send_header('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-                        self.send_header('Connection','close')
-                        self.end_headers()
-                        if self.command=='HEAD':return
-                        try:
-                            remaining=joplin_bridge.MAX_STREAM
-                            while remaining:
-                                chunk=response.read(min(1024*1024,remaining))
-                                if not chunk:break
-                                self.wfile.write(chunk);remaining-=len(chunk)
-                        except (OSError, http.client.HTTPException):pass
-                    finally:conn.close()
-                    return
-                if path == '/api/joplin/backup-download':
-                    if self.headers.get('Sec-Fetch-Site')=='cross-site': self.send(403,{'error':'请求来源校验失败'});return
-                    q=parse_qs(urlsplit(self.path).query);target=q.get('target',[''])[0];name=q.get('name',[''])[0]
-                    self.send(200,joplin_bridge.download_backup(console.data,target,name),'application/octet-stream',attachment='joplin-'+target+'-'+name);return
                 if path in ('/editor/office','/editor/monaco','/editor/code','/editor/text','/editor/preview'):
                     office=path.endswith('/office'); url=bridge.public()['office_url'] if office else ''
                     if office and not url: raise core.SyncError('请先配置文档服务器')
@@ -1544,11 +1506,11 @@ def make_handler(console, username, password):
                     if not file.is_relative_to(root) or not file.is_file() or file.suffix not in ('.js','.mjs','.bcmap','.pfb','.ttf','.otf','.css') or file.stat().st_size>32*1024*1024: self.send(404,{'error':'资源未安装'});return
                     kind='application/javascript' if file.suffix in ('.mjs','.js') else mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
                     self.send(200,file.read_bytes(),kind);return
-                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/joplin.js':('joplin.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
+                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
                 if path in static:
                     filename, kind = static[path]
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
-                    page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
+                    page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
                     self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8', csp=page_csp)
                 elif path == '/api/status': self.send(200, console.snapshot())
                 elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
@@ -1576,23 +1538,14 @@ def make_handler(console, username, password):
                 except Exception: self.send(200,{'error':1})
                 return
             if path!='/api/login' and not self.authorized(): return
-            if path == '/api/joplin/upload':
-                if self.headers.get('X-Sync-Console')!='1' or self.headers.get_content_type()!='application/octet-stream' or self.headers.get('Transfer-Encoding'):
-                    self.close_connection=True;self.send(403,{'error':'请求来源校验失败'});return
-                try:
-                    size=int(self.headers.get('Content-Length','0'));q=parse_qs(urlsplit(self.path).query)
-                    self.send(200,joplin_bridge.upload_stream(console.data,q,self.rfile,size))
-                except Exception as exc:
-                    self.close_connection=True;self.send(400,{'error':core.safe_error(exc)})
-                return
             # Non-simple custom header prevents cross-origin form/fetch CSRF; no CORS is enabled.
             if self.headers.get('X-Sync-Console') != '1' or self.headers.get_content_type() != 'application/json':
                 self.send(403, {'error':'请求来源校验失败'}); return
             try:
                 size = int(self.headers.get('Content-Length','0'))
-                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 16*1024 if path=='/api/login' else 30*1024*1024 if path=='/api/joplin' else MAX_BODY)): raise core.SyncError('请求大小无效')
-                if path in ('/api/storage/files','/api/editors','/api/files/manage','/api/joplin'):
-                    core.check_file_memory(size,multiplier=5 if path=='/api/joplin' else 3)
+                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
+                if path in ('/api/storage/files','/api/editors','/api/files/manage'):
+                    core.check_file_memory(size,multiplier=3)
                 obj = json.loads(self.rfile.read(size))
                 if not isinstance(obj, dict): raise core.SyncError('请求格式无效')
                 path = urlsplit(self.path).path
@@ -1646,7 +1599,6 @@ def make_handler(console, username, password):
                 elif path == '/api/editors': self.send(200,bridge.handle(obj))
                 elif path == '/api/server-connections': self.send(200,server_storage.manage(console,obj))
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
-                elif path == '/api/joplin': self.send(200,joplin_bridge.handle_console(console,obj))
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
                 elif path == '/api/storage/files':

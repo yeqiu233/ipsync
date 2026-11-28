@@ -1,20 +1,6 @@
-# IP Sync V1.10.56
+# IP Sync V1.10.57
 
-Joplin PC 菜单依据官方桌面版 3.7.1 的 Windows/Linux 菜单组织重新排列，增加对应命令、选项窗口、标签栏、导航历史、命令面板、快捷键和带确认的笔记/笔记本拖拽移动及内嵌基础富文本编辑（复杂 Markdown 继续使用源码）。仍为网页版适配，不宣称完整官方功能等价；不修改同步引擎。
-
-Joplin 桌面工作台重构：客户端式菜单栏与图标工具栏、独立三栏滚动、可折叠目录树、拖动记忆栏宽、右键菜单、内嵌 CodeMirror 专业编辑器、快速切换编辑布局、笔记导航标签。仅修改前端与版本信息，不改变官方同步引擎或数据目录；已安装 V1.10.54 的 Joplin 组件无需重建。
-
-Joplin：新增正文待办勾选、查找替换、字数统计、字号及专注编辑、最近访问、笔记模板、高级搜索、缓存统计、附件上传进度及单段 HTTP Range。无 AI 依赖。在线更新后执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件。
-
-Joplin 增强：专业 Markdown 编辑器、受限无损富文本、简单表格编辑、目录、打印/PDF、快捷键、置顶、全局标签管理、空笔记本回收与恢复、属性、冲突对比合并、同步进度、定时 JEX 备份、已有 WebDAV 连接组复用、流式附件传输（默认 5 MiB，可设至 100 MiB）。先在线更新，再执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件，不重构 IP Sync 镜像。实际 Joplin 容器及 WebDAV 兼容性仍需验证。
-
-Joplin 大幅完善：回收站笔记恢复、复制和批量移动/删除/恢复、笔记本重命名和移动、标签筛选、排序、收藏（IP Sync 独立状态）、冲突笔记查看、网页历史 20 版、JEX 备份及下载、Markdown 导入导出、正文内嵌图片和可点击的音视频/PDF/笔记链接、待办到期时间、拖拽附件、附件上限 5/10/20 MiB、连接检测和同步记录。端到端加密可通过宿主机官方 CLI 交互解密；仍需验证同步兼容性。升级后执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件。详见 app/joplin/README.md。
-
-Joplin：增加可选服务端自动同步（默认关闭，首次手动验证后开启）、Markdown 工具栏、标签、待办状态、移动笔记、附件及图片预览（单文件 5 MiB）。升级后需要执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件，不重构原 IP Sync 镜像。
-
-Joplin 预览版增加 Markdown 安全实时预览（源码/分栏/阅读）、自动保存到独立 Joplin 缓存、切换目标保护及组件安装健康检查。远端同步仍为手动确认。
-
-新增可选 Joplin 笔记管理预览版。先在线升级，再在宿主机执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 安装独立组件；原 Python 镜像和 compose.yaml 不变。首次同步请先导出 JEX 备份，并在测试同步目录验证。本版支持 WebDAV/Joplin Server 独立配置、手动同步、笔记本与笔记读取搜索、Markdown 新建编辑（首次核对后开启），不支持自动切换、删除、附件上传、加密配置及富文本编辑；参见 `app/joplin/README.md`。
+本版为回退版本：完整恢复 V1.10.48（`80bbb7b`）的功能源码，移除 V1.10.49–V1.10.56 引入的 Joplin 集成。版本号递增以兼容宿主机在线升级；不强制回退 Git 历史。若已安装独立 Joplin 组件，先确认笔记同步和备份完成，在升级前执行 `sudo bash /opt/wgsync/app/joplin/install.sh uninstall` 停止并移除独立容器（保留 `data/joplin`）。IP Sync 原配置、任务和数据不变，无需重构原镜像。
 
 文件管理与 SSH 文件管理：触屏长按文件、文件夹或空白区打开原右键菜单，取消触屏拖拽移动，保留菜单移动、批量操作和音乐队列；鼠标拖拽与右键保持原样，短按及滑动滚动不受影响。
 
