@@ -21,7 +21,7 @@ github:
   proxy_mode: "off"  # off/relay/forward；公共中转需要主动启用
   proxy_url: "https://gh-proxy.com"  # 默认预填；正向代理填写 HTTP(S) 代理地址
   timeout: 30
-  max_file_bytes: 1000000  # Contents API 小文件模式，超限拒绝写入
+  max_file_bytes: 0  # 不限制；实际操作由 GitHub 服务端校验
 
 tasks:
   - name: "IP测速结果"

@@ -40,7 +40,7 @@ def validate(cfg):
                 if s.get('url'): core.source_url(s['url'],'probe')
             elif service=='github':
                 s.setdefault('branch','main');s.setdefault('max_file_bytes',1000000);core.validate_github_proxy(s)
-                if type(s['max_file_bytes']) is not int or not 1<=s['max_file_bytes']<=1000000: raise core.SyncError('GitHub 文件限制无效')
+                core.github_file_limit(s)
             else:
                 import dns_sync
                 dns_sync.zones_config(s)

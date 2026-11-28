@@ -14,7 +14,7 @@ from openpyxl.cell.cell import MergedCell
 TEXT = set('.txt .md .csv .sh .json .jsom .yaml .yml .log .js .ts .jsx .tsx .py .html .htm .css .sql .xml .ini .toml .conf .java .cs .cpp .c .h .go .rs .kt .ps1 .bat .env .dockerfile .properties .cfg .hxx .hpp .vue .svelte'.split())
 EXCEL = {'.xls','.xlsx','.xlsm'}
 EXT = TEXT | EXCEL
-MAX = 1024*1024
+MAX = float('inf')
 ROWS, COLS = 100, 40
 
 
@@ -44,15 +44,15 @@ def local_list(data,folder):
 
 
 def bounded(raw):
-    if len(raw)>MAX: raise core.SyncError('文件编辑器仅支持 1 MB 以内的文件')
     return raw
 
 
 def checked_xlsx(raw,ext):
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            if sum(i.file_size for i in z.infolist())>32*1024*1024 or len(z.infolist())>2000:
-                raise core.SyncError('工作簿解压体积过大，不能在线编辑')
+            if len(z.infolist())>2000:
+                raise core.SyncError('工作簿内部条目过多')
+            core.check_file_memory(sum(i.file_size for i in z.infolist()),multiplier=8)
         return load_workbook(io.BytesIO(raw),keep_vba=ext=='.xlsm',data_only=False)
     except core.SyncError: raise
     except Exception: raise core.SyncError('无法解析工作簿，请检查文件格式') from None
@@ -158,9 +158,10 @@ class Storage:
             if not p.exists() and missing: return None,None
             if not p.is_file(): raise core.SyncError('文件不存在或不是普通文件')
             with p.open('rb') as f:
-                raw=bytearray()
+                raw=bytearray();available=core.file_memory_available()
                 for chunk in iter(lambda: f.read(65536), b''):
-                    raw.extend(chunk); self.bounded(raw)
+                    core.check_file_memory(len(raw)+len(chunk),multiplier=2,available=available)
+                    raw.extend(chunk);self.bounded(raw)
                 raw=bytes(raw)
             return raw,core.digest(raw)
         if self.kind=='github':
@@ -169,8 +170,10 @@ class Storage:
         with self.client.session.get(core.source_url(self.cfg['url'],path),headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'},timeout=self.cfg['timeout'],verify=self.cfg['verify_ssl'],allow_redirects=False,stream=True) as r:
             if missing and r.status_code==404: return None,None
             if r.status_code!=200: raise core.SyncError(f'WebDAV 文件读取失败 HTTP {r.status_code}')
-            raw=bytearray()
-            for chunk in r.iter_content(65536): raw.extend(chunk); self.bounded(raw)
+            raw=bytearray();available=core.file_memory_available()
+            for chunk in r.iter_content(65536):
+                core.check_file_memory(len(raw)+len(chunk),multiplier=2,available=available)
+                raw.extend(chunk);self.bounded(raw)
             return bytes(raw),r.headers.get('ETag')
     def apply(self,path,raw,version,delete=False,create=False):
         if self.kind=='local':

@@ -32,7 +32,7 @@ class ManagedStorage(fm.Storage):
         return super().__exit__(*args)
 
     def read(self, path, missing=False):
-        if self.kind == 'server': return self.remote.read(path,min(self.max_bytes,servers.MAX_BYTES),missing)
+        if self.kind == 'server': return self.remote.read(path,self.max_bytes,missing)
         if self.kind != 'github':
             return super().read(path, missing)
         # File workspace is independent of the automatic TXT sync size policy.
@@ -51,6 +51,7 @@ class ManagedStorage(fm.Storage):
             raise core.SyncError('GitHub 目标不是普通文件')
         sha = obj['sha']
         if type(obj.get('size')) is not int or obj['size']<0 or obj['size']>self.max_bytes: raise core.SyncError('文件超过大小上限')
+        core.check_file_memory(obj['size'],multiplier=3)
         if obj.get('encoding') == 'base64':
             try: raw = base64.b64decode(''.join(obj['content'].split()), validate=True)
             except (KeyError,ValueError,TypeError,binascii.Error): raise core.SyncError('GitHub 文件编码无效') from None
@@ -69,7 +70,7 @@ class ManagedStorage(fm.Storage):
 
     def apply(self,p,raw,version,delete=False,create=False):
         if not delete: self.bounded(raw)
-        if self.kind == "server": return self.remote.apply(p,raw,version,min(self.max_bytes,servers.MAX_BYTES),delete,create)
+        if self.kind == "server": return self.remote.apply(p,raw,version,self.max_bytes,delete,create)
         return super().apply(p,raw,version,delete=delete,create=create)
 
 
@@ -115,7 +116,6 @@ def connections(console):
 
 
 def limit_for(service,cfg):
-    if service=='server': return servers.MAX_BYTES
     return float('inf')  # no application size ceiling for workspace transfers
 
 
@@ -197,7 +197,6 @@ def tree(storage, root, strict_server=False, total_limit=float('inf')):
                 raw, ver=storage.read(p)
                 total+=len(raw)
                 if total>total_limit: raise core.SyncError('WebDAV 文件夹超过下载大小上限')
-                if storage.kind=='server' and total>servers.MAX_BYTES:raise core.SyncError('服务器目录超过100 MiB，请分批操作')
                 files[p]=(raw,ver)
     return dirs,files
 
@@ -436,6 +435,61 @@ def transfer_tree(source,destination,obj):
     return {'ok':True,'files':len(files)}
 
 
+class DownloadPayload:
+    """A completed download on disk; HTTP owns and closes the temporary file."""
+    def __init__(self):
+        self.file=tempfile.TemporaryFile()
+        self.size=0
+    def finish(self):
+        self.size=self.file.tell();self.file.seek(0);return self
+    def close(self):self.file.close()
+
+
+def stream_file(storage,p,write,limit=float('inf')):
+    total=0
+    def add(chunk):
+        nonlocal total
+        total+=len(chunk)
+        if total>limit:raise core.SyncError('文件超过配置的下载大小上限')
+        write(chunk)
+    if storage.kind=='server':
+        storage.remote.stream_read(p,add)
+    elif storage.kind=='webdav':
+        c=storage.cfg
+        with storage.client.session.get(core.source_url(c['url'],p),headers={'Accept-Encoding':'identity','Cache-Control':'no-cache'},timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False,stream=True) as r:
+            if r.status_code!=200:raise core.SyncError(f'WebDAV 文件读取失败 HTTP {r.status_code}')
+            for chunk in r.iter_content(1024*1024):add(chunk)
+    else:
+        raw,_=storage.read(p);add(raw)
+    return total
+
+
+def download_payload(storage,p,directory=False,limit=float('inf')):
+    result=DownloadPayload()
+    try:
+        if not directory:
+            stream_file(storage,p,result.file.write,limit)
+        else:
+            entry=find_entry(storage,p)
+            if not entry or not entry['directory']:raise core.SyncError('文件夹不存在')
+            prefix=p.rpartition('/')[0];offset=len(prefix)+1 if prefix else 0
+            todo=[p];seen={p};total=0
+            with zipfile.ZipFile(result.file,'w',zipfile.ZIP_DEFLATED,allowZip64=True) as z:
+                for folder in todo:
+                    z.writestr(folder[offset:]+'/',b'')
+                    for e in children(storage,folder):
+                        q=path(e['path'])
+                        if q.rpartition('/')[0]!=folder or q in seen:raise core.SyncError('目录路径重复或无效')
+                        seen.add(q)
+                        if e['directory']:todo.append(q)
+                        else:
+                            with z.open(q[offset:],'w',force_zip64=True) as out:
+                                total+=stream_file(storage,q,out.write,limit-total)
+        return result.finish()
+    except BaseException:
+        result.close();raise
+
+
 def directory_download(storage,p):
     limit=core.webdav_download_limit(storage.cfg) if storage.kind=='webdav' else float('inf')
     storage.max_bytes=min(storage.max_bytes,limit)
@@ -449,7 +503,6 @@ def directory_download(storage,p):
 
 
 # Archive operations are bounded and never overwrite existing destinations.
-ARCHIVE_LIMIT=100*1024*1024
 ARCHIVE_ITEMS=2000
 
 def metadata_tree(storage,root):
@@ -477,7 +530,6 @@ def properties(storage,p,calculate=False):
 
 def archive_operation(storage,p,obj):
     if obj.get('confirm') is not True:raise core.SyncError('请确认压缩或解压')
-    storage.max_bytes=min(storage.max_bytes,ARCHIVE_LIMIT)
     target=path(obj.get('target',''))
     if target==p or target.rpartition('/')[0]!=p.rpartition('/')[0]:raise core.SyncError('目标必须位于源文件同一目录')
     if find_entry(storage,target):raise core.SyncError('目标已存在，不允许覆盖')
@@ -486,18 +538,16 @@ def archive_operation(storage,p,obj):
         e=find_entry(storage,p)
         if not e:raise core.SyncError('源不存在')
         dirs,files=metadata_tree(storage,p) if e['directory'] else ([],[e])
-        if sum(f.get('size') or 0 for f in files)>ARCHIVE_LIMIT:raise core.SyncError('压缩源超过100 MiB')
         out=io.BytesIO();offset=len(p.rpartition('/')[0])+1 if '/' in p else 0;total=0
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
             for q in dirs:z.writestr(q[offset:]+'/',b'')
             for f in files:
                 raw,_=storage.read(f['path']);total+=len(raw)
-                if total>ARCHIVE_LIMIT:raise core.SyncError('压缩源超过100 MiB')
                 z.writestr(f['path'][offset:],raw)
         raw=out.getvalue();create(storage,target,raw)
         return {'ok':True,'files':len(files)}
     raw,_=storage.read(p)
-    dirs=set();files={};seen=set();total=0
+    dirs=set();files={};seen=set();total=0;available=core.file_memory_available()
     def member(name,is_dir,size,reader):
         nonlocal total
         n=name.rstrip('/') if is_dir else name
@@ -505,7 +555,8 @@ def archive_operation(storage,p,obj):
         if not n or n.startswith('/') or '\\' in n or re.match(r'^[A-Za-z]:',n) or any(x in ('','.','..') for x in n.split('/')) or any(ord(x)<32 or ord(x)==127 for x in n):raise core.SyncError('压缩包包含不安全路径')
         if n in seen:raise core.SyncError('压缩包包含重复路径')
         seen.add(n);total+=size
-        if len(seen)>ARCHIVE_ITEMS or total>ARCHIVE_LIMIT:raise core.SyncError('解压超过2000项或100 MiB')
+        if len(seen)>ARCHIVE_ITEMS:raise core.SyncError('解压超过2000项')
+        core.check_file_memory(total,multiplier=3,available=available)
         parts=n.split('/')
         for i in range(1,len(parts)):dirs.add('/'.join(parts[:i]))
         if is_dir:dirs.add(n)
@@ -526,7 +577,7 @@ def archive_operation(storage,p,obj):
             with tarfile.open(fileobj=io.BytesIO(raw),mode='r:*') as z:
                 for i in z:
                     if not (i.isdir() or i.isfile()):raise core.SyncError('不支持链接或特殊文件')
-                    member(i.name,i.isdir(),i.size,lambda i=i:z.extractfile(i).read(ARCHIVE_LIMIT+1))
+                    member(i.name,i.isdir(),i.size,lambda i=i:z.extractfile(i).read(i.size+1))
         else:raise core.SyncError('不支持此压缩格式')
     except (zipfile.BadZipFile,tarfile.TarError,OSError,RuntimeError,NotImplementedError) as exc:raise core.SyncError('压缩包读取失败或格式不支持') from exc
     if dirs.intersection(files):raise core.SyncError('压缩包内文件与目录冲突')
@@ -563,7 +614,6 @@ def operate(storage, obj):
         if action in ('copy','move'): return transfer_tree(storage,storage,obj)
         raise core.SyncError('当前操作不支持文件夹')
     if action=='office_preview':
-        storage.max_bytes=min(storage.max_bytes,10*1024*1024)
         raw,_=storage.read(p)
         ext=Path(p).suffix.lower()
         if ext in fm.EXCEL:
@@ -571,7 +621,8 @@ def operate(storage, obj):
         if ext not in ('.docx','.pptx'): raise core.SyncError('该格式仅支持下载原文件')
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             infos=z.infolist()
-            if len(infos)>2000 or sum(x.file_size for x in infos)>32*1024*1024: raise core.SyncError('文档解压体积过大')
+            if len(infos)>2000: raise core.SyncError('文档内部条目过多')
+            core.check_file_memory(sum(x.file_size for x in infos),multiplier=6)
             names=['word/document.xml'] if ext=='.docx' else sorted((x.filename for x in infos if re.fullmatch(r'ppt/slides/slide\d+\.xml',x.filename)),key=lambda n:int(re.search(r'(\d+)\.xml$',n).group(1)))[:100]
             lines=[];remaining=60000
             for n in names:
@@ -588,8 +639,6 @@ def operate(storage, obj):
                 if remaining<=0: break
             return {'kind':'text','text':'\n'.join(lines),'truncated':remaining<=0,'editable':False}
     if action in ('read','save'):
-        # Use existing editor limits, not the larger transfer limit.
-        storage.max_bytes=min(storage.max_bytes,fm.MAX)
         return fm.operate(storage,obj)
     if action == 'stat':
         if storage.kind=='server' and obj.get('native_move') is True:return {'version':storage.remote.entry_token(p),'size':None}
@@ -601,7 +650,6 @@ def operate(storage, obj):
             storage.max_bytes=min(storage.max_bytes,core.webdav_download_limit(storage.cfg))
         if action=='preview_download':
             if Path(p).suffix.lower() not in ('.pdf','.png','.jpg','.jpeg','.gif','.webp','.bmp','.ico','.avif'): raise core.SyncError('不支持此预览格式')
-            storage.max_bytes=min(storage.max_bytes,32*1024*1024)
         raw,_=storage.read(p)
         return raw,p.rsplit('/',1)[-1]
     if obj.get('confirm') is not True:
@@ -650,7 +698,7 @@ def operate(storage, obj):
     return {'ok':True}
 
 
-def handle(console,obj):
+def handle(console,obj,stream_download=False):
     action=obj.get('action')
     if action=='connections': return connections(console)
     service=obj.get('service')
@@ -686,5 +734,13 @@ def handle(console,obj):
         else: items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
         return {'path':folder,'entries':sorted(items,key=lambda e:(not e['directory'],e['name'].casefold())),
                 'truncated':False,'max_bytes':None,'github_limit':service=='github' and len(items)>=1000}
+    if stream_download and action in ('download','preview_download'):
+        p=path(obj.get('path',''))
+        if action=='preview_download' and Path(p).suffix.lower() not in ('.pdf','.png','.jpg','.jpeg','.gif','.webp','.bmp','.ico','.avif'):
+            raise core.SyncError('不支持此预览格式')
+        with ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
+            directory=obj.get('directory') is True
+            limit=core.webdav_download_limit(cfg) if service=='webdav' and action=='download' else float('inf')
+            return download_payload(storage,p,directory,limit),p.rsplit('/',1)[-1]+('.zip' if directory else '')
     with console.file_write_lock, ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
         return operate(storage,obj)

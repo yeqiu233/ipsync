@@ -73,8 +73,23 @@ def open_media(console,obj,path,range_value,frozen_cfg=None):
     # Read-only request: do not hold the file write lock during playback.
     with sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf')) as storage:
         if service in ('github','server'):
-            raw,_=storage.read(path)
-            yield (*bytes_response(raw,r),True)
+            payload=sm.download_payload(storage,path)
+            try:
+                total=payload.size
+                span=bounds(r,total) if r is not None else (0,total-1)
+                if span is None:
+                    yield (416,0,f'bytes */{total}',(),True);return
+                a,b=span
+                length=max(0,b-a+1)
+                def chunks():
+                    payload.file.seek(a)
+                    remaining=length
+                    while remaining:
+                        chunk=payload.file.read(min(1024*1024,remaining))
+                        if not chunk:raise core.SyncError('媒体文件读取不完整')
+                        remaining-=len(chunk);yield chunk
+                yield (206 if r is not None else 200,length,f'bytes {a}-{b}/{total}' if r is not None else None,chunks(),True)
+            finally:payload.close()
             return
         headers={'Accept-Encoding':'identity','Cache-Control':'no-cache'}
         if r is not None: headers['Range']=range_value

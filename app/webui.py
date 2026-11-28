@@ -880,7 +880,7 @@ class Console:
         if not isinstance(task,dict): raise core.SyncError('任务配置无效')
         if task.get('source_kind')=='local':
             path=tables.local_path(self.data,{'target':task.get('source')})
-            raw=tables.local_read(path,{},30*1024*1024)
+            raw=tables.local_read(path,{},float('inf'))
         elif task.get('source_kind')=='server':
             if not server_storage.parse_reference(task.get('source')):raise core.SyncError('请选择服务器文件')
             raw=server_storage.download_reference(task['source'],self.data)
@@ -1287,9 +1287,13 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.43'
+        server_version = 'SyncConsole/1.10.44'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
+            if isinstance(content,storage_manager.DownloadPayload):
+                try:self.send_download(status,content,kind,attachment,cookie,csp)
+                finally:content.close()
+                return
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
             self.send_response(status)
             self.send_header('Content-Type', kind)
@@ -1303,6 +1307,22 @@ def make_handler(console, username, password):
             if cookie is not None: self.send_header('Set-Cookie', cookie)
             self.end_headers();
             if self.command != 'HEAD': self.wfile.write(content)
+        def send_download(self,status,content,kind,attachment=None,cookie=None,csp=None):
+            self.send_response(status)
+            self.send_header('Content-Type',kind)
+            self.send_header('Content-Length',str(content.size))
+            if attachment is not None:self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(attachment,safe=''))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('X-Frame-Options','DENY')
+            self.send_header('Referrer-Policy','no-referrer')
+            self.send_header('Content-Security-Policy',csp or "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            if cookie is not None:self.send_header('Set-Cookie',cookie)
+            self.end_headers()
+            if self.command!='HEAD':
+                try:
+                    while chunk:=content.file.read(1024*1024):self.wfile.write(chunk)
+                except (BrokenPipeError,ConnectionResetError):pass
         def session_id(self):
             try:
                 jar=SimpleCookie();jar.load(self.headers.get('Cookie',''))
@@ -1523,7 +1543,9 @@ def make_handler(console, username, password):
                 self.send(403, {'error':'请求来源校验失败'}); return
             try:
                 size = int(self.headers.get('Content-Length','0'))
-                if size <= 0 or (path != '/api/storage/files' and size > (4*1024*1024 if path=='/api/config/migrate' else 7*1024*1024 if path=='/api/editors' else 2*1024*1024 if path=='/api/files/manage' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
+                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
+                if path in ('/api/storage/files','/api/editors','/api/files/manage'):
+                    core.check_file_memory(size,multiplier=3)
                 obj = json.loads(self.rfile.read(size))
                 if not isinstance(obj, dict): raise core.SyncError('请求格式无效')
                 path = urlsplit(self.path).path
@@ -1580,7 +1602,7 @@ def make_handler(console, username, password):
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
                 elif path == '/api/storage/files':
-                    result=storage_manager.handle(console,obj)
+                    result=storage_manager.handle(console,obj,stream_download=True)
                     if obj.get('action') in ('download','preview_download'): self.send(200,result[0],'application/octet-stream',attachment=result[1])
                     else: self.send(200,result)
                 elif path == '/api/task/test-file': self.send(200, console.test_file(obj))

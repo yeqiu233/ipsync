@@ -24,7 +24,7 @@ import main as core
 import file_browser as browse
 
 PROTOCOLS = ('ftp', 'ftps', 'sftp')
-MAX_BYTES = 100 * 1024 * 1024
+MAX_BYTES = float('inf')  # compatibility alias; server determines file limits
 PACKAGE = 'paramiko==5.1.0'
 _dep_lock = threading.Lock()
 _dep_state = {}
@@ -392,9 +392,10 @@ class Remote:
 
     def read(self,p,limit,missing=False):
         if not self.verify(p,missing=missing):return None,None
-        raw=bytearray()
+        raw=bytearray();available=core.file_memory_available()
         def add(chunk):
             if len(raw)+len(chunk)>limit:raise core.SyncError('文件超过大小上限')
+            core.check_file_memory(len(raw)+len(chunk),multiplier=2,available=available)
             raw.extend(chunk)
         if self.sftp:
             with self.conn.open(self.absolute(p),'rb') as f:

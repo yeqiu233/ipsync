@@ -448,7 +448,7 @@ def remove_country(raw,entry,snapshot,country,layout=None):
         payload=text.encode('utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8')
         return payload,removed
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        if sum(i.file_size for i in z.infolist())>256*1024*1024: raise core.SyncError('工作簿解压体积过大，请使用 Excel 手动删除')
+        core.check_file_memory(sum(i.file_size for i in z.infolist()),multiplier=8)
     wb=load_workbook(io.BytesIO(raw))
     try:
         resolved=snapshot.get('table_layout') or {'sheet':entry['sheet'],'header_row':1,'start_row':2,'ip':'B','country':snapshot['country_column']}
@@ -494,7 +494,7 @@ def remove_country(raw,entry,snapshot,country,layout=None):
 def storage_for(entry,cfg,data):
     kind=entry['kind'];service='local' if kind=='local_table' else 'github' if kind=='github' else 'webdav'
     settings=profiles.get(cfg,'github' if kind=='github' else 'webdav',entry['profile'])
-    limit=settings['max_file_bytes'] if service=='github' else core.webdav_download_limit(settings)
+    limit=core.github_file_limit(settings) if service=='github' else core.webdav_download_limit(settings)
     with file_manage.Storage(service,settings,data,max_bytes=limit) as storage: yield storage,limit
 
 def read_cache(path):

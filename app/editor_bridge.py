@@ -24,7 +24,7 @@ OFFICE = {'.docx':'word', '.xlsx':'cell', '.pptx':'slide'}
 TEXT = set('.txt .md .csv .json .jsom .yaml .yml .sh .js .ts .jsx .tsx .py .html .htm .css .sql .xml .ini .toml .conf .log .java .cs .cpp .c .h .go .rs .kt .ps1 .bat .env .dockerfile .txt .log .properties .cfg .hxx .hpp .vue .svelte'.split())
 LOCAL = TEXT | set('.doc .docx .xls .xlsx .xlsm .ppt .pptx .odt .ods .odp .rtf'.split())
 TTL = 12*3600
-MAX = 10*1024*1024
+MAX = float('inf')
 
 
 def origin(value):
@@ -104,7 +104,7 @@ class Bridge:
         if kind not in ('office','monaco','code','text'): raise core.SyncError('未知编辑器')
         scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
         if scope.get('service') not in ('github','webdav','server'): raise core.SyncError('存储连接无效')
-        cfg=sm.saved(self.console,scope,scope['service']);cap=min(MAX,cfg['max_file_bytes'] if scope['service']=='github' else core.webdav_download_limit(cfg),1024*1024 if kind!='office' else MAX)
+        cfg=sm.saved(self.console,scope,scope['service']);cap=float('inf')
         with self.lock,self.console.file_write_lock,sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=cap) as storage:
             for k,v in list(self.sessions.items()):
                 if v['expires']<time.monotonic(): self.sessions.pop(k,None)
@@ -118,7 +118,7 @@ class Bridge:
             token=secrets.token_urlsafe(32)
             s={'kind':kind,'path':p,'scope':scope,'cfg':cfg,'cap':cap,'digest':core.digest(raw),'version':version,'expires':time.monotonic()+TTL,'status':'已打开，等待保存','key':secrets.token_hex(24),'office':settings}
             self.sessions[token]=s
-            return {'session':token,'name':p.rsplit('/',1)[-1],'cap':cap}
+            return {'session':token,'name':p.rsplit('/',1)[-1],'cap':None if cap==float('inf') else cap}
     @staticmethod
     def decode(raw):
         for encoding in ('utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8','gb18030'):
@@ -153,7 +153,7 @@ class Bridge:
         d['file_result']='原文件读取成功（%d 字节）'%len(raw)
         return raw
     def metadata(self,s):
-        result={'name':s['path'].rsplit('/',1)[-1],'kind':s['kind'],'cap':s['cap'],'status':s['status'],'finished':bool(s.get('finished_at'))}
+        result={'name':s['path'].rsplit('/',1)[-1],'kind':s['kind'],'cap':None if s['cap']==float('inf') else s['cap'],'status':s['status'],'finished':bool(s.get('finished_at'))}
         if s['kind']=='office': result['office_diagnostics']=dict(s.get('office_diagnostics',{}))
         return result
     def office_config(self,s,token):

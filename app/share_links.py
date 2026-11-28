@@ -17,7 +17,7 @@ from pathlib import PurePosixPath
 import main as core
 import storage_manager as sm
 
-MAX_BYTES = 100 * 1024 * 1024
+MAX_BYTES = float('inf')
 MAX_ENTRIES = 2000
 
 
@@ -222,7 +222,6 @@ class Shares:
                         if count>MAX_ENTRIES: raise core.SyncError('文件夹过大，请逐个下载')
                         storage.max_bytes=remaining
                         raw,_=storage.read(q);remaining-=len(raw)
-                        if remaining<0: raise core.SyncError('文件夹超过 100 MB，请逐个下载')
                         z.writestr(q[offset:],raw)
         return out.getvalue()
 
@@ -231,8 +230,8 @@ class Shares:
         # Bound expanded XML and output; formulas are never executed.
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             infos=z.infolist()
-            if len(infos)>1000 or sum(i.file_size for i in infos)>20*1024*1024:
-                raise core.SyncError('表格展开后过大，无法在线读取')
+            if len(infos)>1000:raise core.SyncError('表格内部条目过多')
+            core.check_file_memory(sum(i.file_size for i in infos),multiplier=6)
         wb=load_workbook(io.BytesIO(raw),read_only=True,data_only=True,keep_links=False)
         parts=['<p class="muted">在线预览：最多 3 张工作表，每张 100 行、40 列；不会执行公式。</p>']
         try:
@@ -261,8 +260,8 @@ class Shares:
             with sm.ManagedStorage(service,cfg,self.console.data,max_bytes=MAX_BYTES) as storage:
                 p,item=self.target(storage,e,rel);name=PurePosixPath(p).name
                 if download:
-                    if item['directory']:return 200,self.archive(storage,p),'application/zip',name+'.zip'
-                    raw,_=storage.read(p);return 200,raw,'application/octet-stream',name
+                    limit=core.webdav_download_limit(cfg) if service=='webdav' else float('inf')
+                    return 200,sm.download_payload(storage,p,item['directory'],limit),'application/zip' if item['directory'] else 'application/octet-stream',name+('.zip' if item['directory'] else '')
                 def url(q='',op=''):
                     values={'path':q}
                     if op:values[op]='1'
@@ -289,14 +288,12 @@ class Shares:
                 elif not item['directory']:
                     if 'view' in perms:parts.append('<p class="muted">文件类型：'+esc(PurePosixPath(name).suffix.upper().lstrip('.') or '文件')+'</p>')
                     if read:
-                        ext=PurePosixPath(name).suffix.lower();limit=256*1024 if ext in TEXT_EXT else 5*1024*1024
+                        ext=PurePosixPath(name).suffix.lower()
                         if ext not in TEXT_EXT and ext not in IMAGE_TYPES and ext not in SHEET_EXT:parts.append('<p class="muted">暂不支持此文件类型在线读取。</p>')
-                        elif item.get('size',-1)>limit:parts.append('<p class="muted">文件超过在线读取大小限制。</p>')
                         else:
-                            storage.max_bytes=limit;raw,_=storage.read(p)
-                            if ext in TEXT_EXT:parts.append('<pre>'+esc(raw.decode('utf-8-sig',errors='replace'))+'</pre>')
-                            elif ext in SHEET_EXT:parts.append(self.sheet_preview(raw))
-                            else:parts.append('<img alt="'+esc(name,quote=True)+'" src="data:'+IMAGE_TYPES[ext]+';base64,'+base64.b64encode(raw).decode()+'">')
+                            if ext in TEXT_EXT or ext in IMAGE_TYPES:
+                                return 200,sm.download_payload(storage,p),'text/plain; charset=utf-8' if ext in TEXT_EXT else IMAGE_TYPES[ext],None
+                            raw,_=storage.read(p);parts.append(self.sheet_preview(raw))
                 expiry='永久有效' if e['expires'] is None else '有效至 '+time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(e['expires']))
                 return 200,self.page(name,''.join(parts),footer=expiry+' · IP Sync · 只读分享'),'text/html; charset=utf-8',None
         finally:self.slots.release()

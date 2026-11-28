@@ -32,6 +32,39 @@ class SyncError(Exception):
     pass
 
 
+def file_memory_available():
+    """Return current host/container memory headroom, not a fixed file size cap."""
+    candidates = []
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            if line.startswith('MemAvailable:'):
+                candidates.append(int(line.split()[1]) * 1024)
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    for maximum, used in (
+        ('/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory.current'),
+        ('/sys/fs/cgroup/memory/memory.limit_in_bytes', '/sys/fs/cgroup/memory/memory.usage_in_bytes'),
+    ):
+        try:
+            limit = int(Path(maximum).read_text().strip())
+            usage = int(Path(used).read_text().strip())
+            if 0 < limit < (1 << 60):
+                candidates.append(max(0, limit - usage))
+        except (OSError, ValueError):
+            pass
+    return min(candidates) if candidates else None
+
+
+def check_file_memory(size, multiplier=1, available=None):
+    if type(size) is not int or size < 0:
+        raise SyncError('文件长度无效')
+    if available is None:
+        available = file_memory_available()
+    if available is not None and size * multiplier > available:
+        raise SyncError('当前服务器可用内存不足以安全处理该文件，请释放资源后重试')
+
+
 def atomic_write(path, content):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -172,6 +205,13 @@ def normalize_webdav_limit(settings):
     settings.pop('max_download_mb', None)
 
 
+def github_file_limit(settings):
+    # 1,000,000 was the old implementation default, not a GitHub service limit.
+    value=settings.get('max_file_bytes',0)
+    if type(value) is not int or value<0:raise SyncError('GitHub 文件限制必须为非负整数')
+    return float('inf') if value in (0,1000000) else value
+
+
 def webdav_download_limit(settings):
     gb = webdav_download_gb(settings)
     return gb * 1024 ** 3 if gb else float('inf')
@@ -204,8 +244,7 @@ def load_config(path, allow_no_tasks=False):
     if type(dav['verify_ssl']) is not bool:
         raise SyncError('verify_ssl 必须为布尔值')
     gh.setdefault('max_file_bytes', 1000000)
-    if type(gh['max_file_bytes']) is not int or not 1 <= gh['max_file_bytes'] <= 1000000:
-        raise SyncError('max_file_bytes 必须为 1 至 1000000 的整数')
+    github_file_limit(gh)
     if not isinstance(cfg.get('tasks'), list):
         raise SyncError('tasks 必须为列表')
     import profiles
@@ -545,9 +584,8 @@ class GitHub:
         return self.base + '/contents/' + '/'.join(quote(p, safe='') for p in path.split('/'))
 
     def read(self, path, create=False):
-        r = self.get(self.endpoint(path), params={'ref': self.cfg['branch']}, timeout=self.cfg['timeout'])
+        r = self.get(self.endpoint(path), params={'ref': self.cfg['branch']}, timeout=self.cfg['timeout'], headers={'Accept':'application/vnd.github.object+json'})
         if r.status_code == 404 and create:
-            # Distinguish missing file from invalid repo/branch/permissions as far as API permits.
             branch = self.get(self.base + '/branches/' + quote(self.cfg['branch'], safe=''), timeout=self.cfg['timeout'])
             if branch.status_code != 200:
                 raise SyncError(f'GitHub 分支不可访问: HTTP {branch.status_code}')
@@ -555,17 +593,28 @@ class GitHub:
         if r.status_code != 200:
             raise SyncError(f'GitHub 读取目标返回 HTTP {r.status_code}（检查路径、分支及 Token 权限）')
         obj = r.json()
-        if not isinstance(obj, dict) or obj.get('type') != 'file' or obj.get('encoding') != 'base64' or not obj.get('sha'):
-            raise SyncError('GitHub 目标不是可通过 Contents API 读取的小型普通文件')
-        if obj.get('size', 0) > self.cfg['max_file_bytes']:
-            raise SyncError('GitHub 原文件超过大小上限')
-        try:
-            raw = base64.b64decode(''.join(obj['content'].split()), validate=True)
-        except (KeyError, ValueError, binascii.Error):
-            raise SyncError('GitHub 文件 Base64 数据无效') from None
-        if len(raw) > self.cfg['max_file_bytes']:
-            raise SyncError('GitHub 原文件超过大小上限')
-        return raw, obj['sha']
+        if not isinstance(obj, dict) or obj.get('type') != 'file' or not obj.get('sha'):
+            raise SyncError('GitHub 目标不是可读取的普通文件')
+        limit=github_file_limit(self.cfg)
+        size=obj.get('size',0)
+        if type(size) is not int or size<0 or size>limit:raise SyncError('GitHub 原文件超过配置的大小上限或长度无效')
+        if obj.get('encoding')=='base64':
+            try:raw=base64.b64decode(''.join(obj['content'].split()),validate=True)
+            except (KeyError,ValueError,TypeError,binascii.Error):raise SyncError('GitHub 文件 Base64 数据无效') from None
+        else:
+            sha=obj['sha']
+            if not isinstance(sha,str) or len(sha)!=40 or any(c not in '0123456789abcdef' for c in sha):raise SyncError('GitHub 文件版本无效')
+            with self.get(self.base+'/git/blobs/'+sha,headers={'Accept':'application/vnd.github.raw+json'},timeout=self.cfg['timeout'],stream=True) as response:
+                if response.status_code!=200:raise SyncError(f'GitHub 大文件读取失败 HTTP {response.status_code}')
+                chunks=bytearray()
+                for chunk in response.iter_content(1024*1024):
+                    chunks.extend(chunk)
+                    if len(chunks)>limit:raise SyncError('GitHub 原文件超过配置的大小上限')
+                raw=bytes(chunks)
+            fingerprint=hashlib.sha1(f'blob {len(raw)}\0'.encode());fingerprint.update(raw)
+            if len(raw)!=size or fingerprint.hexdigest()!=sha:raise SyncError('GitHub 文件内容校验失败')
+        if len(raw)>limit:raise SyncError('GitHub 原文件超过配置的大小上限')
+        return raw,obj['sha']
 
     def write(self, task, lines):
         raw, sha = self.read(task['target'], task['create_if_missing'])
@@ -579,7 +628,7 @@ class GitHub:
         LOG.info('[%s] 原文本 %d 行，提取 %d 行，去重 %d 行，新增 IP %d 个，最终有效 IP %d 个', task['name'], len(old.splitlines()), len(lines), removed, stats['new_ips'], count)
         if not payload:
             raise SyncError('禁止提交空文件')
-        if len(payload) > self.cfg['max_file_bytes']:
+        if len(payload) > github_file_limit(self.cfg):
             raise SyncError('合并后超过 GitHub 文件大小上限，未修改远程文件')
         if payload == raw:
             LOG.info('[%s] GitHub 最终内容未变，无需 Commit', task['name'])
