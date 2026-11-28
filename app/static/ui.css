@@ -1571,3 +1571,19 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 
 /* Same compact sortable heading as the file manager. */
 button.uiTableSortButton{background:none;border:none;padding:0;color:inherit;font-size:12px;font-weight:600;min-height:24px;white-space:nowrap;cursor:pointer;box-shadow:none}button.uiTableSortButton:hover{color:var(--accent);background:none}button.uiTableSortButton:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* Audio playlist */
+.fmAudioQueueDialog{width:min(760px,calc(100vw - 28px))}
+.fmAudioNow{color:#fff;text-align:center;max-width:100%;overflow-wrap:anywhere}
+.fmAudioQueueTools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.fmAudioQueueTools select{width:auto;max-width:100%}
+.fmAudioQueueTools>.muted{margin-left:auto;white-space:nowrap}
+.fmAudioQueueList{border:1px solid var(--line);border-radius:9px;max-height:32dvh;min-height:60px;overflow:auto}
+.fmAudioQueueList>p{padding:10px}
+.fmAudioQueueRow{display:flex;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--line)}
+.fmAudioQueueRow:last-child{border-bottom:0}
+.fmAudioQueueRow.active{background:var(--soft);color:var(--accent)}
+button.fmAudioQueuePick{flex:1;min-width:0;text-align:left;background:none;border:0;color:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none}
+.fmAudioQueueRow.active .fmAudioQueuePick{font-weight:700}
+.fmAudioQueueRow>.secondary{flex:none}
+@media(max-width:680px){.fmAudioQueueTools>.muted{margin-left:0}.fmAudioQueueList{max-height:28dvh}}
