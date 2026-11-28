@@ -7,7 +7,7 @@ function updateDisplay(s){
   return mismatch?['服务需修复','warn',s.current===s.latest?'程序已是最新；升级服务仍为旧版。':'宿主机升级服务仍为旧版。']:(states[s.phase]||['状态未知','neutral','暂时无法读取更新状态。']);
 }
 function showUpdateState(s){
-  systemUpdate=s;
+  systemUpdate=s;$('sidebarUpdateDot').hidden=s.phase!=='available'||s.latest===s.current;$('sidebarUpdate').title=s.phase==='available'?'发现新版本 V'+s.latest:'系统更新';
   const [label,tone,message]=updateDisplay(s);
   $('updateBadge').textContent=label;$('updateBadge').dataset.tone=tone;
   $('updateCurrent').textContent='V'+s.current;
@@ -28,7 +28,7 @@ function showUpdateState(s){
   }
 }
 async function refreshSystemUpdate(){
-  if(updatePolling||updateSending||(!updateRequested&&(activeView!=='settings'||activeSetting!=='update')))return;
+  if(updatePolling||updateSending)return;
   updatePolling=true;
   const generation=updateGeneration;
   try{
@@ -56,4 +56,6 @@ async function sendUpdate(action){
   finally{updateSending=false;showUpdateState(systemUpdate);refreshSystemUpdate();}
 }
 on('updateCheck',()=>sendUpdate('check'));on('updateInstall',()=>sendUpdate('install'));
-setInterval(refreshSystemUpdate,3000);refreshSystemUpdate();
+window.openUpdateDialog=()=>{const d=$('updateDialog');if(!d.open)d.showModal();refreshSystemUpdate();};on('sidebarUpdate',window.openUpdateDialog);on('updateClose',()=>$('updateDialog').close());
+async function autoCheckUpdate(){await refreshSystemUpdate();if(!systemUpdate||updateSending||$('updateCheck').disabled||systemUpdate.phase==='available')return;const last=Number(systemUpdate.last_check)||0;if(Date.now()/1000-last>=1800)await sendUpdate('check');}
+setInterval(refreshSystemUpdate,3000);setInterval(()=>autoCheckUpdate().catch(()=>{}),60000);autoCheckUpdate().catch(()=>{});

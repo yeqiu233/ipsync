@@ -46,31 +46,14 @@ function serverEdit(existing,refresh){
 let serverSelection='',serverEntries=[],serverLoading=false,serverLoaded=false,serverSftp='',serverTestBusy=false;
 const serverResults=new Map();
 function renderServers(){
-  const tabs=$('serverTabs'),content=$('serverContent'),status=$('serverStatus');tabs.replaceChildren();content.replaceChildren();
-  if(!serverEntries.some(c=>c.id===serverSelection))serverSelection=serverEntries[0]?.id||'';
-  $('serverSummary').textContent=serverEntries.length?serverEntries.length+' 个连接 · FTP / FTPS / SFTP':'FTP / FTPS / SFTP';
-  for(const c of serverEntries){const b=button(c.label,()=>{serverSelection=c.id;renderServers();},'profileTab'+(c.id===serverSelection?' active':''));b.setAttribute('aria-pressed',String(c.id===serverSelection));tabs.append(b);}
-  const c=serverEntries.find(c=>c.id===serverSelection);
-  if(!c){content.append(el('div',serverLoading?'正在读取连接…':serverLoaded?'尚未添加服务器':'展开后读取服务器连接','serverEmpty muted'));status.textContent='未检测';status.className='tag connectionStatus';return;}
-  const grid=el('div',undefined,'serverOverview');
-  const items=[['连接协议',c.protocol.toUpperCase()],['主机地址',c.host+':'+c.port],['用户名',c.username],['根目录',c.root],['登录方式',c.auth_mode==='key'?'SSH 私钥':'账号密码'],['外链分享',c.public_links?'已启用':'未启用']];
-  for(const [label,value] of items){const x=el('div',undefined,'serverOverviewItem');x.append(el('span',label),el('strong',value));grid.append(x);}content.append(grid);
-  const actions=el('div',undefined,'serverControls actions');
-  const test=button('检测连接',async()=>{
-    if(serverTestBusy)return;serverTestBusy=true;serverResults.set(c.id,['检测中','busy']);renderServers();
-    try{let r=await serverApi('test',{id:c.id});if(r.trust_required){const ok=await uiConfirm('首次连接 '+c.host+'，请确认服务器身份。主机密钥：'+r.fingerprint+'。确认后将记住此密钥，变化时拒绝连接。',{title:'信任此服务器？',confirmText:'信任并连接',tone:'warning'});if(!ok){serverResults.delete(c.id);return;}r=await serverApi('test',{id:c.id,trust_fingerprint:r.fingerprint});}serverResults.set(c.id,['连接成功 · '+r.count+' 项','good']);}
-    catch(e){serverResults.set(c.id,[e.message,'bad']);}finally{serverTestBusy=false;renderServers();}
-  },'secondary');test.disabled=serverTestBusy;actions.append(test,button('编辑',()=>serverEdit(c,loadServers),'secondary'),button('删除',async()=>{if(await uiConfirm('删除连接 '+c.label+'？不会删除服务器文件。',{title:'删除服务器',confirmText:'删除',tone:'danger'})){await serverApi('delete',{id:c.id,confirm:true});await loadServers();}},'danger'));
-  content.append(actions);
-  if(c.protocol==='sftp'&&serverSftp!=='ready'){const dep=el('div',undefined,'serverDep');dep.append(el('span','SFTP 组件 · '+({installing:'准备中',error:'安装失败',missing:'待准备'}[serverSftp]||'待准备'),'muted'),button('重试 / 刷新',async()=>{await serverApi('prepare');await loadServers();},'secondary'));content.append(dep);}
-  const [label,tone]=serverResults.get(c.id)||['未检测',''];status.textContent=label;status.className='tag connectionStatus '+tone;
+ const content=$('serverContent');content.replaceChildren();$('serverSummary').textContent=serverEntries.length+' 个主机 · FTP / FTPS / SFTP';const q=$('serverSearch').value.trim().toLowerCase();const rows=serverEntries.filter(c=>[c.label,c.host,c.username,c.protocol].some(v=>String(v).toLowerCase().includes(q)));
+ const wrap=el('div',undefined,'termHostTableWrap'),table=el('table',undefined,'termHostTable'),head=el('thead'),tr=el('tr');for(const label of ['主机地址','用户名','端口','协议','名称','根目录','状态','操作'])tr.append(el('th',label));head.append(tr);table.append(head);const body=el('tbody');for(const c of rows){const row=el('tr');for(const v of [c.host,c.username,c.port,c.protocol.toUpperCase(),c.label,c.root,serverResults.get(c.id)?.[0]||(c.host_trusted?'已验证':'未检测')])row.append(el('td',String(v)));const cell=el('td'),acts=el('div',undefined,'actions');const test=button('检测',async()=>{if(serverTestBusy)return;serverTestBusy=true;serverResults.set(c.id,['检测中','busy']);renderServers();try{let r=await serverApi('test',{id:c.id});if(r.trust_required){if(!await uiConfirm('请核对 '+c.host+' 的主机密钥：'+r.fingerprint,{title:'信任此服务器？',confirmText:'信任并连接',tone:'warning'})){serverResults.delete(c.id);return;}r=await serverApi('test',{id:c.id,trust_fingerprint:r.fingerprint});}serverResults.set(c.id,['连接成功','good']);await loadServers();}catch(e){serverResults.set(c.id,[e.message,'bad']);}finally{serverTestBusy=false;renderServers();}},'secondary');test.disabled=serverTestBusy;acts.append(test,button('编辑',()=>serverEdit(c,loadServers)),button('删除',async()=>{if(await uiConfirm('删除连接 '+c.label+'？不会删除服务器文件。',{title:'删除主机',confirmText:'删除',tone:'danger'})){await serverApi('delete',{id:c.id,confirm:true});await loadServers();}},'danger'));if(c.protocol==='sftp')acts.append(button('连接',async()=>{await window.ipTerminal.refreshHosts();return window.ipTerminal.connectHost(c.id);}));cell.append(acts);row.append(cell);body.append(row);}table.append(body);wrap.append(table);content.append(wrap);if(!rows.length)content.append(el('p','暂无主机','empty'));$('serverStatus').textContent='共 '+rows.length+' 项 · SFTP 组件：'+serverSftp;
 }
 async function loadServers(preferred){
   if(serverLoading)return;serverLoading=true;try{const r=await serverApi('list');serverEntries=r.entries||[];serverSftp=r.sftp;serverLoaded=true;if(typeof preferred==='string'){serverSelection=preferred;serverResults.delete(preferred);}}catch(e){$('serverContent').textContent=e.message;return;}finally{serverLoading=false;}renderServers();
 }
 on('serverManage',()=>serverEdit(null,loadServers));
-on('serverToggle',()=>{const body=$('serverBody'),hidden=!body.hidden;body.hidden=hidden;$('serverPanel').classList.toggle('settingsCollapsed',hidden);$('serverToggle').setAttribute('aria-expanded',String(!hidden));$('serverToggle').firstElementChild.textContent=hidden?'展开':'收起';if(!hidden)loadServers();});
-renderServers();if(activeView==='settings'&&activeSetting==='server')loadServers();
+on('serverRefresh',()=>loadServers());$('serverSearch').addEventListener('input',renderServers);renderServers();
 async function pickServerSource(choose){
   const {d,body,footer}=editorModal('选择服务器文件','选择 CSV、XLS、XLSX 或 XLSM 表格');
   const select=el('select'),nav=el('div',undefined,'actions'),list=el('div',undefined,'serverList'),msg=el('p','正在读取服务器…','muted');body.append(select,nav,msg,list);

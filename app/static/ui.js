@@ -114,7 +114,7 @@ function notice(msg, error=false) { $('noticeText').textContent=msg; $('notice')
 function fail(e){notice(e.message || String(e),true);}
 function on(id,fn){$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));}
 function button(text,fn,cls='secondary'){const b=el('button',text,cls);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));return b;}
-const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',server:'VPS 配置',monitor:'监控策略',editor:'编辑器配置',advanced:'高级配置',update:'系统更新'};
+const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'监控策略',editor:'编辑器配置',advanced:'高级配置'};
 let activeSetting='webdav';
 const navMedia=matchMedia('(min-width: 901px)');
 let navPinned=true,navDrawerOpen=false;
@@ -157,6 +157,7 @@ function selectSettingPage(key){
 }
 async function view(name,setting){
   if(!Object.hasOwn(titles,name))return;
+  if(name==='settings'&&['server','update'].includes(setting||sessionRead('settingsPage'))){const legacy=setting||sessionRead('settingsPage');sessionWrite('settingsPage','webdav');if(legacy==='server'){await view('terminalView');window.ipTerminal?.hosts();}else window.openUpdateDialog?.();return;}
   const nextSetting=name==='settings'?(setting||sessionRead('settingsPage')||'webdav'):activeSetting;
   const request=++viewRequest;
   if((name!==activeView||nextSetting!==activeSetting)&&cfg&&(dirty||saving)){try{await ensureSaved();}catch(e){fail(e);return;}if(request!==viewRequest)return;}
@@ -1671,7 +1672,7 @@ function fmRenderRows(){const s=fmState,visible=fmVisible(),body=$('fmRows');bod
   root.querySelectorAll('[data-fm-sort]').forEach(b=>{const label={name:'名称',type:'类型',size:'大小',modified:'修改时间'}[b.dataset.fmSort];b.textContent=label+(s.sort===b.dataset.fmSort?(s.asc?' ↑':' ↓'):' ↕');b.closest('th').setAttribute('aria-sort',s.sort===b.dataset.fmSort?(s.asc?'ascending':'descending'):'none');});
   if(!s.busy&&s.ready&&s.searchResults!==null)fmMessage(`搜索结果 ${visible.length} 项 · 已选择 ${s.selected.size} 项${s.searchWarning?' · '+s.searchWarning:''}`);else if(!s.busy&&s.ready)fmMessage(`${visible.length} 项${s.entries.length!==visible.length?' / '+s.entries.length+' 项':''} · 已选择 ${s.selected.size} 项${s.warning?' · '+s.warning:''}`);fmButtons();}
 function fmCopyablePath(){const s=fmState;if(!s.scope)return '';const c=(s.connections?.[s.scope.service]||[]).find(x=>x.id===s.scope.profile_id);const base=s.scope.service==='server'?(c?.root||'/'):'/';return (base.replace(/\/+$/,'')+'/'+s.folder.replace(/^\/+/,''))||'/';}
-function fmCrumbs(){const nav=$('fmBreadcrumb');$('fmCopyPath').disabled=!fmState.scope;nav.parentElement.title=fmCopyablePath();nav.replaceChildren(button(fmState.scope?$('fmSourceTitle').textContent:'根目录',()=>fmNavigate(''),'fmCrumb'));let path='';for(const part of fmState.folder.split('/').filter(Boolean)){path+=(path?'/':'')+part;const p=path;nav.append(el('span','›','muted'),button(part,()=>fmNavigate(p),'fmCrumb'));}}
+function fmCrumbs(){const nav=$('fmBreadcrumb');$('fmAddressInput').value=fmCopyablePath();$('fmAddressInput').hidden=true;nav.hidden=false;$('fmEditPath').disabled=!fmState.scope;$('fmCopyPath').disabled=!fmState.scope;nav.parentElement.title=fmCopyablePath();nav.replaceChildren(button(fmState.scope?$('fmSourceTitle').textContent:'根目录',()=>fmNavigate(''),'fmCrumb'));let path='';for(const part of fmState.folder.split('/').filter(Boolean)){path+=(path?'/':'')+part;const p=path;nav.append(el('span','›','muted'),button(part,()=>fmNavigate(p),'fmCrumb'));}}
 function fmDrawConnections(){const root=$('fmConnections'),controls=$('fmGithubControls');storagePanel.append(controls);root.replaceChildren();for(const service of ['webdav','github','server']){const group=el('div',undefined,'fmConnectionGroup');group.append(el('div',service==='webdav'?'WebDAV':service==='github'?'GitHub':'服务器','fmGroupTitle'));for(const c of fmState.connections?.[service]||[]){const b=button('',()=>fmSelectConnection(service,c),'fmConnection'+(fmState.scope?.service===service&&fmState.scope?.profile_id===c.id?' active':''));b.append(fileIcon(true),el('span',c.label));b.title=c.label;group.append(b);if(service==='github'&&fmState.scope?.service===service&&fmState.scope?.profile_id===c.id){group.append(controls);}}root.append(group);}fmButtons();}
 function fmSetSide(expanded){root.classList.toggle('fmSideCollapsed',!expanded);fmSyncStoragePanel();}
 function fmClearSearch(){const s=fmState;s.searchResults=null;s.searchTerm='';s.searchWarning='';s.searchStop=false;s.selected.clear();$('fmSearch').value='';}
@@ -1754,6 +1755,9 @@ async function fmOpenWith(item){if(!item||item.directory)return;const scope={...
 on('fmOpenWith',()=>fmOpenWith(fmChosen()[0]));
 
 
+  function editAddress(){if(!fmState.scope||fmState.busy)return;const input=$('fmAddressInput');input.value=fmCopyablePath();$('fmBreadcrumb').hidden=true;input.hidden=false;input.focus();input.select();}
+  function finishAddress(){ $('fmAddressInput').hidden=true;$('fmBreadcrumb').hidden=false; }
+  on('fmEditPath',editAddress);$('fmBreadcrumb').addEventListener('click',e=>{if(!e.target.closest('button'))editAddress();});$('fmAddressInput').addEventListener('blur',finishAddress);$('fmAddressInput').addEventListener('keydown',async e=>{if(e.key==='Escape'){finishAddress();return;}if(e.key!=='Enter')return;e.preventDefault();const raw=e.target.value.trim();finishAddress();try{const s=fmState;if(!s.scope||s.busy)return;const c=(s.connections?.[s.scope.service]||[]).find(x=>x.id===s.scope.profile_id),base=s.scope.service==='server'?(c?.root||'/').replace(/\/+$/,''):'';let path=raw;if(raw.startsWith('/')){if(base&&raw!==base&&!raw.startsWith(base+'/'))throw Error('路径超出已配置的根目录');path=raw.slice(base.length);}path=path.replace(/^\/+|\/+$/g,'');if(path.split('/').some(x=>x==='..'||x==='.')||/[\\\x00-\x1f]/.test(path))throw Error('路径无效');const parent=path.split('/').slice(0,-1).join('/');if(path){const listing=await fmCall('list',s.scope,{path:parent});const item=(listing.entries||[]).find(x=>x.path===path);if(item&&!item.directory){await fmNavigate(parent);if(s.ready)await fmOpenEditor(item);return;}}await fmNavigate(path);}catch(err){fail(err);}});
   on('fmCopyPath',()=>{if(fmState.scope)return copy(fmCopyablePath());});fmRenderRows();return {state:fmState,open:openStorageManager,setStorageExpanded:fmSetSide,selectServer:async c=>{if(!fmState.connections)await openStorageManager();const saved=fmState.connections?.server?.find(x=>x.id===c.id);if(saved)Object.assign(saved,{root:c.root||saved.root||'/'});await fmSelectConnection('server',c);},currentFolder:()=>fmState.folder};
 }
 
