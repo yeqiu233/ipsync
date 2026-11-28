@@ -1006,3 +1006,6 @@ button.danger:disabled{border-color:var(--line)}
 #settings #editorTool .editorStudioMessage.errorText{color:var(--bad)}
 @media(max-width:880px){#settings #editorTool .editorSettingsStudio{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:520px){#settings #editorTool .editorStudioCard{padding:11px 12px}#settings #editorTool .editorOfficeFields .field{grid-template-columns:minmax(0,1fr);gap:5px;padding:9px 0}#settings #editorTool .editorComponentName strong{min-width:0}#settings #editorTool .editorComponentName{flex-direction:column;gap:2px}#settings #editorTool .editorStudioHead{gap:6px}}
+
+/* V1.10.21: separate system overview and quality statistics tabs. */
+#overviewMetrics[hidden],#statusPanel>.statusModule[hidden]{display:none!important}
