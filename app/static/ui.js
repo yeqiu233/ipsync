@@ -633,14 +633,7 @@ async function downloadTable(name){
 }
 function fmt(value,kind='full'){if(!value)return '—';const d=new Date(value);if(Number.isNaN(d.getTime()))return String(value);if(kind==='time')return d.toLocaleTimeString('zh-CN',{hour12:false});if(kind==='date')return d.toLocaleDateString('zh-CN');return d.toLocaleString('zh-CN',{hour12:false});}
 function ipMetric(label,value){const box=el('div',undefined,'ipMetric');box.append(el('small',label,'muted ipMetricLabel'),el('strong',Number.isInteger(value)?value.toLocaleString('zh-CN'):'—'));box.title=({'筛选 IP 数':'最近一次成功筛选后实际选中的唯一 IP 数（已限制保留个数）','原有记录':'最近一次成功核验前的 DNS 记录数','删除记录':'最近一次成功执行实际删除的 DNS 记录数（全量上传为旧记录数）','新增记录':'最近一次成功执行实际创建的 DNS 记录数（全量上传为重建数）','最终记录':'最近一次成功核验的 DNS 记录总数','本地提取':'最近一次成功同步提取的非空 A 列记录数（含重复）','去重':'最近一次成功同步合并时删除的重复合法 IP 行数','新增 IP 数':'最近一次成功同步新加入的唯一 IP 数量','总 IP 数':'最近一次核对的目标文件去重后有效 IP 总数'})[label];return box;}
-let overviewGroup='sync', lastDnsOverview='';
-function chooseStatusGroup(kind){
-  overviewGroup=['sync','dns','quality'].includes(kind)?kind:'sync';sessionWrite('overviewGroup',overviewGroup);const isDns=overviewGroup==='dns',isQuality=overviewGroup==='quality';
-  for(const [key,id,panel] of [['sync','syncStatusTab','syncStatusGroup'],['dns','dnsStatusTab','dnsStatusGroup'],['quality','qualityStatusTab','qualityStatusGroup']]){const active=overviewGroup===key,tab=$(id);tab.classList.toggle('active',active);tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;$(panel).hidden=!active;}
-  $('manageStatus').dataset.go=isDns?'dnsView':'tasksView';$('manageStatus').hidden=isQuality;
-  $('statusDescription').textContent=isQuality?'按国家/地区统计 XLSX 或 TXT 中的唯一 IP，可查看明细及删除数据。':isDns?'查看 DNS 筛选、原有、删除、新增及最终记录数；详细原因请查看历史记录。':'最近一次成功同步的本地提取、去重、新增 IP 与总 IP 数；无变化时保留上次统计。';
-  if(isQuality)loadQuality().catch(fail);
-}
+let lastDnsOverview='';
 let qualityData=null, qualitySource='', qualityBusy=false, qualityLoadSerial=0;
 function qualityDate(value){return String(value||'').replaceAll('-','/');}
 function renderQuality(){
@@ -1195,13 +1188,11 @@ function countryDialog(t,apply){
   body.append(el('h2',t.filter_mode==='blacklist'?'设置排除国家':'设置国家名称'),el('p',t.filter_mode==='blacklist'?'黑名单始终生效，留空表示不排除任何国家。每个输入框填写一个国家。':'每个输入框填写一个国家；从表格勾选的国家将自动加入上方列表。','muted'),manual,rows,table,info,search,options,error,acts);dialog.append(body);drawRows();drawOptions();showDialog(dialog);
 }
 
-on('syncStatusTab',()=>chooseStatusGroup('sync'));on('dnsStatusTab',()=>chooseStatusGroup('dns'));on('qualityStatusTab',()=>chooseStatusGroup('quality'));on('closeDnsStatusPreview',()=>closeResultDialog('dnsStatusPreview'));
+on('closeDnsStatusPreview',()=>closeResultDialog('dnsStatusPreview'));
 $('qualitySource').addEventListener('change',()=>{qualitySource=$('qualitySource').value;$('qualityError').hidden=true;renderQuality();});
 for(const btn of $('qualityDays').querySelectorAll('button'))btn.addEventListener('click',()=>refreshQuality(btn.dataset.days==='all'?null:Number(btn.dataset.days)));
 on('qualityAddSource',qualitySourceDialog);on('qualityLayout',qualityLayoutDialog);on('qualityRemoveSource',async()=>{if(!(await uiConfirm('移除手动来源及其统计缓存？不会删除实际文件。',{"title":"移除统计来源","confirmText":"移除来源","tone":"danger"})))return;await qualityAction({action:'remove_source',source:qualitySource,confirm:true});});
-const overviewTabs=[['sync','syncStatusTab'],['dns','dnsStatusTab'],['quality','qualityStatusTab']];
-for(const [key,id] of overviewTabs)$(id).addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const i=overviewTabs.findIndex(x=>x[0]===key),next=e.key==='Home'?0:e.key==='End'?overviewTabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+overviewTabs.length)%overviewTabs.length;chooseStatusGroup(overviewTabs[next][0]);$(overviewTabs[next][1]).focus();});
-chooseStatusGroup(sessionRead('overviewGroup')||'sync');
+loadQuality().catch(fail);
 window.addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});load(true).catch(fail).then(()=>{let initial='overview';const saved=sessionRead('activeView');if(Object.hasOwn(titles,saved))initial=saved;return view(initial);}).catch(fail);refresh().catch(fail);logs().catch(fail);setInterval(()=>{refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);},5000);
 
 function dnsSelectionText(r){const lines=r.speed_column&&Array.isArray(r.selection_details)?r.selection_details.map(x=>`${x.date.replaceAll('-','/')}  ${x.ip}  ${x.speed===null?'无有效网速':x.speed+' MB/S'}`):r.ips.slice();if(r.bad_speeds)lines.push('',`提示：${r.bad_speeds} 行网速为空或无效，已按同日末位处理。`);if(r.fallback_ips?.length)lines.push('',`旧 DNS 补足 ${r.fallback_ips.length} 条（不代表重新通过筛选）：`,...r.fallback_ips);if(Number.isInteger(r.total))lines.push('',`预计最终记录 ${r.total} 条`);return lines.join('\n');}
