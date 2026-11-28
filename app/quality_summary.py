@@ -75,7 +75,7 @@ def read_target(entry, cfg, data):
         finally: gh.session.close()
     settings = profiles.get(cfg, 'webdav', task.get('webdav_profile', 'default'))
     if entry['kind'] == 'local_table':
-        return tables.local_read(tables.local_path(data, task), {}, settings['max_download_mb'] * 1024 * 1024)
+        return tables.local_read(tables.local_path(data, task), {}, core.webdav_download_limit(settings))
     dav = core.WebDAV(settings)
     try:
         raw, _ = tables.target_read(dav, dict(task, create_if_missing=False))
@@ -494,7 +494,7 @@ def remove_country(raw,entry,snapshot,country,layout=None):
 def storage_for(entry,cfg,data):
     kind=entry['kind'];service='local' if kind=='local_table' else 'github' if kind=='github' else 'webdav'
     settings=profiles.get(cfg,'github' if kind=='github' else 'webdav',entry['profile'])
-    limit=settings['max_file_bytes'] if service=='github' else settings['max_download_mb']*1024*1024
+    limit=settings['max_file_bytes'] if service=='github' else core.webdav_download_limit(settings)
     with file_manage.Storage(service,settings,data,max_bytes=limit) as storage: yield storage,limit
 
 def read_cache(path):

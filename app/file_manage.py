@@ -157,7 +157,11 @@ class Storage:
             p=local_path(self.data,path)
             if not p.exists() and missing: return None,None
             if not p.is_file(): raise core.SyncError('文件不存在或不是普通文件')
-            with p.open('rb') as f: raw=self.bounded(f.read(self.max_bytes+1))
+            with p.open('rb') as f:
+                raw=bytearray()
+                for chunk in iter(lambda: f.read(65536), b''):
+                    raw.extend(chunk); self.bounded(raw)
+                raw=bytes(raw)
             return raw,core.digest(raw)
         if self.kind=='github':
             raw,sha=self.client.read(path,missing)

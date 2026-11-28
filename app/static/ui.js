@@ -1323,7 +1323,7 @@ function connectionGroupPanel(service){
     if(Object.keys(groups).length>=50)throw new Error('每类最多50个附加连接组');
     const next='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
     let n=2;const names=new Set(profileOptions(service).map(x=>x[1]));while(names.has('组 '+n))n++;
-    groups[next]={label:'组 '+n,timeout:30,...(service==='webdav'?{url:'',verify_ssl:true,max_download_mb:30}:service==='github'?{owner:'',repo:'',branch:'main',proxy_mode:'off',proxy_url:'https://gh-proxy.com'}:{zones:[]})};
+    groups[next]={label:'组 '+n,timeout:30,...(service==='webdav'?{url:'',verify_ssl:true,max_download_gb:5}:service==='github'?{owner:'',repo:'',branch:'main',proxy_mode:'off',proxy_url:'https://gh-proxy.com'}:{zones:[]})};
     switchTo(next);changed();renderTasks();renderDnsTasks();
   },'profileTab profileAdd');tabs.append(add);
   const header=panel.querySelector('.heading>div:first-child');header.append(tabs);requestAnimationFrame(()=>{if(currentTab?.isConnected){const r=currentTab.getBoundingClientRect(),p=tabList.getBoundingClientRect();if(r.left<p.left)tabList.scrollLeft-=p.left-r.left;else if(r.right>p.right)tabList.scrollLeft+=r.right-p.right;}});
@@ -1340,7 +1340,13 @@ function connectionGroupPanel(service){
     switchTo('default');changed();renderTasks();renderDnsTasks();
   },'danger'));
   panel.insertBefore(tools,panel.querySelector('.formgrid'));
-  if(service==='webdav'&&id!=='default')panel.querySelector('.formgrid').append(field('最大下载 MB',settings,'max_download_mb','number',30));
+  if(service==='webdav'){
+    const wrap=el('label',undefined,'field'),input=el('input'),hint=el('small','默认 5 GB，0 表示不限制；仅支持非负整数。','muted');wrap.append(el('span','最大下载 GB'),input,hint);input.type='text';input.inputMode='numeric';input.value=String(settings.max_download_gb??5);input.setAttribute('aria-label','最大下载 GB');
+    function valid(){return /^\d+$/.test(input.value)&&Number.isSafeInteger(Number(input.value));}
+    function update(){const ok=valid();input.setAttribute('aria-invalid',String(!ok));hint.textContent=ok?'默认 5 GB，0 表示不限制；仅支持非负整数。':'请输入非负整数，不允许小数、负数或其他字符。';hint.classList.toggle('errorText',!ok);return ok;}
+    function commit(){if(!update()){input.value=String(settings.max_download_gb??5);update();notice('最大下载仅允许非负整数，已恢复有效值。',true);return;}const value=Number(input.value);input.value=String(value);if(settings.max_download_gb!==value){settings.max_download_gb=value;delete settings.max_download_mb;changed();}}
+    input.addEventListener('input',update);input.addEventListener('blur',commit);input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();input.blur();}});panel.querySelector('.formgrid').append(wrap);
+  }
   if(service==='cloudflare'){
     const grid=panel.querySelector('.formgrid'),accountBox=el('section',undefined,'columns dnsAccountBox'),heading=el('div',undefined,'heading'),text=el('div'),body=el('div',undefined,'dnsAccountBody'),foldKey='cloudflare_account_'+id;
     text.append(el('h3','托管账号'),el('p','管理当前组名称、Cloudflare 账户及 API 令牌。'));const fold=button('',()=>{cfg.ui_settings_collapsed??={};cfg.ui_settings_collapsed[foldKey]=!body.hidden;draw();changed(true);});

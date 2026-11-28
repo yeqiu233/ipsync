@@ -181,7 +181,7 @@ def find_entry(storage, p):
     return next((e for e in children(storage,p.rpartition('/')[0]) if e['path']==p),None)
 
 
-def tree(storage, root, strict_server=False):
+def tree(storage, root, strict_server=False, total_limit=float('inf')):
     e=find_entry(storage,root)
     if not e or not e['directory']: raise core.SyncError('源文件夹不存在，请刷新')
     dirs, files = [root], {}
@@ -196,6 +196,7 @@ def tree(storage, root, strict_server=False):
             else:
                 raw, ver=storage.read(p)
                 total+=len(raw)
+                if total>total_limit: raise core.SyncError('WebDAV 文件夹超过下载大小上限')
                 if storage.kind=='server' and total>servers.MAX_BYTES:raise core.SyncError('服务器目录超过100 MiB，请分批操作')
                 files[p]=(raw,ver)
     return dirs,files
@@ -436,7 +437,9 @@ def transfer_tree(source,destination,obj):
 
 
 def directory_download(storage,p):
-    dirs,files=tree(storage,p)
+    limit=core.webdav_download_limit(storage.cfg) if storage.kind=='webdav' else float('inf')
+    storage.max_bytes=min(storage.max_bytes,limit)
+    dirs,files=tree(storage,p,total_limit=limit)
     out=io.BytesIO();prefix=p.rpartition('/')[0];offset=len(prefix)+1 if prefix else 0
     with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
         for q in dirs:z.writestr(q[offset:]+'/',b'')
@@ -594,6 +597,8 @@ def operate(storage, obj):
         raw,_=storage.read(p)
         return {'size':len(raw),'version':core.digest(raw)}
     if action in ('download','preview_download'):
+        if action=='download' and storage.kind=='webdav':
+            storage.max_bytes=min(storage.max_bytes,core.webdav_download_limit(storage.cfg))
         if action=='preview_download':
             if Path(p).suffix.lower() not in ('.pdf','.png','.jpg','.jpeg','.gif','.webp','.bmp','.ico','.avif'): raise core.SyncError('不支持此预览格式')
             storage.max_bytes=min(storage.max_bytes,32*1024*1024)

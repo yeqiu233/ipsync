@@ -538,7 +538,7 @@ def plan(task, existing, ips):
 def read_source(task,cfg,data_dir):
     if task['source_kind']=='local':
         path=tables.local_path(data_dir,{'target':task['source']})
-        return tables.local_read(path,{'create_if_missing':True},cfg['webdav']['max_download_mb']*1024*1024)
+        return tables.local_read(path,{'create_if_missing':True},core.webdav_download_limit(cfg['webdav']))
     if task['source_kind']=='server':
         import server_storage
         return server_storage.download_reference(task['source'],data_dir)

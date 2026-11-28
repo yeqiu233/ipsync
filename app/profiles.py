@@ -35,8 +35,8 @@ def validate(cfg):
             s.setdefault('timeout',30)
             if type(s['timeout']) not in (int,float) or not 0<s['timeout']<=300: raise core.SyncError('连接组超时无效')
             if service=='webdav':
-                s.setdefault('verify_ssl',True);s.setdefault('max_download_mb',30)
-                if type(s['verify_ssl']) is not bool or type(s['max_download_mb']) is not int or s['max_download_mb']<=0: raise core.SyncError('WebDAV 连接组参数无效')
+                s.setdefault('verify_ssl',True);core.normalize_webdav_limit(s)
+                if type(s['verify_ssl']) is not bool: raise core.SyncError('WebDAV 连接组参数无效')
                 if s.get('url'): core.source_url(s['url'],'probe')
             elif service=='github':
                 s.setdefault('branch','main');s.setdefault('max_file_bytes',1000000);core.validate_github_proxy(s)

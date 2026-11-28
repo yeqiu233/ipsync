@@ -54,8 +54,19 @@ def credential_sections(cfg):
     return result
 
 
+def normalize_download_settings(cfg):
+    if isinstance(cfg.get('webdav'), dict):
+        core.normalize_webdav_limit(cfg['webdav'])
+    groups = cfg.get('profiles', {})
+    if isinstance(groups, dict) and isinstance(groups.get('webdav'), dict):
+        for settings in groups['webdav'].values():
+            if isinstance(settings, dict):
+                core.normalize_webdav_limit(settings)
+
+
 def public_config(cfg):
     cfg = copy.deepcopy(cfg)
+    normalize_download_settings(cfg)
     for section, keys in credential_sections(cfg).items():
         for key in keys:
             profiles.secret_section(cfg,section).pop(key, None)
@@ -357,6 +368,7 @@ class Console:
             return self.config()
 
     def validate_config(self, cfg, server_items=None):
+        normalize_download_settings(cfg)
         raw = yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False).encode()
         with tempfile.NamedTemporaryFile(dir=self.data, suffix='.yaml') as tmp:
             tmp.write(raw); tmp.flush()
@@ -880,7 +892,7 @@ class Console:
             for k in CREDENTIALS['webdav']:
                 if k+'_env' in stored.get('webdav',{}): settings[k+'_env']=stored['webdav'][k+'_env']
             candidate=with_credentials({'webdav':settings,'github':{}},stored,{'webdav':obj.get('credentials',{})})
-            settings=candidate['webdav'];settings.setdefault('timeout',30);settings.setdefault('verify_ssl',True);settings.setdefault('max_download_mb',30)
+            settings=candidate['webdav'];settings.setdefault('timeout',30);settings.setdefault('verify_ssl',True);core.normalize_webdav_limit(settings)
             dav=core.WebDAV(settings)
             try: raw=dav.download(task['source'])
             finally: dav.session.close()
@@ -1227,7 +1239,7 @@ class Console:
         task=next((t for t in cfg['tasks'] if t['name']==name and t.get('sync_type')=='local_table'),None)
         if task is None: raise core.SyncError('本地表格任务不存在或未启用')
         path=tables.local_path(self.data,task)
-        raw=tables.local_read(path,dict(task,create_if_missing=False),profiles.get(cfg,'webdav',task.get('webdav_profile','default'))['max_download_mb']*1024*1024)
+        raw=tables.local_read(path,dict(task,create_if_missing=False),core.webdav_download_limit(profiles.get(cfg,'webdav',task.get('webdav_profile','default'))))
         return raw,path.name
 
     def preview(self, name):
@@ -1275,7 +1287,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.42'
+        server_version = 'SyncConsole/1.10.43'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()

@@ -104,7 +104,7 @@ class Bridge:
         if kind not in ('office','monaco','code','text'): raise core.SyncError('未知编辑器')
         scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
         if scope.get('service') not in ('github','webdav','server'): raise core.SyncError('存储连接无效')
-        cfg=sm.saved(self.console,scope,scope['service']);cap=min(MAX,cfg['max_file_bytes'] if scope['service']=='github' else cfg['max_download_mb']*1024*1024,1024*1024 if kind!='office' else MAX)
+        cfg=sm.saved(self.console,scope,scope['service']);cap=min(MAX,cfg['max_file_bytes'] if scope['service']=='github' else core.webdav_download_limit(cfg),1024*1024 if kind!='office' else MAX)
         with self.lock,self.console.file_write_lock,sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=cap) as storage:
             for k,v in list(self.sessions.items()):
                 if v['expires']<time.monotonic(): self.sessions.pop(k,None)

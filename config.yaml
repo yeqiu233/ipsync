@@ -11,7 +11,7 @@ webdav:
   password_env: WEBDAV_PASSWORD
   timeout: 30
   verify_ssl: true
-  max_download_mb: 30
+  max_download_gb: 5  # 0 = unlimited; integer GiB (1024 MiB)
 
 github:
   owner: "YOUR_GITHUB_USERNAME"

@@ -162,7 +162,7 @@ class PutLocked(TargetLocked):
 
 def target_read(dav, task):
     url = core.source_url(dav.cfg['url'], task['target'])
-    limit = dav.cfg['max_download_mb'] * 1024 * 1024
+    limit = core.webdav_download_limit(dav.cfg)
     with dav.session.get(url, timeout=dav.cfg['timeout'], verify=dav.cfg['verify_ssl'], stream=True, allow_redirects=False,
                          headers={"Accept-Encoding":"identity", "Cache-Control":"no-cache, no-store", "Pragma":"no-cache"}) as r:
         if r.status_code == 404 and task.get('create_if_missing',False):
@@ -210,7 +210,7 @@ def open_target(raw, task, labels=None):
 
 def target_ips(dav, task, data_dir=None):
     if task.get('sync_type') == 'local_table':
-        raw = local_read(local_path(data_dir,task),task,dav.cfg['max_download_mb']*1024*1024)
+        raw = local_read(local_path(data_dir,task),task,core.webdav_download_limit(dav.cfg))
     else:
         raw,_ = target_read(dav,task)
     if raw is None: return set()
@@ -354,7 +354,7 @@ def write_with_lock(dav,task,labels,rows,day,url,base):
             raise TargetLocked('WebDAV HTTP 423：申请写锁后目标文件不存在，未覆盖，将重新读取后重试')
         # Rebuild from the current content, not the snapshot taken before the lock.
         payload,stats=merge_workbook(current,task,labels,rows,day)
-        if len(payload)>dav.cfg['max_download_mb']*1024*1024:
+        if len(payload)>core.webdav_download_limit(dav.cfg):
             raise core.SyncError('汇总文件超过 WebDAV 大小上限，未上传')
         condition={'If':f'({token})'}
         if strong_etag(etag):
@@ -406,7 +406,7 @@ def write(dav,task,labels,rows,day):
     if raw is not None and not strong and not compatibility:
         raise core.SyncError('目标 WebDAV 未返回强 ETag；确认只有本程序写入后，可勾选「WebDAV 兼容上传（仅单写入者）」并保存重试')
     payload,stats=merge_workbook(raw,task,labels,rows,day)
-    if len(payload)>dav.cfg['max_download_mb']*1024*1024:
+    if len(payload)>core.webdav_download_limit(dav.cfg):
         raise core.SyncError('汇总文件超过 WebDAV 大小上限，未上传')
     url=core.source_url(dav.cfg['url'],task['target'])
     base={'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -495,7 +495,11 @@ def local_path(data_dir,task):
 def local_read(path,task,limit):
     try:
         with path.open('rb') as f:
-            raw=f.read(limit+1)
+            raw=bytearray()
+            for chunk in iter(lambda: f.read(65536), b''):
+                raw.extend(chunk)
+                if len(raw)>limit: raise core.SyncError('本地汇总文件超过大小上限')
+            raw=bytes(raw)
     except FileNotFoundError:
         if task.get('create_if_missing',False): return None
         raise core.SyncError('本地汇总文件不存在，请勾选允许创建目标文件或放入已有 XLSX') from None
@@ -504,7 +508,7 @@ def local_read(path,task,limit):
 
 
 def write_local(dav,task,labels,rows,day,data_dir):
-    path=local_path(data_dir,task); limit=dav.cfg['max_download_mb']*1024*1024
+    path=local_path(data_dir,task); limit=core.webdav_download_limit(dav.cfg)
     raw=local_read(path,task,limit)
     payload,stats=merge_workbook(raw,task,labels,rows,day)
     if len(payload)>limit: raise core.SyncError('本地汇总文件超过大小上限，未修改目标')

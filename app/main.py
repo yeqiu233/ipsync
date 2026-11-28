@@ -154,6 +154,29 @@ def effective_monitor(task, cfg):
     return {**cfg['monitor'], **task.get('monitor', {})}
 
 
+def webdav_download_gb(settings):
+    """Integer GiB policy; legacy MB values migrate to whole GiB."""
+    if 'max_download_gb' in settings:
+        value = settings['max_download_gb']
+        if type(value) is not int or value < 0:
+            raise SyncError('WebDAV 最大下载 GB 必须为非负整数，0 表示不限')
+        return value
+    old = settings.get('max_download_mb', 30)
+    if type(old) is not int or old < 0:
+        raise SyncError('max_download_mb 必须为非负整数')
+    return 5 if old == 30 else (old + 1023) // 1024
+
+
+def normalize_webdav_limit(settings):
+    settings['max_download_gb'] = webdav_download_gb(settings)
+    settings.pop('max_download_mb', None)
+
+
+def webdav_download_limit(settings):
+    gb = webdav_download_gb(settings)
+    return gb * 1024 ** 3 if gb else float('inf')
+
+
 def load_config(path, allow_no_tasks=False):
     with open(path, encoding='utf-8') as f:
         cfg = yaml.safe_load(f)
@@ -177,11 +200,9 @@ def load_config(path, allow_no_tasks=False):
         if not isinstance(sec['timeout'], (int, float)) or sec['timeout'] <= 0:
             raise SyncError('timeout 必须为正数')
     dav.setdefault('verify_ssl', True)
-    dav.setdefault('max_download_mb', 30)
+    normalize_webdav_limit(dav)
     if type(dav['verify_ssl']) is not bool:
         raise SyncError('verify_ssl 必须为布尔值')
-    if type(dav['max_download_mb']) is not int or dav['max_download_mb'] <= 0:
-        raise SyncError('max_download_mb 必须为正整数')
     gh.setdefault('max_file_bytes', 1000000)
     if type(gh['max_file_bytes']) is not int or not 1 <= gh['max_file_bytes'] <= 1000000:
         raise SyncError('max_file_bytes 必须为 1 至 1000000 的整数')
@@ -312,7 +333,7 @@ class WebDAV:
 
     def download(self, path):
         url = source_url(self.cfg['url'], path)
-        limit = self.cfg['max_download_mb'] * 1024 * 1024
+        limit = webdav_download_limit(self.cfg)
         # GET every poll: does not rely on WebDAV servers providing correct ETags.
         with self.session.get(url, timeout=self.cfg['timeout'], verify=self.cfg['verify_ssl'], stream=True) as r:
             if r.status_code != 200:

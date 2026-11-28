@@ -50,6 +50,21 @@ def config_digest(cfg):
     return hashlib.sha256(json.dumps(cfg,sort_keys=True,ensure_ascii=False,default=str).encode()).hexdigest()
 
 
+def matches_config_digest(cfg, service, expected):
+    if hmac.compare_digest(config_digest(cfg), expected):
+        return True
+    # Existing shares used the legacy MB setting in their connection fingerprint.
+    if service == 'webdav' and 'max_download_gb' in cfg:
+        gb = cfg['max_download_gb']
+        legacy = dict(cfg)
+        legacy.pop('max_download_gb')
+        for mb in ([30, gb * 1024] if gb == 5 else [gb * 1024]):
+            legacy['max_download_mb'] = mb
+            if hmac.compare_digest(config_digest(legacy), expected):
+                return True
+    return False
+
+
 def password_digest(password,salt):
     return hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),310000).hex()
 
@@ -240,7 +255,7 @@ class Shares:
         if download and read or download and 'download' not in perms or read and 'read' not in perms or rel and 'view' not in perms:
             return 403,self.page('没有访问权限','<p>分享者未开启此操作。</p>'),'text/html; charset=utf-8',None
         service=e['scope']['service'];cfg=sm.saved(self.console,e['scope'],service)
-        if config_digest(cfg)!=e['config_digest'] or service=='server' and not cfg.get('public_links'): raise core.SyncError('连接配置已变化，分享已失效')
+        if not matches_config_digest(cfg,service,e['config_digest']) or service=='server' and not cfg.get('public_links'): raise core.SyncError('连接配置已变化，分享已失效')
         if not self.slots.acquire(blocking=False):raise core.SyncError('分享访问繁忙，请稍后重试')
         try:
             with sm.ManagedStorage(service,cfg,self.console.data,max_bytes=MAX_BYTES) as storage:
