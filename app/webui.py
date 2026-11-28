@@ -28,6 +28,7 @@ import server_storage
 import terminal_service
 import media_preview
 import share_links
+import command_library
 import editor_bridge
 import update_manager
 import mimetypes
@@ -1274,7 +1275,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.37'
+        server_version = 'SyncConsole/1.10.38'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
@@ -1564,6 +1565,7 @@ def make_handler(console, username, password):
                 elif path == '/api/editors': self.send(200,bridge.handle(obj))
                 elif path == '/api/server-connections': self.send(200,server_storage.manage(console,obj))
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
+                elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
                 elif path == '/api/storage/files':
                     result=storage_manager.handle(console,obj)

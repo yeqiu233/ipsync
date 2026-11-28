@@ -1466,7 +1466,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .qualityPageControls button{white-space:nowrap}
 @media(max-width:680px){.serverSourceHost{padding:9px 10px;gap:8px}.serverSourceHost select{font-size:16px}.qualityPageControls{width:100%;justify-content:flex-start;gap:5px}.qualityPageControls select,.qualityPageControls input{font-size:16px}.qualityPageControls button{min-height:34px}.qualityDetailPager .qualityPageLabel{width:100%}#notice{font-size:13px}}
 
-/* V1.10.37 — sharing workspace and persistent minimized media controls. */
+/* V1.10.38 — sharing workspace and persistent minimized media controls. */
 .fmShareDialog{width:min(650px,calc(100vw - 20px))}
 .fmShareDialog .externalEditorBody{display:grid;gap:12px}
 .shareSummary{display:flex;align-items:center;gap:12px;padding:12px;background:var(--soft);border:1px solid var(--line);border-radius:10px;min-width:0}
@@ -1496,3 +1496,26 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .quickCommandEditDialog{width:min(650px,calc(100vw - 20px))}
 .quickCommandEditDialog textarea{min-height:150px;resize:vertical;font-family:ui-monospace,monospace}
 @media(max-width:680px){.sharePermGrid{grid-template-columns:1fr}.shareConfigCard{padding:10px}.sharePerm{padding:8px}.sharePerm small{font-size:12px}.fmShareManagerDialog .fmShareRow{flex-wrap:wrap}.shareRowActions{width:100%;justify-content:flex-start}.fmShareDialog .externalEditorFoot button{flex:1 1 auto}.fmMediaDock{max-width:calc(100vw - 24px)}}
+
+/* V1.10.38: random share password and quick command batch/library. */
+.sharePasswordRow{display:flex;align-items:center;gap:7px;min-width:0}
+.sharePasswordRow>input{flex:1;min-width:0;width:0!important}
+.sharePasswordRow>button{flex:none;white-space:nowrap}
+.quickCommandTools,.quickBatchTools,.quickLibraryRelated{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.quickCommandTools button,.quickLibraryRelated button{min-height:32px;font-size:12px}
+.quickBatchDialog{width:min(850px,calc(100vw - 20px))}
+.quickBatchDialog .externalEditorBody{display:flex;flex-direction:column;gap:12px}
+.quickLibrarySearch{display:flex;gap:8px;align-items:center}
+.quickLibrarySearch input{flex:1;min-width:0}
+.quickBatchList{display:grid;gap:8px;overflow:auto;max-height:45dvh;min-height:70px;overscroll-behavior:contain}
+.quickBatchItem{display:grid;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface2)}
+.quickBatchName{display:flex;gap:9px;align-items:center}
+.quickBatchName input[type=checkbox]{flex:none;width:17px;height:17px}
+.quickBatchName input:not([type=checkbox]){flex:1;min-width:0}
+.quickBatchItem textarea{min-height:60px;font-family:ui-monospace,monospace;resize:vertical}
+.quickBatchDialog input:not([type=checkbox]),.quickBatchDialog select,.quickBatchDialog textarea{color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:38px}
+.quickBatchTools .muted{margin-left:auto}
+.quickBatchEmpty{padding:18px 10px;text-align:center}
+.quickBatchDialog a{color:var(--accent)}
+.quickBatchDialog [hidden]{display:none!important}
+@media(max-width:680px){.sharePasswordRow{flex-wrap:wrap}.sharePasswordRow>input{flex:1 1 100%;width:100%!important}.sharePasswordRow>button{flex:1}.quickBatchList{max-height:40dvh}.quickBatchTools .muted{margin-left:0}.quickBatchDialog input:not([type=checkbox]),.quickBatchDialog textarea,.quickBatchDialog select{font-size:16px}}

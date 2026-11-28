@@ -1,4 +1,4 @@
-# IP Sync V1.10.37
+# IP Sync V1.10.38
 
 ## 首次安装
 
@@ -54,3 +54,7 @@ IPSYNC
 ## 服务器管理
 
 系统设置 → VPS 配置，添加 FTP / 显式 FTPS / SFTP 连接并测试，再从文件管理选择服务器。普通同步任务的源文件可点「服务器」选择；DNS 任务可选择「服务器表格」。同步目标仍沿用 GitHub/WebDAV/本地。SFTP 组件按需安装到 data/python-packages，无需重建镜像；需要访问 PyPI 且平台有兼容 wheel。请使用隔离根目录的专用账号，SFTP 首次检测连接时确认信任服务器，后续自动校验主机密钥。FTP 明文只用于可信内网。服务器文件单次读取上限 100 MiB；服务器目录暂只支持复制、不支持递归移动。服务器外链默认关闭，确认账号已隔离根目录后可启用。服务器连接独立保存在 data/server-connections.json（权限受限、未加密），不随普通配置导出。
+
+## 网络命令库
+
+快速命令支持从 [TLDR Pages](https://github.com/tldr-pages/tldr) 在线查询 Linux / 通用命令示例（CC BY 4.0，优先中文，英文回退）。首次查询需要 IP Sync 服务端能访问 raw.githubusercontent.com，结果短期缓存。导入仅保存命令，不自动执行；请检查示例参数。独立命令可逐行拆分，复杂脚本请整体保存。
