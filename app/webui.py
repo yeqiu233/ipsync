@@ -25,6 +25,7 @@ import file_browser
 import file_manage
 import storage_manager
 import server_storage
+import terminal_service
 import media_preview
 import share_links
 import editor_bridge
@@ -1110,6 +1111,7 @@ def make_handler(console, username, password):
     bridge = editor_bridge.Bridge(console)
     if getattr(console,'auto_editor_assets',False): threading.Thread(target=bridge.assets.loop,args=(console.stop,),daemon=True).start()
     shares = share_links.Shares(console)
+    terminals = terminal_service.Terminals(console)
     media_links = {}
     media_lock = threading.Lock()
     def prune_media_links():
@@ -1117,7 +1119,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.9.32'
+        server_version = 'SyncConsole/1.10.0'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
@@ -1290,7 +1292,7 @@ def make_handler(console, username, password):
                     if not file.is_relative_to(root) or not file.is_file() or file.suffix not in ('.js','.mjs','.bcmap','.pfb','.ttf','.otf','.css') or file.stat().st_size>32*1024*1024: self.send(404,{'error':'资源未安装'});return
                     kind='application/javascript' if file.suffix in ('.mjs','.js') else mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
                     self.send(200,file.read_bytes(),kind);return
-                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
+                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
                 if path in static:
                     filename, kind = static[path]; self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8')
                 elif path == '/api/status': self.send(200, console.snapshot())
@@ -1331,10 +1333,19 @@ def make_handler(console, username, password):
                     sid=self.session_id()
                     with session_lock:
                         sessions.pop(sid,None);persist_sessions()
+                    terminals.revoke(sid)
                     with media_lock:
                         for key,entry in list(media_links.items()):
                             if entry[3]==sid: media_links.pop(key,None)
                     self.send(200,{'ok':True},cookie=self.cookie('',0))
+                elif path == '/api/terminal':
+                    sid=self.session_id()
+                    def valid():
+                        with session_lock:return bool(sid) and sessions.get(sid,0)>time.time()
+                    if obj.get('action')=='assets':
+                        if not valid():raise core.SyncError('请使用网页登录')
+                        bridge.assets.ensure();self.send(200,bridge.assets.status())
+                    else:self.send(200,terminals.handle(sid,obj,valid))
                 elif path == '/api/config': self.send(200, console.save(obj))
                 elif path == '/api/system-update':
                     try:self.send(202, update_manager.request(console.data,obj))

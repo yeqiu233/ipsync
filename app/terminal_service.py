@@ -1,0 +1,105 @@
+"""Authenticated SSH PTY sessions. No local shell, arbitrary host or credential input."""
+import base64
+import re
+import secrets
+import threading
+import time
+import main as core
+import server_storage as servers
+
+class Terminals:
+    def __init__(self, console):
+        self.console=console
+        self.lock=threading.RLock()
+        self.sessions={}
+        self.closed=False
+        threading.Thread(target=self.reap,daemon=True).start()
+
+    def reap(self):
+        while not self.console.stop.wait(5):
+            with self.lock:
+                for token,s in list(self.sessions.items()):
+                    if time.monotonic()-s['last']>90:
+                        self.close(token)
+        with self.lock:
+            self.closed=True
+            for token in list(self.sessions): self.close(token)
+
+    def close(self,token):
+        with self.lock:
+            s=self.sessions.pop(token,None)
+        if s:
+            with s['lock']:
+                s['closed']=True
+                try:
+                    if s.get('channel'):s['channel'].close()
+                finally:
+                    if s.get('remote'):s['remote'].__exit__()
+
+    def revoke(self,owner):
+        with self.lock:
+            for token,s in list(self.sessions.items()):
+                if s['owner']==owner:self.close(token)
+
+    def handle(self,owner,obj,valid):
+        if not owner or not valid():raise core.SyncError('请重新登录')
+        action=obj.get('action')
+        if action=='open':
+            ident=obj.get('profile_id')
+            if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('无效主机')
+            with self.console.lock:
+                cfg=servers.saved(self.console.data,ident)
+            if cfg.get('protocol')!='sftp' or not cfg.get('fingerprint'):raise core.SyncError('仅支持已验证主机指纹的 SFTP 连接，请先在 VPS 配置中测试')
+            cols,rows=self.size(obj)
+            token=secrets.token_urlsafe(32)
+            s={'owner':owner,'last':time.monotonic(),'lock':threading.RLock(),'closed':False,'remote':None,'channel':None}
+            with self.lock:
+                if self.closed or len(self.sessions)>=16 or sum(x['owner']==owner for x in self.sessions.values())>=8:raise core.SyncError('终端会话已达上限')
+                self.sessions[token]=s
+            try:
+                with s['lock']:
+                    if s['closed']:raise core.SyncError('会话已关闭')
+                    remote=servers.Remote(cfg,self.console.data)
+                    remote.__enter__();s['remote']=remote
+                    ch=remote.ssh.invoke_shell(term='xterm-256color',width=cols,height=rows)
+                    s['channel']=ch;ch.settimeout(2)
+                    remote.ssh.get_transport().set_keepalive(15)
+                    s['last']=time.monotonic()
+                    if not valid():raise core.SyncError('登录已失效')
+                return {'id':token,'root':cfg['root']}
+            except Exception:
+                self.close(token);raise
+        token=obj.get('id')
+        if not isinstance(token,str):raise core.SyncError('无效终端会话')
+        with self.lock:
+            s=self.sessions.get(token)
+            if not s or s['owner']!=owner:raise core.SyncError('终端会话不存在或已过期')
+            s['last']=time.monotonic()
+        if action=='close':
+            self.close(token);return {'ok':True}
+        with s['lock']:
+            if s['closed'] or not valid():raise core.SyncError('会话已关闭')
+            ch=s['channel']
+            if not ch:raise core.SyncError('终端尚未连接')
+            if action=='resize':
+                cols,rows=self.size(obj);ch.resize_pty(width=cols,height=rows)
+            elif action=='input':
+                value=obj.get('data')
+                if not isinstance(value,str) or len(value.encode('utf-8'))>16384:raise core.SyncError('终端输入过长')
+                ch.sendall(value.encode('utf-8'))
+            elif action!='poll':raise core.SyncError('未知终端操作')
+            if action!='poll':return {'ok':True}
+            output=bytearray()
+            while ch.recv_ready() and len(output)<65536:
+                chunk=ch.recv(min(16384,65536-len(output)))
+                if not chunk:break
+                output.extend(chunk)
+            ended=(ch.closed or ch.exit_status_ready()) and not ch.recv_ready()
+        if ended:self.close(token)
+        return {'data':base64.b64encode(output).decode('ascii'),'closed':ended}
+
+    @staticmethod
+    def size(obj):
+        cols,rows=obj.get('cols',80),obj.get('rows',24)
+        if type(cols) is not int or type(rows) is not int or not 2<=cols<=500 or not 2<=rows<=300:raise core.SyncError('终端尺寸无效')
+        return cols,rows

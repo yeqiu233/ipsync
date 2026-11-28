@@ -5,6 +5,8 @@ import main as core
 import monaco_install as mi
 
 PACKAGES = {
+    'xterm': ('@xterm/xterm','5.5.0', ('lib/xterm.js','css/xterm.css'), ('lib/xterm.js','css/xterm.css','LICENSE')),
+    'xterm_fit': ('@xterm/addon-fit','0.10.0', ('lib/addon-fit.js',), ('lib/addon-fit.js','LICENSE')),
     'pdf': ('pdfjs-dist','4.10.38', ('build/pdf.mjs','build/pdf.worker.mjs'), ('build/pdf.mjs','build/pdf.worker.mjs','cmaps/','standard_fonts/','LICENSE')),
     'markdown': ('markdown-it','14.1.0', ('dist/markdown-it.min.js',), ('dist/markdown-it.min.js','LICENSE')),
     'yaml_format': ('prettier','3.5.3', ('standalone.mjs','plugins/yaml.mjs'), ('standalone.mjs','plugins/yaml.mjs','LICENSE')),
@@ -21,7 +23,7 @@ def install(root,key):
     if key=='monaco': return mi.install(root/'monaco'/'vs')
     if ready(root,key): return
     name,ver,required,allowed=PACKAGES[key]
-    registry='https://registry.npmjs.org/'+name; url=registry+'/-/'+name+'-'+ver+'.tgz'
+    registry='https://registry.npmjs.org/'+name; url=registry+'/-/'+name.rsplit('/',1)[-1]+'-'+ver+'.tgz'
     meta=json.loads(mi.download(registry+'/'+ver,1024*1024)); dist=meta['dist']
     if meta.get('name')!=name or meta.get('version')!=ver or dist.get('tarball')!=url: raise core.SyncError('编辑器资源元数据不匹配')
     raw=mi.download(url,64*1024*1024)
@@ -50,7 +52,7 @@ def install(root,key):
         else: stage.rename(dest)
 
 # Markdown is now bundled as a Python renderer. Old asset paths remain readable.
-ACTIVE_KEYS = ('monaco','pdf','yaml_format')
+ACTIVE_KEYS = ('monaco','pdf','yaml_format','xterm','xterm_fit')
 
 class Assets:
     def __init__(self,root):
