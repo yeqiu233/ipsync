@@ -70,20 +70,34 @@ async function terminalCopy(s,selected){
   try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(value);notice('已复制到剪贴板。');}
   catch(_){terminalTextDialog(s,value);}
 }
+function networkCommandSearch(d,{onResults,onLoading=()=>{},onError=()=>{}}){
+ const panel=el('div',undefined,'terminalNetworkSearch'),row=el('div',undefined,'quickLibrarySearch'),query=el('input'),related=el('div',undefined,'quickLibraryRelated'),source=el('p','','muted');let generation=0,loading=false;
+ query.type='search';query.placeholder='例如 docker 或 docker compose';query.maxLength=100;query.setAttribute('aria-label','网络命令名称');source.setAttribute('aria-live','polite');
+ const search=button('搜索',()=>load(),'primary');
+ async function load(){const q=query.value.trim();if(!q||loading||!d.open)return;const seq=++generation;loading=true;search.disabled=true;onError('');onLoading(true);related.replaceChildren();source.textContent='正在从网络读取命令示例…';onResults([]);try{const r=await api('/api/terminal/command-library',{query:q});if(!d.open||seq!==generation)return;const examples=(r.examples||[]).filter(x=>typeof x.command==='string'&&typeof x.name==='string');onResults(examples);source.replaceChildren(el('span','来源：TLDR Pages · '+(r.language==='zh'?'中文':r.language==='en'?'英文':'无匹配')+' · CC BY 4.0 '));const link=el('a','查看原始页面');link.href=r.source;link.target='_blank';link.rel='noopener noreferrer';source.append(link);if(!examples.length)source.append(el('span',' · 没有找到示例，请尝试其他命令名称。'));for(const name of r.related||[]){related.append(button(name.replaceAll('-',' '),()=>{query.value=name;return load();}));}}catch(e){if(d.open&&seq===generation){onError(e.message);source.textContent='网络命令库查询失败，请重试。';}}finally{if(d.open&&seq===generation){loading=false;search.disabled=false;onLoading(false);}}}
+ query.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();load().catch(fail);}});d.addEventListener('close',()=>{generation++;},{once:true});row.append(query,search);panel.append(row,related,source);return {panel,query};
+}
 function commandEditor(s,quick=false){
+  const network=quick==='network';
   if(!s?.connected){notice('请先连接服务器。',true);return;}
-  const {d,body,footer}=editorModal(quick?'使用快速命令':'输入命令','当前会话：'+s.host.label);d.classList.add('terminalCommandDialog');
+  const {d,body,footer}=editorModal(network?'网络命令':quick?'使用快速命令':'输入命令','当前会话：'+s.host.label);d.classList.add('terminalCommandDialog');
   const editor=el('textarea');editor.spellcheck=false;editor.autocomplete='off';editor.placeholder='每行输入一条命令，也可编辑多行脚本';editor.setAttribute('aria-label','待执行的命令');
-  if(quick){
+  if(network){
+    d.classList.add('terminalNetworkDialog');
+    const list=el('div',undefined,'terminalQuickList'),error=el('p','','errorText');error.hidden=true;
+    const appendCommand=cmd=>{editor.value+=(editor.value&&!editor.value.endsWith('\n')?'\n':'')+cmd.command;editor.dispatchEvent(new Event('input'));editor.focus();};
+    const library=networkCommandSearch(d,{onResults:items=>{list.replaceChildren();for(const cmd of items){const b=button('',()=>appendCommand(cmd),'terminalQuickChoice');b.append(el('strong',cmd.name),el('code',cmd.command),el('small','加入待执行命令','muted'));b.title=cmd.command;list.append(b);}if(!items.length)list.append(el('p','暂无命令示例','muted'));},onLoading:busy=>{if(busy)list.replaceChildren(el('p','正在查询…','muted'));},onError:msg=>{error.textContent=msg;error.hidden=!msg;}});
+    list.append(el('p','搜索命令名称，点击示例加入下方编辑框。','muted'));body.append(library.panel,error,list);library.query.focus();
+  }else if(quick){
     const search=el('input'),group=el('select'),list=el('div',undefined,'terminalQuickList'),tools=el('div',undefined,'terminalQuickFilters');search.type='search';search.placeholder='搜索快速命令';search.setAttribute('aria-label','搜索快速命令');
     for(const g of ['',...allCommandGroups()]){const o=el('option',g||'全部分组');o.value=g;group.append(o);}group.setAttribute('aria-label','命令分组');
     function draw(){const q=search.value.trim().toLowerCase();list.replaceChildren();for(const cmd of commands.filter(x=>(!group.value||x.group===group.value)&&[x.name,x.command,x.group||''].join(' ').toLowerCase().includes(q))){const b=button('',()=>{editor.value+=(editor.value&&!editor.value.endsWith('\n')?'\n':'')+cmd.command;editor.focus();},'terminalQuickChoice');b.append(el('strong',cmd.name),el('code',cmd.command));list.append(b);}if(!list.childElementCount)list.append(el('p','暂无匹配的快速命令','muted'));}
     group.onchange=draw;search.oninput=draw;tools.append(group,search);body.append(tools,list);draw();
   }
-  body.append(editor,el('p','命令不会自动执行。确认后按原始顺序发送至当前会话，请确保 Shell 已准备接收命令。','muted'));
-  const paste=button('填入终端',()=>{if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');if(!editor.value.trim())return;const value=editor.value;d.close();terminalPaste(s,value);});
-  const run=button('执行命令',async()=>{const value=editor.value.replace(/\r\n?/g,'\n').replace(/\n+$/,'');if(!value.trim())return;if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');if(!await uiConfirm('向 '+s.host.label+' 发送 '+value.split('\n').length+' 行命令？请确认内容及当前 Shell 状态。',{title:'执行命令',confirmText:'执行',tone:'warning'}))return;if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');d.close();await send(s,value.replace(/\n/g,'\r')+'\r');s.term.focus();},'primary');
-  footer.append(button('取消',()=>d.close()),paste,run);if(!quick)editor.focus();
+  body.append(editor,el('p',network?'请核对示例参数及命令作用。单行可填入终端，多行请核对后使用执行命令；搜索及选择不会自动执行。':'命令不会自动执行。确认后按原始顺序发送至当前会话，请确保 Shell 已准备接收命令。','muted'));
+  const paste=button('填入终端',()=>{if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');if(!editor.value.trim())return;const value=editor.value;if(network&&/[\x00-\x1f\x7f]/.test(value)){notice('请使用单行命令填入终端；多行命令请核对后执行。',true);return;}d.close();terminalPaste(s,value);});
+  const run=button('执行命令',async()=>{const value=editor.value.replace(/\r\n?/g,'\n').replace(/\n+$/,'');if(!value.trim())return;if(network&&/[\x00-\x08\x0b-\x1f\x7f]/.test(value)){notice('命令含不支持的控制字符，请检查内容。',true);return;}if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');if(!await uiConfirm('向 '+s.host.label+' 发送 '+value.split('\n').length+' 行命令？请确认内容及当前 Shell 状态。',{title:'执行命令',confirmText:'执行',tone:'warning'}))return;if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');d.close();await send(s,value.replace(/\n/g,'\r')+'\r');s.term.focus();},'primary');
+  footer.append(button('取消',()=>d.close()),paste,run);if(network){const update=()=>{paste.disabled=!editor.value.trim()||/[\x00-\x1f\x7f]/.test(editor.value);run.disabled=!editor.value.trim();};editor.addEventListener('input',update);update();}else if(!quick)editor.focus();
 }
 function terminalPaste(s,value){if(!s?.connected||typeof value!=='string'||!value)return;s.term.focus();s.term.paste(value);}
 async function pasteFromClipboard(s){
@@ -103,7 +117,7 @@ function showTerminalMenu(s,x,y,selectionBeforeClick=''){
   const add=(label,fn,disabled=false)=>{const item=el('button',label,'sshContextItem');item.type='button';item.disabled=disabled;item.setAttribute('role','menuitem');item.addEventListener('click',()=>{dismiss();try{Promise.resolve(fn()).catch(fail);}catch(e){fail(e);}});menu.append(item);};
   add('复制',()=>terminalCopy(s,selected));add('粘贴',()=>pasteFromClipboard(s),!s.connected);
   add('选择全部文本',()=>terminalTextDialog(s,terminalBufferText(s.term),true));
-  menu.append(el('div',undefined,'terminalMenuDivider'));add('使用快速命令',()=>commandEditor(s,true),!s.connected);add('输入命令',()=>commandEditor(s),!s.connected);
+  menu.append(el('div',undefined,'terminalMenuDivider'));add('使用快速命令',()=>commandEditor(s,true),!s.connected);add('网络命令',()=>commandEditor(s,'network'),!s.connected);add('输入命令',()=>commandEditor(s),!s.connected);
   menu.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')e.preventDefault();});
   (document.fullscreenElement||document.body).append(menu);menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-4))+'px';menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-4))+'px';
   document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);
@@ -153,7 +167,7 @@ function quickBatchDialog(entries,groupDefault='',onSaved=()=>{},network=false){
  const {d,body,footer}=editorModal(network?'网络命令库':'批量添加命令',network?'搜索 TLDR 开源命令示例，确认后添加到快速命令':'检查识别结果，修改名称或内容后一次保存');d.classList.add('quickBatchDialog');
  const group=el('select'),newGroup=el('input'),newRow=el('label',undefined,'field'),groupField=el('label',undefined,'field'),list=el('div',undefined,'quickBatchList'),status=el('p','','muted'),error=el('p','','errorText'),toolbar=el('div',undefined,'quickBatchTools');
  for(const g of ['',...allCommandGroups()]){const o=el('option',g||'未分组');o.value=g;group.append(o);}const addGroup=el('option','＋ 新建分组');addGroup.value='__new_group__';group.append(addGroup);group.value=groupDefault?(allCommandGroups().includes(groupDefault)?groupDefault:'__new_group__'):'';if(group.value==='__new_group__')newGroup.value=groupDefault;newGroup.maxLength=100;newGroup.placeholder='输入新分组名称';newRow.append(el('span','新分组名称'),newGroup);groupField.append(el('span','添加至分组'),group);error.hidden=true;
- let records=[],loading=false,generation=0;
+ let records=[],loading=false;
  const selected=()=>records.filter(r=>r.checked);
  const targetGroup=()=>group.value==='__new_group__'?newGroup.value.trim():group.value;
  function update(){newRow.hidden=group.value!=='__new_group__';const chosen=selected();status.textContent='已选 '+chosen.length+' / '+records.length+' 条命令';save.disabled=loading||!chosen.length||chosen.some(r=>!r.name.trim()||!r.command.trim())||(!newRow.hidden&&!targetGroup());}
@@ -163,11 +177,8 @@ function quickBatchDialog(entries,groupDefault='',onSaved=()=>{},network=false){
  toolbar.append(button('全选',()=>{for(const r of records)r.checked=true;draw();}),button('取消全选',()=>{for(const r of records)r.checked=false;draw();}),status);
  group.addEventListener('change',update);newGroup.addEventListener('input',update);
  if(network){
-  const searchRow=el('div',undefined,'quickLibrarySearch'),query=el('input'),related=el('div',undefined,'quickLibraryRelated'),source=el('p','','muted'),hint=el('p','网络示例仅供参考；请核对参数、替换示例值，确认命令作用后再执行。添加不会执行命令。','muted');
-  query.type='search';query.placeholder='例如 docker 或 docker compose';query.maxLength=100;query.setAttribute('aria-label','网络命令名称');
-  const search=button('搜索',()=>load(),'primary');
-  async function load(){const q=query.value.trim();if(!q)return;const seq=++generation;loading=true;error.hidden=true;related.replaceChildren();source.textContent='正在从网络读取命令示例…';setEntries([],false);search.disabled=true;try{const r=await api('/api/terminal/command-library',{query:q});if(!d.open||seq!==generation)return;setEntries(r.examples||[],false);source.replaceChildren(el('span','来源：TLDR Pages · '+(r.language==='zh'?'中文':r.language==='en'?'英文':'无匹配')+' · CC BY 4.0 '));const link=el('a','查看原始页面');link.href=r.source;link.target='_blank';link.rel='noopener noreferrer';source.append(link);if(!records.length)list.replaceChildren(el('p','没有找到该命令的示例，可尝试子命令或其他名称。','muted quickBatchEmpty'));for(const name of r.related||[]){related.append(button(name.replaceAll('-',' '),()=>{query.value=name;return load();}));}}catch(e){if(d.open&&seq===generation){error.textContent=e.message;error.hidden=false;source.textContent='网络命令库查询失败，可重试或手动添加。';}}finally{if(d.open&&seq===generation){loading=false;search.disabled=false;update();}}}
-  query.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(!search.disabled)load().catch(fail);}});searchRow.append(query,search);body.append(searchRow,related,source,hint);query.focus();
+  const library=networkCommandSearch(d,{onResults:items=>setEntries(items,false),onLoading:busy=>{loading=busy;update();},onError:msg=>{error.textContent=msg;error.hidden=!msg;}});
+  body.append(library.panel,el('p','网络示例仅供参考；请核对参数、替换示例值，确认命令作用后再执行。添加不会执行命令。','muted'));library.query.focus();
  }
  body.append(groupField,newRow,toolbar,list,error);footer.append(button('取消',()=>d.close()),save);setEntries(entries,!network);
 }

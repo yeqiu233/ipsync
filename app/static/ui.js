@@ -2035,7 +2035,7 @@ function sshMenu(x,y,item){
  function onItem(fn){return ()=>{if(!one){fmState.selected=new Set([item.path]);fmRenderRows();}return fn();};}
  if(item){
   add('打开',onItem(()=>item.directory?fmNavigate(item.path):fmOpenEditor(item)));
-  if(!item.directory)add('打开方式…',onItem(()=>fmOpenWith(item)));
+  if(!item.directory)add('打开方式',onItem(()=>fmOpenWith(item)));
   if(ssh&&item.directory)add('在终端打开目录',onItem(()=>ssh.cd(item.path)));
   add('下载',onItem(()=>fmDownload(item)));
   if(!ssh)add('分享',onItem(()=>fmShareFile(item,{...fmState.scope})));
@@ -2044,15 +2044,15 @@ function sshMenu(x,y,item){
   add('粘贴',()=>fmPasteSelection(item.directory?item.path:fmState.folder),false,!fmClipboard||!item.directory&&fmState.searchResults!==null);
   add('移动',fmLocalMove);
   add('复制路径',onItem(()=>copy(ssh?ssh.absolute(item.path):fmCopyablePath().replace(/\/+$/,'')+'/'+item.name)));
-  add('重命名…',onItem(()=>fmTransfer('rename')));
+  add('重命名',onItem(()=>fmTransfer('rename')));
   divider();
-  add('压缩…',onItem(()=>fmArchive(item,false)));
-  if(!item.directory&&/\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i.test(item.name))add('解压…',onItem(()=>fmArchive(item,true)));
-  if(ssh)add('文件权限…',onItem(()=>fmPermissions(item)));
+  add('压缩',onItem(()=>fmArchive(item,false)));
+  if(!item.directory&&/\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i.test(item.name))add('解压',onItem(()=>fmArchive(item,true)));
+  if(ssh)add('文件权限',onItem(()=>fmPermissions(item)));
   divider();
  }
  if(!item){add('粘贴',()=>fmPasteSelection(fmState.folder),false,!fmClipboard||fmState.searchResults!==null);divider();}
- add('上传…',()=>fmUploadDialog());
+ add('上传',()=>fmUploadDialog());
  add('新建文件',()=>fmNew('create'));
  add('新建文件夹',()=>fmNew('mkdir'));
  divider();
