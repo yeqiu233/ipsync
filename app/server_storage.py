@@ -127,11 +127,47 @@ def probe_host_key(c,data):
     except Exception as exc:raise core.SyncError('SSH 主机验证失败：'+type(exc).__name__) from None
 
 
+def group_names(data,items):
+    path=Path(data)/'server-groups.json'
+    try:
+        saved_groups=json.loads(path.read_text()) if path.exists() else []
+        if not isinstance(saved_groups,list) or any(not isinstance(x,str) for x in saved_groups):raise ValueError()
+    except (ValueError,OSError):raise core.SyncError('主机分组无法读取') from None
+    return sorted({g for g in saved_groups if g}|{c.get('group','') for c in items.values() if c.get('group')},key=str.casefold)
+
+def change_group(console,obj):
+    data=console.data;action=obj.get('operation');name=obj.get('name');previous=obj.get('previous')
+    if not isinstance(name,str) or not 1<=len(name)<=64 or name!=name.strip() or name.casefold()=='default' or name=='默认' or any(ord(c)<32 for c in name):raise core.SyncError('分组名称无效')
+    with console.lock:
+        items=profiles(data);groups=set(group_names(data,items))
+        if action=='create':
+            if name in groups:raise core.SyncError('分组已存在')
+            groups.add(name)
+        elif action=='rename':
+            if not isinstance(previous,str) or previous not in groups:raise core.SyncError('原分组不存在')
+            if name!=previous and name in groups:raise core.SyncError('分组已存在')
+            groups.discard(previous);groups.add(name)
+            for c in items.values():
+                if c.get('group')==previous:c['group']=name
+        elif action=='delete':
+            if obj.get('confirm') is not True or name not in groups:raise core.SyncError('请确认删除有效分组')
+            groups.remove(name)
+            for c in items.values():
+                if c.get('group')==name:c['group']=''
+        else:raise core.SyncError('未知分组操作')
+        if len(groups)>200:raise core.SyncError('最多200个分组')
+        if action!='create':
+            core.atomic_write(Path(data)/'server-connections.json',json.dumps(items,ensure_ascii=False).encode());os.chmod(Path(data)/'server-connections.json',0o600)
+        core.atomic_write(Path(data)/'server-groups.json',json.dumps(sorted(groups),ensure_ascii=False).encode())
+        os.chmod(Path(data)/'server-groups.json',0o600)
+    return {'ok':True}
+
 def manage(console,obj):
     action=obj.get('action');data=console.data
     if action=='list':
-        with console.lock: items=profiles(data)
-        return {'entries':[public(i,c) for i,c in items.items()],'sftp':dependency(data,any(c['protocol']=='sftp' for c in items.values()))}
+        with console.lock: items=profiles(data);groups=group_names(data,items)
+        return {'groups':groups,'entries':[public(i,c) for i,c in items.items()],'sftp':dependency(data,any(c['protocol']=='sftp' for c in items.values()))}
+    if action=='groups':return change_group(console,obj)
     if action=='prepare':return {'sftp':dependency(data,True)}
     ident=obj.get('id')
     if action=='save' and ident is None:ident=secrets.token_hex(10)
