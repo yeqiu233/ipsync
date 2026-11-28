@@ -1,5 +1,6 @@
 """Authenticated SSH PTY sessions. No local shell, arbitrary host or credential input."""
 import base64
+import stat
 import re
 import secrets
 import threading
@@ -81,6 +82,19 @@ class Terminals:
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             ch=s['channel']
             if not ch:raise core.SyncError('终端尚未连接')
+            if action in ('permissions','chmod'):
+                remote=s['remote'];path=obj.get('path')
+                if not isinstance(path,str) or not path:raise core.SyncError('请选择文件或目录')
+                remote.verify(path,directory=obj.get('directory') is True)
+                absolute=remote.absolute(path)
+                info=remote.conn.lstat(absolute)
+                if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):raise core.SyncError('不支持此路径类型')
+                mode=stat.S_IMODE(info.st_mode)
+                if action=='chmod':
+                    value=obj.get('mode')
+                    if obj.get('confirm') is not True or type(value) is not int or not 0<=value<=0o7777 or obj.get('previous')!=mode:raise core.SyncError('权限已变化或参数无效，请重新确认')
+                    remote.conn.chmod(absolute,value);mode=stat.S_IMODE(remote.conn.lstat(absolute).st_mode)
+                return {'mode':mode,'uid':info.st_uid,'gid':info.st_gid}
             if action=='resize':
                 cols,rows=self.size(obj);ch.resize_pty(width=cols,height=rows)
             elif action=='input':
