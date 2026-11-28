@@ -74,7 +74,7 @@ def profiles(data):
 
 
 def public(ident,c):
-    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout')} | {'id':ident,'auth_mode':c.get('auth_mode','key' if c.get('private_key') else 'password'),'host_trusted':bool(c.get('fingerprint')),'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
+    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout','group','description')} | {'id':ident,'auth_mode':c.get('auth_mode','key' if c.get('private_key') else 'password'),'host_trusted':bool(c.get('fingerprint')),'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
 
 
 def saved(data, ident):
@@ -84,11 +84,11 @@ def saved(data, ident):
 
 
 def validate(obj, previous):
-    allowed={'label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links','auth_mode'}
+    allowed={'group','description','label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links','auth_mode'}
     if not isinstance(obj,dict) or set(obj)-allowed:raise core.SyncError('服务器配置字段无效')
     c=dict(previous);c.update(obj)
     c.setdefault('auth_mode','key' if c.get('private_key') else 'password')
-    for k in ('label','protocol','host','username','root','fingerprint','password','private_key','passphrase'):
+    for k in ('group','description','label','protocol','host','username','root','fingerprint','password','private_key','passphrase'):
         v=c.setdefault(k,'')
         if not isinstance(v,str) or len(v)>(32768 if k=='private_key' else 4096) or '\x00' in v or (k!='private_key' and any(ch in v for ch in '\r\n')):raise core.SyncError('服务器配置格式无效')
     if c['protocol'] not in PROTOCOLS or not c['label'].strip() or not re.fullmatch(r'[A-Za-z0-9_.:\-]+',c['host']) or not c['username']:raise core.SyncError('请填写服务器名称、主机、协议和用户名')
