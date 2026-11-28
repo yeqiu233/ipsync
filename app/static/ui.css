@@ -912,7 +912,7 @@ button.danger:disabled{border-color:var(--line)}
 #terminalView #termAux:has(.settingsStudio)>.terminalSettingsActions{margin:0;flex:none;position:sticky;bottom:0;z-index:2}
 @media(min-width:1250px){#terminalView .settingsStudio{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.05fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}#terminalView .settingsStudio .studioPreview{grid-column:3;grid-row:1/3}#terminalView .settingsStudio .studioFont{grid-row:1}#terminalView .settingsStudio .studioCursor{grid-row:1}#terminalView .settingsStudio .studioColor{grid-row:2}#terminalView .settingsStudio .studioConnection{grid-row:2}}
 @media(max-width:850px){#terminalView .settingsStudio{display:flex;flex-direction:column;gap:7px}#terminalView .settingsStudio .terminalSettingsCard{padding:10px;flex:none}#terminalView .settingsStudio .terminalSettingsGrid{align-content:start}#terminalView .settingsStudio .studioPreview{order:-1}#terminalView .settingsStudio .terminalSettingsPreview{min-height:94px}}
-#terminalView .termScreen>.xterm.terminal{font:inherit;white-space:normal;overflow-wrap:normal}
+#terminalView .termScreen>.xterm.terminal{white-space:normal;overflow-wrap:normal}
 #terminalView .termScreen .xterm-rows{font-variant-ligatures:none;overflow-wrap:normal;word-break:normal}
 #terminalView .termScreen .xterm-helper-textarea{width:1px!important;height:1px!important;min-width:0!important;min-height:0!important}
 #terminalView .termVisibleCursor{display:none!important}
@@ -939,3 +939,18 @@ button.danger:disabled{border-color:var(--line)}
 .groupManagerRow button{min-height:29px;padding:4px 7px;font-size:12px}
 .groupDefaultBadge{font-size:10px;color:var(--accent);background:var(--soft);border-radius:4px;padding:2px 5px}
 @media(max-width:680px){.termHostToolbar{gap:5px}.termHostToolbar>button,.taskPageActions>button,.modulePageActions>button{font-size:11px;height:31px;min-height:31px;padding:4px 8px}.managementFilters{margin-left:0;flex:1 1 100%;flex-wrap:nowrap}.managementFilters>select,.managementFilters>input{flex:1;min-width:0;max-width:none}.groupManagerDialog .externalEditorBody{padding:8px}.groupManagerRow{grid-template-columns:minmax(0,1fr) 35px minmax(95px,auto);gap:4px}}
+
+/* V1.10.17: fill available width, command empty state, compact file pagination. */
+#terminalView #termAux:has(.settingsStudio){width:100%;max-width:none;align-items:stretch;margin-inline:0}
+#terminalView .settingsStudio{width:100%;max-width:none;min-width:0;margin:0;align-self:stretch}
+#terminalView #termAux:has(.settingsStudio)>.terminalSettingsActions{width:100%;align-self:stretch}
+#terminalView #termAux.terminalCommandsPage:not([hidden]){display:flex;flex-direction:column;min-height:0;width:100%}
+#terminalView .terminalCommandsPage>.termHostToolbar,#terminalView .terminalCommandsPage>p{flex:none}
+#terminalView .terminalCommandsPage>.termHostTableWrap{flex:0 1 auto;min-height:0}
+#terminalView .terminalCommandsPage .commandEmptyCell{text-align:center;height:58px;color:var(--muted);font-size:13px;font-weight:400}
+#terminalView .terminalCommandsPage>.listPager{margin-top:auto;flex:0 0 auto}
+.fmWindow .listPager,.termFileWorkspace .listPager{padding:3px 8px;gap:5px;min-height:0;flex:0 0 auto;line-height:1.2;font-size:11px}
+.fmWindow .listPager :is(select,input,button),.termFileWorkspace .listPager :is(select,input,button){height:26px;min-height:26px;padding:2px 6px;margin:0;font-size:11px;line-height:20px}
+.fmWindow .listPager button,.termFileWorkspace .listPager button{min-width:24px}
+.fmWindow .listPager input,.termFileWorkspace .listPager input{width:44px;max-width:44px}
+@media(max-width:680px){.fmWindow .listPager,.termFileWorkspace .listPager{padding:3px 4px;gap:3px}}
