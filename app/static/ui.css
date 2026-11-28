@@ -954,3 +954,26 @@ button.danger:disabled{border-color:var(--line)}
 .fmWindow .listPager button,.termFileWorkspace .listPager button{min-width:24px}
 .fmWindow .listPager input,.termFileWorkspace .listPager input{width:44px;max-width:44px}
 @media(max-width:680px){.fmWindow .listPager,.termFileWorkspace .listPager{padding:3px 4px;gap:3px}}
+
+/* V1.10.18: consistent management lists and a single file status/pagination bar. */
+#terminalView #serverPanel:not([hidden]){display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;width:100%;margin:0;overflow:hidden}
+#terminalView #serverPanel>.termHostToolbar{flex:0 0 auto}
+#terminalView #serverContent{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}
+#terminalView #serverContent>.termHostTableWrap{flex:0 1 auto;min-height:0;overflow:auto}
+#terminalView #serverContent>.listPager{margin-top:auto;flex:0 0 auto}
+#terminalView :is(#serverContent,.terminalCommandsPage) .termHostTable :is(th,td):first-child{width:42px;text-align:center}
+#terminalView :is(#serverContent,.terminalCommandsPage) .termHostTable :is(th,td):last-child{width:1%;white-space:nowrap;text-align:left}
+#terminalView :is(#serverContent,.terminalCommandsPage) .termHostTable :is(th,td){text-align:left;vertical-align:middle}
+#terminalView :is(#serverContent,.terminalCommandsPage) .termHostTable :is(th,td):first-child{text-align:center}
+#terminalView #serverContent .managementEmptyCell,#terminalView .terminalCommandsPage .commandEmptyCell{text-align:center!important;height:58px;color:var(--muted);font-size:13px;font-weight:400}
+#terminalView .commandManagementTable th:nth-child(2){width:22%}
+#terminalView .commandManagementTable th:nth-child(4){width:18%}
+#terminalView .commandManagementTable td:nth-child(3){white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace}
+#terminalView .commandManagementTable td:nth-child(2){white-space:normal;overflow-wrap:anywhere}
+#terminalView #termAux.terminalCommandsPage{padding:12px;overflow:hidden}
+.fmWindow .fmFooter,.termFileWorkspace .fmFooter{display:flex;align-items:center;justify-content:space-between;flex:0 0 auto;gap:4px 8px;padding:3px 8px;min-height:0;background:var(--surface);font-size:11px;line-height:1.25}
+.fmWindow .fmFooter>[role=status],.termFileWorkspace .fmFooter>[role=status]{flex:1 1 110px;min-width:0;overflow-wrap:anywhere;margin:0;color:var(--muted)}
+.fmWindow .fmFooter>[role=status].errorText,.termFileWorkspace .fmFooter>[role=status].errorText{color:var(--bad)}
+.fmWindow .fmFooter>.muted:empty,.termFileWorkspace .fmFooter>.muted:empty{display:none}
+.fmWindow .fmFooter>.listPager,.termFileWorkspace .fmFooter>.listPager{border:0;padding:0;margin:0 0 0 auto;min-height:0;justify-content:flex-end;flex:0 1 auto;background:transparent}
+@media(max-width:680px){#terminalView #serverPanel:not([hidden]),#terminalView #termAux.terminalCommandsPage{padding:8px}.fmWindow .fmFooter,.termFileWorkspace .fmFooter{padding:3px 4px}}
