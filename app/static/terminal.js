@@ -54,12 +54,13 @@ function copyTerminalText(value){
   let ok=false;try{t.focus({preventScroll:true});t.select();t.setSelectionRange(0,value.length);ok=document.execCommand('copy');}catch(_){}finally{t.remove();previous?.focus({preventScroll:true});}
   return ok;
 }
-function terminalTextDialog(s,value){
+function terminalTextDialog(s,value,selectAll=false){
   const {d,body,footer}=editorModal('复制终端内容', '可长按或拖动选择文字，再使用系统复制。');d.classList.add('terminalTextDialog');
   const input=el('textarea');input.readOnly=true;input.spellcheck=false;input.value=value||terminalBufferText(s.term);input.setAttribute('aria-label','终端文本');body.append(input);
   const select=()=>{input.focus();input.select();input.setSelectionRange(0,input.value.length);};
-  const b=button('复制全部',async()=>{select();if(copyTerminalText(input.value)){notice('已复制到剪贴板。');return;}try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(input.value);notice('已复制到剪贴板。');}catch(_){select();notice('已选中文字，请使用系统复制。');}},'primary');
-  footer.append(button('关闭',()=>d.close()),button('全选',select),b);select();
+  const b=button('复制全部',async()=>{if(copyTerminalText(input.value)){notice('已复制到剪贴板。');return;}try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(input.value);notice('已复制到剪贴板。');}catch(_){select();notice('已选中文字，请使用系统复制。');}},'primary');
+  footer.append(button('关闭',()=>d.close()),button('全选',select),b);
+  if(selectAll)select();else{input.setSelectionRange(0,0);input.scrollTop=0;input.scrollLeft=0;}
 }
 async function terminalCopy(s,selected){
   if(!s)return;const value=selected||terminalSelection(s);
@@ -101,7 +102,7 @@ function showTerminalMenu(s,x,y,selectionBeforeClick=''){
   menu.addEventListener('dismiss',dismiss,{once:true});
   const add=(label,fn,disabled=false)=>{const item=el('button',label,'sshContextItem');item.type='button';item.disabled=disabled;item.setAttribute('role','menuitem');item.addEventListener('click',()=>{dismiss();try{Promise.resolve(fn()).catch(fail);}catch(e){fail(e);}});menu.append(item);};
   add('复制',()=>terminalCopy(s,selected));add('粘贴',()=>pasteFromClipboard(s),!s.connected);
-  add('选择全部文本',()=>{s.term.selectAll();terminalTextDialog(s,s.term.getSelection()||terminalBufferText(s.term));});
+  add('选择全部文本',()=>terminalTextDialog(s,terminalBufferText(s.term),true));
   menu.append(el('div',undefined,'terminalMenuDivider'));add('使用快速命令',()=>commandEditor(s,true),!s.connected);add('输入命令',()=>commandEditor(s),!s.connected);
   menu.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')e.preventDefault();});
   (document.fullscreenElement||document.body).append(menu);menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-4))+'px';menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-4))+'px';
