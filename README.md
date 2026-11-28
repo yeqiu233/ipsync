@@ -1,4 +1,6 @@
-# IP Sync V1.10.49
+# IP Sync V1.10.50
+
+Joplin 预览版增加 Markdown 安全实时预览（源码/分栏/阅读）、自动保存到独立 Joplin 缓存、切换目标保护及组件安装健康检查。远端同步仍为手动确认。
 
 新增可选 Joplin 笔记管理预览版。先在线升级，再在宿主机执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 安装独立组件；原 Python 镜像和 compose.yaml 不变。首次同步请先导出 JEX 备份，并在测试同步目录验证。本版支持 WebDAV/Joplin Server 独立配置、手动同步、笔记本与笔记读取搜索、Markdown 新建编辑（首次核对后开启），不支持自动切换、删除、附件上传、加密配置及富文本编辑；参见 `app/joplin/README.md`。
 

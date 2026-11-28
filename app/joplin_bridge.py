@@ -4,6 +4,7 @@ import json
 import socket
 from pathlib import Path
 import main as core
+import markdown_preview
 
 class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path):
@@ -15,6 +16,11 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock.connect(self.socket_path)
 
 def handle(data_dir, obj):
+    if obj.get('action') == 'preview':
+        text = obj.get('text')
+        if not isinstance(text, str) or len(text.encode('utf-8')) > 400000:
+            raise core.SyncError('Markdown 内容无效或超过 400KB')
+        return {'html': markdown_preview.render(text)}
     conn = UnixConnection(Path(data_dir) / "joplin" / "bridge.sock")
     try:
         conn.request("POST", "/api", body=json.dumps(obj, ensure_ascii=False).encode("utf-8"),

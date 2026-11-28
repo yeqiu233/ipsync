@@ -1,15 +1,15 @@
 (() => {
 'use strict';
 const $=id=>document.getElementById(id), apiCall=(action,data={})=>api('/api/joplin',{action,target:status?.active,...data});
-let status=null,folder='',note=null,dirty=false,loading=false,notePage=1,more=false,serial=0,poll=null;
+let status=null,folder='',note=null,dirty=false,loading=false,notePage=1,more=false,serial=0,poll=null,saveTimer=null,previewTimer=null,previewRevision=0,autoSave=uiPreference('joplin.autoSave',true)!==false,previewMode=uiPreference('joplin.previewMode','split');
 const title=$('jpTitle'),body=$('jpBody'),save=$('jpSave'),msg=$('jpStatus');
 function say(s,bad=false){msg.textContent=s;msg.classList.toggle('errorText',bad);}
-function editAllowed(n){return !!status?.profiles?.[status.active]?.editing&&!!n&&!n.encryption_applied&&!n.is_conflict&&!n.deleted_time&&!n.is_shared&&(!n.markup_language||n.markup_language===1);}
-function controls(){const p=status?.profiles?.[status.active],ready=!!p?.verified&&!status?.busy;title.readOnly=body.readOnly=!(ready&&editAllowed(note));save.disabled=!ready||!editAllowed(note)||!dirty||loading;$('jpNew').disabled=!ready||!p?.editing||!folder;$('jpFolderNew').disabled=!ready||!p?.editing;$('jpSync').disabled=!p?.configured||!!status?.busy||dirty;$('jpEnable').disabled=!ready||dirty;$('jpEnable').textContent=p?.editing?'关闭编辑':'启用编辑';$('jpPrev').disabled=notePage<=1||!ready;$('jpNext').disabled=!more||!ready;}
-function clearNote(){note=null;dirty=false;title.value=body.value='';$('jpTags').textContent='';controls();}
-async function discard(){if(!dirty)return true;return await uiConfirm('当前笔记存在未保存内容，确定放弃？',{title:'未保存的笔记',confirmText:'放弃',tone:'warning'});}
+function editAllowed(n){return !!status?.profiles?.[status.active]?.editing&&!!n&&n.profileTarget===status.active&&!n.encryption_applied&&!n.is_conflict&&!n.deleted_time&&!n.is_shared&&(!n.markup_language||n.markup_language===1);}
+function controls(){const p=status?.profiles?.[status.active],ready=!!p?.verified&&!status?.busy;title.readOnly=body.readOnly=!(ready&&editAllowed(note));$('jpConfig').disabled=loading||!!status?.busy;$('jpRefresh').disabled=loading;$('jpTarget').disabled=loading||!!status?.busy;$('jpAutoSave').checked=autoSave;save.disabled=!ready||!editAllowed(note)||!dirty||loading;$('jpNew').disabled=!ready||!p?.editing||!folder;$('jpFolderNew').disabled=!ready||!p?.editing;$('jpSync').disabled=!p?.configured||!!status?.busy||dirty||loading;$('jpEnable').disabled=!ready||dirty;$('jpEnable').textContent=p?.editing?'关闭编辑':'启用编辑';$('jpPrev').disabled=notePage<=1||!ready;$('jpNext').disabled=!more||!ready;}
+function clearNote(){clearTimeout(saveTimer);note=null;dirty=false;title.value=body.value='';$('jpTags').textContent='';schedulePreview();controls();}
+async function discard(){if(loading){say('正在保存，请稍后再切换');return false;}if(!dirty)return true;if(autoSave&&await saveNote())return true;return await uiConfirm('当前笔记存在未保存内容，确定放弃？',{title:'未保存的笔记',confirmText:'放弃',tone:'warning'});}
 async function refreshStatus(){
- const s=await apiCall('status');status=s;
+ const s=await apiCall('status');const previous=status?.active;status=s;if(previous&&previous!==s.active){serial++;folder='';notePage=1;if(!dirty&&!loading)clearNote();}
  $('jpTarget').value=s.active||'webdav';
  const p=s.profiles?.[s.active];
  say(s.installed===false?'组件未安装：在宿主机执行 sudo bash /opt/wgsync/app/joplin/install.sh':s.busy?'Joplin 正在同步，请勿关闭组件':s.lastError?'同步未完成：'+s.lastError:p?.lastSync?'最近同步：'+new Date(p.lastSync).toLocaleString():p?.configured?'已配置，等待首次同步':'请先配置 WebDAV 或 Joplin Server',!!s.lastError);
@@ -29,8 +29,8 @@ async function folders(){
 async function notes(){const n=++serial,query=$('jpSearch').value.trim(),result=await apiCall('notes',{folder,query,page:notePage});if(n!==serial)return;const list=$('jpNotes');list.replaceChildren();more=!!result.has_more;
  for(const item of result.items||[]){const b=button('',()=>openNote(item.id),'jpNote');b.classList.toggle('active',note?.id===item.id);b.append(el('strong',(item.encryption_applied?'🔒 ':item.is_todo?(item.todo_completed?'☑ ':'☐ '):'')+(item.title||'未命名')),el('small',item.updated_time?new Date(item.updated_time).toLocaleString():'','muted'));list.append(b);}
  if(!list.children.length)list.append(el('p','暂无笔记','muted'));$('jpPage').textContent='第 '+notePage+' 页';controls();}
-async function openNote(id){if(!await discard())return;const n=++serial,r=await apiCall('note',{id});if(n!==serial)return;note={...r,profileTarget:status.active};dirty=false;title.value=r.title||'';body.value=r.encryption_applied?'该笔记尚未解密，请在 Joplin 处理主密钥。':r.body||'';$('jpTags').textContent=(r.tags||[]).map(t=>'#'+t.title).join(' · ');controls();$('jpEditor').scrollIntoView({block:'nearest'});}
-async function refresh(){const s=await refreshStatus();if(s.busy||!s.profiles?.[s.active]?.verified){$('jpFolders').replaceChildren();$('jpNotes').replaceChildren();if(!dirty)clearNote();return;}await folders();await notes();}
+async function openNote(id){if(!await discard())return;const n=++serial,r=await apiCall('note',{id});if(n!==serial)return;note={...r,profileTarget:status.active};dirty=false;title.value=r.title||'';body.value=r.encryption_applied?'该笔记尚未解密，请在 Joplin 处理主密钥。':r.body||'';$('jpTags').textContent=(r.tags||[]).map(t=>'#'+t.title).join(' · ');schedulePreview();controls();$('jpEditor').scrollIntoView({block:'nearest'});}
+async function refresh(){const s=await refreshStatus();if(s.busy||!s.profiles?.[s.active]?.verified){$('jpFolders').replaceChildren();$('jpNotes').replaceChildren();if(!dirty)clearNote();return;}await folders();await notes();if(note&&!dirty&&!loading){const current=note;if(current.profileTarget===s.active){try{await openNote(current.id);}catch(e){clearNote();say('原笔记已无法读取：'+e.message,true);}}else clearNote();}}
 function configDialog(){
  const {d,body:content,footer}=editorModal('Joplin 配置','WebDAV 与 Joplin Server 使用独立缓存，不自动切换');
  const target=el('select'),url=el('input'),username=el('input'),password=el('input'),http=el('input');password.type='password';password.autocomplete='new-password';http.type='checkbox';
@@ -45,13 +45,49 @@ $('jpRefresh').onclick=()=>refresh().catch(e=>say(e.message,true));
 $('jpTarget').onchange=async()=>{const target=$('jpTarget').value;try{if(!await discard())return;if(!status?.profiles?.[target]?.configured)throw Error('此目标尚未配置，请先打开 Joplin 配置');await apiCall('select',{target});folder='';notePage=1;clearNote();await refresh();}catch(e){say(e.message,true);}finally{$('jpTarget').value=status?.active||'webdav';}};
 $('jpSync').onclick=async()=>{try{if(!await uiConfirm('请确认现有 Joplin 已备份，且同步地址、账号正确。同步将通过官方引擎双向执行。',{title:'同步 Joplin',confirmText:'开始同步',tone:'warning'}))return;await apiCall('sync',{confirm:true});await refreshStatus();}catch(e){say(e.message,true);}};
 $('jpEnable').onclick=async()=>{try{const p=status?.profiles?.[status.active];if(!p)return;if(!p.editing&&!await uiConfirm('请核对首次同步后的笔记内容和数量，确认备份完整。启用后保存的修改将在手动同步时上传。',{title:'启用笔记编辑',confirmText:'启用'}))return;await apiCall(p.editing?'disable_edit':'enable_edit',{confirm:true});await refreshStatus();}catch(e){say(e.message,true);}};
-for(const input of [title,body])input.addEventListener('input',()=>{dirty=true;controls();});
-save.onclick=async()=>{if(!note||!dirty||loading)return;loading=true;controls();try{const r=await apiCall('save',{target:note.profileTarget,id:note.id,updated_time:note.updated_time,title:title.value,body:body.value});note={...note,...r};dirty=false;say('已保存到 Joplin 本地缓存，请手动同步');await notes();}catch(e){say(e.message,true);}finally{loading=false;controls();}};
+function scheduleSave(){clearTimeout(saveTimer);if(autoSave&&dirty&&editAllowed(note)&&!status?.busy)saveTimer=setTimeout(()=>saveNote(),1200);}
+async function saveNote(){
+ clearTimeout(saveTimer);
+ if(!dirty)return true;
+ if(!note||loading||!editAllowed(note)||status?.busy)return false;
+ const original=note,request={target:note.profileTarget,id:note.id,updated_time:note.updated_time,title:title.value,body:body.value};
+ loading=true;controls();let saved=false;
+ try{
+  const r=await apiCall('save',request);
+  if(note!==original)return false;
+  note={...note,...r};
+  dirty=title.value!==request.title||body.value!==request.body;
+  say(dirty?'已保存上一版，仍有新修改':'已自动保存到 Joplin 缓存 · 请手动同步到远端');
+  saved=true;
+  // List refresh is not part of the save transaction.
+  notes().catch(()=>{});
+  return !dirty;
+ }catch(e){say('保存失败：'+e.message,true);return false;}
+ finally{loading=false;controls();if(saved&&dirty)scheduleSave();}
+}
+const preview=$('jpPreview'),modeSelect=$('jpPreviewMode');
+function schedulePreview(){
+ const revision=++previewRevision;clearTimeout(previewTimer);
+ if(previewMode==='source'||!note){preview.replaceChildren();return;}
+ if(note.encryption_applied){preview.textContent='笔记尚未解密';return;}
+ previewTimer=setTimeout(async()=>{try{
+  const r=await apiCall('preview',{text:body.value});
+  if(revision!==previewRevision||previewMode==='source')return;
+  const template=document.createElement('template');template.innerHTML=r.html;preview.replaceChildren(template.content);
+ }catch(e){if(revision===previewRevision)preview.textContent='预览失败：'+e.message;}},250);
+}
+function applyMode(){if(!['source','split','preview'].includes(previewMode))previewMode='split';modeSelect.value=previewMode;body.hidden=previewMode==='preview';preview.hidden=previewMode==='source';$('jpEditArea').classList.toggle('jpSplit',previewMode==='split');schedulePreview();}
+modeSelect.onchange=()=>{previewMode=modeSelect.value;uiRemember('joplin.previewMode',previewMode);applyMode();};
+$('jpAutoSave').onchange=()=>{autoSave=$('jpAutoSave').checked;uiRemember('joplin.autoSave',autoSave);if(autoSave)scheduleSave();else clearTimeout(saveTimer);};
+for(const input of [title,body])input.addEventListener('input',()=>{dirty=true;controls();scheduleSave();schedulePreview();});
+save.onclick=()=>saveNote();
+window.addEventListener('beforeunload',e=>{if(dirty||loading){e.preventDefault();e.returnValue='';}});
+applyMode();
 $('jpNew').onclick=async()=>{try{if(!await discard())return;const t=await uiPrompt('笔记名称','',{title:'新建笔记'});if(t===null||!t.trim())return;const n=await apiCall('create',{folder,title:t});clearNote();await notes();await openNote(n.id);}catch(e){say(e.message,true);}};
 $('jpFolderNew').onclick=async()=>{try{if(!await discard())return;const t=await uiPrompt('笔记本名称','',{title:'新建笔记本'});if(t===null||!t.trim())return;await apiCall('create_folder',{title:t,parent:folder});await folders();}catch(e){say(e.message,true);}};
 $('jpSearch').addEventListener('change',()=>{notePage=1;notes().catch(e=>say(e.message,true));});$('jpSearch').placeholder='搜索全部笔记';
 $('jpPrev').onclick=()=>{notePage=Math.max(1,notePage-1);notes().catch(e=>say(e.message,true));};
 $('jpNext').onclick=()=>{if(more){notePage++;notes().catch(e=>say(e.message,true));}};
-window.ipJoplin={show:()=>refresh().catch(e=>say(e.message,true)),dirty:()=>dirty};
+window.ipJoplin={show:()=>refresh().catch(e=>say(e.message,true)),dirty:()=>dirty||loading};
 if(!$('joplinView').hidden)window.ipJoplin.show();
 })();
