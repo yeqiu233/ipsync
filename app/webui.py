@@ -1275,7 +1275,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.39'
+        server_version = 'SyncConsole/1.10.40'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()

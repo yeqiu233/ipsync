@@ -1951,7 +1951,7 @@ function fmTransferPane(connections,label,initial,options={}){
 }
 async function fmExchangeDialog(){
  const connections=await fmStorageCall('connections'),active=fmWindows.get(fmActive)?.controller.state,initial=active?.ready?{scope:{...active.scope},folder:active.folder}:null,{d,body,footer}=editorModal('万物互传','双栏存储空间 · 双向拖拽文件与文件夹');d.classList.add('fmExchangeDialog');
- const grid=el('div',undefined,'fmExchangeGrid'),bar=el('div',undefined,'fmExchangeActions'),mode=el('select'),status=el('p','选择左右存储空间后即可传输','muted');for(const [v,n] of [['copy','复制传输（保留原文件）'],['move','移动传输（移除原文件）']]){const o=el('option',n);o.value=v;mode.append(o);}mode.value='copy';let left,right,drag=null,busy=false;
+ const grid=el('div',undefined,'fmExchangeGrid'),bar=el('div',undefined,'fmExchangeActions'),mode=el('select'),status=el('p','','muted fmExchangeStatus');for(const [v,n] of [['copy','复制传输（保留原文件）'],['move','移动传输（移除原文件）']]){const o=el('option',n);o.value=v;mode.append(o);}mode.value='copy';let left,right,drag=null,busy=false;
  function update(){if(!left||!right)return;toRight.disabled=busy||!left.ready||!right.ready||!left.chosen().length;toLeft.disabled=busy||!left.ready||!right.ready||!right.chosen().length;mode.disabled=busy;close.disabled=busy;}
  function clearDrag(){drag=null;left.pane.classList.remove('fmDropActive');right.pane.classList.remove('fmDropActive');}
  function options(side,index){return {index,change:update,drag:(e,items)=>{const p=side==='left'?left:right;drag={side,scope:{...p.scope},items:items.map(x=>({...x}))};e.dataTransfer.effectAllowed='copyMove';e.dataTransfer.setData('application/x-ipsync-transfer','1');},dragEnd:clearDrag};}
@@ -1960,10 +1960,10 @@ async function fmExchangeDialog(){
  async function run(from,to,items,folder,source=from.scope){if(busy||!from.ready||!to.ready||!items.length)return;busy=true;left.lock(true);right.lock(true);update();try{const r=await fmRunTransfer(mode.value,{...source},items,{...to.scope},folder,{progress:m=>status.textContent=m,sourceLabel:from.label,destLabel:to.label});if(!r.cancelled){status.textContent=fmTransferReport(r);status.classList.toggle('errorText',!!r.errors.length);notice(status.textContent,!!r.errors.length);}}catch(e){status.textContent=e.message;status.classList.add('errorText');notice(e.message,true);}finally{left.lock(false);right.lock(false);await Promise.all([left.load(left.folder),right.load(right.folder)]);busy=false;update();for(const w of fmWindows.values())if(w.controller.state.ready&&!w.controller.state.busy&&(fmSameScope(w.controller.state.scope,source)||fmSameScope(w.controller.state.scope,to.scope)))w.controller.reload?.().catch(fail);}}
  for(const [side,p] of [['left',left],['right',right]]){p.pane.addEventListener('dragover',e=>{if(drag&&drag.side!==side&&p.ready&&!busy){e.preventDefault();e.dataTransfer.dropEffect=mode.value==='move'?'move':'copy';p.pane.classList.add('fmDropActive');}});p.pane.addEventListener('dragleave',e=>{if(!p.pane.contains(e.relatedTarget))p.pane.classList.remove('fmDropActive');});p.pane.addEventListener('drop',e=>{if(!drag||drag.side===side||busy||!p.ready)return;e.preventDefault();const x=drag,folder=e.target.closest('[data-exchange-folder]')?.dataset.exchangeFolder??p.folder;clearDrag();run(x.side==='left'?left:right,p,x.items,folder,x.scope);});}
  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});d.querySelector('.externalEditorHead button').addEventListener('click',e=>{if(busy){e.stopImmediatePropagation();e.preventDefault();}},true);
- bar.append(mode,toLeft,toRight);grid.append(left.pane,right.pane);body.append(bar,grid,status,el('small','拖到对侧目录或文件夹即可传输；手机可勾选项目后使用方向按钮。默认复制，不覆盖同名文件。','muted'));footer.append(close);update();await Promise.all([left.init(),right.init()]);
+ bar.append(mode,toLeft,toRight);grid.append(left.pane,right.pane);body.append(bar,grid,status);footer.append(close);update();await Promise.all([left.init(),right.init()]);
 }
 async function fmLocalMovePicker(connections,scope,folder,items){
- const {d,body,footer}=editorModal('在本存储空间移动','选择目标目录 · '+items.length+' 项');d.classList.add('fmLocalMoveDialog');let pane;const ok=button('移动到此处',()=>{if(pane.ready){result=pane.folder;d.close();}},'primary');let result=null;
+ const {d,body,footer}=editorModal('移动','选择目标目录 · '+items.length+' 项');d.classList.add('fmLocalMoveDialog');let pane;const ok=button('移动到此处',()=>{if(pane.ready){result=pane.folder;d.close();}},'primary');let result=null;
  pane=fmTransferPane(connections,'目标目录',{scope,folder},{fixed:true,foldersOnly:true,change:()=>{if(pane)ok.disabled=!pane.ready||!fmSameScope(scope,pane.scope);}});body.append(pane.pane);footer.append(button('取消',()=>d.close()),ok);ok.disabled=true;return new Promise(resolve=>{d.addEventListener('close',()=>resolve(result),{once:true});pane.init();});
 }
 function createFileController(root,updateCaption,ssh=null){
@@ -2042,7 +2042,7 @@ function sshMenu(x,y,item){
   divider();
   add('复制',fmCopySelection);
   add('粘贴',()=>fmPasteSelection(item.directory?item.path:fmState.folder),false,!fmClipboard||!item.directory&&fmState.searchResults!==null);
-  add('在本存储空间移动…',fmLocalMove);
+  add('移动',fmLocalMove);
   add('复制路径',onItem(()=>copy(ssh?ssh.absolute(item.path):fmCopyablePath().replace(/\/+$/,'')+'/'+item.name)));
   add('重命名…',onItem(()=>fmTransfer('rename')));
   divider();

@@ -1466,7 +1466,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .qualityPageControls button{white-space:nowrap}
 @media(max-width:680px){.serverSourceHost{padding:9px 10px;gap:8px}.serverSourceHost select{font-size:16px}.qualityPageControls{width:100%;justify-content:flex-start;gap:5px}.qualityPageControls select,.qualityPageControls input{font-size:16px}.qualityPageControls button{min-height:34px}.qualityDetailPager .qualityPageLabel{width:100%}#notice{font-size:13px}}
 
-/* V1.10.39 — sharing workspace and persistent minimized media controls. */
+/* V1.10.40 — sharing workspace and persistent minimized media controls. */
 .fmShareDialog{width:min(650px,calc(100vw - 20px))}
 .fmShareDialog .externalEditorBody{display:grid;gap:12px}
 .shareSummary{display:flex;align-items:center;gap:12px;padding:12px;background:var(--soft);border:1px solid var(--line);border-radius:10px;min-width:0}
@@ -1497,7 +1497,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .quickCommandEditDialog textarea{min-height:150px;resize:vertical;font-family:ui-monospace,monospace}
 @media(max-width:680px){.sharePermGrid{grid-template-columns:1fr}.shareConfigCard{padding:10px}.sharePerm{padding:8px}.sharePerm small{font-size:12px}.fmShareManagerDialog .fmShareRow{flex-wrap:wrap}.shareRowActions{width:100%;justify-content:flex-start}.fmShareDialog .externalEditorFoot button{flex:1 1 auto}.fmMediaDock{max-width:calc(100vw - 24px)}}
 
-/* V1.10.39: random share password and quick command batch/library. */
+/* V1.10.40: random share password and quick command batch/library. */
 .sharePasswordRow{display:flex;align-items:center;gap:7px;min-width:0}
 .sharePasswordRow>input{flex:1;min-width:0;width:0!important}
 .sharePasswordRow>button{flex:none;white-space:nowrap}
@@ -1520,7 +1520,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .quickBatchDialog [hidden]{display:none!important}
 @media(max-width:680px){.sharePasswordRow{flex-wrap:wrap}.sharePasswordRow>input{flex:1 1 100%;width:100%!important}.sharePasswordRow>button{flex:1}.quickBatchList{max-height:40dvh}.quickBatchTools .muted{margin-left:0}.quickBatchDialog input:not([type=checkbox]),.quickBatchDialog textarea,.quickBatchDialog select{font-size:16px}}
 
-/* V1.10.39 — bidirectional storage transfer and local file clipboard. */
+/* V1.10.40 — bidirectional storage transfer and local file clipboard. */
 .fmExchangeDialog{width:min(1180px,calc(100vw - 24px))}
 .fmExchangeDialog .externalEditorBody{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
 .fmExchangeGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-height:0}
@@ -1548,3 +1548,8 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .fmLocalMoveDialog .fmExchangeRow{grid-template-columns:minmax(0,1fr) auto}
 .fmLocalMoveDialog .fmExchangeRow>input[hidden]{display:none!important}
 @media(max-width:680px){.fmExchangeGrid{grid-template-columns:1fr;gap:8px}.fmExchangePane{padding:9px;gap:6px}.fmExchangeList{height:clamp(110px,25dvh,240px)}.fmExchangeActions button{flex:1}.fmExchangePane input:not([type=checkbox]),.fmExchangePane select{font-size:16px}.fmExchangeRow{gap:4px}.fmExchangeRow .fmDocIcon{width:24px;height:24px}}
+
+/* V1.10.40: keep the exchange pane counters clear of the operation status. */
+.fmExchangeDialog .fmExchangeGrid{flex:none;min-height:auto}
+.fmExchangeDialog .fmExchangeStatus:empty{display:none}
+.fmExchangeDialog .fmExchangeStatus{flex:none;overflow-wrap:anywhere;margin:0}
