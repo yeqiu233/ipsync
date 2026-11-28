@@ -410,9 +410,17 @@ function taskMonitorPanel(task){
 }
 // V1.8.12 — shared file manager for every source and target field.
 // Shared desktop dialog window chrome. Native modal semantics and existing close/cancel logic are unchanged.
+
+const mobileDialogs=matchMedia('(max-width:680px)');
+function updateMobileDialogViewport(){
+ const v=window.visualViewport,root=document.documentElement;
+ root.style.setProperty('--dialog-vh',(mobileDialogs.matches&&v?v.height:innerHeight)+'px');
+ root.style.setProperty('--dialog-vtop',(mobileDialogs.matches&&v?v.offsetTop:0)+'px');
+}
+updateMobileDialogViewport();window.addEventListener('resize',updateMobileDialogViewport);window.visualViewport?.addEventListener('resize',updateMobileDialogViewport);window.visualViewport?.addEventListener('scroll',updateMobileDialogViewport);
 const nativeShowModal=HTMLDialogElement.prototype.showModal;
 HTMLDialogElement.prototype.showModal=function(){
-  enhanceDialogWindow(this);return nativeShowModal.call(this);
+  enhanceDialogWindow(this);updateMobileDialogViewport();return nativeShowModal.call(this);
 };
 function enhanceDialogWindow(d){
   if(d.dataset.windowChrome)return;d.dataset.windowChrome='true';
@@ -961,6 +969,12 @@ function dnsHistoryDetail(item,name){
   foot.append(button('关闭',()=>d.close(),'primary'));shell.append(head,body,foot);d.append(shell);showDialog(d);
 }
 
+
+function localizedLogMessage(message){
+ const states={...labels,success:'成功',failed:'失败',skipped:'已跳过',pending:'等待',completed:'已完成',proxy_on:'开启代理',proxy_off:'关闭代理',delete_groups:'删除记录组',delete_record:'删除记录',edit_ip:'修改 IP',edit_comment:'修改注释',record_proxy:'切换代理',add_record:'新增记录',create_group:'创建记录组',edit_group:'编辑记录组'};
+ return message.replace(/^(\s*)([a-z_]+)(?=\s|$|[：:，。；])/i,(all,space,key)=>states[key.toLowerCase()]?space+states[key.toLowerCase()]:all).replace(/^(DNS 手动管理 \S+ )([a-z_]+)(?=[:：\s])/,(all,prefix,key)=>prefix+(states[key]||key));
+}
+
 function parseLogRecords(raw){
   const records=[];
   for(const line of raw.split(/\r?\n/)){
@@ -972,7 +986,7 @@ function parseLogRecords(raw){
     if(bracket&&/^DNS(?:\s|$)/i.test(bracket[1])){category='dns';source=bracket[1].replace(/^DNS\s*/i,'')||'DNS';message=bracket[2];}
     else if(bracket){category='sync';source=bracket[1];message=bracket[2];}
     else if(/^DNS(?:\s|状态)/i.test(msg)){category='dns';source='DNS';}
-    records.push({time,level,category,source,message});
+    records.push({time,level,category,source,message:localizedLogMessage(message)});
   }
   return records.reverse();
 }
@@ -1005,7 +1019,7 @@ let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')|
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go)));
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
 on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>setModuleExpanded('settingsActionsToggle','settingsPageActions',$('settingsPageActions').hidden));on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{logCategory=tab.dataset.logCategory;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logLevel').addEventListener('change',()=>{logLevel=$('logLevel').value;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logSearch').addEventListener('input',()=>{logQuery=$('logSearch').value.trim().toLowerCase();getSharedPageState('runtimeLogs').page=1;drawLogs();});
-on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('dismissNotice',()=>$('notice').hidden=true);on('refreshLogs',logs);on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy(logText));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
+on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('dismissNotice',()=>$('notice').hidden=true);on('refreshLogs',logs);on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy([...logRecords].reverse().map(r=>[r.time,({DEBUG:'调试',INFO:'信息',WARNING:'警告',ERROR:'错误',CRITICAL:'严重',UNKNOWN:'未知'})[r.level],r.category==='system'?'': '['+(r.category==='dns'?'DNS ':'')+r.source+']',r.message].filter(Boolean).join(' ')).join('\n')));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
 on('saveDns',save);on('autoSaveStatus',ensureSaved);on('addDnsTask',addDnsTask);
 on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
 

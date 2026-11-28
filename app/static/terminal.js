@@ -37,9 +37,52 @@ function followDirectory(s){
   s.following=true;
   Promise.resolve(s.controller.followPath(cwd)).then(ok=>{if(ok)s.lastFollow=cwd;else s.nextFollow=Date.now()+3000;},()=>{s.nextFollow=Date.now()+3000;}).finally(()=>{s.following=false;});
 }
-async function terminalCopy(s){
-  const selected=s?.term.getSelection();if(!selected){notice('请先选中需要复制的终端内容。');return;}
-  try{await copy(selected);}finally{if(s.screen.isConnected)s.term.focus();}
+
+function terminalBufferText(term){
+  const b=term.buffer.active,lines=[];
+  for(let i=0;i<b.length;i++){const line=b.getLine(i);if(!line)continue;const value=line.translateToString(!b.getLine(i+1)?.isWrapped);if(line.isWrapped&&lines.length)lines[lines.length-1]+=value;else lines.push(value);}
+  while(lines.length&&!lines.at(-1).trim())lines.pop();return lines.join('\n');
+}
+function terminalSelection(s){
+  const value=s.term.getSelection();if(value)return value;
+  const sel=window.getSelection();return sel&&!sel.isCollapsed&&s.screen.contains(sel.anchorNode)&&s.screen.contains(sel.focusNode)?sel.toString():'';
+}
+function copyTerminalText(value){
+  if(!value)return false;
+  const previous=document.activeElement,t=el('textarea');t.value=value;t.readOnly=true;t.className='terminalCopyProxy';
+  (document.querySelector('dialog[open]:last-of-type')||document.fullscreenElement||document.body).append(t);
+  let ok=false;try{t.focus({preventScroll:true});t.select();t.setSelectionRange(0,value.length);ok=document.execCommand('copy');}catch(_){}finally{t.remove();previous?.focus({preventScroll:true});}
+  return ok;
+}
+function terminalTextDialog(s,value){
+  const {d,body,footer}=editorModal('复制终端内容', '可长按或拖动选择文字，再使用系统复制。');d.classList.add('terminalTextDialog');
+  const input=el('textarea');input.readOnly=true;input.spellcheck=false;input.value=value||terminalBufferText(s.term);input.setAttribute('aria-label','终端文本');body.append(input);
+  const select=()=>{input.focus();input.select();input.setSelectionRange(0,input.value.length);};
+  const b=button('复制全部',async()=>{select();if(copyTerminalText(input.value)){notice('已复制到剪贴板。');return;}try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(input.value);notice('已复制到剪贴板。');}catch(_){select();notice('已选中文字，请使用系统复制。');}},'primary');
+  footer.append(button('关闭',()=>d.close()),button('全选',select),b);select();
+}
+async function terminalCopy(s,selected){
+  if(!s)return;const value=selected||terminalSelection(s);
+  if(!value){terminalTextDialog(s);return;}
+  // Try synchronously during the trusted click/key event, before awaiting clipboard permissions.
+  if(copyTerminalText(value)){notice('已复制到剪贴板。');return;}
+  try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(value);notice('已复制到剪贴板。');}
+  catch(_){terminalTextDialog(s,value);}
+}
+function commandEditor(s,quick=false){
+  if(!s?.connected){notice('请先连接服务器。',true);return;}
+  const {d,body,footer}=editorModal(quick?'使用快速命令':'输入命令','当前会话：'+s.host.label);d.classList.add('terminalCommandDialog');
+  const editor=el('textarea');editor.spellcheck=false;editor.autocomplete='off';editor.placeholder='每行输入一条命令，也可编辑多行脚本';editor.setAttribute('aria-label','待执行的命令');
+  if(quick){
+    const search=el('input'),group=el('select'),list=el('div',undefined,'terminalQuickList'),tools=el('div',undefined,'terminalQuickFilters');search.type='search';search.placeholder='搜索快速命令';search.setAttribute('aria-label','搜索快速命令');
+    for(const g of ['',...allCommandGroups()]){const o=el('option',g||'全部分组');o.value=g;group.append(o);}group.setAttribute('aria-label','命令分组');
+    function draw(){const q=search.value.trim().toLowerCase();list.replaceChildren();for(const cmd of commands.filter(x=>(!group.value||x.group===group.value)&&[x.name,x.command,x.group||''].join(' ').toLowerCase().includes(q))){const b=button('',()=>{editor.value+=(editor.value&&!editor.value.endsWith('\n')?'\n':'')+cmd.command;editor.focus();},'terminalQuickChoice');b.append(el('strong',cmd.name),el('code',cmd.command));list.append(b);}if(!list.childElementCount)list.append(el('p','暂无匹配的快速命令','muted'));}
+    group.onchange=draw;search.oninput=draw;tools.append(group,search);body.append(tools,list);draw();
+  }
+  body.append(editor,el('p','命令不会自动执行。确认后按原始顺序发送至当前会话，请确保 Shell 已准备接收命令。','muted'));
+  const paste=button('填入终端',()=>{if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');if(!editor.value.trim())return;const value=editor.value;d.close();terminalPaste(s,value);});
+  const run=button('执行命令',async()=>{const value=editor.value.replace(/\r\n?/g,'\n').replace(/\n+$/,'');if(!value.trim())return;if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');if(!await uiConfirm('向 '+s.host.label+' 发送 '+value.split('\n').length+' 行命令？请确认内容及当前 Shell 状态。',{title:'执行命令',confirmText:'执行',tone:'warning'}))return;if(!s.connected||!sessions.has(s.key))throw Error('会话已断开');d.close();await send(s,value.replace(/\n/g,'\r')+'\r');s.term.focus();},'primary');
+  footer.append(button('取消',()=>d.close()),paste,run);if(!quick)editor.focus();
 }
 function terminalPaste(s,value){if(!s?.connected||typeof value!=='string'||!value)return;s.term.focus();s.term.paste(value);}
 async function pasteFromClipboard(s){
@@ -49,31 +92,38 @@ async function pasteFromClipboard(s){
   const input=el('textarea');input.rows=5;input.placeholder='在此粘贴命令或文本';body.append(input);
   footer.append(button('取消',()=>d.close()),button('粘贴',()=>{const value=input.value;d.close();terminalPaste(s,value);},'primary'));input.focus();
 }
+
+function showTerminalMenu(s,x,y){
+  document.querySelector('.sshContextMenu')?.dispatchEvent(new Event('dismiss'));
+  const selected=terminalSelection(s),menu=el('div',undefined,'sshContextMenu terminalClipboardMenu');menu.setAttribute('role','menu');
+  const dismiss=()=>{menu.remove();document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',key,true);};
+  const outside=e=>{if(!menu.contains(e.target))dismiss();},key=e=>{if(e.key==='Escape')dismiss();};
+  menu.addEventListener('dismiss',dismiss,{once:true});
+  const add=(label,fn,disabled=false)=>{const item=el('button',label,'sshContextItem');item.type='button';item.disabled=disabled;item.setAttribute('role','menuitem');item.addEventListener('click',()=>{dismiss();try{Promise.resolve(fn()).catch(fail);}catch(e){fail(e);}});menu.append(item);};
+  add('复制',()=>terminalCopy(s,selected));add('粘贴',()=>pasteFromClipboard(s),!s.connected);
+  add('选择全部文本',()=>{s.term.selectAll();terminalTextDialog(s,s.term.getSelection()||terminalBufferText(s.term));});
+  menu.append(el('div',undefined,'terminalMenuDivider'));add('使用快速命令',()=>commandEditor(s,true),!s.connected);add('输入命令',()=>commandEditor(s),!s.connected);
+  menu.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')e.preventDefault();});
+  (document.fullscreenElement||document.body).append(menu);menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-4))+'px';menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-4))+'px';
+  document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);
+}
 function setupClipboard(s){
   const {term,screen}=s;
   term.attachCustomKeyEventHandler(e=>{
     if(e.type!=='keydown'||e.altKey||!(e.ctrlKey||e.metaKey))return true;
     const key=e.key.toLowerCase();
-    if(key==='c'&&(term.hasSelection()||e.shiftKey||e.metaKey)){
-      e.preventDefault();if(term.hasSelection())terminalCopy(s).catch(fail);return false;
-    }
-    if(key==='v'){return false;} // Allow the browser's trusted paste event, not a shell Ctrl+V.
+    if(key==='c'&&(term.hasSelection()||e.shiftKey||e.metaKey)){e.preventDefault();terminalCopy(s).catch(fail);return false;}
+    if(key==='v')return false;
     return true;
   });
-  screen.addEventListener('copy',e=>{const value=term.getSelection();if(!value||!e.clipboardData)return;e.clipboardData.setData('text/plain',value);e.preventDefault();e.stopImmediatePropagation();},true);
+  screen.addEventListener('copy',e=>{const value=terminalSelection(s);if(!value||!e.clipboardData)return;e.clipboardData.setData('text/plain',value);e.preventDefault();e.stopImmediatePropagation();},true);
   screen.addEventListener('paste',e=>{if(!e.clipboardData)return;const value=e.clipboardData.getData('text/plain');e.preventDefault();e.stopImmediatePropagation();terminalPaste(s,value);},true);
-  screen.addEventListener('contextmenu',e=>{e.preventDefault();document.querySelector('.terminalClipboardMenu')?.dispatchEvent(new Event('dismiss'));const menu=el('div',undefined,'sshContextMenu terminalClipboardMenu');
-    const dismiss=()=>{menu.remove();document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',key,true);};
-    const outside=event=>{if(!menu.contains(event.target))dismiss();},key=event=>{if(event.key==='Escape')dismiss();};
-    menu.addEventListener('dismiss',dismiss,{once:true});const c=button('复制',()=>{dismiss();return terminalCopy(s);},'sshContextItem');c.disabled=!term.hasSelection();
-    menu.append(c,button('粘贴',()=>{dismiss();return pasteFromClipboard(s);},'sshContextItem'));menu.addEventListener('pointerdown',event=>event.preventDefault());document.body.append(menu);menu.style.left=Math.max(4,Math.min(e.clientX,innerWidth-menu.offsetWidth-4))+'px';menu.style.top=Math.max(4,Math.min(e.clientY,innerHeight-menu.offsetHeight-4))+'px';document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);
-  });
+  screen.addEventListener('contextmenu',e=>{e.preventDefault();showTerminalMenu(s,e.clientX,e.clientY);});
 }
-
 async function poll(s){if(!s.connected||!sessions.has(s.key))return;try{const started=performance.now(),r=await call('poll',{id:s.id});if(!sessions.has(s.key))return;const now=performance.now();if(!s.latencyAt||now-s.latencyAt>=3000){s.latency=Math.round(now-started);s.latencyAt=now;if(s.latencyNode)s.latencyNode.textContent=s.latency+' ms';}if(r.data){const osc=s.oscReports||0;s.term.write(Uint8Array.from(atob(r.data),c=>c.charCodeAt(0)),()=>{if(!sessions.has(s.key))return;if((s.oscReports||0)===osc)readPromptDirectory(s);followDirectory(s);});}followDirectory(s);if(r.closed){s.connected=false;s.term.writeln('\r\n[连接已结束]');draw();return;}}catch(e){s.connected=false;s.term.writeln('\r\n[连接已断开，请重新连接]');status(e.message);draw();return;}s.timer=setTimeout(()=>poll(s),180);}
 async function close(key){const s=sessions.get(key);if(!s)return;if(s.controller?.state.busy){status('文件操作正在进行，请完成后关闭。');return;}sessions.delete(key);s.connected=false;clearTimeout(s.timer);if(s.id)call('close',{id:s.id}).catch(()=>{});s.term.dispose();fitObserver.unobserve(s.screen);s.screen.remove();s.files.remove();if(active===key)active=[...sessions.keys()].at(-1)||null;draw();}
 async function connect(){const host=hosts.find(h=>h.id===$('termHost').value);if(!host||!host.host_trusted)throw Error('请先测试连接并确认 SSH 指纹');if(sessions.size>=8)throw Error('最多同时打开 8 个会话');await prepare();if(sessions.size>=8)throw Error('会话已达上限');const key=++serial,screen=el('div',undefined,'termScreen'),files=$('fmWindowTemplate').content.firstElementChild.cloneNode(true);files.classList.add('termFileWorkspace');for(const e of files.querySelectorAll('[id]')){e.dataset.fmId=e.id;e.id='term'+key+'-'+e.id;}files.querySelector('.fmStoragePanel').hidden=true;
-screen.style.setProperty('--ssh-fg',terminalPalette().foreground);screen.style.setProperty('--ssh-bg',terminalPalette().background);$('termScreens').append(screen);$('termFiles').append(files);const term=new window.Terminal({fontSize:prefs.fontSize,scrollback:prefs.scrollback,cursorStyle:prefs.cursorStyle,fontFamily:prefs.fontFamily+', monospace',lineHeight:prefs.lineHeight,letterSpacing:prefs.letterSpacing,scrollSensitivity:prefs.scrollSensitivity,cursorBlink:prefs.cursorBlink,cursorInactiveStyle:prefs.cursorStyle,theme:terminalPalette()}),addon=new window.FitAddon.FitAddon();term.loadAddon(addon);term.open(screen);term.write('\x1b[?25h');const s={key,host,term,fit:addon,screen,files,connected:false,connecting:true,followEnabled:true,id:null,chain:Promise.resolve()};setupClipboard(s);screen.addEventListener('pointerup',()=>{if(!term.hasSelection())term.focus();});sessions.set(key,s);fitObserver.observe(screen);s.controller=createFileController(files,()=>{},{permissions:item=>call('permissions',{id:s.id,path:item.path,directory:item.directory}),properties:(item,calculate)=>call('properties',{id:s.id,path:item.path,directory:item.directory,calculate}),chmod:(item,mode,previous,recursive=false)=>call('chmod',{id:s.id,path:item.path,directory:item.directory,mode,previous,recursive,confirm:true}),absolute:path=>(s.root||'/').replace(/\/+$/,'')+'/'+path,cd:path=>{const absolute=(s.root||'/').replace(/\/+$/,'')+'/'+path;return send(s,'cd -- '+ "'"+absolute.replace(/'/g,"'\"'\"'")+"'"+'\r');}});term.parser.registerOscHandler(7,data=>{try{const url=new URL(data);if(url.protocol!=='file:')return false;const cwd=decodeURIComponent(url.pathname);if(!cwd.startsWith('/')||/[\x00-\x1f\x7f]/.test(cwd))return false;s.oscReports=(s.oscReports||0)+1;if(cwd!==s.cwd){s.cwd=cwd;s.nextFollow=0;}return true;}catch(_){return false;}});activate(key);fit();term.onData(data=>send(s,data));term.onResize(({cols,rows})=>{if(s.connected)call('resize',{id:s.id,cols,rows}).catch(()=>{});});try{const r=await call('open',{profile_id:host.id,cols:term.cols,rows:term.rows});if(!sessions.has(key)){call('close',{id:r.id}).catch(()=>{});return;}s.id=r.id;s.root=r.root;s.home=r.home;s.connecting=false;s.connected=true;draw();call('resize',{id:s.id,cols:term.cols,rows:term.rows}).catch(()=>{});poll(s);s.controller.selectServer(host).then(()=>followDirectory(s)).catch(fail);status('');if(active===key&&page==='main'&&!$('terminalView').hidden)term.focus();}catch(e){if(!sessions.has(key))return;s.connecting=false;term.writeln('\r\n[连接失败]');status(e.message);draw();}}
+screen.style.setProperty('--ssh-fg',terminalPalette().foreground);screen.style.setProperty('--ssh-bg',terminalPalette().background);$('termScreens').append(screen);$('termFiles').append(files);const term=new window.Terminal({fontSize:prefs.fontSize,scrollback:prefs.scrollback,cursorStyle:prefs.cursorStyle,fontFamily:prefs.fontFamily+', monospace',lineHeight:prefs.lineHeight,letterSpacing:prefs.letterSpacing,scrollSensitivity:prefs.scrollSensitivity,cursorBlink:prefs.cursorBlink,cursorInactiveStyle:prefs.cursorStyle,theme:terminalPalette()}),addon=new window.FitAddon.FitAddon();term.loadAddon(addon);term.open(screen);term.write('\x1b[?25h');const s={key,host,term,fit:addon,screen,files,connected:false,connecting:true,followEnabled:true,id:null,chain:Promise.resolve()};setupClipboard(s);sessions.set(key,s);fitObserver.observe(screen);s.controller=createFileController(files,()=>{},{permissions:item=>call('permissions',{id:s.id,path:item.path,directory:item.directory}),properties:(item,calculate)=>call('properties',{id:s.id,path:item.path,directory:item.directory,calculate}),chmod:(item,mode,previous,recursive=false)=>call('chmod',{id:s.id,path:item.path,directory:item.directory,mode,previous,recursive,confirm:true}),absolute:path=>(s.root||'/').replace(/\/+$/,'')+'/'+path,cd:path=>{const absolute=(s.root||'/').replace(/\/+$/,'')+'/'+path;return send(s,'cd -- '+ "'"+absolute.replace(/'/g,"'\"'\"'")+"'"+'\r');}});term.parser.registerOscHandler(7,data=>{try{const url=new URL(data);if(url.protocol!=='file:')return false;const cwd=decodeURIComponent(url.pathname);if(!cwd.startsWith('/')||/[\x00-\x1f\x7f]/.test(cwd))return false;s.oscReports=(s.oscReports||0)+1;if(cwd!==s.cwd){s.cwd=cwd;s.nextFollow=0;}return true;}catch(_){return false;}});activate(key);fit();term.onData(data=>send(s,data));term.onResize(({cols,rows})=>{if(s.connected)call('resize',{id:s.id,cols,rows}).catch(()=>{});});try{const r=await call('open',{profile_id:host.id,cols:term.cols,rows:term.rows});if(!sessions.has(key)){call('close',{id:r.id}).catch(()=>{});return;}s.id=r.id;s.root=r.root;s.home=r.home;s.connecting=false;s.connected=true;draw();call('resize',{id:s.id,cols:term.cols,rows:term.rows}).catch(()=>{});poll(s);s.controller.selectServer(host).then(()=>followDirectory(s)).catch(fail);status('');if(active===key&&page==='main'&&!$('terminalView').hidden)term.focus();}catch(e){if(!sessions.has(key))return;s.connecting=false;term.writeln('\r\n[连接失败]');status(e.message);draw();}}
 function quickOptions(){const sel=$('termQuick');sel.replaceChildren();const o=el('option','快速命令');o.value='';sel.append(o);commands.forEach((c,i)=>{const opt=el('option',c.name);opt.value=String(i);sel.append(opt);});}
 function storeCommands(){try{localStorage.setItem('ipsync.terminalCommands',JSON.stringify(commands));}catch(_){}quickOptions();}
 let commandGroups=[];try{const saved=JSON.parse(localStorage.getItem('ipsync.commandGroups')||'[]');if(Array.isArray(saved))commandGroups=saved.filter(g=>typeof g==='string'&&g).slice(0,200);}catch(_){}function allCommandGroups(){return [...new Set([...commandGroups,...commands.map(c=>c.group).filter(Boolean)])].sort();}function saveCommandGroups(){try{localStorage.setItem('ipsync.commandGroups',JSON.stringify(commandGroups));}catch(_){}storeCommands();}const commandPage={page:1,size:20},commandSelected=new Set();let commandGroup='',commandSearch='';
@@ -85,7 +135,7 @@ for(const [id,k] of [['termMainTab','main'],['termHostsTab','hosts'],['termComma
 on('termSyncCwd',()=>{const s=sessions.get(active);if(!s?.connected)return;s.followEnabled=!s.followEnabled;s.lastFollow=null;s.nextFollow=0;updateFollowButton();if(s.followEnabled){readPromptDirectory(s);followDirectory(s);}});on('termConnect',async()=>{await loadHosts();const {d,body,footer}=editorModal('连接服务器','选择已验证的 SSH 主机');d.classList.add('termConnectDialog');for(const h of hosts){const b=button(h.label+' · '+h.host+':'+h.port,()=>{d.close();$('termHost').value=h.id;return connect();});b.disabled=!h.host_trusted;body.append(b);}if(!hosts.length)body.append(el('p','请先在主机管理添加服务器','muted'));footer.append(button('取消',()=>d.close()));});on('termActionsToggle',()=>{const panel=$('termActions'),b=$('termActionsToggle');if(page!=='main')tab('main');panel.hidden=!panel.hidden;b.setAttribute('aria-expanded',String(!panel.hidden));b.classList.toggle('active',!panel.hidden);b.textContent='终端功能 '+(panel.hidden?'▾':'▴');fit();});on('termColumns',()=>{const s=sessions.get(active);if(!s)return;const enabled=s.controller.toggleColumns();$('termColumns').setAttribute('aria-pressed',String(enabled));if(enabled){$('termSplit').classList.toggle('termFilesHidden',false);}fit();});on('termFilesToggle',()=>{$('termSplit').classList.toggle('termFilesHidden');requestAnimationFrame(fit);});on('termFull',()=>document.fullscreenElement?document.exitFullscreen():$('terminalView').requestFullscreen());
 $('termQuick').addEventListener('change',()=>{const v=$('termQuick').value;if(v!=='')$('termCommand').value=commands[Number(v)]?.command||'';});
 async function execute(){const command=$('termCommand').value;if(!command.trim())return;const targets=$('termBatch').checked?[...sessions.values()].filter(s=>s.connected):[sessions.get(active)].filter(s=>s?.connected);if(!targets.length)return;if(targets.length>1&&!(await uiConfirm('向 '+targets.length+' 个终端发送命令？',{title:'批量输入',confirmText:'发送',tone:'warning'})))return;await Promise.all(targets.map(s=>send(s,command+'\r')));}
-for(const id of ['termCopy','termPaste'])$(id).addEventListener('pointerdown',e=>e.preventDefault());on('termCopy',()=>terminalCopy(sessions.get(active)));on('termPaste',()=>pasteFromClipboard(sessions.get(active)));on('termSend',execute);$('termCommand').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();execute().catch(fail);}});
+for(const id of ['termCopy','termPaste'])$(id).addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')e.preventDefault();});$('termCopy').addEventListener('click',()=>terminalCopy(sessions.get(active)).catch(fail));$('termPaste').addEventListener('click',()=>pasteFromClipboard(sessions.get(active)).catch(fail));on('termCommandEdit',()=>commandEditor(sessions.get(active)));on('termQuickEdit',()=>commandEditor(sessions.get(active),true));on('termSend',execute);$('termCommand').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();execute().catch(fail);}});
 for(const [id,key] of [['termCtrlC','\x03'],['termEsc','\x1b'],['termTabKey','\t']])on(id,()=>send(sessions.get(active),key));
 const divider=$('termDivider');divider.addEventListener('pointerdown',e=>{divider.setPointerCapture(e.pointerId);});divider.addEventListener('pointermove',e=>{if(!divider.hasPointerCapture(e.pointerId))return;const rect=$('termSplit').getBoundingClientRect();prefs.ratio=Math.max(30,Math.min(80,100*(e.clientX-rect.left)/rect.width));$('termSplit').style.setProperty('--term-ratio',prefs.ratio+'%');});divider.addEventListener('pointerup',savePrefs);
 let autoAttempted=false;function updateShortcut(){let b=document.getElementById('terminalShortcut');if(!b){b=button('终端',()=>view('terminalView'),'terminalShortcut secondary');b.id='terminalShortcut';document.body.append(b);}b.hidden=!prefs.shortcut;}window.ipTerminal={refreshHosts:loadHosts,hosts(){tab('hosts');},connectHost(id){tab('main');$('termHost').value=id;return connect();},show(){loadHosts().then(()=>{if(!autoAttempted&&prefs.autoConnect&&!sessions.size&&hosts.some(h=>h.id===prefs.defaultHost&&h.host_trusted)){autoAttempted=true;$('termHost').value=prefs.defaultHost;return connect();}}).catch(fail);requestAnimationFrame(fit);}};

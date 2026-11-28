@@ -856,7 +856,7 @@ class Console:
                 try:
                     if plan: cf.batch(zone,plan)
                     results.append({'zone':selected[zone],'ok':True,'count':sum(len(v) for v in plan.values())})
-                    core.LOG.info('DNS 手动管理 %s %s：%d 条',selected[zone],action,sum(len(v) for v in plan.values()))
+                    core.LOG.info('DNS 手动管理 %s %s：%d 条',selected[zone],{'proxy_on':'开启代理','proxy_off':'关闭代理','delete_groups':'删除记录组','delete_record':'删除记录','edit_ip':'修改 IP','edit_comment':'修改注释','record_proxy':'切换代理','add_record':'新增记录','create_group':'创建记录组','edit_group':'编辑记录组'}.get(action,'记录变更'),sum(len(v) for v in plan.values()))
                 except (core.SyncError,core.requests.RequestException) as exc:
                     results.append({'zone':selected[zone],'ok':False,'error':core.safe_error(exc)})
                     core.LOG.warning('DNS 手动管理 %s：%s',selected[zone],core.safe_error(exc))
@@ -939,7 +939,7 @@ class Console:
             else:
                 if result.get('fallback_count',0):
                     detail=f'本次筛选 {result["selected_count"]} 个 IP，旧 DNS 补足 {result["fallback_count"]} 个；旧 IP 未必符合当前日期或国家条件。最终 {result["total"]} 条。'
-                core.LOG.info('[DNS %s] %s %s',name,result['state'],detail or '')
+                core.LOG.info('[DNS %s] %s %s',name,{'unchanged':'无变化','synced':'处理完成','baseline':'已建立基线','recovered':'重试恢复','empty':'空表跳过','no_records':'无记录','error':'失败'}.get(result['state'],'执行结束'),detail or '')
         except Exception as exc:
             status={**previous,'state':'error','finished':now(),'error':core.safe_error(exc)}
             # A failed verification must be retried against actual DNS.
@@ -1274,7 +1274,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.28'
+        server_version = 'SyncConsole/1.10.29'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()

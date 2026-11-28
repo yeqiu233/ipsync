@@ -1267,3 +1267,48 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
  #settings .profileTabs .profileTab{max-width:130px;padding-inline:9px}
  #settings .profileTabs>.profileAdd{max-width:none;padding-inline:8px;font-size:11px}
 }
+
+/* V1.10.29: terminal text fallback and mobile modal system */
+.terminalCopyProxy{position:fixed!important;top:0!important;left:0!important;width:2px!important;height:2px!important;opacity:.01!important;pointer-events:none!important;font-size:16px!important}
+.terminalClipboardMenu{min-width:166px;z-index:10000}
+.terminalMenuDivider{height:1px;margin:4px 3px;background:var(--line)}
+.terminalTextDialog .externalEditorBody>textarea,.terminalCommandDialog .externalEditorBody>textarea{width:100%;min-width:0;min-height:180px;height:min(36dvh,330px);resize:vertical;white-space:pre;overflow:auto;font:13px/1.55 ui-monospace,Consolas,monospace;user-select:text;-webkit-user-select:text}
+.terminalQuickFilters{display:flex;gap:7px;min-width:0}
+.terminalQuickFilters select{width:120px;min-width:0}
+.terminalQuickFilters input{flex:1;min-width:0}
+.terminalQuickList{max-height:24dvh;overflow:auto;border:1px solid var(--line);border-radius:7px}
+.terminalQuickChoice{display:grid;width:100%;min-width:0;gap:3px;text-align:left;justify-items:start;background:var(--surface);border:0;border-bottom:1px solid var(--line);border-radius:0;padding:8px 10px}
+.terminalQuickChoice:last-child{border-bottom:0}
+.terminalQuickChoice code{color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.terminalQuickList>p{padding:10px}
+@media(max-width:680px){
+ body:has(dialog[open]){overscroll-behavior:none;overflow:hidden}
+ dialog.windowedDialog[open]{position:fixed!important;inset:auto!important;left:50%!important;top:calc(var(--dialog-vtop,0px) + var(--dialog-vh,100dvh)/2)!important;transform:translate(-50%,-50%)!important;margin:0!important;width:calc(100vw - 16px)!important;max-width:calc(100vw - 16px)!important;min-width:0!important;min-height:0!important;max-height:calc(var(--dialog-vh,100dvh) - 16px)!important;border-radius:10px!important;overflow:hidden!important;box-sizing:border-box}
+ dialog.windowedDialog[open]:is(.fileWorkspace,.ipGroupDialog,.taskSettingsDialog,.recordGroupDialog){height:calc(var(--dialog-vh,100dvh) - 16px)!important}
+ dialog.windowedDialog[open]>.dialogWindowBar,dialog.windowedDialog[open]>.dialogWindowResize{display:none!important}
+ dialog.windowedDialog[open]>:not(.dialogWindowBar):not(.dialogWindowResize){min-width:0;max-width:100%;min-height:0;max-height:calc(var(--dialog-vh,100dvh) - 16px)}
+ dialog.windowedDialog[open]>:is(.taskSettingsShell,.qualityDialogShell,.linkModalShell,.fileWorkspaceShell,.fileManager,.dnsAuditShell,.ipgShell,.decisionShell){flex:1 1 auto;min-height:0;max-height:100%;overflow:hidden}
+ dialog.windowedDialog[open]>.recordForm{overflow:auto;overscroll-behavior:contain;display:grid;min-height:0;gap:10px;padding:12px}
+ dialog.windowedDialog :is(.externalEditorHead,.taskSettingsHeader,.qualityDialogHead,.linkModalHeader,.fileManagerHeader,.fileWorkspaceHeader,.dnsAuditHeader,.decisionHead,.ipgHeader,.fmTransferHead,.recordGroupHeader){flex:none;min-width:0;padding:10px 12px;gap:8px;touch-action:auto;cursor:default}
+ dialog.windowedDialog :is(.externalEditorHead,.taskSettingsHeader,.qualityDialogHead,.linkModalHeader,.fileWorkspaceHeader,.dnsAuditHeader,.ipgHeader,.fmTransferHead)>div:first-child{min-width:0;overflow-wrap:anywhere}
+ dialog.windowedDialog h2{font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+ dialog.windowedDialog :is(.externalEditorBody,.taskSettingsBody,.qualityDialogBody,.linkModalBody,.dnsAuditBody,.fmTransferBody,.decisionBody){flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:10px 12px;gap:8px}
+ dialog.windowedDialog :is(.externalEditorFoot,.taskSettingsFooter,.qualityDialogFoot,.linkModalFooter,.fileManagerFooter,.fileWorkspaceFooter,.dnsAuditFooter,.fmTransferFoot,.decisionActions,.ipgFooter){flex:none;min-width:0;padding:8px 10px max(8px,env(safe-area-inset-bottom));gap:6px;flex-wrap:wrap}
+ dialog.windowedDialog :is(.externalEditorFoot,.taskSettingsFooter,.qualityDialogFoot,.linkModalFooter,.dnsAuditFooter,.fmTransferFoot,.decisionActions)>button{min-height:36px;max-width:100%;white-space:normal}
+ dialog.windowedDialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){min-width:0;max-width:100%;font-size:16px}
+ dialog.windowedDialog :is(.formgrid,.migrationGroupGrid,.fmTransferFields,.dnsAuditGrid){grid-template-columns:minmax(0,1fr)}
+ dialog.windowedDialog :is(.field,.actions,.recordGroupRow,.profileTools){min-width:0;max-width:100%}
+ dialog.windowedDialog :is(.sampleTableScroll,.historyScroll,.ipgTableWrap,.qualityDetailScroll,.fileWorkspaceGrid){min-width:0;max-width:100%;overflow:auto;overscroll-behavior:contain}
+ dialog.windowedDialog .ipgLayout{display:flex;flex-direction:column;overflow:auto;min-height:0;flex:1}
+ dialog.windowedDialog .ipgSidebar{flex:none;max-height:34%;overflow:auto}
+ dialog.windowedDialog .ipgMain{flex:0 0 auto;min-height:0;padding:10px;overflow:visible}
+ dialog.windowedDialog .ipgSearchControls,dialog.windowedDialog .ipgChangeBox{grid-template-columns:minmax(0,1fr);gap:7px}
+ dialog.windowedDialog .fileWorkspaceShell{height:100%;max-height:100%}
+ dialog.windowedDialog .fileWorkspaceTools{max-height:24%;overflow:auto}
+ dialog.windowedDialog .fileWorkspaceMain{min-height:0}
+ dialog.windowedDialog .recordGroupRow{grid-template-columns:24px minmax(0,1fr);gap:6px}
+ dialog.windowedDialog .terminalQuickList{max-height:min(20dvh,140px)}
+ dialog.windowedDialog :is(.terminalTextDialog,.terminalCommandDialog) textarea{font-size:14px}
+ .terminalTextDialog .externalEditorBody>textarea,.terminalCommandDialog .externalEditorBody>textarea{min-height:95px;height:min(30dvh,240px);resize:none}
+ .terminalClipboardMenu .sshContextItem{min-height:38px}
+}
