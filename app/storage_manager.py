@@ -288,7 +288,8 @@ def server_transfer(source,destination,obj,directory):
         if aa==bb or bb.startswith(aa.rstrip('/')+'/'):raise core.SyncError('不能传输到自身或子目录')
     version=obj.get('version')
     if action=='move' and same_scope(source,destination):
-        if not isinstance(version,str) or not version.startswith('native:') or a.entry_token(p,directory)!=version:raise core.SyncError('源路径已变化，请刷新并重新确认')
+        current=a.entry_token(p,directory) if isinstance(version,str) and version.startswith('native:') else server_manifest(server_snapshot(a,p,directory))
+        if current!=version:raise core.SyncError('源路径已变化，请刷新并重新确认')
         a.rename_entry(p,target,directory)
         return {'ok':True,'native':True}
     rows=server_snapshot(a,p,directory)
