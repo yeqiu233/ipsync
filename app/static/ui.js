@@ -671,7 +671,22 @@ function renderQuality(){
   for(const [title,value,desc] of [['优选 IP 总数',String(snap.total),'全局 IP 去重'],['覆盖国家 / 地区',String(snap.country_count),'不含未填写国家'],['IP 数最多的地区',top?.name||'—',top?top.count+' 个 IP':'暂无有效地区']]){const card=el('article',undefined,'qualityMetric');card.append(el('span',title,'muted'),el('strong',value),el('small',desc,'muted'));metrics.append(card);}results.append(metrics);
   const listing=el('div',undefined,'qualityListing'),head=el('div',undefined,'qualityListHead');head.append(el('h3','国家 / 地区分布'),el('span',(isText?'全部':snap.days+' 天')+' · '+snap.total+' 个 IP','muted'));listing.append(head);
   if(!snap.countries.length)listing.append(el('p','该时间范围内没有符合条件的 IP。','qualityEmpty'));
-  else {const columns=el('div',undefined,'qualityRow qualityColumnHead');for(const label of ['国家 / 地区','IP 分布','数量','占比','操作'])columns.append(el('span',label));listing.append(columns);const rows=el('div',undefined,'qualityRows');for(const item of snap.countries){const row=el('div',undefined,'qualityRow'),name=el('strong',item.name),track=el('div',undefined,'qualityTrack'),fill=el('div',undefined,'qualityFill'),pct=snap.total?item.count/snap.total*100:0;fill.style.width=pct+'%';track.append(fill);const actions=el('div',undefined,'qualityRowActions');const country=item.unknown?'':item.name;actions.append(button('查看',()=>qualityCountryDialog(qualitySource,country,item.name)),button('删除',()=>qualityCountryDialog(qualitySource,country,item.name,true),'danger'));row.append(name,track,el('b',String(item.count),'qualityCount'),el('span',pct.toFixed(1)+'%','qualityShare'),actions);rows.append(row);}listing.append(rows);}results.append(listing);
+  else {
+    const rows=el('div',undefined,'qualityRankGrid'),countries=[...snap.countries].sort((a,b)=>b.count-a.count);
+    const split=countries.length>=6?Math.ceil(countries.length/2):countries.length;
+    for(let offset=0;offset<countries.length;offset+=split){
+      const group=el('div',undefined,'qualityRankGroup');group.setAttribute('role','list');
+      countries.slice(offset,offset+split).forEach((item,index)=>{
+        const rank=offset+index+1,pct=snap.total?item.count/snap.total*100:0,country=item.unknown?'':item.name;
+        const row=el('div',undefined,'qualityRankRow'),badge=el('span',String(rank).padStart(2,'0'),'qualityRankNumber'),detail=el('div',undefined,'qualityRankDetail'),line=el('div',undefined,'qualityRankLine'),name=el('strong',item.name,'qualityRankName'),stats=el('div',undefined,'qualityRankStats'),track=el('div',undefined,'qualityRankTrack'),fill=el('div',undefined,'qualityRankFill'),actions=el('div',undefined,'qualityRankActions');
+        row.setAttribute('role','listitem');if(rank<=3&&!item.unknown)badge.classList.add('leading');if(item.unknown)row.classList.add('unknown');
+        name.title=item.name;stats.append(el('b',String(item.count),'qualityRankCount'),el('span',pct.toFixed(1)+'%','qualityRankShare'));line.append(name,stats);
+        fill.style.width=Math.max(0,Math.min(100,pct))+'%';track.setAttribute('aria-hidden','true');track.append(fill);detail.append(line,track);
+        const view=button('查看',()=>qualityCountryDialog(qualitySource,country,item.name)),remove=button('删除',()=>qualityCountryDialog(qualitySource,country,item.name,true),'danger');
+        view.setAttribute('aria-label','查看 '+item.name);remove.setAttribute('aria-label','删除 '+item.name);actions.append(view,remove);row.append(badge,detail,actions);group.append(row);
+      });rows.append(group);
+    }listing.append(rows);
+  }results.append(listing);
   if(snap.needs_country_refresh)results.append(el('p','旧统计含国家连接符，请点击统计周期或读取全部后再查看、删除。','qualityHint'));
   if(snap.unparsed)results.append(el('p',`有 ${snap.unparsed} 行无法按 TXT 字段规则识别，已跳过并保护这些行不被删除。`,'muted qualityNotes'));
   if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));

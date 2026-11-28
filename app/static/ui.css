@@ -1040,3 +1040,29 @@ button.danger:disabled{border-color:var(--line)}
 .filePropertyValue button{min-height:27px;padding:3px 8px;font-size:12px}
 @media(max-width:900px){#statusPanel #qualityStatusModule .qualityToolbar{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:680px){#qualityStatusModule .qualityRow{grid-template-columns:minmax(62px,1fr) minmax(25px,1fr) 34px 42px;gap:6px;padding:7px 8px}#qualityStatusModule .qualityRowActions{grid-column:1/-1}#qualityStatusModule .qualityColumnHead span:last-child{display:none}#qualityStatusModule .qualityDays{display:flex;flex-wrap:wrap}#qualityStatusModule .qualityDays button{flex:1}#qualityStatusModule .qualityMetric strong{font-size:21px}.filePropertyLabel,.filePropertyValue{padding:7px 8px}}
+
+/* V1.10.23: compact country ranking, balanced columns on wide workspaces. */
+#qualityStatusModule .qualityListing{container-type:inline-size}
+#qualityStatusModule .qualityListHead{background:var(--surface);padding:12px 15px;border-bottom:1px solid var(--line)}
+#qualityStatusModule .qualityListHead h3{font-size:14px;font-weight:650;margin:0}
+#qualityStatusModule .qualityListHead>.muted{font-size:12px;white-space:nowrap}
+#qualityStatusModule .qualityRankGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:0 12px}
+#qualityStatusModule .qualityRankGroup{min-width:0}
+#qualityStatusModule .qualityRankRow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:11px;min-height:56px;padding:9px 5px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;transition:background .15s}
+#qualityStatusModule .qualityRankGroup:last-child .qualityRankRow:last-child{border-bottom:0}
+#qualityStatusModule .qualityRankRow:hover{background:var(--surface2)}
+#qualityStatusModule .qualityRankNumber{display:grid;place-items:center;width:27px;height:27px;border-radius:6px;background:var(--surface2);color:var(--muted);font-size:11px;font-weight:600}
+#qualityStatusModule .qualityRankNumber.leading{background:var(--soft);color:var(--accent)}
+#qualityStatusModule .qualityRankDetail{display:grid;gap:7px;min-width:0}
+#qualityStatusModule .qualityRankLine{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
+#qualityStatusModule .qualityRankName{font-size:13px;font-weight:600;overflow-wrap:anywhere;min-width:0}
+#qualityStatusModule .qualityRankStats{display:flex;align-items:baseline;justify-content:flex-end;gap:9px;flex:none;white-space:nowrap}
+#qualityStatusModule .qualityRankCount{font-size:14px;font-weight:650;color:var(--text)}
+#qualityStatusModule .qualityRankShare{min-width:42px;text-align:right;font-size:11px;color:var(--muted)}
+#qualityStatusModule .qualityRankTrack{height:5px;border-radius:4px;background:var(--soft);overflow:hidden}
+#qualityStatusModule .qualityRankFill{height:100%;border-radius:4px;background:var(--accent)}
+#qualityStatusModule .qualityRankRow.unknown .qualityRankFill{background:var(--muted)}
+#qualityStatusModule .qualityRankActions{display:flex;align-items:center;gap:5px}
+#qualityStatusModule .qualityRankActions button{min-height:27px;height:27px;padding:3px 8px;font-size:11px;border-radius:5px;margin:0}
+@container (min-width:900px){#qualityStatusModule .qualityRankGrid:has(>.qualityRankGroup:nth-child(2)){grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:0 14px}#qualityStatusModule .qualityRankGroup:has(+.qualityRankGroup){border-right:1px solid var(--line);padding-right:16px}#qualityStatusModule .qualityRankGroup .qualityRankRow:last-child{border-bottom:0}}
+@media(max-width:480px){#qualityStatusModule .qualityRankGrid{padding:0 7px}#qualityStatusModule .qualityRankRow{grid-template-columns:23px minmax(0,1fr) auto;gap:6px;padding:8px 2px;min-height:54px}#qualityStatusModule .qualityRankNumber{width:22px;height:24px}#qualityStatusModule .qualityRankStats{gap:5px}#qualityStatusModule .qualityRankShare{min-width:35px;font-size:10px}#qualityStatusModule .qualityRankActions{gap:3px}#qualityStatusModule .qualityRankActions button{padding:3px 5px;min-width:0}#qualityStatusModule .qualityRankName{font-size:12px}#qualityStatusModule .qualityListHead{padding:10px}}
