@@ -1,4 +1,6 @@
-# IP Sync V1.10.48
+# IP Sync V1.10.49
+
+新增可选 Joplin 笔记管理预览版。先在线升级，再在宿主机执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 安装独立组件；原 Python 镜像和 compose.yaml 不变。首次同步请先导出 JEX 备份，并在测试同步目录验证。本版支持 WebDAV/Joplin Server 独立配置、手动同步、笔记本与笔记读取搜索、Markdown 新建编辑（首次核对后开启），不支持自动切换、删除、附件上传、加密配置及富文本编辑；参见 `app/joplin/README.md`。
 
 文件管理与 SSH 文件管理：触屏长按文件、文件夹或空白区打开原右键菜单，取消触屏拖拽移动，保留菜单移动、批量操作和音乐队列；鼠标拖拽与右键保持原样，短按及滑动滚动不受影响。
 
