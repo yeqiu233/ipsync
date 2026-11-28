@@ -1568,3 +1568,6 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .serverConnectionStatus.good{color:var(--good,#16803c)}
 .serverConnectionStatus.bad{color:var(--danger,#c43c45)}
 .serverConnectionStatus.busy{color:var(--muted)}
+
+/* Same compact sortable heading as the file manager. */
+button.uiTableSortButton{background:none;border:none;padding:0;color:inherit;font-size:12px;font-weight:600;min-height:24px;white-space:nowrap;cursor:pointer;box-shadow:none}button.uiTableSortButton:hover{color:var(--accent);background:none}button.uiTableSortButton:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
