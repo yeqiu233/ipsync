@@ -981,3 +981,28 @@ button.danger:disabled{border-color:var(--line)}
 /* V1.10.19: retain xterm selection and browser clipboard event handling. */
 #terminalView .termScreen .xterm-helper-textarea{user-select:text;-webkit-user-select:text;outline:none!important;box-shadow:none!important}
 .terminalClipboardMenu{z-index:250}
+
+/* V1.10.20: Editor settings, compact full-width paired cards. */
+#settings #editorTool .editorSettingsStudio{width:100%;max-width:none;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:stretch;gap:10px}
+#settings #editorTool .editorStudioCard{display:flex;flex-direction:column;gap:0;padding:14px 16px;border-radius:9px;min-width:0;box-shadow:none}
+#settings #editorTool .editorStudioHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 0 12px;margin:0 0 4px;border-bottom:1px solid var(--line)}
+#settings #editorTool .editorStudioHeading{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}
+#settings #editorTool .editorStudioHeading h3{font-size:15px;font-weight:650;line-height:1.45}
+#settings #editorTool .editorStudioHeading .muted{font-size:12px;line-height:1.4}
+#settings #editorTool .editorStudioCard .tag{margin:0;flex:none;white-space:nowrap;font-size:11px;padding:3px 8px;border-radius:5px;font-weight:550}
+#settings #editorTool .editorOfficeFields{display:flex;flex-direction:column;gap:0;flex:1}
+#settings #editorTool .editorOfficeFields .field{display:grid;grid-template-columns:minmax(114px,.9fr) minmax(0,3fr);align-items:center;gap:12px;padding:13px 0;margin:0;border-bottom:1px solid var(--line);min-width:0}
+#settings #editorTool .editorOfficeFields .field>span{font-size:13px;font-weight:500;color:var(--muted);margin:0}
+#settings #editorTool .editorOfficeFields .field>input{width:100%;min-width:0;height:35px;min-height:35px;font-size:13px;padding:5px 10px;margin:0;background:var(--surface);border-radius:6px}
+#settings #editorTool .officeTestStatus{margin:12px 0 0;min-height:34px;padding:7px 10px;border-radius:6px;line-height:1.5;font-size:12px}
+#settings #editorTool .editorComponentList{flex:1;display:flex;flex-direction:column}
+#settings #editorTool .editorComponentRow{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:1;min-height:49px;padding:9px 2px;border-bottom:1px solid var(--line)}
+#settings #editorTool .editorComponentName{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0}
+#settings #editorTool .editorComponentName strong{font-size:13px;font-weight:600;min-width:94px}
+#settings #editorTool .editorComponentName .muted{font-size:12px}
+#settings #editorTool .editorStudioActions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:auto;padding-top:12px;flex-wrap:wrap;min-height:46px}
+#settings #editorTool .editorStudioActions>button{width:auto;min-width:88px;height:34px;min-height:34px;padding:5px 13px;font-size:12px;border-radius:6px;margin:0}
+#settings #editorTool .editorStudioMessage{flex:1;min-width:0;margin:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#settings #editorTool .editorStudioMessage.errorText{color:var(--bad)}
+@media(max-width:880px){#settings #editorTool .editorSettingsStudio{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){#settings #editorTool .editorStudioCard{padding:11px 12px}#settings #editorTool .editorOfficeFields .field{grid-template-columns:minmax(0,1fr);gap:5px;padding:9px 0}#settings #editorTool .editorComponentName strong{min-width:0}#settings #editorTool .editorComponentName{flex-direction:column;gap:2px}#settings #editorTool .editorStudioHead{gap:6px}}

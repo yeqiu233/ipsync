@@ -1573,10 +1573,12 @@ async function editorSettings(){
     editorPageLoading=true;
     let s;try{s=await editorsCall('settings');}finally{editorPageLoading=false;}
     if(editorPageReady)return;
-    const mount=$('editorTool'),body=el('div',undefined,'editorPageGrid'),footer=el('div',undefined,'actions editorPageActions');
-    mount.replaceChildren(body,footer);editorPageReady=true;
-    const office=el('section',undefined,'externalEditorCard');
-    office.append(el('h3','ONLYOFFICE Docs'),el('p','不安装 Office 容器。已有配置自动继承；首次连接外部服务需要地址和 JWT 密钥。','muted'));
+    const mount=$('editorTool'),body=el('div',undefined,'editorPageGrid editorSettingsStudio');
+    mount.replaceChildren(body);editorPageReady=true;
+    function card(title,subtitle,kind){const node=el('section',undefined,'externalEditorCard editorStudioCard '+kind),head=el('header',undefined,'editorStudioHead'),heading=el('div',undefined,'editorStudioHeading');heading.append(el('h3',title),el('span',subtitle,'muted'));head.append(heading);node.append(head);return {node,head};}
+    const officeCard=card('ONLYOFFICE Docs','外部文档服务','editorOfficeCard'),office=officeCard.node;
+    const officeBadge=el('span',s.office_enabled?'已配置':'未配置','tag '+(s.office_enabled?'good':'warn'));officeCard.head.append(officeBadge);
+    const officeFields=el('div',undefined,'editorOfficeFields'),officeActions=el('div',undefined,'editorStudioActions');
     const a=editorField('文档服务器根地址','url',s.office_url),b=editorField('IP Sync 回调根地址','url',s.sync_url||location.origin),c=editorField('JWT 密钥','password');
     c.i.placeholder=s.jwt_set?'已设置，留空保留':'至少16字符';a.i.placeholder='https://office.example.com';
     const msg=el('p',s.office_enabled?'接口已保存':'接口尚未配置','officeTestStatus');msg.setAttribute('role','status');msg.setAttribute('aria-live','polite');
@@ -1595,22 +1597,26 @@ async function editorSettings(){
         }catch(e){status(e.name==='AbortError'?'检测超时（20 秒），请检查容器网络或反向代理后重试。':'检测失败：'+(e.message||String(e)),'error');}
         finally{clearTimeout(timeout);controller=null;busy=false;test.disabled=false;save.disabled=false;for(const field of [a,b,c])field.i.disabled=false;test.textContent='测试当前服务';}
     },'secondary');
-    office.append(a.w,b.w,c.w,test,msg);
-    for(const field of [a,b,c])field.i.addEventListener('input',()=>{if(!busy)status('表单有修改；可直接测试当前地址，保存后才会应用接口。');});
-    const local=el('section',undefined,'externalEditorCard'),rows=el('div'),localMsg=el('p','','muted');
-    local.append(el('h3','本地编辑器'),el('p','启动后自动安装至 data，失败自动重试。普通文本和代码备用编辑器始终可用。','muted'),rows);
-    function draw(r){rows.replaceChildren(el('p','CodeMirror 文本 / 备用代码 · 已内置','tag good'),el('p','Markdown 渲染 / 安全过滤 · 已内置','tag good'));const names={monaco:'Monaco',pdf:'PDF.js',yaml_format:'YAML 格式化'},labels={ready:'已就绪',installing:'自动准备中',pending:'等待安装',failed:'下载失败，自动重试'};for(const [k,n] of Object.entries(names)){const v=r.assets?.[k]||'pending';rows.append(el('p',n+' · '+labels[v],v==='ready'?'tag good':'tag warn'));}}
-    draw(s);const retry=button('立即重试',async()=>{try{draw(await editorsCall('ensure_assets'));localMsg.textContent='已请求重新准备资源';}catch(e){localMsg.textContent=e.message;}},'secondary');local.append(retry,localMsg);body.append(office,local);
+    officeFields.append(a.w,b.w,c.w);office.append(officeFields,msg,officeActions);officeActions.append(test);
+    for(const field of [a,b,c])field.i.addEventListener('input',()=>{if(!busy)status('有未保存的修改');});
+    const localCard=card('本地编辑器','组件与运行状态','editorLocalCard'),local=localCard.node,rows=el('div',undefined,'editorComponentList'),localMsg=el('p','','editorStudioMessage'),localActions=el('div',undefined,'editorStudioActions');
+    localMsg.setAttribute('role','status');localMsg.setAttribute('aria-live','polite');const localBadge=el('span','','tag');localCard.head.append(localBadge);
+    function draw(r){
+        const items=[['CodeMirror','普通文本 / 备用代码','builtin'],['Markdown','渲染 / 安全过滤','builtin'],['Monaco','专业代码编辑器',r.assets?.monaco||'pending'],['PDF.js','PDF 预览',r.assets?.pdf||'pending'],['YAML','格式化',r.assets?.yaml_format||'pending']],labels={builtin:'已内置',ready:'已就绪',installing:'准备中',pending:'等待安装',failed:'下载失败'};
+        const ready=items.filter(([, ,v])=>v==='ready'||v==='builtin').length;localBadge.textContent=ready+' / '+items.length+' 可用';localBadge.className='tag '+(ready===items.length?'good':'warn');
+        rows.replaceChildren();for(const [name,kind,v] of items){const row=el('div',undefined,'editorComponentRow'),label=el('div',undefined,'editorComponentName');label.append(el('strong',name),el('span',kind,'muted'));row.append(label,el('span',labels[v]||'等待安装','tag '+(v==='ready'||v==='builtin'?'good':v==='failed'?'bad':'warn')));rows.append(row);}
+    }
+    draw(s);let retrying=false;const retry=button('重试安装',async()=>{if(retrying)return;retrying=true;retry.disabled=true;localMsg.textContent='正在请求准备资源…';localMsg.classList.remove('errorText');try{draw(await editorsCall('ensure_assets'));localMsg.textContent='已请求重新准备资源';}catch(e){localMsg.textContent=e.message;localMsg.classList.add('errorText');}finally{retrying=false;retry.disabled=false;}},'secondary');localActions.append(localMsg,retry);local.append(rows,localActions);body.append(office,local);
     let polling=false;setInterval(async()=>{if(polling||activeView!=='settings'||activeSetting!=='editor')return;polling=true;try{draw(await editorsCall('settings'));}catch(e){}finally{polling=false;}},2500);
     const save=button('保存 Office 接口',async()=>{
         if(busy)return;
         try{if(!(await uiConfirm('保存 Office 接口将使现有编辑授权失效，继续？',{title:'保存编辑器配置',confirmText:'保存',tone:'warning'})))return;
             busy=true;save.disabled=true;test.disabled=true;
             s=await editorsCall('configure',{office_url:a.i.value.trim(),sync_url:b.i.value.trim(),secret:c.i.value});
-            a.i.value=s.office_url;b.i.value=s.sync_url;c.i.value='';c.i.placeholder=s.jwt_set?'已设置，留空保留':'至少16字符';status('Office 接口已保存','good');notice('编辑器配置已保存');
+            a.i.value=s.office_url;b.i.value=s.sync_url;c.i.value='';c.i.placeholder=s.jwt_set?'已设置，留空保留':'至少16字符';officeBadge.textContent=s.office_enabled?'已配置':'未配置';officeBadge.className='tag '+(s.office_enabled?'good':'warn');status('Office 接口已保存','good');notice('编辑器配置已保存');
         }catch(e){status('保存失败：'+e.message,'error');}finally{busy=false;save.disabled=false;test.disabled=false;}
     },'primary');
-    office.append(save);
+    officeActions.append(save);
 }
 // V1.9.3: one independent controller per file window. No shared mutable storage scope.
 const fmWindows=new Map();let fmActive=null,fmSerial=0,fmLayer=0;
