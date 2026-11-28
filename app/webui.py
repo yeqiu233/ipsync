@@ -118,7 +118,7 @@ def now():
 
 
 # Selective configuration migration; never exports runtime sessions or histories.
-MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','hosts','quality','monitor','office'}
+MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office'}
 HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links'}
 HOST_SECRETS={'password','private_key','passphrase'}
 
@@ -126,7 +126,7 @@ def migrate_settings(console,bridge,obj):
     keys=obj.get('sections')
     if not isinstance(keys,list) or not keys or any(not isinstance(k,str) or k not in MIGRATION_KEYS for k in keys) or len(set(keys))!=len(keys):raise core.SyncError('迁移模块无效')
     sensitive=obj.get('include_secrets') is True
-    with console.quality_lock,bridge.lock,console.lock:
+    with console.dns_write_lock,console.quality_lock,bridge.lock,console.lock:
         raw=console.path().read_bytes();stored=yaml.safe_load(raw);cfg=copy.deepcopy(stored)
         items=server_storage.profiles(console.data)
         def cf_entries():return [('default',cfg.get('cloudflare',{})),*cfg.get('profiles',{}).get('cloudflare',{}).items()]
@@ -147,6 +147,8 @@ def migrate_settings(console,bridge,obj):
                     field='record_filter' if k=='dns_filters' else 'link_naming';out[k]={i:v[field] for i,v in cf_entries() if field in v}
                 elif k=='hosts':
                     fields=HOST_FIELDS|(HOST_SECRETS if sensitive else set());out[k]={'entries':{i:{x:v for x,v in h.items() if x in fields} for i,h in items.items()},'groups':server_storage.group_names(console.data,items)}
+                elif k=='ip_groups':
+                    p=console.data/'dns-ip-groups.json';out[k]=json.loads(p.read_text()) if p.exists() else []
                 elif k=='office':
                     old=bridge.settings();out[k]={x:old.get(x,'') for x in ('office_url','sync_url')+(('secret',) if sensitive else ())}
                 elif k=='quality':
@@ -187,7 +189,11 @@ def migrate_settings(console,bridge,obj):
         for k,field in [('dns_filters','record_filter'),('link_rules','link_naming')]:
             if k in keys:
                 if not isinstance(data[k],dict):raise core.SyncError('DNS 配置格式无效')
-                for i,v in data[k].items():profiles.get(cfg,'cloudflare',i)[field]=copy.deepcopy(v)
+                for i,v in data[k].items():
+                    if field=='record_filter':dns.record_filter(v)
+                    else:dns.validate_link_naming(v)
+                    if i=='default':cfg.setdefault('cloudflare',{})[field]=copy.deepcopy(v)
+                    else:profiles.get(cfg,'cloudflare',i)[field]=copy.deepcopy(v)
         for k,field in [('sync','tasks'),('dns','dns_tasks')]:
             if k in keys:
                 if not isinstance(data[k],list):raise core.SyncError('任务列表格式无效')
@@ -222,6 +228,27 @@ def migrate_settings(console,bridge,obj):
                     if not re.fullmatch(r'[a-f0-9]{64}',i):raise core.SyncError('统计来源 ID 无效')
                     cache.setdefault(k,{})[i]=validate(v);cache['snapshots'].pop(i,None)
             writes[console.quality_path]=json.dumps(cache,ensure_ascii=False).encode()
+        if 'ip_groups' in keys:
+            p=console.data/'dns-ip-groups.json';existing=json.loads(p.read_text()) if p.exists() else []
+            imported=data['ip_groups']
+            if not isinstance(imported,list) or len(imported)>100 or not isinstance(existing,list):raise core.SyncError('IP 分组格式无效')
+            merged={g['id']:g for g in existing}
+            for g in imported:
+                if not isinstance(g,dict) or set(g)!={'id','name','source_ip','members'} or not re.fullmatch(r'[a-f0-9]{32}',str(g.get('id',''))):raise core.SyncError('IP 分组格式无效')
+                name=dns_ip_groups.label(g['name']);address=dns_ip_groups.ip(g['source_ip'])
+                members=dns_ip_groups.valid_list(g['members'],dns_ip_groups.MAX_MEMBERS,'记录',min_count=0);seen=set();checked=[]
+                for m in members:
+                    if set(m)!={'profile_id','account','zone_id','zone','id','name','type'} or m['type'] not in ('A','AAAA') or not dns.ID.fullmatch(str(m['zone_id'])) or not dns.ID.fullmatch(str(m['id'])) or not re.fullmatch(r'[a-f0-9]{64}',str(m['account'])):raise core.SyncError('IP 分组记录无效')
+                    profiles.get(cfg,'cloudflare',m['profile_id'])
+                    zone=dns.hostname(m['zone']);host=dns.hostname(m['name'])
+                    if host!=zone and not host.endswith('.'+zone):raise core.SyncError('IP 分组域名不匹配')
+                    ident=dns_ip_groups.identity(m)
+                    if ident in seen:raise core.SyncError('IP 分组存在重复记录')
+                    seen.add(ident);checked.append(m)
+                merged[g['id']]={'id':g['id'],'name':name,'source_ip':address,'members':checked}
+            if len(merged)>100:raise core.SyncError('最多100个 IP 分组')
+            writes[p]=json.dumps(list(merged.values()),ensure_ascii=False).encode()
+            messages.append('IP 分组仅迁移绑定设置，不修改远端 DNS 记录；使用前会重新核验账户和记录')
         if 'office' in keys:
             b=data['office']
             if not isinstance(b,dict) or set(b)-{'office_url','sync_url','secret'}:raise core.SyncError('Office 配置无效')

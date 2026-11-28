@@ -1010,13 +1010,16 @@ on('saveDns',save);on('autoSaveStatus',ensureSaved);on('addDnsTask',addDnsTask);
 on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
 
 const migrationGroups=[
- ['在线终端',[['hosts','主机管理与分组'],['terminalPrefs','终端配置（含默认主机、快捷入口）'],['terminalCommands','快速命令与分组']]],
- ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['dns_filters','DNS 读取分组'],['link_rules','批量链接映射与命名']]],
+ ['在线终端',[['hosts','主机管理与分组'],['terminalPrefs','终端配置（字体、主题、光标等）'],['terminalFunctions','终端功能（默认主机、布局、快捷入口）'],['terminalCommands','快速命令与分组']]],
+ ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['dns_filters','DNS 读取分组'],['ip_groups','IP 批量管理分组'],['link_rules','批量链接映射与命名']]],
  ['系统设置',[['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['office','Office 编辑器']]],
  ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','主题、分页及折叠偏好']]]
 ];
-const migrationLocal={terminalPrefs:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};
-function migrationReadLocal(k){const out={};for(const n of migrationLocal[k]){const v=localStorage.getItem(n);if(v!==null)out[n]=v;}return out;}
+const migrationLocal={terminalPrefs:['ipsync.terminalPrefs'],terminalFunctions:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};
+const terminalFunctionKeys=['ratio','defaultHost','autoConnect','shortcut'];
+function migrationTerminalPart(k,p){return Object.fromEntries(Object.entries(p).filter(([n])=>terminalFunctionKeys.includes(n)===(k==='terminalFunctions')));}
+function migrationReadLocal(k){const out={};for(const n of migrationLocal[k]){const v=localStorage.getItem(n);if(v!==null)out[n]=n==='ipsync.terminalPrefs'?JSON.stringify(migrationTerminalPart(k,JSON.parse(v))):v;}return out;}
+function migrationWriteLocal(k,n,v){if(n==='ipsync.terminalPrefs'){const old=JSON.parse(localStorage.getItem(n)||'{}');localStorage.setItem(n,JSON.stringify({...old,...migrationTerminalPart(k,JSON.parse(v))}));}else localStorage.setItem(n,v);}
 function migrationValidateLocal(k,v){
  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(n=>!migrationLocal[k].includes(n))||Object.values(v).some(x=>typeof x!=='string'||x.length>2*1024*1024))throw Error('浏览器配置格式无效');
  for(const [n,s] of Object.entries(v)){if(n==='ipsync.terminalPrefs'){const p=JSON.parse(s);if(!p||typeof p!=='object'||Array.isArray(p))throw Error('终端配置无效');}if(n==='ipsync.terminalCommands'){const p=JSON.parse(s);if(!Array.isArray(p)||p.length>5000||p.some(x=>!x||typeof x.name!=='string'||typeof x.command!=='string'||(x.group!=null&&typeof x.group!=='string')))throw Error('快速命令无效');}if(n==='ipsync.commandGroups'){const p=JSON.parse(s);if(!Array.isArray(p)||p.length>200||p.some(x=>typeof x!=='string'))throw Error('命令分组无效');}}
@@ -1039,7 +1042,7 @@ function migrationDialog(bundle=null){
    for(const k of local)migrationValidateLocal(k,bundle.sections[k]);
    const backup={};for(const k of local)for(const n of migrationLocal[k])backup[n]=localStorage.getItem(n);
    let result={messages:[]};
-   try{for(const k of local)for(const [n,v] of Object.entries(bundle.sections[k]))localStorage.setItem(n,v);if(server.length)result=await api('/api/config/migrate',{action:'import',sections:server,data:Object.fromEntries(server.map(k=>[k,bundle.sections[k]])),include_secrets:secret.checked&&bundle.includes_secrets===true,revision,confirm:true});}
+   try{for(const k of local)for(const [n,v] of Object.entries(bundle.sections[k]))migrationWriteLocal(k,n,v);if(server.length)result=await api('/api/config/migrate',{action:'import',sections:server,data:Object.fromEntries(server.map(k=>[k,bundle.sections[k]])),include_secrets:secret.checked&&bundle.includes_secrets===true,revision,confirm:true});}
    catch(e){for(const [n,v] of Object.entries(backup)){if(v===null)localStorage.removeItem(n);else localStorage.setItem(n,v);}throw e;}
    d.close();if(local.length){alert('配置迁移完成，页面将刷新。'+(result.messages||[]).join('；'));location.reload();}else{await load(true);await loadQuality();editorPageReady=false;window.ipTerminal?.refreshHosts();notice('配置迁移完成。'+(result.messages||[]).join('；'));}
   }finally{action.disabled=false;}
