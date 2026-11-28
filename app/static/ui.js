@@ -1909,34 +1909,42 @@ function sshMenu(x,y,item){
  if(fmState.busy||!fmState.ready)return;
  document.querySelector('.sshContextMenu')?.dispatchEvent(new Event('dismiss'));
  if(item&&!fmState.selected.has(item.path)){fmState.selected=new Set([item.path]);fmRenderRows();}
- const chosen=item?fmChosen():[],one=chosen.length===1,searching=fmState.searchResults!==null,menu=el('div',undefined,'sshContextMenu fmContextMenu');
+ const chosen=item?fmChosen():[],one=chosen.length===1,menu=el('div',undefined,'sshContextMenu fmContextMenu');
  menu.setAttribute('role','menu');menu.setAttribute('aria-label',item?'文件操作':'目录操作');
  const dismiss=()=>{menu.remove();document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',key,true);};
  const outside=e=>{if(!menu.contains(e.target))dismiss();},key=e=>{if(e.key==='Escape')dismiss();};
  menu.addEventListener('dismiss',dismiss,{once:true});
  function add(label,fn,danger=false){const b=button(label,()=>{dismiss();return fn();},'sshContextItem'+(danger?' fmContextDanger':''));b.setAttribute('role','menuitem');menu.append(b);}
  function divider(){if(menu.lastElementChild&&!menu.lastElementChild.classList.contains('fmContextDivider')){const line=el('div',undefined,'fmContextDivider');line.setAttribute('role','separator');menu.append(line);}}
+ // Right-click keeps every original item action; multi-delete still uses the selection.
+ function onItem(fn){return ()=>{if(!one){fmState.selected=new Set([item.path]);fmRenderRows();}return fn();};}
  if(item){
-  if(one){
-   add('打开',()=>item.directory?fmNavigate(item.path):fmOpenEditor(item));
-   if(!item.directory)add('打开方式…',()=>fmOpenWith(item));
-   if(ssh&&item.directory)add('在终端打开目录',()=>ssh.cd(item.path));
-   add('下载',()=>fmDownload(item));
-   if(!ssh&&!item.directory)add('分享',()=>fmShareFile(item,{...fmState.scope}));
-   divider();
-   add('复制到…',()=>fmTransfer('copy'));add('移动到…',()=>fmTransfer('move'));
-   add('复制路径',()=>copy(ssh?ssh.absolute(item.path):fmCopyablePath().replace(/\/+$/,'')+'/'+item.name));
-   add('重命名…',()=>fmTransfer('rename'));
-   add('压缩…',()=>fmArchive(item,false));
-   if(!item.directory&&/\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i.test(item.name))add('解压…',()=>fmArchive(item,true));
-   divider();
-   if(ssh)add('文件权限…',()=>fmPermissions(item));
-  }
+  add('打开',onItem(()=>item.directory?fmNavigate(item.path):fmOpenEditor(item)));
+  if(!item.directory)add('打开方式…',onItem(()=>fmOpenWith(item)));
+  if(ssh&&item.directory)add('在终端打开目录',onItem(()=>ssh.cd(item.path)));
+  add('下载',onItem(()=>fmDownload(item)));
+  if(!ssh&&!item.directory)add('分享',onItem(()=>fmShareFile(item,{...fmState.scope})));
+  divider();
+  add('复制到…',onItem(()=>fmTransfer('copy')));
+  add('移动到…',onItem(()=>fmTransfer('move')));
+  add('复制路径',onItem(()=>copy(ssh?ssh.absolute(item.path):fmCopyablePath().replace(/\/+$/,'')+'/'+item.name)));
+  add('重命名…',onItem(()=>fmTransfer('rename')));
+  divider();
+  add('压缩…',onItem(()=>fmArchive(item,false)));
+  if(!item.directory&&/\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i.test(item.name))add('解压…',onItem(()=>fmArchive(item,true)));
+  if(ssh)add('文件权限…',onItem(()=>fmPermissions(item)));
+  divider();
+ }
+ add('上传…',()=>fmUploadDialog());
+ add('新建文件',()=>fmNew('create'));
+ add('新建文件夹',()=>fmNew('mkdir'));
+ divider();
+ add('刷新',fmReload);
+ if(item){
+  divider();
   add(chosen.length>1?'删除所选（'+chosen.length+' 项）':'删除',fmDelete,true);
-  if(one){divider();add('属性',()=>fmProperties(item));}
- }else{
-  if(!searching){add('上传…',()=>fmUploadDialog());add('新建文件',()=>fmNew('create'));add('新建文件夹',()=>fmNew('mkdir'));divider();}
-  add('刷新',fmReload);
+  divider();
+  add('属性',onItem(()=>fmProperties(item)));
  }
  (document.fullscreenElement||document.body).append(menu);
  menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-4))+'px';menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-4))+'px';
