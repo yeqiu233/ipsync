@@ -1,4 +1,6 @@
-# IP Sync V1.10.51
+# IP Sync V1.10.52
+
+Joplin 大幅完善：回收站笔记恢复、复制和批量移动/删除/恢复、笔记本重命名和移动、标签筛选、排序、收藏（IP Sync 独立状态）、冲突笔记查看、网页历史 20 版、JEX 备份及下载、Markdown 导入导出、正文内嵌图片和可点击的音视频/PDF/笔记链接、待办到期时间、拖拽附件、附件上限 5/10/20 MiB、连接检测和同步记录。端到端加密可通过宿主机官方 CLI 交互解密；仍需验证同步兼容性。升级后执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件。详见 app/joplin/README.md。
 
 Joplin：增加可选服务端自动同步（默认关闭，首次手动验证后开启）、Markdown 工具栏、标签、待办状态、移动笔记、附件及图片预览（单文件 5 MiB）。升级后需要执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件，不重构原 IP Sync 镜像。
 

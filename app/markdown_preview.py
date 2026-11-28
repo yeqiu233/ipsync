@@ -1,5 +1,6 @@
 """Offline Markdown renderer. Raw HTML and remote images are never executed/loaded."""
 from html import escape
+import re
 from urllib.parse import urlsplit
 from markdown_it import MarkdownIt
 from markdown_it.renderer import RendererHTML
@@ -24,8 +25,24 @@ class PreviewRenderer(RendererHTML):
         return f'<div data-md-line="{line}">'+super().fence(tokens, idx, options, env)+'</div>\n'
 
 
-def render(text):
-    md = MarkdownIt('gfm-like2', {'html':False, 'linkify':False, 'alerts':False, 'maxNesting':40}, renderer_cls=PreviewRenderer)
+class JoplinPreviewRenderer(PreviewRenderer):
+    """Only allow validated Joplin item IDs; never render untrusted raw HTML or remote images."""
+    def link_open(self, tokens, idx, options, env):
+        href = tokens[idx].attrGet('href') or ''
+        if re.fullmatch(r':/[a-fA-F0-9]{32}', href):
+            return '<a href="#" data-jp-ref="'+href[2:].lower()+'" data-jp-kind="link">'
+        return super().link_open(tokens, idx, options, env)
+
+    def image(self, tokens, idx, options, env):
+        src = tokens[idx].attrGet('src') or ''
+        alt = self.renderInlineAsText(tokens[idx].children, options, env)
+        if re.fullmatch(r':/[a-fA-F0-9]{32}', src):
+            return '<span class="jpInlineResource" data-jp-ref="'+src[2:].lower()+'" data-jp-kind="image">'+escape(alt or '图片')+'</span>'
+        return super().image(tokens, idx, options, env)
+
+
+def render(text, joplin=False):
+    md = MarkdownIt('gfm-like2', {'html':False, 'linkify':False, 'alerts':False, 'maxNesting':40}, renderer_cls=JoplinPreviewRenderer if joplin else PreviewRenderer)
     tokens = md.parse(text)
     for token in tokens:
         if token.map and token.block and token.nesting >= 0 and token.type != 'inline':

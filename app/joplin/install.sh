@@ -26,6 +26,19 @@ case "${1:-install}" in
  start) "${compose[@]}" up -d --no-build ;;
  status) "${compose[@]}" ps ;;
  logs) "${compose[@]}" logs --tail=100 ;;
+ decrypt)
+  target="${2:-webdav}"
+  [[ "$target" == webdav || "$target" == server ]] || { echo '同步目标只能为 webdav 或 server'; exit 1; }
+  [[ -t 0 && -t 1 ]] || { echo '请使用交互式 SSH 终端'; exit 1; }
+  [[ -d "$project/data/joplin/profiles/$target" && ! -L "$project/data/joplin/profiles/$target" ]] || { echo '找不到该 Joplin profile'; exit 1; }
+  echo '请先确认没有正在运行的同步或备份，已做好原始笔记备份。'
+  read -rp '停止独立组件并运行官方解密命令？输入 YES 确认：' confirm
+  [[ "$confirm" == YES ]] || exit 1
+  "${compose[@]}" stop
+  trap '"${compose[@]}" up -d --no-build' EXIT
+  "${compose[@]}" run --rm --no-deps -e "HOME=/joplin/profiles/$target" -e "XDG_CONFIG_HOME=/joplin/profiles/$target" joplin joplin --profile "/joplin/profiles/$target" e2ee decrypt
+  echo '解密命令已结束，请回到 IP Sync 手动同步并检查笔记。'
+  ;;
  uninstall) "${compose[@]}" down; echo '组件已移除；笔记缓存和配置保留在 data/joplin，未删除。' ;;
- *) echo '用法: install.sh [install|start|stop|status|logs|uninstall]'; exit 1 ;;
+ *) echo '用法: install.sh [install|start|stop|status|logs|uninstall|decrypt webdav]'; exit 1 ;;
 esac
