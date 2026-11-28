@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, urlencode
+from urllib.parse import urlsplit, urlencode, parse_qs
 
 import yaml
 import main as core
@@ -1274,7 +1274,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.36'
+        server_version = 'SyncConsole/1.10.37'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if not isinstance(content, bytes): content = json.dumps(content, ensure_ascii=False).encode()
@@ -1398,12 +1398,38 @@ def make_handler(console, username, password):
                 if len(media_links)>=128: raise core.SyncError('限时播放地址数量已达上限，请撤销旧地址或等待过期')
                 media_links[token]=(time.monotonic()+seconds,query,frozen,self.session_id())
             return {'token':token,'path':'/api/storage/play/'+token,'expires_in':seconds}
+        def share_cookie(self,token):
+            try:
+                jar=SimpleCookie();jar.load(self.headers.get('Cookie',''))
+                return jar['ipsync_share'].value if 'ipsync_share' in jar else ''
+            except Exception:return ''
+        def share_response(self,result,cookie=None):
+            status,raw,kind,attachment=result
+            self.send(status,raw,kind,attachment=attachment,cookie=cookie,csp="default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        def share_unlock(self,path):
+            token=path[len('/share/'):];query=urlsplit(self.path).query
+            try:
+                if self.headers.get('Sec-Fetch-Site')=='cross-site' or self.headers.get_content_type()!='application/x-www-form-urlencoded':
+                    self.send(403,{'error':'请求来源校验失败'});return
+                size=int(self.headers.get('Content-Length','0'))
+                if not 1<=size<=4096:raise ValueError('invalid body')
+                data=parse_qs(self.rfile.read(size).decode('utf-8'),keep_blank_values=True,max_num_fields=1)
+                if set(data)!={'password'} or len(data['password'])!=1:raise ValueError('invalid form')
+                value,status=shares.unlock(token,data['password'][0])
+                if not value:
+                    self.share_response(shares.locked(token,query,403 if status==401 else status));return
+                secure='; Secure' if os.getenv('WEBUI_SECURE_COOKIE','').lower() in ('1','true','yes') else ''
+                age=max(0,int(value.split('.',1)[0])-int(time.time()))
+                cookie=f'ipsync_share={value}; Path=/share/{token}; HttpOnly; SameSite=Lax; Max-Age={age}'+secure
+                self.share_response(shares.serve(token,query,value),cookie)
+            except Exception:
+                self.send(400,{'error':'分享内容不可用或请求无效'})
         def do_GET(self):
             path = urlsplit(self.path).path
             if path.startswith('/share/'):
                 try:
-                    status,raw,kind,attachment=shares.serve(path[len('/share/'):],urlsplit(self.path).query)
-                    self.send(status,raw,kind,attachment=attachment,csp="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+                    token=path[len('/share/'):]
+                    self.share_response(shares.serve(token,urlsplit(self.path).query,self.share_cookie(token)))
                 except Exception:
                     self.send(400,{'error':'分享内容不可用或超过下载限制'})
                 return
@@ -1462,6 +1488,8 @@ def make_handler(console, username, password):
             except Exception as exc: self.send(400, {'error':core.safe_error(exc)})
         def do_POST(self):
             path=urlsplit(self.path).path
+            if path.startswith('/share/'):
+                self.share_unlock(path);return
             if path.startswith('/api/editor-office/callback/'):
                 try:
                     with bridge.lock:

@@ -1465,3 +1465,34 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .qualityPageControls input{width:65px;text-align:center}
 .qualityPageControls button{white-space:nowrap}
 @media(max-width:680px){.serverSourceHost{padding:9px 10px;gap:8px}.serverSourceHost select{font-size:16px}.qualityPageControls{width:100%;justify-content:flex-start;gap:5px}.qualityPageControls select,.qualityPageControls input{font-size:16px}.qualityPageControls button{min-height:34px}.qualityDetailPager .qualityPageLabel{width:100%}#notice{font-size:13px}}
+
+/* V1.10.37 — sharing workspace and persistent minimized media controls. */
+.fmShareDialog{width:min(650px,calc(100vw - 20px))}
+.fmShareDialog .externalEditorBody{display:grid;gap:12px}
+.shareSummary{display:flex;align-items:center;gap:12px;padding:12px;background:var(--soft);border:1px solid var(--line);border-radius:10px;min-width:0}
+.shareSummary>div{min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}
+.shareSummary .fmDocIcon{flex:none}
+.shareConfigCard{display:grid;gap:9px;padding:14px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}
+.shareConfigCard h3{font-size:14px;margin:0}
+.shareConfigCard input:not([type=checkbox]),.shareConfigCard select,.fmShareManagerDialog input[type=search]{width:100%;min-width:0;min-height:40px;border:1px solid var(--line);background:var(--surface2);color:var(--text);border-radius:8px;padding:9px 11px}
+.shareConfigCard .fmExpiryRow{grid-template-columns:minmax(0,1fr) 112px}
+.shareConfigCard .fmExpiryRow.permanent{grid-template-columns:1fr}
+.sharePermGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.sharePerm{display:flex;align-items:flex-start;gap:7px;padding:10px 8px;border:1px solid var(--line);border-radius:9px;cursor:pointer;min-width:0}
+.sharePerm:has(input:checked){background:var(--soft);border-color:var(--accent)}
+.sharePerm input{margin-top:4px;flex:none}
+.sharePerm>div{min-width:0;display:grid;gap:4px}
+.sharePerm small{font-size:11px;line-height:1.4}
+.shareResult{background:var(--soft)}
+.shareResult[hidden],.shareConfigCard [hidden],.quickCommandEditDialog [hidden]{display:none!important}
+.fmShareManagerDialog{width:min(800px,calc(100vw - 20px))}
+.fmShareManagerDialog .fmShareRow{align-items:flex-start;padding:12px}
+.shareBadges{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.shareRowActions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;flex:none!important}
+.fmMediaDock{position:fixed;bottom:max(12px,env(safe-area-inset-bottom));right:12px;z-index:9990;display:flex;flex-direction:column;gap:5px;max-width:min(420px,calc(100vw - 24px));max-height:38dvh;overflow:auto;padding:7px;border:1px solid var(--line);background:var(--surface);border-radius:12px;box-shadow:0 8px 28px #0003}
+.fmMediaDockItem{display:flex;gap:5px;align-items:center;min-width:0}
+.fmMediaDockRestore{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:var(--soft);border:1px solid var(--line);border-radius:7px;padding:8px;color:var(--text)}
+.fmMediaDockItem>.secondary{flex:none;min-width:32px;padding:6px}
+.quickCommandEditDialog{width:min(650px,calc(100vw - 20px))}
+.quickCommandEditDialog textarea{min-height:150px;resize:vertical;font-family:ui-monospace,monospace}
+@media(max-width:680px){.sharePermGrid{grid-template-columns:1fr}.shareConfigCard{padding:10px}.sharePerm{padding:8px}.sharePerm small{font-size:12px}.fmShareManagerDialog .fmShareRow{flex-wrap:wrap}.shareRowActions{width:100%;justify-content:flex-start}.fmShareDialog .externalEditorFoot button{flex:1 1 auto}.fmMediaDock{max-width:calc(100vw - 24px)}}
