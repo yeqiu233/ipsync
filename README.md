@@ -1,4 +1,6 @@
-# IP Sync V1.10.50
+# IP Sync V1.10.51
+
+Joplin：增加可选服务端自动同步（默认关闭，首次手动验证后开启）、Markdown 工具栏、标签、待办状态、移动笔记、附件及图片预览（单文件 5 MiB）。升级后需要执行 `sudo bash /opt/wgsync/app/joplin/install.sh` 更新独立组件，不重构原 IP Sync 镜像。
 
 Joplin 预览版增加 Markdown 安全实时预览（源码/分栏/阅读）、自动保存到独立 Joplin 缓存、切换目标保护及组件安装健康检查。远端同步仍为手动确认。
 

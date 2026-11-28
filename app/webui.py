@@ -1288,7 +1288,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.10.50'
+        server_version = 'SyncConsole/1.10.51'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1511,7 +1511,7 @@ def make_handler(console, username, password):
                 if path in static:
                     filename, kind = static[path]
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
-                    page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
+                    page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
                     self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8', csp=page_csp)
                 elif path == '/api/status': self.send(200, console.snapshot())
                 elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
@@ -1544,9 +1544,9 @@ def make_handler(console, username, password):
                 self.send(403, {'error':'请求来源校验失败'}); return
             try:
                 size = int(self.headers.get('Content-Length','0'))
-                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
-                if path in ('/api/storage/files','/api/editors','/api/files/manage'):
-                    core.check_file_memory(size,multiplier=3)
+                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 16*1024 if path=='/api/login' else 8*1024*1024 if path=='/api/joplin' else MAX_BODY)): raise core.SyncError('请求大小无效')
+                if path in ('/api/storage/files','/api/editors','/api/files/manage','/api/joplin'):
+                    core.check_file_memory(size,multiplier=5 if path=='/api/joplin' else 3)
                 obj = json.loads(self.rfile.read(size))
                 if not isinstance(obj, dict): raise core.SyncError('请求格式无效')
                 path = urlsplit(self.path).path
