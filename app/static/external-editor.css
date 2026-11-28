@@ -28,5 +28,5 @@ body.immersive #workbar,body.immersive #mdToolbar{display:none!important}body.im
 @media(max-width:700px){#workbar{gap:4px;padding:0 6px}#workbar .actions{gap:3px}#workbar button{padding:0 6px}#workbar h1{font-size:13px}#workbar .statusChip{max-width:94px}#fullscreen span{display:none}#workbar #fullscreen{width:30px;padding:0}}
 @media(prefers-color-scheme:dark){.statusChip[data-tone=bad]{color:#ff9aa5}.statusChip[data-tone=warn]{color:#f1bd62}}
 
-/* V1.10.12 */
+/* V1.10.13 */
 :root{--base:#f1f3f6;--panel:#fff;--ink:#182230;--line:#e2e6ec;--blue:#1769d2}#workbar button{border-radius:6px}#workbar #save{background:var(--blue);border-color:var(--blue)}#moreMenu,.editorDecision,.editorDiff{border-radius:10px}@media(prefers-color-scheme:dark){:root{--base:#11161d;--panel:#1a212b;--ink:#e7edf5;--line:#303b49;--blue:#75a9ff}#workbar #save{color:#101e32}}
