@@ -280,6 +280,56 @@ class Remote:
     def list(self,p):
         self.verify(p,directory=True)
         return self._list(p)
+    def strict_list(self,p):
+        # Never silently omit links, special files or invalid names in a cross-storage move.
+        rows=self.list(p)
+        if self.sftp:
+            names=[v.filename for v in self.conn.listdir_attr(self.absolute(p))]
+        else:
+            names=[n for n,f in self.conn.mlsd(self.absolute(p)) if f.get('type','').lower() not in ('cdir','pdir')]
+        if len(names)!=len(rows) or set(names)!={e['name'] for e in rows}:
+            raise core.SyncError('目录包含链接、特殊文件或无法完整读取的项目；请在同一服务器内移动')
+        return rows
+
+    def directory_token(self,p):
+        self.verify(p,directory=True)
+        a=self.absolute(p)
+        if self.sftp:
+            v=self.conn.lstat(a)
+            if not stat.S_ISDIR(v.st_mode):raise core.SyncError('源目录类型已变化')
+            fields=[v.st_mode,v.st_uid,v.st_gid,v.st_size,v.st_mtime]
+        else:
+            name=p.rsplit('/',1)[-1]
+            facts=next((f for n,f in self.conn.mlsd(self.absolute(p.rpartition('/')[0])) if n==name),None)
+            if not facts or facts.get('type','').lower()!='dir':raise core.SyncError('源目录不存在')
+            fields=[facts.get(k) for k in ('type','unique','modify','size')]
+        return 'native:'+core.digest(json.dumps([p,fields],ensure_ascii=False).encode())
+
+    def occupied(self,p):
+        if self.sftp:
+            try:self.conn.lstat(self.absolute(p));return True
+            except OSError as exc:
+                if exc.errno==errno.ENOENT:return False
+                raise
+        name=p.rsplit('/',1)[-1]
+        return any(n==name for n,_ in self.conn.mlsd(self.absolute(p.rpartition('/')[0])))
+
+    def rename_directory(self,p,target):
+        p=browse.directory(p);target=browse.directory(target)
+        if not p or not target or target==p or target.startswith(p+'/'):raise core.SyncError('不能移动根目录、移动到自身或子目录')
+        self.verify(p,directory=True)
+        self.verify(target.rpartition('/')[0],directory=True)
+        if self.occupied(target):raise core.SyncError('目标已存在，不允许覆盖')
+        try:
+            # Standard SFTP RENAME refuses existing destinations; do not use POSIX overwrite rename.
+            # FTP/FTPS use RNFR/RNTO, with a preflight collision check.
+            self.conn.rename(self.absolute(p),self.absolute(target))
+        except Exception as exc:
+            raise core.SyncError('服务器目录移动未确认，请刷新源和目标；'+core.safe_error(exc)) from None
+        if self.occupied(p) or not self.verify(target,directory=True):
+            raise core.SyncError('目录移动后校验未通过，请刷新源和目标')
+        return True
+
     def read(self,p,limit,missing=False):
         if not self.verify(p,missing=missing):return None,None
         raw=bytearray()

@@ -6,6 +6,7 @@ import json
 import zipfile
 import tarfile
 import stat
+import secrets
 import xml.etree.ElementTree as ET
 import binascii
 import re
@@ -177,13 +178,14 @@ def find_entry(storage, p):
     return next((e for e in children(storage,p.rpartition('/')[0]) if e['path']==p),None)
 
 
-def tree(storage, root):
+def tree(storage, root, strict_server=False):
     e=find_entry(storage,root)
     if not e or not e['directory']: raise core.SyncError('源文件夹不存在，请刷新')
     dirs, files = [root], {}
     total=0
     for folder in dirs:
-        for e in children(storage,folder):
+        entries=storage.remote.strict_list(folder) if strict_server and storage.kind=='server' else children(storage,folder)
+        for e in entries:
             p=path(e['path'])
             if p.rpartition('/')[0]!=folder: raise core.SyncError('目录返回非法路径')
             if storage.kind=='server' and len(dirs)+len(files)>=2000:raise core.SyncError('服务器目录超过2000项，请缩小范围')
@@ -251,12 +253,20 @@ def transfer_tree(source,destination,obj):
     if source.kind==destination.kind=='webdav' and hasattr(source,'cfg') and hasattr(destination,'cfg') and dav_account(source)==dav_account(destination):
         a=core.source_url(source.cfg['url'],p).rstrip('/');b=core.source_url(destination.cfg['url'],target).rstrip('/')
         if b==a or b.startswith(a+'/'): raise core.SyncError('不能传输到自身或子目录')
-    if action=='move' and source.kind=='server': raise core.SyncError('服务器目录暂仅支持复制；避免非原子递归删除，请使用服务器工具移动')
     if source.kind==destination.kind=='server' and all(source.cfg.get(k)==destination.cfg.get(k) for k in ('host','port','username')):
         import posixpath
         a=posixpath.join(source.cfg['root'],p); b=posixpath.join(destination.cfg['root'],target)
         if b==a or b.startswith(a.rstrip('/')+'/'): raise core.SyncError('不能传输到自身或子目录')
-    snapshot=tree(source,p);dirs,files=snapshot
+    if action=='move' and source.kind=='server' and same_scope(source,destination):
+        version=obj.get('version')
+        if isinstance(version,str) and version.startswith('native:'):
+            current=source.remote.directory_token(p)
+        else:current=manifest(tree(source,p))
+        if current!=version:raise core.SyncError('源文件夹已变化，请刷新并重新确认')
+        source.remote.rename_directory(p,target)
+        return {'ok':True,'native':True}
+    server_move=action=='move' and source.kind=='server'
+    snapshot=tree(source,p,strict_server=server_move);dirs,files=snapshot
     if manifest(snapshot)!=obj.get('version'): raise core.SyncError('源文件夹已变化，请刷新并重新确认')
     if find_entry(destination,target): raise core.SyncError('目标已存在，不允许覆盖')
     # Native same-space WebDAV MOVE renames the collection without re-uploading.
@@ -292,9 +302,15 @@ def transfer_tree(source,destination,obj):
         raise core.SyncError('文件夹复制未完成，源目录未删除；目标可能有部分文件：'+core.safe_error(exc)) from None
     if action=='move':
         try:
-            if manifest(tree(source,p))!=manifest(snapshot): raise core.SyncError('源目录已变化')
+            if manifest(tree(source,p,strict_server=server_move))!=manifest(snapshot): raise core.SyncError('源目录已变化')
             check_dirs,check_files=tree(destination,target)
             if set(check_dirs)!=set(dd) or {q:raw for q,(raw,_) in check_files.items()}!=expected: raise core.SyncError('目标目录在传输期间发生变化')
+            if server_move:
+                # Cross-storage moves cannot be atomic. Keep a recoverable source directory rather
+                # than recursively deleting data that another server process might still be writing.
+                parent=p.rpartition('/')[0];backup=(parent+'/' if parent else '')+'ipsync-move-backup-'+secrets.token_hex(8)
+                source.remote.rename_directory(p,backup)
+                return {'ok':True,'files':len(files),'recovery_path':backup}
             if source.kind=='webdav': remove_dav_tree(source,p,snapshot)
             else:
                 for q,(raw,ver) in files.items():
@@ -420,7 +436,9 @@ def operate(storage, obj):
     if action in ('compress','extract'):return archive_operation(storage,p,obj)
     if obj.get('directory') is True:
         if action=='stat':
-            snapshot=tree(storage,p)
+            if storage.kind=='server' and obj.get('native_move') is True:
+                return {'version':storage.remote.directory_token(p),'size':None}
+            snapshot=tree(storage,p,strict_server=storage.kind=='server' and obj.get('move_check') is True)
             return {'version':manifest(snapshot),'size':sum(len(raw) for raw,_ in snapshot[1].values())}
         if action=='download': return directory_download(storage,p)
         if action in ('copy','move'): return transfer_tree(storage,storage,obj)
