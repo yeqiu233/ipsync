@@ -59,17 +59,18 @@
   const preferred=servers.find(x=>x.id===j.a.profile_id)||servers[0];
   const target=selectField('恢复到 VPS',servers.map(x=>[x.id,x.label]),preferred.id);
   const path=editorField('恢复目录（必须不存在）','text','restore-'+String(run.stamp).replace(/[^0-9-]/g,'')+'-'+f.slot);
+  const strip=el('input');strip.type='checkbox';strip.disabled=!!f.direct;const stripLabel=el('label',undefined,'check');stripLabel.append(strip,el('span','将单一顶层文件夹直接还原到指定目录（不再多套一层）'));
   const hint=el('p','','muted');
   function showRoot(){const server=servers.find(x=>x.id===target.i.value);hint.textContent='路径相对于服务器连接根目录：'+(server?.root||'/')+'。请选择已有父目录下的新目录名。';}
   target.i.addEventListener('change',showRoot);showRoot();
-  const grid=el('div',undefined,'unifiedFormGrid');grid.append(copy.w,target.w,path.w);body.append(grid,hint);
+  const grid=el('div',undefined,'unifiedFormGrid');grid.append(copy.w,target.w,path.w,stripLabel);body.append(grid,hint);
   body.append(el('p','恢复将保留普通权限和修改时间，不自动恢复文件所有者、特权权限或数据库运行状态。请先暂停与恢复目录重叠的同步任务。','muted'));
   const submit=button('开始恢复',async()=>{
    const dest=path.i.value.trim();
    if(!dest){notice('请输入恢复目录');return;}
    if(!await uiConfirm('将备份恢复到 '+(servers.find(x=>x.id===target.i.value)?.label||target.i.value)+' / '+dest+'。目标目录必须不存在，不会覆盖现有数据。确认恢复？',{title:'确认一键恢复',confirmText:'开始恢复',tone:'warning'}))return;
    submit.disabled=true;
-   try{const result=await call('restore_start',{id:j.id,stamp:run.stamp,slot:f.slot,digest:f.digest,copy_index:Number(copy.i.value),target:{service:'server',profile_id:target.i.value,path:dest},confirm:true});d.close();await showRestores(result.restore.id);}
+   try{const result=await call('restore_start',{id:j.id,stamp:run.stamp,slot:f.slot,digest:f.digest,copy_index:Number(copy.i.value),target:{service:'server',profile_id:target.i.value,path:dest},strip_root:strip.checked,confirm:true});d.close();await showRestores(result.restore.id);}
    finally{submit.disabled=false;}
   },'primary');
   footer.append(button('取消',()=>d.close()),submit);
