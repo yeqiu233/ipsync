@@ -109,7 +109,7 @@ function connectionPanel(service,panel,profileId='default',inlineActions=null){
   const pageStatus=el('span','未检测','tag connectionStatus'),test=button('检测连接',async()=>{
     let status=pageStatus,results=pageResults;
     if(inlineActions){
-      const {d,body,footer:dialogFooter}=editorModal('GitHub 连接检测','使用当前配置执行只读检测，不修改仓库。');
+      const {d,body,footer:dialogFooter}=editorModal(service==='webdav'?'WebDAV 连接检测':'GitHub 连接检测',service==='webdav'?'使用当前填写的地址及账号密码检测连接。':'使用当前配置执行只读检测，不修改仓库。');
       status=el('span','未检测','tag connectionStatus');status.setAttribute('role','status');
       results=el('div',undefined,'connectionDialogResults');results.setAttribute('aria-live','polite');
       body.append(status,results);dialogFooter.append(button('关闭',()=>d.close(),'primary'));
@@ -1567,7 +1567,12 @@ function connectionGroupPanel(service){
   const settings=profileSettings(service,id), key=profileKey(service,id);let panel;
   if(service==='cloudflare')panel=cloudflarePanel(id);
   else if(service==='github')panel=githubPanel(id);
-  else panel=connectionPanel(service,group(profileTitles[service],'源表格所在的 WebDAV 服务；可直接检测未保存的配置。',field('WebDAV 根地址',settings,'url'),secretField('WebDAV 账号',key,'username','text'),secretField('WebDAV 密码',key,'password'),check('验证 WebDAV TLS 证书',settings,'verify_ssl',true),field('WebDAV 请求超时（秒）',settings,'timeout','number',30)),id);
+  else {
+    const password=secretField('WebDAV 密码',key,'password'),control=password.querySelector('.secretControl'),row=el('div',undefined,'webdavPasswordRow');
+    password.classList.add('webdavPasswordField');control.replaceWith(row);row.append(control);
+    panel=connectionPanel(service,group(profileTitles[service],'源表格所在的 WebDAV 服务；可直接检测未保存的配置。',field('WebDAV 根地址',settings,'url'),secretField('WebDAV 账号',key,'username','text'),password,check('验证 WebDAV TLS 证书',settings,'verify_ssl',true),field('WebDAV 请求超时（秒）',settings,'timeout','number',30)),id,row);
+    row.lastElementChild.classList.add('webdavConnectionTest');
+  }
   const title=panel.querySelector('.heading h2');title.textContent=profileTitles[service];
   panel.dataset.profileService=service;panel.dataset.profileId=id;
   const tabs=el('div',undefined,'profileTabs'),tabList=el('div',undefined,'profileTabList');tabList.setAttribute('role','group');tabList.setAttribute('aria-label',profileTitles[service]+'连接组');tabs.append(tabList);
@@ -1617,7 +1622,7 @@ function connectionGroupPanel(service){
     const card=(title,items)=>{const section=el('section',undefined,'configCard'),body=el('div',undefined,'configCardFields');section.append(el('h3',title),body);body.append(...items);return section;};
     grid.classList.add('configCardGrid');
     if(service==='webdav'){
-      grid.append(card('连接信息',[tools,fields[0]]),card('身份认证',fields.slice(1,3)),card('连接选项',fields.slice(3)));
+      const auth=card('身份认证',fields.slice(1,3)),optionsCard=card('连接选项',fields.slice(3));auth.classList.add('webdavAuthCard');optionsCard.classList.add('webdavOptionsCard');grid.append(card('连接信息',[tools,fields[0]]),auth,optionsCard);
     }else{
       grid.append(card('连接组',[tools]),card('身份认证',fields.slice(0,2)),card('仓库与分支',fields.slice(2,4)),card('代理与超时',fields.slice(4)));
     }

@@ -2403,3 +2403,18 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
 }
 #settings[data-setting-page=advanced] .systemPrefFoldArrow{display:block;flex:0 0 6px;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-top:-3px}
 #settings[data-setting-page=advanced] .systemPrefFold[aria-expanded=true] .systemPrefFoldArrow{transform:rotate(225deg);margin-top:3px}
+
+/* V1.12.41 · WebDAV detection beside the password, without a standalone card. */
+#settings [data-profile-service=webdav] .webdavAuthCard .configCardFields{grid-template-columns:minmax(0,1fr)}
+#settings [data-profile-service=webdav] .webdavAuthCard .configCardFields>.field{grid-column:1/-1;min-width:0}
+#settings [data-profile-service=webdav] .webdavPasswordRow{display:flex;align-items:stretch;flex-wrap:wrap;gap:6px;min-width:0}
+#settings [data-profile-service=webdav] .webdavPasswordRow>.secretControl{flex:1 1 140px;min-width:0}
+#settings [data-profile-service=webdav] .webdavPasswordRow>.webdavConnectionTest{flex:0 0 auto;white-space:nowrap;align-self:stretch;margin:0;padding-inline:12px}
+@media(min-width:681px){
+ #settings [data-profile-service=webdav] .webdavOptionsCard{grid-column:1/-1}
+ #settings [data-profile-service=webdav] .webdavOptionsCard .configCardFields{grid-template-columns:repeat(3,minmax(0,1fr));align-items:center}
+}
+@media(max-width:380px){
+ #settings [data-profile-service=webdav] .webdavPasswordRow>.secretControl{flex-basis:100%}
+ #settings [data-profile-service=webdav] .webdavPasswordRow>.webdavConnectionTest{margin-left:auto}
+}
