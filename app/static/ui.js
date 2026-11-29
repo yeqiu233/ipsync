@@ -260,7 +260,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
     const data=getSample();if(!data)return;
     result.hidden=false;result.replaceChildren();
     const head=el('div',undefined,'fileTestHead');head.append(el('span','读取成功','tag good'),el('strong',data.source));result.append(head);
-    const rows=(data.samples||[]).slice(0,5),width=Math.min(data.width||0,12);
+    const rows=(data.samples||[]).slice(0,3),width=Math.min(data.width||0,12);
     result.append(el('small','标题行 + '+rows.length+' 行真实数据 · 共 '+data.count+' 条记录 · '+data.width+' 列','muted outputSourceMeta'));
     if(!rows.length){result.append(el('p','读取成功，但起始行之后 A 列没有内容。','muted'));dataListener(data);update();return;}
     const scroll=el('div',undefined,'sampleTableScroll outputSourceTableScroll'),table=el('table',undefined,'sampleTable outputSourceTable'),thead=el('thead'),tr=el('tr');tr.append(el('th','标题行'));
@@ -276,7 +276,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
     code.textContent='正在更新输出预览…';
     timer=setTimeout(async()=>{
       try{
-        const r=await api('/api/task/format-sample',{task,samples:data.samples.slice(0,5),width:data.data_width??data.width});
+        const r=await api('/api/task/format-sample',{task,samples:data.samples.slice(0,3),width:data.data_width??data.width});
         if(!preview.isConnected||id!==requestId||data!==getSample())return;
         code.replaceChildren();
         for(const line of (r.rows||[])){
@@ -385,7 +385,7 @@ function githubPanel(profileId='default'){
   const branchWrap=labeled('GitHub 分支',branchSelect);
   const manualGrid=el('div',undefined,'formgrid githubManual');manualGrid.hidden=true;
   function renderManual(){manualGrid.replaceChildren(field('GitHub 所属账号',gh,'owner'),field('GitHub 仓库',gh,'repo'),field('GitHub 分支',gh,'branch','text','main'));}
-  const manualButton=button('手动填写',()=>{manual=!manual;manualGrid.hidden=!manual;repoWrap.hidden=manual;branchWrap.hidden=manual;manualButton.textContent=manual?'返回下拉选择':'手动填写';if(manual){++branchSerial;branchSelect.disabled=false;renderManual();}else{drawRepos();drawBranches();}},'secondary githubManualButton');const manualBar=el('div',undefined,'githubManualBar'),manualInfo=el('div',undefined,'githubManualInfo');manualInfo.append(el('strong','手动配置仓库'),el('small','也可以直接填写所属账号、仓库和分支。','muted'));manualBar.append(manualInfo,manualButton);
+  const manualButton=button('手动填写',()=>{manual=!manual;manualGrid.hidden=!manual;repoWrap.hidden=manual;branchWrap.hidden=manual;manualButton.textContent=manual?'返回下拉选择':'手动填写';if(manual){++branchSerial;branchSelect.disabled=false;renderManual();}else{drawRepos();drawBranches();}},'secondary githubManualButton');const manualBar=el('div',undefined,'githubManualBar');manualBar.append(manualButton);
   repoSelect.addEventListener('change',()=>{
     const chosen=repos.find(r=>r.owner+'/'+r.name===repoSelect.value);
     if(!chosen){drawRepos();return;}
@@ -397,9 +397,12 @@ function githubPanel(profileId='default'){
   function proxyText(){return gh.proxy_mode==='relay'?'中转代理将接收 GitHub Token，且可能不支持 PUT 写入。仅使用可信代理。':gh.proxy_mode==='forward'?'填写容器可访问的 HTTP(S) 代理地址，例如 http://192.168.1.10:7890。':'当前直连。默认中转地址已预填，需手动开启。';}
   const proxyHint=el('small',proxyText(),'muted');proxyURL.append(proxyHint);
   const panel=group('GitHub 仓库','保存 Token 后手动读取仓库，再选择分支。连接检测仅执行只读请求。',token,controls,repoWrap,branchWrap,proxyMode,proxyURL,field('GitHub 请求超时（秒）',gh,'timeout','number',30));
-  panel.classList.add('githubPanel');panel.append(manualBar,manualGrid);
+  panel.classList.add('githubPanel');panel.append(manualGrid);
   drawRepos();drawBranches();
-  return connectionPanel('github',panel,profileId);
+  const connected=connectionPanel('github',panel,profileId);
+  const footer=connected.querySelector('.connectionFooter');
+  if(footer){footer.classList.add('githubConnectionFooter');footer.prepend(manualBar);}
+  return connected;
 }
 // System settings use the same saved-config folding convention as tasks.
 function settingsPanel(panel,key){
@@ -475,7 +478,7 @@ function taskMonitorPanel(task,kind='sync'){
 }
 function taskPlanPanel(task){return taskMonitorPanel(task,'dns');}
 function outputDialog(task){
- const draft=JSON.parse(JSON.stringify(task)),table=['webdav_table','local_table'].includes(draft.sync_type),fields=fieldsFor(draft),{d,body,footer}=editorModal('输出组合',task.name||'测试来源数据并设置输出字段',false,'taskOptionDialog outputOptionDialog','outputComposition.v2');
+ const draft=JSON.parse(JSON.stringify(task)),table=['webdav_table','local_table'].includes(draft.sync_type),fields=fieldsFor(draft),{d,body,footer}=editorModal('输出组合',task.name||'测试来源数据并设置输出字段',false,'taskOptionDialog outputOptionDialog','outputComposition.v3');
  const source=taskSamples.get(task);if(source&&source.sig===sourceSignature(task))taskSamples.set(draft,source);
  const sample=samplePanel(draft,true,task),mode=el('select'),rows=el('div',undefined,'outputRows'),summary=el('div',undefined,'outputFixed'),structure=el('div',undefined,'outputPreview'),columnList=el('datalist');
  columnList.id='outputColumns'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -699,7 +702,7 @@ function openTaskEditor(kind,task){
   const d=el('dialog',undefined,'recordDialog taskSettingsDialog'),shell=el('div',undefined,'taskSettingsShell'),head=el('header',undefined,'taskSettingsHeader'),heading=el('div'),title=el('h2',task.name||'任务设置'),subtitle=el('p',kind==='dns'?'DNS 任务设置 · 筛选及上传策略':'同步任务设置 · 来源、目标及监控策略','muted'),content=el('div',undefined,'taskSettingsContent'),foot=el('footer',undefined,'taskSettingsFooter'),indicator=el('span','','muted');
   heading.append(title,subtitle);const close=button('×',finish,'secondary dialogClose');close.setAttribute('aria-label','关闭任务设置');head.append(heading,close);
   const done=button('完成',finish,'primary');foot.append(indicator,done);shell.append(head,content,foot);d.append(shell);
-  d.classList.add('modernTaskDialog',kind==='dns'?'dnsTaskDialog':'syncTaskDialog');d.dataset.dialogKind='taskSettings.'+kind+'.v2';taskEditor={kind,task,d,content,title,indicator,closing:false};
+  d.classList.add('modernTaskDialog',kind==='dns'?'dnsTaskDialog':'syncTaskDialog');d.dataset.dialogKind='taskSettings.'+kind+'.v3';taskEditor={kind,task,d,content,title,indicator,closing:false};
   async function finish(){const ed=taskEditor;if(!ed||ed.d!==d||ed.closing)return;ed.closing=true;done.disabled=close.disabled=true;try{await ensureSaved();taskEditor=null;d.close();kind==='dns'?renderDnsTasks():renderTasks();}catch(e){indicator.textContent='保存失败：'+(e.message||e);indicator.classList.add('errorText');}finally{ed.closing=false;done.disabled=close.disabled=false;}}
   d.addEventListener('cancel',e=>{e.preventDefault();finish();});
   d.addEventListener('close',()=>{if(taskEditor?.d===d){taskEditor=null;kind==='dns'?renderDnsTasks():renderTasks();}});
@@ -1444,7 +1447,7 @@ function renderDnsTasks(){const root=$('dnsTasks');if(!root||!cfg)return;root.re
     const groupOptions=(cache?.groups||[]).filter(r=>(!t.zone_id||r.zone_id===t.zone_id)&&['A','AAAA'].includes(r.type));const pick=el('div',undefined,'field'),select=el('select'),pickRow=el('div',undefined,'dnsPickRow'),hint=el('small',groupOptions.length?'请选择已有记录，或手动填写完整名称。':'点击读取 DNS 记录，或手动填写完整名称。','muted');const empty=el('option','从已读取 DNS 记录中选择');empty.value='';select.append(empty);for(const [n,r] of groupOptions.entries()){const opt=el('option',r.name+' · '+r.type+' · '+r.count+' 条');opt.value=String(n);select.append(opt);if(r.name===t.record_name&&r.type===t.record_type&&r.zone_id===t.zone_id)select.value=String(n);}select.setAttribute('aria-label','已有 DNS 记录组');select.addEventListener('change',()=>{if(select.value==='')return;const r=groupOptions[Number(select.value)];t.zone_id=r.zone_id;t.record_name=r.name;t.record_type=r.type;changed();renderDnsTasks();});
     const read=button('读取',async()=>{const id=t.cloudflare_profile||'default',settings=profileSettings('cloudflare',id),signature=cfSignature(id);if(!settings.zones?.length)throw new Error('请先在系统设置保存或选择此账户的托管域名');read.disabled=true;hint.textContent='正在读取 DNS 记录…';try{const r=await api('/api/dns/records',{profile_id:id,settings,credentials:profileEdits('cloudflare',id),keyword:''});if(signature!==cfSignature(id)||id!==(t.cloudflare_profile||'default')||!cfg.dns_tasks.includes(t))return;dnsTaskRecordCache.set(id,{groups:r.records||[],signature});renderDnsTasks();const errors=r.errors||[];notice('已读取 '+(r.records||[]).length+' 个记录组'+(errors.length?'；'+errors.map(e=>e.zone+'：'+e.error).join('；'):'。'),!!errors.length);}catch(e){hint.textContent='读取失败：'+e.message;fail(e);}finally{read.disabled=false;}},'secondary');pickRow.append(select,read);pick.append(el('span','已有 DNS 记录组'),pickRow,hint);
     const linked=[['','不关联（仅手动执行）'],...cfg.tasks.filter(x=>x.name).map(x=>[x.name,x.name+(x.enabled===false?'（已停用）':'')])];if(t.linked_task&&!linked.some(x=>x[0]===t.linked_task))linked.push([t.linked_task,t.linked_task+'（已删除）']);
-    base.append(field('任务名称',t,'name','text','',[],()=>{name.textContent=t.name;status.dataset.dnsStatus=t.name;}),field('DNS 托管账户',t,'cloudflare_profile','select','default',profileOptions('cloudflare'),()=>{t.zone_id='';renderDnsTasks();}),field('托管域名',t,'zone_id','select','',zones,()=>{renderDnsTasks();}),pick,field('目标 DNS 记录名称（完整域名）',t,'record_name'),field('记录类型',t,'record_type','select','A',[['A','A · IPv4'],['AAAA','AAAA · IPv6']]),field('国家筛选模式',t,'filter_mode','select','blacklist',[['whitelist','白名单 · 只保留指定国家'],['blacklist','黑名单 · 排除指定国家']],()=>renderDnsTasks()),countryField(t),field('保留个数',t,'count','number',5),field('关联任务',t,'linked_task','select','',linked),minuteField('关联任务完成后延迟（分钟，0 = 立即）',t,'delay_seconds',0,0,604800),field('上传方式',t,'upload_mode','select','conservative',[['conservative','保守上传 · 仅更新差异'],['full','全量上传 · 重建全部记录']]),field('代理状态',t,'proxy_mode','select','inherit',[['inherit','继承原记录（新建默认未开启）'],['on','开启小黄云'],['off','未开启']]));const parts=[...base.children];const identityGrid=el('div',undefined,'formgrid dnsIdentityGrid'),recordGrid=el('div',undefined,'formgrid dnsRecordGrid'),filterGrid=el('div',undefined,'formgrid dnsFilterGrid'),linkGrid=el('div',undefined,'formgrid dnsLinkGrid');identityGrid.append(...parts.slice(0,3));recordGrid.append(...parts.slice(3,6),parts[12]);filterGrid.append(...parts.slice(6,9),parts[11]);linkGrid.append(...parts.slice(9,11));const dnsTop=el('div',undefined,'dnsEditorGrid');dnsTop.append(taskConfigCard('任务与账户',identityGrid),taskConfigCard('目标 DNS 记录',recordGrid),taskConfigCard('筛选与上传',filterGrid),taskConfigCard('关联任务',linkGrid));body.append(dnsTop);
+    base.append(field('任务名称',t,'name','text','',[],()=>{name.textContent=t.name;status.dataset.dnsStatus=t.name;}),field('DNS 托管账户',t,'cloudflare_profile','select','default',profileOptions('cloudflare'),()=>{t.zone_id='';renderDnsTasks();}),field('托管域名',t,'zone_id','select','',zones,()=>{renderDnsTasks();}),pick,field('目标 DNS 记录名称（完整域名）',t,'record_name'),field('记录类型',t,'record_type','select','A',[['A','A · IPv4'],['AAAA','AAAA · IPv6']]),field('国家筛选模式',t,'filter_mode','select','blacklist',[['whitelist','白名单 · 只保留指定国家'],['blacklist','黑名单 · 排除指定国家']],()=>renderDnsTasks()),countryField(t),field('保留个数',t,'count','number',5),field('关联任务',t,'linked_task','select','',linked),minuteField('关联任务完成后延迟（分钟，0 = 立即）',t,'delay_seconds',0,0,604800),field('上传方式',t,'upload_mode','select','conservative',[['conservative','保守上传 · 仅更新差异'],['full','全量上传 · 重建全部记录']]),field('代理状态',t,'proxy_mode','select','inherit',[['inherit','继承原记录（新建默认未开启）'],['on','开启小黄云'],['off','未开启']]));const parts=[...base.children];const identityGrid=el('div',undefined,'formgrid dnsIdentityGrid'),recordGrid=el('div',undefined,'formgrid dnsRecordGrid'),strategyGrid=el('div',undefined,'formgrid dnsStrategyGrid');identityGrid.append(...parts.slice(0,3));recordGrid.append(...parts.slice(3,6),parts[12]);strategyGrid.append(...parts.slice(6,9),parts[11],...parts.slice(9,11));const dnsTop=el('div',undefined,'dnsEditorGrid');dnsTop.append(taskConfigCard('任务与账户',identityGrid),taskConfigCard('目标 DNS 记录',recordGrid),taskConfigCard('筛选、上传与关联',strategyGrid));body.append(dnsTop);
     const settings=el('div',undefined,'taskSettingTiles');settings.append(taskPlanPanel(t),taskSettingButton('数据设置',(t.source||'未设置数据文件')+' · '+(t.window_days??((t.days??2)+1))+' 天',()=>dnsDataDialog(t),'≡'));body.append(settings);
     const controls=el('div',undefined,'actions dnsActions'),result=el('div',undefined,'dnsResults');const test=button('预览筛选与变更',async()=>{await ensureSaved();await previewDnsOverview(t.name);});
     const execute=button('立即执行 DNS',async()=>{await ensureSaved();if(!(await uiConfirm('立即更新「'+t.record_name+'」的 '+t.record_type+' 记录？新 IP 优先，不足时保留可用旧记录补足；数量充足时会替换不需要的旧记录。',{"title":"立即更新 DNS","confirmText":"立即更新","tone":"warning"})))return;await api('/api/dns/run',{name:t.name,confirm:true});notice('DNS 执行请求已加入队列。');await refresh();},'primary');controls.append(test,execute);body.append(taskConfigCard('预览与执行',controls),result);card.append(taskCardDetails('dns',t),taskCardFooter('dns',t));root.append(card);attachTaskBody('dns',t,body);
