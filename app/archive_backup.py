@@ -432,7 +432,7 @@ class MultiTarget:
             tail=p[len(primary):]
             return [(dest,base+tail) for dest,base in self.targets]
         stem=primary[:-len(self.suffix)]
-        if not p.startswith(stem) or not p.endswith(self.suffix):fail('多目标压缩包路径无效')
+        if not p.startswith(stem) or not p.lower().endswith(self.suffix):fail('多目标压缩包路径无效')
         tail=p[len(stem):]
         return [(dest,base[:-len(self.suffix)]+tail) for dest,base in self.targets]
 
@@ -530,6 +530,7 @@ def execute(manager,j,a,b):
             manager.jobs[j['id']]['archive_history']=history.copy()
             manager.persist()
     uploaded=skipped=removed=retained=deferred=0
+    spool_path=None;index=0
     run.setdefault('spools',{});run.setdefault('deliveries',{})
     if b.kind=='multi':
         def mark_uploaded(i,p,digest):
@@ -688,6 +689,8 @@ def execute(manager,j,a,b):
             checkpoint()
         return {},[],uploaded,'压缩上传完成：上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
     except Exception as exc:
+        if spool_path and str(index) not in run.get('spools',{}):
+            with contextlib.suppress(OSError):remove_spool(spool_path)
         if not run['files'] and run in history and not run.get('spools') and not run.get('deliveries'):
             history.remove(run)
         checkpoint()
