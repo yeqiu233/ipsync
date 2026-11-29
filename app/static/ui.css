@@ -2307,10 +2307,11 @@ dialog.windowedDialog>.dialogWindowBar>.dialogWindowFit[hidden]{display:none!imp
 .systemPrefActions{margin-top:12px;justify-content:flex-start}
 :root[data-system-density=compact] body{--card-gap:7px}
 :root[data-system-density=relaxed] body{--card-gap:18px}
-dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace){--system-window-width:var(--system-dialog-normal-width,var(--dialog-default-width,680px));--system-window-height:var(--system-dialog-normal-height,var(--dialog-default-height,100dvh));--dialog-fit-width:min(var(--system-window-width),var(--dialog-default-max-width,100vw),calc(100vw - 24px));--dialog-fit-height:min(var(--system-window-height),var(--dialog-default-max-height,100dvh),calc(var(--dialog-vh,100dvh) - 24px))}
-dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.taskSettingsDialog,.modernUnifiedDialog,.outputLayoutV122,.qualityMappingDialog,.linkConfigDialog:not(.linkIpDialog),.linkTableDialog,.dnsAuditDialog,.recordGroupDialog,.ipGroupDialog,.fmDualDialog,.fmExchangeDialog,.resultDialog:not(.previewResultDialog)){--system-window-width:var(--system-dialog-large-width,var(--dialog-default-width,1360px));--system-window-height:var(--system-dialog-large-height,var(--dialog-default-height,960px))}
-dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.sharedFilePicker,.planManagerDialog,.taskGroupsDialog){--system-window-width:var(--system-dialog-workspace-width,var(--dialog-default-width,1200px));--system-window-height:var(--system-dialog-workspace-height,var(--dialog-default-height,850px))}
-dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGroupDialog,.dnsDataOptionDialog,.instanceManagerDialog,.serverEditDialog,.fmShareManagerDialog,.fmTransferDialog:not(.fmUploadDialog):not(.fmDualDialog),.fmLocalMoveDialog,.fmRemoteUploadDialog,.quickBatchDialog,.terminalNetworkDialog,.previewResultDialog){--system-window-width:var(--system-dialog-medium-width,var(--dialog-default-width,1060px));--system-window-height:var(--system-dialog-medium-height,var(--dialog-default-height,100dvh))}
+dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace){--system-window-width:var(--system-dialog-normal-width-custom,min(var(--system-dialog-normal-width,900px),var(--dialog-default-width,900px)));--system-window-height:var(--system-dialog-normal-height-custom,min(var(--system-dialog-normal-height,720px),var(--dialog-default-height,720px)));--dialog-fit-width:min(var(--system-window-width),var(--dialog-default-max-width,100vw),calc(100vw - 24px));--dialog-fit-height:min(var(--system-window-height),var(--dialog-default-max-height,100dvh),calc(var(--dialog-vh,100dvh) - 24px))}
+dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.taskSettingsDialog,.modernUnifiedDialog,.qualityMappingDialog,.linkConfigDialog:not(.linkIpDialog),.linkTableDialog,.dnsAuditDialog,.recordGroupDialog,.ipGroupDialog,.fmDualDialog,.fmExchangeDialog,.resultDialog:not(.previewResultDialog)){--system-window-width:var(--system-dialog-large-width-custom,min(var(--system-dialog-large-width,1360px),var(--dialog-default-width,1360px)));--system-window-height:var(--system-dialog-large-height-custom,min(var(--system-dialog-large-height,960px),var(--dialog-default-height,960px)))}
+dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.outputLayoutV122){--system-window-width:var(--system-dialog-output-width-custom,min(var(--system-dialog-output-width,1360px),var(--dialog-default-width,1360px)));--system-window-height:var(--system-dialog-output-height-custom,min(var(--system-dialog-output-height,1100px),var(--dialog-default-height,1100px)))}
+dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.sharedFilePicker,.planManagerDialog,.taskGroupsDialog){--system-window-width:var(--system-dialog-workspace-width-custom,min(var(--system-dialog-workspace-width,1200px),var(--dialog-default-width,1200px)));--system-window-height:var(--system-dialog-workspace-height-custom,min(var(--system-dialog-workspace-height,850px),var(--dialog-default-height,850px)))}
+dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGroupDialog,.dnsDataOptionDialog,.instanceManagerDialog,.serverEditDialog,.fmShareManagerDialog,.fmTransferDialog:not(.fmUploadDialog):not(.fmDualDialog),.fmLocalMoveDialog,.fmRemoteUploadDialog,.quickBatchDialog,.terminalNetworkDialog,.previewResultDialog){--system-window-width:var(--system-dialog-medium-width-custom,min(var(--system-dialog-medium-width,1060px),var(--dialog-default-width,1060px)));--system-window-height:var(--system-dialog-medium-height-custom,min(var(--system-dialog-medium-height,800px),var(--dialog-default-height,800px)))}
 @media(min-width:681px){
  :root[data-system-dialog-mode=fixed] dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace){width:var(--dialog-fit-width)!important;height:var(--dialog-fit-height)!important}
 }
@@ -2333,3 +2334,24 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
 .systemPrefCard .systemPrefGrid>.systemPrefField>strong{font-weight:650}
 .systemPrefCard .systemPrefField small{min-height:2.8em}
 .systemPrefCard .systemPrefGrid>.systemPrefToggle{align-self:stretch}
+
+/* V1.12.37 · collapsible system settings and explicit content-fit limits. */
+.systemPrefToolbar{justify-content:flex-end;margin:0;gap:8px}
+.systemPrefHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.systemPrefIntro{min-width:0;flex:1}
+.systemPrefFold{flex:none;white-space:nowrap}
+.systemPrefCollapsed>.systemPrefHeading{margin:0;padding:0;border:0}
+.systemPrefBody[hidden],.systemPrefBackupBody[hidden]{display:none!important}
+#settings #advancedPanel{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius);padding:16px 18px;box-shadow:var(--shadow)}
+#settings #advancedPanel>.systemPrefBackupHeading{background:none;border:0;border-bottom:1px solid var(--line);box-shadow:none;border-radius:0;padding:0 0 10px;margin:0 0 12px}
+#settings #advancedPanel.systemPrefCollapsed>.systemPrefBackupHeading{border:0;padding:0;margin:0}
+#settings #advancedPanel .systemPrefBackupBody>.heading{margin:0 0 12px}
+#settings #advancedPanel .systemPrefBackupBody>.heading h2{display:none}
+#settings #advancedPanel .systemPrefBackupBody>details{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--surface2)}
+@media(min-width:681px){
+ dialog.recordDialog.fileWorkspace[open]:not(.dialogSized):not(.workspaceMax){width:min(var(--editor-width,760px),var(--system-dialog-file-width,1800px),calc(100vw - 48px));height:min(calc(var(--editor-content-height,220px) + var(--editor-chrome,155px)),var(--system-dialog-file-height,2400px),88dvh)}
+}
+@media(max-width:680px){
+ #settings #advancedPanel{padding:12px}
+ dialog.recordDialog.fileWorkspace[open]:not(.dialogSized):not(.workspaceMax){height:min(calc(var(--editor-content-height,220px) + var(--editor-chrome,190px)),var(--system-dialog-file-height,2400px),92dvh)!important}
+}
