@@ -41,8 +41,8 @@
  async function openEditor(existing=null){
   connections=await call('connections');
   const mode=existing?.mode||tab,{d,body,footer}=editorModal(existing?'编辑'+labels[mode]:'新建'+labels[mode],'使用已保存的连接，无需重复填写认证信息。');d.classList.add('unifiedDialog');
-  const name=editorField('任务名称','text',existing?.name||''),type=selectField('对象类型',[['file','文件'],['directory','文件夹']],existing?.directory?'directory':'file');
-  const archiveMode=selectField('压缩方式',[['merge','合并压缩上传'],['separate','分别压缩上传']],existing?.archive_mode||'merge');const top=el('div',undefined,'unifiedFormGrid');top.append(name.w,type.w);if(mode==='archive')top.append(archiveMode.w);body.append(top);
+  const name=editorField('任务名称','text',existing?.name||''),type=selectField('对象类型',[['file','文件'],['directory','文件夹']],existing?(existing.directory?'directory':'file'):'directory');
+  const archiveMode=selectField('压缩方式',[['merge','合并压缩上传'],['separate','分别压缩上传']],existing?(existing.archive_mode||'merge'):'separate');const top=el('div',undefined,'unifiedFormGrid');top.append(name.w,type.w);if(mode==='archive')top.append(archiveMode.w);body.append(top);
   function endpoint(title,old,side){
    const card=el('section',undefined,'unifiedEndpointForm'),service=selectField('存储类型',Object.entries(kinds),old?.service||'local'),profile=selectField('已配置连接',[],old?.profile_id),path=editorField(side==='b'&&mode==='archive'?(archiveMode.i.value==='separate'?'目标目录':'目标压缩包路径'):'文件 / 文件夹路径','text',old?.path||'');
    let selected=side==='a'?(existing?.selections||[]):[];
