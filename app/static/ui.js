@@ -37,7 +37,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const x = document.createElement(tag); if (text !== undefined) x.textContent = text; if (cls) x.className = cls; return x; };
 let cfg, revision, dirty = false, managed = false, paused = false, activeView = 'overview', logText = '', refreshBusy = false, logBusy = false, lastStatus;
 let logGeneration = 0, clearingLogs = false;
-let logRecords=[],logCategory='all',logLevel='all',logQuery='';
+let logRecords=[],logCategory='all',logUnifiedMode='all',logLevel='all',logQuery='';
 const titles = {overview:'系统状态', tasksView:'任务管理', dnsView:'DNS 管理', filesView:'文件管理', terminalView:'在线终端', unifiedView:'万物同源', settings:'系统设置', logsView:'运行日志'};
 const labels = {waiting:'等待',running:'运行中',retrying:'等待重试',unchanged:'无变化',empty:'空表跳过',no_records:'无记录',baseline:'已建立基线',synced:'处理完成',recovered:'重试恢复',error:'失败'};
 let credentialEdits = {}, credentialStatus = {}, credentialValues = {}, savedConfig = null, saving = false;
@@ -1145,24 +1145,29 @@ function localizedLogMessage(message){
 }
 
 function parseLogRecords(raw){
-  const records=[];
+  const records=[],unifiedModes={'压缩上传':'archive','单向同步':'oneway','双向同步':'twoway'};
   for(const line of raw.split(/\r?\n/)){
     if(!line.trim())continue;
     const match=/^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:[,.]\d+)?\s+(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\s+(.*)$/.exec(line);
     if(!match){if(records.length)records.at(-1).message+='\n'+line;else records.push({time:'',level:'UNKNOWN',category:'system',source:'系统',message:line});continue;}
     const [,time,rawLevel,msg]=match,level=rawLevel==='WARN'?'WARNING':rawLevel,bracket=/^\[([^\]]+)\]\s*(.*)$/.exec(msg);
-    let category='system',source='系统',message=msg;
-    if(bracket&&/^DNS(?:\s|$)/i.test(bracket[1])){category='dns';source=bracket[1].replace(/^DNS\s*/i,'')||'DNS';message=bracket[2];}
-    else if(bracket){category='sync';source=bracket[1];message=bracket[2];}
+    let category='system',source='系统',message=msg,unifiedMode=null;
+    const unified=/^\[万物同源\]\[(压缩上传|单向同步|双向同步)\]\s*(.*)$/.exec(msg);
+    if(unified){category='unified';unifiedMode=unifiedModes[unified[1]];source=unified[1];message=unified[2];}
+    else if(bracket&&/^DNS(?:\s|$)/i.test(bracket[1])){category='dns';source=bracket[1].replace(/^DNS\s*/i,'')||'DNS';message=bracket[2];}
+    else if(bracket){category='sync';source=bracket[1].replace(/^同步\s*/,'')||'同步任务';message=bracket[2];}
     else if(/^DNS(?:\s|状态)/i.test(msg)){category='dns';source='DNS';}
-    records.push({time,level,category,source,message:localizedLogMessage(message)});
+    records.push({time,level,category,source,message:localizedLogMessage(message),...(unifiedMode?{unifiedMode}:{})});
   }
   return records.reverse();
 }
+function currentVisibleLogs(){
+ return logRecords.filter(r=>(logCategory==='all'||r.category===logCategory)&&(logCategory!=='unified'||logUnifiedMode==='all'||r.unifiedMode===logUnifiedMode)&&(logLevel==='all'||(logLevel==='ERROR'?['ERROR','CRITICAL'].includes(r.level):r.level===logLevel))&&(!logQuery||[r.time,r.level,r.source,r.message,r.category].join(' ').toLowerCase().includes(logQuery)));
+}
 const logTableSort=uiTableSortState('runtimeLogs',['category','source','message','level','time'],'time',false);
 function drawLogs(){
-  const state=getSharedPageState('runtimeLogs'),tbody=$('logs'),categories={sync:'同步任务',dns:'DNS 任务',system:'系统'},levels={DEBUG:'调试',INFO:'信息',WARNING:'警告',ERROR:'错误',CRITICAL:'严重',UNKNOWN:'未知'};
-  const filtered=logRecords.filter(r=>(logCategory==='all'||r.category===logCategory)&&(logLevel==='all'||(logLevel==='ERROR'?['ERROR','CRITICAL'].includes(r.level):r.level===logLevel))&&(!logQuery||[r.time,r.level,r.source,r.message,categories[r.category]].join(' ').toLowerCase().includes(logQuery)));
+  const state=getSharedPageState('runtimeLogs'),tbody=$('logs'),categories={sync:'同步任务',dns:'DNS 任务',unified:'万物同源',system:'系统'},levels={DEBUG:'调试',INFO:'信息',WARNING:'警告',ERROR:'错误',CRITICAL:'严重',UNKNOWN:'未知'};
+  const filtered=currentVisibleLogs();
   const columns=[['分类','category'],['任务 / 来源','source'],['日志内容','message'],['级别','level'],['时间','time']];
   const hr=tbody.closest('table').querySelector('thead tr');hr.replaceChildren(...columns.map(([label,key])=>uiSortHeader(label,key,logTableSort,drawLogs,state)));
   const ordered=uiSortedRows(filtered,logTableSort,(r,key)=>key==='category'?categories[r.category]:key==='level'?({DEBUG:0,INFO:1,WARNING:2,ERROR:3,CRITICAL:4,UNKNOWN:5}[r.level]??5):r[key]);
@@ -1173,9 +1178,11 @@ function drawLogs(){
     status.append(el('span',levels[r.level]||r.level,'tag '+cls));
     const msg=el('td',r.message,'logMessageCell');tr.append(el('td',categories[r.category]),el('td',r.source),msg,status,el('td',r.time||'—','logTimeCell'));tbody.append(tr);
   }
-  $('logCount').textContent=logRecords.length+' 条';
+  $('logCount').textContent=filtered.length+' 条';
   $('logPager').replaceChildren(listPager(filtered.length,state,drawLogs));
   for(const tab of document.querySelectorAll('[data-log-category]')){const active=tab.dataset.logCategory===logCategory;tab.classList.toggle('active',active);tab.setAttribute('aria-pressed',String(active));}
+  const subnav=$('unifiedLogModes');if(subnav)subnav.hidden=logCategory!=='unified';
+  for(const tab of document.querySelectorAll('[data-log-unified-mode]')){const active=logCategory==='unified'&&tab.dataset.logUnifiedMode===logUnifiedMode;tab.classList.toggle('active',active);tab.setAttribute('aria-pressed',String(active));}
 }
 async function logs(){if(logBusy||clearingLogs)return;logBusy=true;const generation=logGeneration;try{const p=await api('/api/logs');if(generation!==logGeneration)return;const next=p.text||'';if(next===logText&&$('logs').dataset.ready)return;logText=next;logRecords=parseLogRecords(next);$('logs').dataset.ready='1';drawLogs();}finally{logBusy=false;}}
 
@@ -1215,8 +1222,8 @@ function theme(dark){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.5 0 0 1 9.7 3
 let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark');let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);initNavigation();setupOverviewCollapse();selectOverviewPage(sessionRead('overviewGroup'),false);for(const id of ['tasks','dnsTasks','statusList','dnsStatusList']){const node=$(id);new MutationObserver(()=>paginateRendered(node)).observe(node,{childList:true});}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go)));
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
-on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{logCategory=tab.dataset.logCategory;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logLevel').addEventListener('change',()=>{logLevel=$('logLevel').value;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logSearch').addEventListener('input',()=>{logQuery=$('logSearch').value.trim().toLowerCase();getSharedPageState('runtimeLogs').page=1;drawLogs();});
-on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('themePalette',themePaletteDialog);on('dismissNotice',hideNotice);on('refreshLogs',logs);on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy([...logRecords].reverse().map(r=>[r.time,({DEBUG:'调试',INFO:'信息',WARNING:'警告',ERROR:'错误',CRITICAL:'严重',UNKNOWN:'未知'})[r.level],r.category==='system'?'': '['+(r.category==='dns'?'DNS ':'')+r.source+']',r.message].filter(Boolean).join(' ')).join('\n')));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
+on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{logCategory=tab.dataset.logCategory;if(logCategory==='unified')logUnifiedMode='all';getSharedPageState('runtimeLogs').page=1;drawLogs();});for(const tab of document.querySelectorAll('[data-log-unified-mode]'))tab.addEventListener('click',()=>{logCategory='unified';logUnifiedMode=tab.dataset.logUnifiedMode;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logLevel').addEventListener('change',()=>{logLevel=$('logLevel').value;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logSearch').addEventListener('input',()=>{logQuery=$('logSearch').value.trim().toLowerCase();getSharedPageState('runtimeLogs').page=1;drawLogs();});
+on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('themePalette',themePaletteDialog);on('dismissNotice',hideNotice);on('refreshLogs',logs);on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy([...currentVisibleLogs()].reverse().map(r=>[r.time,({DEBUG:'调试',INFO:'信息',WARNING:'警告',ERROR:'错误',CRITICAL:'严重',UNKNOWN:'未知'})[r.level],r.category==='system'?'': '['+(r.category==='dns'?'DNS ':r.category==='unified'?'万物同源 ':'')+r.source+']',r.message].filter(Boolean).join(' ')).join('\n')));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
 on('saveDns',save);on('autoSaveStatus',ensureSaved);on('addDnsTask',addDnsTask);
 on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
 
