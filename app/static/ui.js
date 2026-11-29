@@ -690,20 +690,27 @@ function renderTasks(){
     const subtitle=el('small',subText());title.append(name,subtitle);identity.append(taskDragHandle(root,cfg.tasks,task,card,renderTasks),el('span',table?'▦':'▤','taskIcon'),title);
     const actions=el('div',undefined,'actions taskCardHeadActions'),body=el('div',undefined,'taskBody');
     actions.append(check('启用任务',task,'enabled',true,()=>{subtitle.textContent=subText();refreshTaskCards();}),button('复制',()=>{let n=1;while(cfg.tasks.some(x=>x.name===task.name+' 副本 '+n))n++;cfg.tasks.splice(i+1,0,{...JSON.parse(JSON.stringify(task)),name:task.name+' 副本 '+n,enabled:false});renderTasks();changed();}),button('删除',async ()=>{if((await uiConfirm('删除该任务配置？不会删除远程目标文件。',{"title":"删除同步任务","confirmText":"删除任务","tone":"danger"}))){cfg.tasks.splice(i,1);renderTasks();changed();}},'danger'));head.append(identity,actions);
-    const sample=samplePanel(task),updateExample=sample.update,grid=el('div',undefined,'formgrid');
-    grid.append(field('任务名称',task,'name','text','',[],()=>name.textContent=task.name||'未命名任务'),
-      field('同步类型',task,'sync_type','select','github',[['github','同步到 GitHub TXT'],['webdav_table','同步到 WebDAV 表格'],['local_table','同步到本地表格']],()=>{if(['webdav_table','local_table'].includes(task.sync_type)){task.table_mode??='all';task.target_sheet??=0;task.keep='last';}renderTasks();changed();}),
-      field('WebDAV 连接组',task,'webdav_profile','select','default',profileOptions('webdav'),()=>renderTasks()),
-      ...(!table?[field('GitHub 仓库组',task,'github_profile','select','default',profileOptions('github'),()=>renderTasks())]:[]),
-      pathField('源文件路径',task,'source'),pathField(task.sync_type==='local_table'?'本地汇总路径（.xlsx，支持系统绝对路径）':table?'WebDAV 汇总表格路径（.xlsx）':'GitHub 目标路径',task,'target'),
-      sheetField('源工作表',task,'sheet'),field('起始行',task,'start_row','number',2));
-    if(table){grid.append(sheetField('目标工作表',task,'target_sheet'));const fixed=el('label',undefined,'field');const input=el('input');input.value='保留最后一条';input.readOnly=true;fixed.append(el('span','IP 去重规则'),input);grid.append(fixed);}
-    else grid.append(field('去重规则',task,'keep','select','last',[['last','保留最后一条'],['first','保留第一条']]));
-    grid.append(field('CSV 编码',task,'csv_encoding','text','utf-8-sig'),separatorField('CSV 分隔符',task,'csv_delimiter'));
-    if(!table)grid.append(separatorField('字段分隔符',task,'field_separator',updateExample));
+    const sample=samplePanel(task),updateExample=sample.update;
+    const nameField=field('任务名称',task,'name','text','',[],()=>name.textContent=task.name||'未命名任务');
+    const typeField=field('同步类型',task,'sync_type','select','github',[['github','同步到 GitHub TXT'],['webdav_table','同步到 WebDAV 表格'],['local_table','同步到本地表格']],()=>{if(['webdav_table','local_table'].includes(task.sync_type)){task.table_mode??='all';task.target_sheet??=0;task.keep='last';}renderTasks();changed();});
+    const webdavField=field('WebDAV 连接组',task,'webdav_profile','select','default',profileOptions('webdav'),()=>renderTasks());
+    const githubField=!table?field('GitHub 仓库组',task,'github_profile','select','default',profileOptions('github'),()=>renderTasks()):null;
+    const sourcePath=pathField('源文件路径',task,'source');
+    const targetPath=pathField(task.sync_type==='local_table'?'本地汇总路径（.xlsx，支持系统绝对路径）':table?'WebDAV 汇总表格路径（.xlsx）':'GitHub 目标路径',task,'target');
+    const identityGrid=el('div',undefined,'formgrid syncIdentityGrid');identityGrid.append(nameField,typeField,webdavField);if(githubField)identityGrid.append(githubField);
+    const pathsGrid=el('div',undefined,'formgrid syncPathGrid');pathsGrid.append(sourcePath,targetPath);
+    const dataGrid=el('div',undefined,'formgrid syncDataGrid');dataGrid.append(sheetField('源工作表',task,'sheet'),field('起始行',task,'start_row','number',2));
+    if(table){dataGrid.append(sheetField('目标工作表',task,'target_sheet'));const fixed=el('label',undefined,'field');const input=el('input');input.value='保留最后一条';input.readOnly=true;fixed.append(el('span','IP 去重规则'),input);dataGrid.append(fixed);}
+    else dataGrid.append(field('去重规则',task,'keep','select','last',[['last','保留最后一条'],['first','保留第一条']]));
+    dataGrid.append(field('CSV 编码',task,'csv_encoding','text','utf-8-sig'),separatorField('CSV 分隔符',task,'csv_delimiter'));
+    if(!table)dataGrid.append(separatorField('字段分隔符',task,'field_separator',updateExample));
+    const configGrid=el('div',undefined,'syncEditorGrid');
+    configGrid.append(taskConfigCard('任务与连接',identityGrid),taskConfigCard('数据来源与目标',pathsGrid),taskConfigCard('表格与数据处理',dataGrid));
     const checks=el('div',undefined,'taskChecks');checks.append(check('允许创建目标文件',task,'create_if_missing',false),check('删除空行',task,'remove_empty_lines',true));if(task.sync_type==='webdav_table'){const unsafe=check('WebDAV 兼容上传（仅单写入者）',task,'allow_unsafe_put',false);unsafe.title='无强 ETag 或 HTTP 412 且目标内容未变化时使用；仅本程序写入，无法保证并发修改不被覆盖';checks.append(unsafe);}checks.append(sample.test);
     const settings=el('div',undefined,'taskSettingTiles');settings.append(taskMonitorPanel(task),taskSettingButton('输出组合',all?'复制全部数据':fieldsFor(task).length+' 个自定义字段',()=>outputDialog(task),'≡'));
-    const baseCard=taskConfigCard('基础配置',grid);baseCard.append(checks,sample.result);body.append(baseCard,settings,taskConfigCard('真实数据预览',sample.preview));card.append(head,taskCardDetails('sync',task,typeName),taskCardFooter('sync',task));root.append(card);attachTaskBody('sync',task,body);
+    const options=taskConfigCard('同步选项与测试',checks);options.append(sample.result);
+    body.append(configGrid,settings,options,taskConfigCard('真实数据预览',sample.preview));
+    card.append(head,taskCardDetails('sync',task,typeName),taskCardFooter('sync',task));root.append(card);attachTaskBody('sync',task,body);
   });refreshTaskCards();
 }
 async function load(force=false){
@@ -2501,7 +2508,7 @@ function renderMonitorSettings(){
  const top=el('div',undefined,'monitorTopGrid');top.append(monitoring,planCard);
  const shell=el('div',undefined,'monitorManagementGrid'),rulesCard=el('section',undefined,'monitorSettingsCard panel monitorRulesCard'),assignCard=el('section',undefined,'monitorSettingsCard panel monitorAssignmentsCard');
  let jobs=[],loading=true,loadFailed=false;const rules=()=>cfg.task_plans||{};
- const tasks=()=>[...(cfg.tasks||[]).map((t,i)=>({t,key:'sync:'+i,kind:'普通同步'})),...(cfg.dns_tasks||[]).map((t,i)=>({t,key:'dns:'+i,kind:'DNS'})),...jobs.map(t=>({t,key:'unified:'+t.id,kind:({archive:'压缩上传',oneway:'单向同步',twoway:'双向同步'})[t.mode]||'万物同源',unified:true}))];
+ const tasks=()=>[...(cfg.tasks||[]).map((t,i)=>({t,key:'sync:'+i,kind:'普通同步'})),...(cfg.dns_tasks||[]).map((t,i)=>({t,key:'dns:'+i,kind:'DNS同步'})),...jobs.map(t=>({t,key:'unified:'+t.id,kind:({archive:'压缩上传',oneway:'单向同步',twoway:'双向同步'})[t.mode]||'万物同源',unified:true}))];
  const ruleName=ref=>ref==='global'?'系统全局计划':ref==='legacy'?'原监控策略 / 实时监听':ref==='custom'?'任务独立计划':ref.slice(5);
  function metric(label,value){const x=el('div',undefined,'monitorMetric');x.append(el('small',label),el('strong',String(value)));return x;}
  function tableView(card,headers,searchLabel,createLabel,create){
@@ -2532,7 +2539,7 @@ function renderMonitorSettings(){
   const pick=el('select'),search=el('input'),kind=el('select'),list=el('div',undefined,'planAssignmentList'),count=el('span','','muted'),summary=el('small','','planSummary'),selected=new Set(),original=new Set(),rows=[];
   for(const [v,t] of [['global','系统全局计划'],['legacy','原监控策略 / 实时监听'],...Object.keys(rules()).map(k=>['rule:'+k,k])]){const o=el('option',t);o.value=v;pick.append(o);}pick.value=existing||'global';if(!pick.value)pick.value='global';if(existing)pick.disabled=true;
   if(existing)for(const x of items)if(x.t.plan_source===existing){selected.add(x.key);original.add(x.key);}
-  search.type='search';search.placeholder='搜索任务名称';for(const k of ['全部类型','普通同步','DNS','压缩上传','单向同步','双向同步']){const o=el('option',k);o.value=k;kind.append(o);}
+  search.type='search';search.placeholder='搜索任务名称';for(const k of ['全部类型','普通同步','DNS同步','压缩上传','单向同步','双向同步']){const o=el('option',k);o.value=k;kind.append(o);}
   function update(){count.textContent='已选择 '+selected.size+' / '+items.length+' 项任务';summary.textContent=pick.value==='legacy'?'恢复原监控策略':planSummary(pick.value==='global'?(cfg.task_plan||{mode:'interval',interval:1800,times:[]}):rules()[pick.value.slice(5)]);}
   function filter(){for(const r of rows)r.row.hidden=!(kind.value==='全部类型'||r.item.kind===kind.value)||!r.item.t.name.toLowerCase().includes(search.value.trim().toLowerCase());update();}
   for(const item of items){const r=el('label',undefined,'planAssignmentRow'),cb=el('input'),info=el('div');cb.type='checkbox';cb.checked=selected.has(item.key);cb.onchange=()=>{if(cb.checked)selected.add(item.key);else selected.delete(item.key);update();};info.append(el('strong',item.t.name),el('small',item.kind+' · '+ruleName(item.t.plan_source||'legacy'),'muted'));r.append(cb,info);list.append(r);rows.push({row:r,cb,item});}
