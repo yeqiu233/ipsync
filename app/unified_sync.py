@@ -10,7 +10,9 @@ import tarfile
 import threading
 import time
 import zipfile
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 import main as core
 import storage_manager as sm
@@ -316,7 +318,10 @@ class Manager:
         self.lock=threading.RLock()
         self.wake=threading.Event()
         self.jobs={}
-        self.busy=None
+        self.busy=set()
+        self.parallel_path=console.data/'archive-parallel.json'
+        try:self.parallel_limit=max(1,min(4,int(json.loads(self.parallel_path.read_text(encoding='utf-8')).get('limit',2))))
+        except (OSError,ValueError,TypeError,AttributeError):self.parallel_limit=2
         self.queued={}
         if self.path.exists():
             raw=json.loads(self.path.read_text(encoding='utf-8'))
@@ -378,6 +383,41 @@ class Manager:
         if 'local' in (a.kind,b.kind):return False
         return sm.same_scope(a,b) and overlaps(ae['path'],be['path'])
 
+    def job_endpoints(self,j):
+        sources=[{**j['a'],'path':x['path']} for x in j.get('selections',[])] or [j['a']]
+        return sources+[j['b'],*j.get('extra_targets',[])]
+    def endpoint_location(self,e):
+        service=e['service'];p=e['path']
+        if service=='local':
+            root=local_roots(self.console.data)[e['profile_id']]
+            return ('local',),str((root/p).resolve())
+        c=sm.saved(self.console,e,service)
+        if service=='server':
+            # Treat different logins on the same host as a shared filesystem.
+            return ('server',str(c['host']).lower()),str(c.get('root','/')).rstrip('/')+'/'+p
+        if service=='github':
+            return ('github',str(c['owner']).lower(),str(c['repo']).lower(),c['branch']),p
+        url=urlsplit(c['url'])
+        return ('webdav',url.hostname,url.port or (443 if url.scheme=='https' else 80)),url.path.rstrip('/')+'/'+p
+    def endpoint_conflict(self,e,g):
+        if e['service']!=g['service']:return False
+        se,p=self.endpoint_location(e);sg,q=self.endpoint_location(g)
+        return se==sg and overlaps(p.casefold() if os.name=='nt' and e['service']=='local' else p,q.casefold() if os.name=='nt' and e['service']=='local' else q)
+    def parallel_safe(self,a,b):
+        if a['mode']!='archive' or b['mode']!='archive':return False
+        try:
+            ae=self.job_endpoints(a);be=self.job_endpoints(b)
+            # Local paths and VPS aliases are not provably disjoint across protocols.
+            if any(x['service']=='local' for x in ae+be):return False
+            if a['a']['service']!='server' or b['a']['service']!='server':return False
+            if self.endpoint_location(a['a'])[0]==self.endpoint_location(b['a'])[0]:return False
+            # Custom commands may touch arbitrary paths on their source VPS.
+            for j,other in ((a,be),(b,ae)):
+                if any(j.get('archive_options',{}).get(k) for k in ('before_command','after_compress_command','after_command','failure_command')):
+                    if any(self.endpoint_location(j['a'])[0]==self.endpoint_location(e)[0] for e in other):return False
+            return not any(self.endpoint_conflict(x,y) for x in ae for y in be)
+        except Exception:return False
+
     def draft(self,obj):
         mode=obj.get('mode');name=obj.get('name')
         if mode not in MODES or not isinstance(name,str) or not name.strip() or len(name)>100:err('请输入任务名称及类型')
@@ -428,6 +468,16 @@ class Manager:
             if options.get('cleanup_source') and a['service']!='server':err('上传后自动清理仅支持 VPS 服务器源端')
             result['archive_options']={'policy':policy,'keep_count':options.get('keep_count',0),'keep_days':options.get('keep_days',0),'retries':options.get('retries',2),'skip_unchanged':options.get('skip_unchanged',False),'cleanup_source':options.get('cleanup_source',False)}
             extra=result['archive_options']
+            targets=obj.get('extra_targets',[])
+            if not isinstance(targets,list) or len(targets)>4:err('最多配置5个上传目标')
+            result['extra_targets']=[self.endpoint(t) for t in targets]
+            for t in result['extra_targets']:
+                if not t['path'] or (archive_mode=='merge' and not t['path'].lower().endswith(ext)):err('附加目标路径或压缩包扩展名无效')
+            endpoints=[b,*result['extra_targets']]
+            for i,e in enumerate(endpoints):
+                if any(self.endpoint_conflict(e,g) for g in endpoints[:i]):err('上传目标路径重复或重叠')
+                for source in selections or [{'path':a['path']}]:
+                    if self.endpoint_conflict({**a,'path':source['path']},e):err('源端与上传目标重叠')
             file_mode=options.get('file_mode','compress')
             if file_mode not in ('compress','smart','direct'):err('文件处理方式无效')
             if file_mode=='direct' and (archive_mode!='separate' or directory or any(x['directory'] for x in selections)):err('直接上传仅支持分别上传的普通文件')
@@ -436,7 +486,7 @@ class Manager:
                 value=options.get(key,default)
                 if type(value) is not int or not low<=value<=high:err('压缩、空间、限速或命令超时参数无效')
                 extra[key]=value
-            for key,default in (('fast_check',False),('reconnect',True),('clean_empty_dirs',True)):
+            for key,default in (('fast_check',False),('reconnect',True),('clean_empty_dirs',True),('resume_upload',True)):
                 value=options.get(key,default)
                 if type(value) is not bool:err('压缩开关配置无效')
                 extra[key]=value
@@ -464,6 +514,14 @@ class Manager:
     def handle(self,obj):
         action=obj.get('action')
         if action=='connections':return self.connections()
+        if action=='archive_parallel':
+            with self.lock:
+                if 'limit' in obj:
+                    limit=obj['limit']
+                    if type(limit) is not int or not 1<=limit<=4:err('并行任务数须为1至4')
+                    core.atomic_write(self.parallel_path,json.dumps({'limit':limit}).encode())
+                    self.parallel_limit=limit;self.wake.set()
+                return {'limit':self.parallel_limit}
         if action=='archive_history':
             with self.lock:
                 job=self.jobs.get(obj.get('id'))
@@ -503,7 +561,7 @@ class Manager:
                     elif op=='enabled':
                         j['enabled']=change['enabled'];self.next[ident]=0
                         if not j['enabled']:self.queued.pop(ident,None)
-                    elif j.get('enabled',True) and self.busy!=ident:self.queued[ident]=None
+                    elif j.get('enabled',True) and ident not in self.busy:self.queued[ident]=None
                 if groups is not None:
                     self.groups[mode]=list(dict.fromkeys(groups))
                     core.atomic_write(self.group_path,json.dumps(self.groups,ensure_ascii=False).encode())
@@ -539,20 +597,18 @@ class Manager:
             j=self.draft(obj.get('job') or {})
             ident=obj.get('id') or secrets.token_hex(10)
             with self.lock:
-                if self.busy==ident:err('任务执行中，请稍后修改')
+                if ident in self.busy:err('任务执行中，请稍后修改')
                 old=self.jobs.get(ident)
                 if obj.get('id') and not old:err('任务不存在')
                 if not old and len(self.jobs)>=50:err('最多50个万物同源任务')
                 for other_id,other in self.jobs.items():
                     if other_id==ident:continue
-                    for x in ('a','b'):
-                        for y in ('a','b'):
-                            e,g=j[x],other[y]
-                            if e['service']==g['service'] and e['profile_id']==g['profile_id'] and (e['service']!='github' or all(e.get(k)==g.get(k) for k in ('owner','repo','branch'))) and overlaps(e['path'],g['path']):
-                                err('任务路径与其他万物同源任务重叠，请避免循环同步')
+                    for e in self.job_endpoints(j):
+                        for g in self.job_endpoints(other):
+                            if self.endpoint_conflict(e,g):err('任务路径与其他万物同源任务重叠，请避免循环同步')
                 unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory'))
                 j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
-                if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')):
+                if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode','extra_targets')):
                     j['archive_history']=old.get('archive_history',[])
                 self.jobs[ident]=j
                 self.next[ident]=0
@@ -567,7 +623,7 @@ class Manager:
             j=self.jobs.get(ident)
             if not j:err('任务不存在')
             if action=='run' or action=='resolve':
-                if self.busy==ident:err('任务执行中')
+                if ident in self.busy:err('任务执行中')
                 resolution=obj.get('prefer') if action=='resolve' else None
                 if action=='resolve' and (resolution not in ('a','b') or (j['mode']=='oneway' and resolution!='a')):err('请选择冲突处理方向')
                 if action=='resolve' and obj.get('confirm') is not True:err('请确认冲突处理')
@@ -579,7 +635,7 @@ class Manager:
                 if not j['enabled']:self.queued.pop(ident,None)
                 self.persist();self.wake.set()
             elif action=='delete':
-                if self.busy==ident:err('任务执行中，不能删除')
+                if ident in self.busy:err('任务执行中，不能删除')
                 if obj.get('confirm') is not True:err('请确认删除任务')
                 self.jobs.pop(ident);self.queued.pop(ident,None);self.next.pop(ident,None);self.drop_watch(ident);self.persist()
             else:err('未知操作')
@@ -625,7 +681,7 @@ class Manager:
         return baseline,sorted(conflicts),changed,'文件事件同步完成'
 
     def execute(self,j,resolution):
-        with self.console.file_write_lock, ExitStack() as stack:
+        with (nullcontext() if j.get('_archive_parallel') else self.console.file_write_lock), ExitStack() as stack:
             def connect(ep):
                 archive=j['mode']=='archive';options=j.get('archive_options',{})
                 attempts=options.get('retries',2)+1 if archive and options.get('reconnect',True) else 1
@@ -638,7 +694,16 @@ class Manager:
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
             mode=j['mode'];directory=j['directory']
-            if mode=='archive':return archive_backup.execute(self,j,a,b)
+            if mode=='archive':
+                if j.get('extra_targets'):
+                    targets=[(b,bp)]
+                    for ep in j['extra_targets']:
+                        dest=connect(ep)
+                        for item in j.get('selections') or [{'path':ap}]:
+                            if self.same(a,dest,{**j['a'],'path':item['path']},ep):err('源与附加目标重叠')
+                        targets.append((dest,ep['path']))
+                    b=archive_backup.MultiTarget(targets,j.get('archive_mode')=='separate','.tar.gz' if a.kind=='server' else '.zip')
+                return archive_backup.execute(self,j,a,b)
             if resolution is None:
                 result=self.targeted(j,a,b)
                 if result is not None:return result
@@ -723,12 +788,13 @@ class Manager:
 
     def loop(self):
         while not self.console.stop.is_set():
-            picked=None
+            batch=[]
             try:config=self.read_plans()
             except Exception:config=self.plan_config
             with self.lock:
                 now=time.monotonic()
                 for ident,j in self.jobs.items():
+                    if ident in self.busy:continue
                     try:plan=task_plan.resolve(j,config)
                     except ValueError:plan={'mode':'manual','interval':1800,'times':[]}
                     if plan and j['enabled']:
@@ -745,39 +811,50 @@ class Manager:
                     gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 30 if remote else 2
                     due=self.events.get(ident,float('inf'))<=now and not self.failures.get(ident) and now>=self.last_run.get(ident,-1e9)+gap
                     if ident in self.queued or (j['enabled'] and ((plan is not None and now>=planned_due and now>=self.next.get(ident,0)) or (plan is None and j['mode']!='archive' and (now>=self.next.get(ident,0) or due)))):
+                        if batch and (len(batch)>=self.parallel_limit or not all(self.parallel_safe(j,item[1]) for item in batch)):continue
                         if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
-                        picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy=ident;self.last_run[ident]=now
+                        picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy.add(ident);self.last_run[ident]=now
                         j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if due and not manual and now<self.next.get(ident,0) else []
-                        break
-            if picked is None:
+                        batch.append((picked,draft,resolution))
+                        if j['mode']!='archive' or len(batch)>=self.parallel_limit:break
+            if not batch:
                 self.wake.wait(1);self.wake.clear();continue
-            mode_label=MODE_LABELS.get(draft.get('mode'), '万物同源')
-            core.LOG.info('[万物同源][%s] %s：开始执行%s',mode_label,draft['name'],'（手动）' if draft.get('_force_full') else '（计划/监控）')
-            try:
-                baseline,conflicts,changed,message=self.execute(draft,resolution)
-                result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0))
-                if conflicts:
-                    core.LOG.warning('[万物同源][%s] %s：检测到 %s 项冲突：%s',mode_label,draft['name'],len(conflicts),'、'.join(conflicts[:5]))
-                else:
-                    core.LOG.info('[万物同源][%s] %s：执行完成，%s，变更 %s 项',mode_label,draft['name'],message,changed)
-            except Exception as exc:
-                result=dict(state='error',message=core.safe_error(exc))
-                core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
-            with self.lock:
-                j=self.jobs[picked];j.update(result,last=int(time.time()))
-                if draft.get('plan_source','legacy')!='legacy':
-                    delay=0
-                    if result['state']=='error':delay=60
-                elif result['state']=='error':
-                    self.failures[picked]=min(8,self.failures.get(picked,0)+1)
-                    delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])
-                else:
-                    self.failures.pop(picked,None);delay=self.delay(picked,j)
-                    if any(j[x]['service']!='local' for x in ('a','b')):
-                        idle=0 if changed else min(4,self.idle_rounds.get(picked,0)+1)
-                        self.idle_rounds[picked]=idle;delay=max(delay,min(600,delay*2**idle))
-                j['monitor_mode']='本地事件 + 定期校验' if self.watchers.get(picked) and all(w.ready for w in self.watchers[picked]) else '增量轮询'
-                deadline=time.monotonic()+delay
-                self.next[picked]=min(self.next.get(picked,deadline),deadline) if draft.get('_events') and result['state']!='error' else deadline
-                self.busy=None
-                self.persist()
+            if len(batch)==1:self.run_one(*batch[0])
+            else:
+                # Hold the shared writer gate for the entire parallel batch. Workers only operate on disjoint endpoints.
+                with self.console.file_write_lock,ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                    for _,draft,_ in batch:draft['_archive_parallel']=True
+                    futures=[pool.submit(self.run_one,*item) for item in batch]
+                    for future in futures:future.result()
+
+    def run_one(self,picked,draft,resolution):
+        mode_label=MODE_LABELS.get(draft.get('mode'), '万物同源')
+        core.LOG.info('[万物同源][%s] %s：开始执行%s',mode_label,draft['name'],'（手动）' if draft.get('_force_full') else '（计划/监控）')
+        try:
+            baseline,conflicts,changed,message=self.execute(draft,resolution)
+            result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0))
+            if conflicts:
+                core.LOG.warning('[万物同源][%s] %s：检测到 %s 项冲突：%s',mode_label,draft['name'],len(conflicts),'、'.join(conflicts[:5]))
+            else:
+                core.LOG.info('[万物同源][%s] %s：执行完成，%s，变更 %s 项',mode_label,draft['name'],message,changed)
+        except Exception as exc:
+            result=dict(state='error',message=core.safe_error(exc))
+            core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
+        with self.lock:
+            j=self.jobs[picked];j.update(result,last=int(time.time()))
+            if draft.get('plan_source','legacy')!='legacy':
+                delay=0
+                if result['state']=='error':delay=60
+            elif result['state']=='error':
+                self.failures[picked]=min(8,self.failures.get(picked,0)+1)
+                delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])
+            else:
+                self.failures.pop(picked,None);delay=self.delay(picked,j)
+                if any(j[x]['service']!='local' for x in ('a','b')):
+                    idle=0 if changed else min(4,self.idle_rounds.get(picked,0)+1)
+                    self.idle_rounds[picked]=idle;delay=max(delay,min(600,delay*2**idle))
+            j['monitor_mode']='本地事件 + 定期校验' if self.watchers.get(picked) and all(w.ready for w in self.watchers[picked]) else '增量轮询'
+            deadline=time.monotonic()+delay
+            self.next[picked]=min(self.next.get(picked,deadline),deadline) if draft.get('_events') and result['state']!='error' else deadline
+            self.busy.discard(picked)
+            self.persist()
