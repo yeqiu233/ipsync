@@ -275,6 +275,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
             result=upload(dest,path,stream,digest,policy,progress,rate,resume_key)
             if result=='skipped':fail('多目标备份存在不同内容的同名文件，源文件保留：'+path)
             results.append(result)
+            if result=='uploaded':storage.mark_uploaded(i-1,p,digest)
         if target_digest(storage,p)!=digest:fail('多目标备份未全部通过校验')
         return 'uploaded' if 'uploaded' in results else 'identical'
     import unified_sync as u
@@ -337,9 +338,9 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
     report('上传校验完成',size,size)
     return 'uploaded'
 
-def delete_owned(storage,p,digest):
+def delete_owned(storage,p,digest,owned_targets=None):
     if storage.kind=='multi':
-        routes=storage.routes(p)
+        routes=[pair for i,pair in enumerate(storage.routes(p)) if i in (owned_targets or [])]
         if any(existing(dest,path) and target_digest(dest,path)!=digest for dest,path in routes):return False
         return all(delete_owned(dest,path,digest) for dest,path in routes)
     if not existing(storage,p):return True
@@ -423,7 +424,7 @@ class MultiTarget:
     """One logical backup path, independently mapped to each configured target."""
     kind='multi'
     def __init__(self,targets,separate,suffix):
-        self.targets=targets;self.separate=separate;self.suffix=suffix
+        self.targets=targets;self.separate=separate;self.suffix=suffix;self.mark_uploaded=lambda *args:None
     def routes(self,p):
         primary=self.targets[0][1]
         if self.separate:
@@ -454,11 +455,32 @@ def resume_sftp(remote,tmp,stream,reader,size,report):
     if remote.conn.lstat(path).st_size!=offset:fail('SFTP 断点文件在校验时变化')
     report('断点续传',offset,size,True)
     if offset==size:return
+    reader.started=time.monotonic();reader.sent=0
     stream.seek(offset)
     with remote.conn.open(path,'r+b') as part:
         part.seek(offset)
         while chunk:=reader.read(CHUNK):part.write(chunk)
         part.flush()
+
+@contextlib.contextmanager
+def backup_spool(manager,j,run,index,enabled):
+    """Keep the exact archive bytes for an interrupted run; never trust a cached file without its hash."""
+    if not enabled or not getattr(getattr(manager,'console',None),'data',None):
+        with tempfile.TemporaryFile() as f:yield f,None
+        return
+    if not re.fullmatch(r'[0-9a-f]{20}',j['id']):fail('备份任务标识无效')
+    folder=Path(manager.console.data)/'archive-spool'/j['id']
+    folder.mkdir(parents=True,exist_ok=True)
+    if folder.is_symlink() or folder.parent.is_symlink():fail('备份缓存目录不能是链接')
+    token=hashlib.sha256((run['stamp']+':'+str(index)).encode()).hexdigest()
+    path=folder/(token+'.part')
+    if path.is_symlink():fail('备份缓存文件不能是链接')
+    with path.open('r+b' if path.exists() else 'x+b') as f:yield f,path
+
+def remove_spool(path):
+    if path:
+        with contextlib.suppress(FileNotFoundError):path.unlink()
+        with contextlib.suppress(OSError):path.parent.rmdir()
 
 def execute(manager,j,a,b):
     import unified_sync as u
@@ -501,6 +523,13 @@ def execute(manager,j,a,b):
             manager.jobs[j['id']]['archive_history']=history.copy()
             manager.persist()
     uploaded=skipped=removed=retained=deferred=0
+    run.setdefault('spools',{});run.setdefault('deliveries',{})
+    if b.kind=='multi':
+        def mark_uploaded(i,p,digest):
+            key=hashlib.sha256(json.dumps([p,digest]).encode()).hexdigest()
+            dests=run['deliveries'].setdefault(key,[])
+            if i not in dests:dests.append(i);checkpoint()
+        b.mark_uploaded=mark_uploaded
     reserve=options.get('reserve_mib',256)*CHUNK;started=time.monotonic()
     try:
         run_hook(a,options,'before_command')
@@ -532,7 +561,8 @@ def execute(manager,j,a,b):
                 if not any(not e['directory'] for _,_,e in walk(a,sources,options.get('exclude',[]))):
                     skipped+=1;continue
             signature=None;source_bytes=None
-            if a.kind=='server' and (options.get('fast_check') or options.get('stable_seconds') or direct):
+            cached=run['spools'].get(str(index))
+            if not cached and a.kind=='server' and (options.get('fast_check') or options.get('stable_seconds') or direct):
                 report('检查源文件变化及稳定性',force=True)
                 try:signature,source_bytes=scan_source(a,sources,options)
                 except SourceNotStable:
@@ -541,10 +571,15 @@ def execute(manager,j,a,b):
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('signature')==signature and f.get('direct',False)==direct),None)
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==prior['digest']:
                         run['files'].append(dict(prior));checkpoint();skipped+=1;continue
-            check_space(reserve,source_bytes or 0 if direct else 0)
-            with tempfile.TemporaryFile() as spool:
+            check_space(reserve,(source_bytes or 0) if direct and not cached else 0)
+            spool_path=None
+            with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
+                valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool)==cached['digest'])
+                if valid_cache:
+                    signature=cached.get('signature');source_bytes=cached.get('source_bytes');report('复用断点压缩包',cached['size'],cached['size'],True)
                 for attempt in range(options.get('retries',2)+1):
                     try:
+                        if valid_cache:break
                         spool.seek(0);spool.truncate();checked=CheckedSpool(spool,reserve)
                         if direct:
                             stream_source(a,sources[0]['path'],checked.write)
@@ -557,7 +592,10 @@ def execute(manager,j,a,b):
                         if options.get('reconnect',True):
                             with contextlib.suppress(Exception):reconnect(a)
                 size=size_of(spool);digest=digest_stream(spool)
-                run_hook(a,options,'after_compress_command')
+                if spool_path:
+                    spool.flush();os.fsync(spool.fileno())
+                    run['spools'][str(index)]={'digest':digest,'size':size,'signature':signature,'source_bytes':source_bytes};checkpoint()
+                if not valid_cache:run_hook(a,options,'after_compress_command')
                 if options.get('skip_unchanged'):
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==digest:
@@ -565,7 +603,10 @@ def execute(manager,j,a,b):
                         if clean_source:
                             if target_digest(b,prior['path'])!=digest:fail('目标校验失败，源文件保留')
                             count,left=cleanup_source(a,sources,spool,report,direct,options.get('exclude',[]));removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
-                        skipped+=1;continue
+                        skipped+=1
+                        run['spools'].pop(str(index),None);checkpoint()
+                        if spool_path:spool.close();remove_spool(spool_path)
+                        continue
                 for attempt in range(options.get('retries',2)+1):
                     try:
                         spool.seek(0)
@@ -577,17 +618,31 @@ def execute(manager,j,a,b):
                         time.sleep(min(8,2**attempt))
                         if options.get('reconnect',True):
                             with contextlib.suppress(Exception):reconnect(b)
-                if outcome=='skipped':skipped+=1;continue
+                if outcome=='skipped':
+                    skipped+=1;run['spools'].pop(str(index),None);checkpoint()
+                    if spool_path:spool.close();remove_spool(spool_path)
+                    continue
                 # Identical pre-existing files are not claimed unless this task already owns them.
                 record=None
-                if outcome=='uploaded' or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
-                    record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'digest':digest,'size':size,'slot':index,'signature':signature,'direct':direct,'source_bytes':source_bytes,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);checkpoint()
+                owned_targets=[]
+                if b.kind=='multi':
+                    key=hashlib.sha256(json.dumps([target,digest]).encode()).hexdigest()
+                    owned_targets=list(run['deliveries'].get(key,[]))
+                    for old in history:
+                        if old is run or old.get('scope')!=scope:continue
+                        for f in old['files']:
+                            if f['path']==target and f['digest']==digest:owned_targets.extend(f.get('owned_targets',[]))
+                    owned_targets=sorted(set(owned_targets))
+                if outcome=='uploaded' or owned_targets or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
+                    record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'signature':signature,'direct':direct,'source_bytes':source_bytes,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);checkpoint()
                 if outcome=='uploaded':uploaded+=1
                 else:skipped+=1
                 # A same-name skip or unrelated identical file is never a deletion authorization.
                 if clean_source and record is not None:
                     if target_digest(b,target)!=digest:fail('目标校验失败，源文件保留')
                     count,left=cleanup_source(a,sources,spool,report,direct,options.get('exclude',[]));removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
+                run['spools'].pop(str(index),None);checkpoint()
+            remove_spool(spool_path)
         if deferred:fail(str(deferred)+' 个对象未达到稳定等待时间，已保留源文件，等待下次执行')
         run_hook(a,options,'after_command')
         run['elapsed_seconds']=round(time.monotonic()-started,2);run['uploaded']=uploaded;run['skipped']=skipped;run['source_removed']=removed;run['source_retained']=retained
@@ -607,7 +662,7 @@ def execute(manager,j,a,b):
                     if f['path'] in protected or any(f['path']==n['path'] for newer in history[history.index(old)+1:] if newer.get('scope')==scope for n in newer['files']):
                         old['files'].remove(f);continue
                     try:
-                        if delete_owned(b,f['path'],f['digest']):old['files'].remove(f)
+                        if delete_owned(b,f['path'],f['digest'],f.get('owned_targets')):old['files'].remove(f)
                         else:core.LOG.warning('备份保留：目标内容已变化，跳过清理 %s',f['path'])
                     except Exception as exc:core.LOG.warning('备份保留清理失败：%s',core.safe_error(exc))
                 if not old['files']:
