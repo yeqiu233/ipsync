@@ -2033,3 +2033,11 @@ dialog.modernUnifiedDialog[open]>.externalEditorBody{flex:1 1 auto;min-height:0;
  .modernUnifiedDialog .unifiedEndpointForm>.unifiedGitHub{grid-template-columns:1fr}
  .modernUnifiedDialog .unifiedEndpointForm>.unifiedFormGrid{grid-template-columns:1fr}
 }
+
+/* Unified sync log sub-navigation. */
+.logSubNav{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:0 0 10px;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface2)}
+.logSubNav[hidden]{display:none!important}
+.logSubNav>span{font-size:12px;font-weight:650;color:var(--muted);margin-right:auto}
+.logSubNav .moduleNavButton{min-height:30px;padding:5px 11px;font-size:12px}
+.logCategoryNav{gap:7px;flex-wrap:wrap}
+@media(max-width:680px){.logSubNav{gap:5px;padding:7px}.logSubNav>span{flex:1 1 100%;margin:0}.logSubNav .moduleNavButton{flex:1 1 auto}}
