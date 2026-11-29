@@ -1878,3 +1878,6 @@ dialog.modernUnifiedDialog[open]>.externalEditorBody{display:flex;flex-direction
 @media(max-width:680px){.unifiedPolicyGrid,.unifiedBehaviorGrid{grid-template-columns:1fr}.unifiedSyncPolicy .unifiedBehaviorCard{grid-column:auto}.unifiedPolicyCard{padding:12px}.unifiedBasicsGrid>.field:first-child{grid-column:auto}}
 
 @media(min-width:901px){.unifiedArchiveBasics{grid-template-columns:repeat(3,minmax(0,1fr))}.unifiedArchiveBasics>.field:first-child{grid-column:1/-1}}
+
+#settings #monitorTool .planAssignmentTools{grid-template-columns:minmax(100px,1fr) minmax(94px,auto) minmax(94px,auto) auto auto}
+@media(max-width:680px){#settings #monitorTool .planAssignmentTools{grid-template-columns:repeat(2,minmax(0,1fr))}}
