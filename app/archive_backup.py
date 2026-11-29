@@ -218,16 +218,16 @@ def direct_file(items,options,separate):
         return False
     return mode=='direct' or (mode=='smart' and items[0]['path'].lower().endswith(ARCHIVE_EXTENSIONS))
 
-def check_space(reserve,expected=0):
-    if shutil.disk_usage(tempfile.gettempdir()).free<reserve+expected:fail('IP Sync 临时磁盘空间不足，请释放空间后重试')
+def check_space(reserve,expected=0,folder=None):
+    if shutil.disk_usage(folder or tempfile.gettempdir()).free<reserve+expected:fail('IP Sync 临时磁盘空间不足，请释放空间后重试')
 
 class CheckedSpool:
-    def __init__(self,stream,reserve):
-        self.stream=stream;self.reserve=reserve;self.next_check=0
+    def __init__(self,stream,reserve,folder=None):
+        self.stream=stream;self.reserve=reserve;self.folder=folder;self.next_check=0
     def __getattr__(self,name):return getattr(self.stream,name)
     def write(self,data):
         if self.stream.tell()>=self.next_check:
-            check_space(self.reserve,len(data));self.next_check=self.stream.tell()+8*CHUNK
+            check_space(self.reserve,len(data),self.folder);self.next_check=self.stream.tell()+8*CHUNK
         return self.stream.write(data)
 
 def reconnect(storage):
@@ -472,10 +472,17 @@ def backup_spool(manager,j,run,index,enabled):
     folder=Path(manager.console.data)/'archive-spool'/j['id']
     folder.mkdir(parents=True,exist_ok=True)
     if folder.is_symlink() or folder.parent.is_symlink():fail('备份缓存目录不能是链接')
-    token=hashlib.sha256((run['stamp']+':'+str(index)).encode()).hexdigest()
-    path=folder/(token+'.part')
+    path=spool_location(manager,j,run,index)
     if path.is_symlink():fail('备份缓存文件不能是链接')
     with path.open('r+b' if path.exists() else 'x+b') as f:yield f,path
+
+def spool_location(manager,j,run,index):
+    if not getattr(getattr(manager,'console',None),'data',None):return None
+    if not re.fullmatch(r'[0-9a-f]{20}',j['id']):return None
+    folder=Path(manager.console.data)/'archive-spool'/j['id']
+    if folder.is_symlink() or folder.parent.is_symlink():fail('备份缓存目录不能是链接')
+    token=hashlib.sha256((run['stamp']+':'+str(index)).encode()).hexdigest()
+    return folder/(token+'.part')
 
 def remove_spool(path):
     if path:
@@ -550,6 +557,8 @@ def execute(manager,j,a,b):
                             if digest_stream(previous)!=completed['digest']:fail('目标压缩包变化，源文件保留')
                             count,left=cleanup_source(a,sources,previous,report,completed.get('direct',False),options.get('exclude',[]))
                         removed+=count;retained+=left;completed['source_cleanup_done']=True;checkpoint()
+                    run['spools'].pop(str(index),None);checkpoint()
+                    remove_spool(spool_location(manager,j,run,index))
                     skipped+=1;continue
                 # Do not overwrite a previously successful output that was externally changed.
                 if existing(b,completed['path']):fail('已完成备份在续跑前被修改：'+completed['path'])
@@ -571,16 +580,16 @@ def execute(manager,j,a,b):
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('signature')==signature and f.get('direct',False)==direct),None)
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==prior['digest']:
                         run['files'].append(dict(prior));checkpoint();skipped+=1;continue
-            check_space(reserve,(source_bytes or 0) if direct and not cached else 0)
             spool_path=None
             with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
                 valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool)==cached['digest'])
+                check_space(reserve,(source_bytes or 0) if direct and not valid_cache else 0,spool_path.parent if spool_path else None)
                 if valid_cache:
                     signature=cached.get('signature');source_bytes=cached.get('source_bytes');report('复用断点压缩包',cached['size'],cached['size'],True)
                 for attempt in range(options.get('retries',2)+1):
                     try:
                         if valid_cache:break
-                        spool.seek(0);spool.truncate();checked=CheckedSpool(spool,reserve)
+                        spool.seek(0);spool.truncate();checked=CheckedSpool(spool,reserve,spool_path.parent if spool_path else None)
                         if direct:
                             stream_source(a,sources[0]['path'],checked.write)
                         else:make_archive(a,sources,checked,report,options)
@@ -678,7 +687,8 @@ def execute(manager,j,a,b):
             checkpoint()
         return {},[],uploaded,'压缩上传完成：上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
     except Exception as exc:
-        if not run['files'] and run in history and not options.get('resume_upload',True):history.remove(run)
+        if not run['files'] and run in history and not run.get('spools') and not run.get('deliveries'):
+            history.remove(run)
         checkpoint()
         try:run_hook(a,options,'failure_command')
         except Exception as hook_exc:core.LOG.warning('VPS 失败后命令未完成：%s',core.safe_error(hook_exc))
