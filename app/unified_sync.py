@@ -16,6 +16,7 @@ import main as core
 import storage_manager as sm
 import file_manage as fm
 import task_plan
+import archive_backup
 import yaml
 from datetime import datetime
 from unified_watch import Watch
@@ -324,6 +325,7 @@ class Manager:
         for j in self.jobs.values():
             if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
             if j.get('state')=='running':j['state']='waiting'
+            j.pop('archive_progress',None)
         self.next={}
         self.plan_deadlines={}
         self.plan_config={}
@@ -365,9 +367,9 @@ class Manager:
                 for k in ('owner','repo','branch'):ep[k]=cfg[k]
         return ep
 
-    def open(self,ep):
+    def open(self,ep,archive=False):
         if ep['service']=='local':return Local(self.console.data,ep['profile_id'])
-        return sm.ManagedStorage(ep['service'],sm.saved(self.console,ep,ep['service']),self.console.data,max_bytes=LIMIT)
+        return sm.ManagedStorage(ep['service'],sm.saved(self.console,ep,ep['service']),self.console.data,max_bytes=(archive_backup.GITHUB_LIMIT if ep['service']=='github' else float('inf')) if archive else LIMIT)
 
     def same(self,a,b,ae,be):
         if a.kind==b.kind=='local':
@@ -413,6 +415,16 @@ class Manager:
         task_plan.resolve(spec,self.read_plans())
         result=dict(**spec,name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
                     initial=initial,mirror=(not obj['incremental'] if mode=='oneway' and 'incremental' in obj else obj.get('mirror',False)),enabled=obj.get('enabled',True))
+        if mode=='archive':
+            options=obj.get('archive_options',{})
+            if not isinstance(options,dict):err('备份策略无效')
+            policy=options.get('policy','legacy')
+            if policy not in ('legacy','timestamp','skip','overwrite'):err('上传策略无效')
+            for key,default,upper in (('keep_count',0,10000),('keep_days',0,36500),('retries',2,5)):
+                value=options.get(key,default)
+                if type(value) is not int or not 0<=value<=upper:err('备份保留或重试参数无效')
+            if type(options.get('skip_unchanged',False)) is not bool:err('跳过未变更配置无效')
+            result['archive_options']={'policy':policy,'keep_count':options.get('keep_count',0),'keep_days':options.get('keep_days',0),'retries':options.get('retries',2),'skip_unchanged':options.get('skip_unchanged',False)}
         if group is not None:result['group']=group
         return result
 
@@ -423,7 +435,7 @@ class Manager:
         return self.plan_config
 
     def public(self,j):
-        return {k:v for k,v in j.items() if k not in ('baseline','index_a','index_b')}
+        return {k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','archive_history')}
 
     def handle(self,obj):
         action=obj.get('action')
@@ -511,6 +523,8 @@ class Manager:
                                 err('任务路径与其他万物同源任务重叠，请避免循环同步')
                 unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory'))
                 j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
+                if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')):
+                    j['archive_history']=old.get('archive_history',[])
                 self.jobs[ident]=j
                 self.next[ident]=0
                 self.plan_deadlines.pop(ident,None)
@@ -583,61 +597,17 @@ class Manager:
 
     def execute(self,j,resolution):
         with self.console.file_write_lock, ExitStack() as stack:
-            a=stack.enter_context(self.open(j['a']));b=stack.enter_context(self.open(j['b']))
+            a=stack.enter_context(self.open(j['a'],j['mode']=='archive'));b=stack.enter_context(self.open(j['b'],j['mode']=='archive'))
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
             mode=j['mode'];directory=j['directory']
-            if mode=='archive' and j.get('_scheduled'):
-                stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
-                if j.get('archive_mode')=='separate':bp=join(bp,stamp)
-                else:
-                    ext='.tar.gz' if bp.endswith('.tar.gz') else '.zip';bp=bp[:-len(ext)]+'-'+stamp+ext
-                j['b']={**j['b'],'path':bp}
-            if mode!='archive' and resolution is None:
+            if mode=='archive':return archive_backup.execute(self,j,a,b)
+            if resolution is None:
                 result=self.targeted(j,a,b)
                 if result is not None:return result
-            if mode=='archive' and j.get('archive_mode')=='separate':
-                items=j.get('selections') or [{'path':ap,'directory':directory}]
-                suffix='.tar.gz' if a.kind=='server' else '.zip'
-                targets=[];seen=set()
-                for item in items:
-                    q=item['path'];target=join(bp,q.rsplit('/',1)[-1]+suffix)
-                    if target.casefold() in seen:err('压缩包名称重复')
-                    seen.add(target.casefold())
-                    if self.same(a,b,{**j['a'],'path':q},{**j['b'],'path':target}):err('压缩源和目标重叠')
-                    targets.append((item,target))
-                ensure_directory(b,bp)
-                for item,target in targets:
-                    if b.read(target,True)[0] is not None:err('目标压缩包已存在：'+target)
-                count=0
-                for item,target in targets:
-                    try:
-                        files,dirs,_=snapshot(a,item['path'],item['directory'])
-                        raw=archive_bytes(a.kind,item['path'].rsplit('/',1)[-1],files,dirs)
-                        put(b,target,(core.digest(raw),raw,None),None)
-                        count+=1
-                    except Exception as exc:err('已完成 '+str(count)+' 个压缩包；'+core.safe_error(exc))
-                return {},[],count,'分别压缩上传完成，共 '+str(count)+' 个压缩包'
-            if mode=='archive' and j.get('selections'):
-                af,ad,ae={},set(),True
-                for item in j['selections']:
-                    q=item['path'];base=q.rsplit('/',1)[-1]
-                    if self.same(a,b,{**j['a'],'path':q},j['b']):err('压缩源与目标重叠')
-                    files,dirs,_=snapshot(a,q,item['directory'])
-                    af.update({join(base,k):v for k,v in files.items()});ad.update(join(base,k) for k in dirs)
-                    if len(af)+len(ad)>MAX_ENTRIES or sum(len(v[1]) for v in af.values())>LIMIT:err('压缩对象总量超过限制')
-            elif mode=='archive':af,ad,ae=snapshot(a,ap,directory)
-            else:
-                ia,ib={},{}
-                full=time.time()-j.get('last_full',0)>=3600 or j.get('_force_full',False)
-                af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway' or bool(j.get('baseline')) and not directory,cache=j.get('index_a'),index=ia,full=full)
-            if mode=='archive':
-                if not ae:err('压缩源不存在')
-                raw=archive_bytes(a.kind,'' if j.get('selections') else ap.rsplit('/',1)[-1],af,ad)
-                ensure_directory(b,bp.rpartition('/')[0])
-                if b.read(bp,True)[0] is not None:err('压缩目标已存在，请指定新文件名')
-                put(b,bp,(core.digest(raw),raw,None),None)
-                return {},[],len(af),'压缩上传完成'
+            ia,ib={},{}
+            full=time.time()-j.get('last_full',0)>=3600 or j.get('_force_full',False)
+            af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway' or bool(j.get('baseline')) and not directory,cache=j.get('index_a'),index=ia,full=full)
             bf,bd,be=snapshot(b,bp,directory,allow_missing=True,cache=j.get('index_b'),index=ib,full=full)
             old=j.get('baseline',{})
             if not ae and not be and not old:err('两端均不存在，未执行任何修改')
