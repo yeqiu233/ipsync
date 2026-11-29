@@ -32,6 +32,11 @@ _dep_state = {}
 
 def dependency(data, start=False):
     """Install wheels into a versioned persistent directory, not the image."""
+    if os.name=='nt' and os.environ.get('IPSYNC_WINDOWS')=='1':
+        try:
+            import paramiko
+            return 'ready' if paramiko.__version__==PACKAGE.split('==')[1] else 'error'
+        except ImportError:return 'error'
     root = Path(data)/'python-packages'/('paramiko-5.1.0-'+sys.implementation.cache_tag+'-'+platform.machine())
     key = str(root)
     with _dep_lock:

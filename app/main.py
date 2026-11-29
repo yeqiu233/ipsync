@@ -35,6 +35,13 @@ class SyncError(Exception):
 def file_memory_available():
     """Return current host/container memory headroom, not a fixed file size cap."""
     candidates = []
+    if os.name == 'nt':
+        import ctypes
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [('length',ctypes.c_ulong),('load',ctypes.c_ulong)] + [(k,ctypes.c_ulonglong) for k in ('total','available','page_total','page_available','virtual_total','virtual_available','extended')]
+        status=MemoryStatus();status.length=ctypes.sizeof(status)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            candidates.append(status.available)
     try:
         for line in Path('/proc/meminfo').read_text().splitlines():
             if line.startswith('MemAvailable:'):
@@ -843,13 +850,13 @@ def safe_error(exc):
 
 
 def main():
-    import fcntl  # Linux/Docker: prevent two processes from sharing one state directory.
+    from process_lock import lock_exclusive
     config_path = os.environ.get('CONFIG_PATH', '/app/config.yaml')
     data_dir = Path(os.environ.get('DATA_DIR', '/data'))
     data_dir.mkdir(parents=True, exist_ok=True)
     with open(data_dir / '.lock', 'a') as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_exclusive(lock)
         except BlockingIOError:
             print('同一 data 目录已存在运行实例，拒绝重复启动', file=sys.stderr)
             return 1

@@ -1,0 +1,9 @@
+# Windows x64 便携版
+
+下载 GitHub Releases 的 Windows ZIP，完整解压到可写目录（不要直接在压缩包内运行），双击 IPSync.exe。首次启动生成管理员账号 admin 和随机密码，保存在同目录 .env；请妥善保管。无需 Docker、Python 或 .NET 的独立安装。WebView2 Runtime 如未安装，可使用自动打开的浏览器，或从微软安装运行库。关闭窗口隐藏到托盘，右键退出停止后端。仅绑定 127.0.0.1 的随机端口；远程分享、反代与 ONLYOFFICE 回调需要另行适配，不对外提供服务。
+
+配置和数据：.env、config.yaml、data/（含 web-config.yaml、日志、数据库）请勿覆盖。新安装默认无任务。Windows 文件 ACL 保护取决于解压目录权限，推荐个人用户目录。SFTP 依赖已内置。程序未做商业代码签名。
+
+在线更新：在托盘菜单「更新令牌设置」输入仅允许读取此私有仓库 Contents 的令牌（保存在 update-token.txt，明文，请限制目录权限）。系统更新使用同一仓库 main 分支，业务源码升级自动停服务、替换 app/、健康检查，失败恢复 app.previous。运行环境、Windows 启动器或升级器变化需要下载新的完整 ZIP；先退出旧程序，再在新目录复制原 .env、config.yaml、data/ 和 update-token.txt，勿覆盖新程序文件。更新仅操作程序文件，不回退用户数据库。
+
+构建：Windows x64，Python 3.12、.NET 8 SDK，运行 powershell -ExecutionPolicy Bypass -File windows/build.ps1。GitHub Actions 构建后执行后端登录、版本、状态和 Host 检查，成功后发布 ZIP 及 SHA256。完整 WebView2 UI、远端存储与同步实测仍需验证。Linux Docker 版不变。

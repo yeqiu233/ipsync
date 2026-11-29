@@ -3,7 +3,7 @@ import base64
 import copy
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
-import fcntl
+from process_lock import lock_exclusive
 import hmac
 import hashlib
 import json
@@ -1287,7 +1287,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.11.0'
+        server_version = 'SyncConsole/1.11.1'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1403,6 +1403,8 @@ def make_handler(console, username, password):
                 self.send(404,{'error':'播放地址无效或已过期'});return
             self.serve_media(entry[1],head=head,frozen_cfg=entry[2])
         def do_HEAD(self):
+            if os.name=='nt' and os.environ.get('IPSYNC_WINDOWS')=='1' and self.headers.get('Host')!='127.0.0.1:'+str(self.server.server_port):
+                self.send(403,{'error':'非法本地访问地址'});return
             path=urlsplit(self.path).path
             if path.startswith('/api/storage/play/'):
                 self.media_capability(path,head=True);return
@@ -1458,6 +1460,8 @@ def make_handler(console, username, password):
             except Exception:
                 self.send(400,{'error':'分享内容不可用或请求无效'})
         def do_GET(self):
+            if os.name=='nt' and os.environ.get('IPSYNC_WINDOWS')=='1' and self.headers.get('Host')!='127.0.0.1:'+str(self.server.server_port):
+                self.send(403,{'error':'非法本地访问地址'});return
             path = urlsplit(self.path).path
             if path.startswith('/share/'):
                 try:
@@ -1520,6 +1524,8 @@ def make_handler(console, username, password):
                 else: self.send(404, {'error':'Not found'})
             except Exception as exc: self.send(400, {'error':core.safe_error(exc)})
         def do_POST(self):
+            if os.name=='nt' and os.environ.get('IPSYNC_WINDOWS')=='1' and self.headers.get('Host')!='127.0.0.1:'+str(self.server.server_port):
+                self.send(403,{'error':'非法本地访问地址'});return
             path=urlsplit(self.path).path
             if path.startswith('/share/'):
                 self.share_unlock(path);return
@@ -1619,20 +1625,28 @@ def main():
     if len(password) < 12 or not username or ':' in username:
         print('请在 .env 中设置 WEBUI_PASSWORD（至少12字符）及有效 WEBUI_USERNAME'); return 1
     with (data/'.lock').open('a') as lock:
-        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try: lock_exclusive(lock)
         except BlockingIOError: print('已有监控进程使用此 data 目录'); return 1
         console = Console(os.environ.get('CONFIG_PATH','/app/config.yaml'), data)
         console.auto_editor_assets=True
         try: log_cfg = console.config()['config']
         except Exception: log_cfg = {}
         core.setup_logging(log_cfg if isinstance(log_cfg,dict) else {}, data)
-        server = ThreadingHTTPServer(('0.0.0.0',8080), make_handler(console, username, password))
+        windows = os.name == 'nt' and os.environ.get('IPSYNC_WINDOWS') == '1'
+        server = ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('IPSYNC_WINDOWS_PORT','0'))) if windows else ('0.0.0.0',8080), make_handler(console, username, password))
         server.daemon_threads = True
         def stop(*_):
             console.stop.set(); console.wake.set()
             threading.Thread(target=server.shutdown, daemon=True).start()
         for sig in (signal.SIGINT,signal.SIGTERM): signal.signal(sig,stop)
         worker = threading.Thread(target=console.worker, daemon=True); worker.start()
+        if windows:
+            import sys
+            def watch_parent():
+                sys.stdin.buffer.read(1)
+                stop()
+            threading.Thread(target=watch_parent, daemon=True).start()
+            core.atomic_write(Path(os.environ['IPSYNC_WINDOWS_READY']), json.dumps({'port':server.server_port,'pid':os.getpid()}).encode())
         core.LOG.info('Web 管理后台已启动，容器端口 8080')
         try: server.serve_forever(poll_interval=0.5)
         finally:

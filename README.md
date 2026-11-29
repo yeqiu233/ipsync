@@ -1,4 +1,6 @@
-# IP Sync V1.11.0
+# IP Sync V1.11.1
+
+Windows x64 便携版：独立 WebView2 窗口，内置 Python 运行环境，复用现有核心源码。GitHub Actions 在 Windows 环境完成构建及后端登录测试后发布 ZIP（解压后运行 IPSync.exe）。参见 [Windows 使用说明](windows/README.md)。Linux Docker 部署及依赖保持不变。
 
 全新 1.11 系列正式版本。专注于文件管理、同步任务、DNS 管理、服务器管理与在线终端，延续现有配置与部署方式，支持在线升级，无需重新构建原运行镜像。
 

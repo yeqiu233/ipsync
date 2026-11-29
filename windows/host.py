@@ -1,0 +1,197 @@
+"""Windows desktop supervisor; only replace app/ after explicit update approval."""
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+import requests
+
+ROOT = Path(sys.argv[1]).resolve()
+DATA = ROOT / 'data'
+DATA.mkdir(exist_ok=True)
+READY = DATA / 'desktop-ready.json'
+CHILD_READY = DATA / 'desktop-child-ready.json'
+STATUS = DATA / 'update-status.json'
+REQUEST = DATA / 'update-request.json'
+STOP = threading.Event()
+LOG = (DATA / 'desktop.log').open('a', encoding='utf-8')
+API = 'https://api.github.com/repos/yeqiu233/ipsync'
+BACKUP = ROOT / 'app.previous'
+JOURNAL = DATA / 'desktop-update-journal.json'
+
+def atomic(path, obj):
+    fd, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(obj, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+def version(app=None):
+    src = ((app or ROOT/'app')/'webui.py').read_text(encoding='utf-8')
+    return re.search(r"server_version\s*=\s*['\"]SyncConsole/(\d+\.\d+\.\d+)", src).group(1)
+
+def vt(v):
+    if not re.fullmatch(r'\d+\.\d+\.\d+',v): raise ValueError('版本无效')
+    return tuple(map(int,v.split('.')))
+
+def environment():
+    env = dict(os.environ, IPSYNC_WINDOWS='1', PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1',
+               DATA_DIR=str(DATA), CONFIG_PATH=str(ROOT/'config.yaml'), WEBUI_SECURE_COOKIE='0',
+               IPSYNC_WINDOWS_READY=str(CHILD_READY))
+    for line in (ROOT/'.env').read_text(encoding='utf-8-sig').splitlines():
+        if '=' in line and not line.lstrip().startswith('#'):
+            key,value=line.split('=',1)
+            if re.fullmatch(r'(?:WEBUI_USERNAME|WEBUI_PASSWORD|WEBDAV_USERNAME|WEBDAV_PASSWORD|GITHUB_TOKEN|CF_ACCOUNT_ID|CF_API_TOKEN)',key.strip()):
+                env[key.strip()]=value.strip().strip('"').strip("'")
+    return env
+
+def launch(port=0):
+    CHILD_READY.unlink(missing_ok=True)
+    env=environment();env['IPSYNC_WINDOWS_PORT']=str(port)
+    proc=subprocess.Popen([sys.executable,str(ROOT/'app'/'webui.py')],cwd=ROOT,env=env,stdin=subprocess.PIPE,stdout=LOG,stderr=LOG,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    try:
+        for _ in range(120):
+            if proc.poll() is not None: raise RuntimeError('后端进程退出')
+            if CHILD_READY.exists():
+                info=json.loads(CHILD_READY.read_text(encoding='utf-8'))
+                if info['pid']==proc.pid:
+                    p=int(info['port'])
+                    try:
+                        with requests.Session() as local:
+                            local.trust_env=False
+                            resp=local.get(f'http://127.0.0.1:{p}/login',timeout=2)
+                        if resp.status_code==200 and 'SyncConsole/'+version() in resp.headers.get('Server',''):
+                            atomic(READY,{'port':p});return proc,p
+                    except requests.RequestException: pass
+            time.sleep(.5)
+        raise RuntimeError('后端健康检查超时')
+    except BaseException:
+        stop(proc);raise
+
+def stop(proc):
+    if proc.poll() is None:
+        if proc.stdin and not proc.stdin.closed:proc.stdin.close()
+        # Do not forcibly terminate ongoing synchronization/file operations.
+        proc.wait()
+
+def recover():
+    if not JOURNAL.exists():return
+    if BACKUP.is_dir():
+        if (ROOT/'app').is_dir():shutil.rmtree(ROOT/'app')
+        BACKUP.rename(ROOT/'app')
+    JOURNAL.unlink()
+
+state={}
+def report(phase, **kw):
+    state.update(phase=phase,current=version(),heartbeat=int(time.time()),check_mode='manual',**kw)
+    atomic(STATUS,state)
+
+def github(path,stream=False):
+    token=(ROOT/'update-token.txt').read_text(encoding='utf-8-sig').strip()
+    if not token:raise RuntimeError('请在托盘菜单设置 GitHub Contents 只读令牌')
+    return requests.get(API+path,headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'},timeout=(10,60),stream=stream)
+
+def archive(sha):
+    with github('/zipball/'+sha,stream=True) as response:
+        response.raise_for_status()
+        buffer=io.BytesIO()
+        for chunk in response.iter_content(1024*1024):
+            if buffer.tell()+len(chunk)>128*1024*1024:raise RuntimeError('更新包过大')
+            buffer.write(chunk)
+        return zipfile.ZipFile(buffer)
+
+def member(z,name):
+    roots={p.split('/')[0] for p in z.namelist()}
+    if len(roots)!=1:raise RuntimeError('更新包目录无效')
+    return next(iter(roots))+'/'+name
+
+def check():
+    r=github('/commits/main');r.raise_for_status();sha=r.json()['sha']
+    if not re.fullmatch('[a-f0-9]{40}',sha):raise RuntimeError('提交无效')
+    with archive(sha) as z:
+        manifest=json.loads(z.read(member(z,'version.json')))
+        latest=manifest['version']
+        if manifest['channel']!='stable' or manifest['updater_protocol']!=1:raise RuntimeError('不兼容的更新协议')
+        if vt(latest)<=vt(version()):return sha,latest
+        # Runtime/launcher changes require a new portable ZIP, never overwrite executables in place.
+        for name in ('requirements.txt','windows/requirements.txt','windows/host.py','windows/IPSync.csproj','windows/Program.cs'):
+            if z.read(member(z,name))!=(ROOT/name).read_bytes():raise RuntimeError('运行环境或启动器有变化，请下载新版完整 Windows 包')
+    return sha,latest
+
+def extract_app(z,dest):
+    prefix=member(z,'app/')
+    total=0
+    for item in z.infolist():
+        if not item.filename.startswith(prefix) or item.is_dir():continue
+        rel=item.filename[len(prefix):];parts=rel.split('/')
+        if any(not p or p in ('.','..') or '\\' in p or ':' in p or p.rstrip(' .')!=p for p in parts):raise RuntimeError('更新文件路径无效')
+        if (item.external_attr>>16)&0o170000==0o120000:raise RuntimeError('不允许符号链接')
+        total+=item.file_size
+        if total>128*1024*1024:raise RuntimeError('源码超出限制')
+        target=dest.joinpath(*parts);target.parent.mkdir(parents=True,exist_ok=True)
+        with z.open(item) as src,target.open('xb') as out:shutil.copyfileobj(src,out)
+    if not (dest/'webui.py').is_file():raise RuntimeError('源码不完整')
+
+def install(proc,port,sha,latest):
+    with tempfile.TemporaryDirectory(dir=ROOT,prefix='.update-') as tmp:
+        stage=Path(tmp)/'app';stage.mkdir()
+        with archive(sha) as z:extract_app(z,stage)
+        if version(stage)!=latest:raise RuntimeError('源码版本不一致')
+        if STOP.is_set():return proc,port
+        report('installing',message='正在等待后台任务停止')
+        stop(proc)
+        if BACKUP.exists():shutil.rmtree(BACKUP)
+        atomic(JOURNAL,{'previous':version()})
+        try:
+            (ROOT/'app').rename(BACKUP)
+            stage.rename(ROOT/'app')
+            proc,port=launch(port)
+        except Exception:
+            recover();proc,port=launch(port);report('rolled_back',message='升级失败，已恢复上一版')
+        else:
+            JOURNAL.unlink();report('success',message='升级成功，请刷新页面')
+    return proc,port
+
+def main():
+    recover()
+    REQUEST.unlink(missing_ok=True)
+    proc,port=launch()
+    report('ready',message='Windows 升级服务就绪；私有仓库需配置只读令牌')
+    try:
+        while not STOP.wait(1):
+            if proc.poll() is not None:raise RuntimeError('后台意外退出')
+            if REQUEST.exists():
+                try:
+                    obj=json.loads(REQUEST.read_text(encoding='utf-8'));REQUEST.unlink()
+                    if not isinstance(obj,dict):continue
+                    if obj.get('action')=='check':
+                        report('checking',message='检查 GitHub 版本')
+                        sha,latest=check()
+                        report('available' if vt(latest)>vt(version()) else 'ready',sha=sha,latest=latest,last_check=int(time.time()),message='检查完成')
+                    elif obj.get('action')=='install' and state.get('phase')=='available' and obj.get('sha')==state.get('sha'):
+                        proc,port=install(proc,port,state['sha'],state['latest'])
+                except Exception as exc:
+                    report('error',message=str(exc) if isinstance(exc,RuntimeError) else '更新失败；请检查网络和只读令牌',last_check=int(time.time()))
+            elif int(time.time())-state.get('heartbeat',0)>=15:
+                report(state['phase'])
+    finally:
+        stop(proc);READY.unlink(missing_ok=True)
+
+if __name__=='__main__':
+    def watch():
+        sys.stdin.buffer.read(1);STOP.set()
+    threading.Thread(target=watch,daemon=True).start()
+    try:main()
+    except Exception as e:
+        LOG.write(str(e)+'\n');LOG.flush();raise

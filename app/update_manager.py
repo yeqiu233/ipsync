@@ -6,7 +6,7 @@ import re
 import tempfile
 import time
 
-VERSION = '1.11.0'
+VERSION = '1.11.1'
 
 
 def state(data):
@@ -15,11 +15,11 @@ def state(data):
         with (data/'update-status.json').open('rb') as f: result=json.loads(f.read(16384))
         if not isinstance(result,dict) or result.get('phase') not in ('checking','installing','available','ready','success','error','rolled_back') or not isinstance(result.get('heartbeat'),(int,float)):raise ValueError()
     except (OSError,ValueError):
-        return {'current':VERSION,'phase':'unconfigured','message':'未安装宿主机升级服务，请按首次安装说明启用'}
+        return {'current':VERSION,'phase':'unconfigured','message':'Windows 升级服务尚未启动' if os.name=='nt' and os.getenv('IPSYNC_WINDOWS')=='1' else '未安装宿主机升级服务，请按首次安装说明启用'}
     result={key:result[key] for key in ('phase','latest','sha','message','last_check','updated','heartbeat','check_mode') if key in result}
     result['current']=VERSION
     if time.time()-result.get('heartbeat',0)>1200:
-        result.update(phase='offline',message='宿主机升级服务未响应，请检查 systemd 服务')
+        result.update(phase='offline',message='Windows 升级服务未响应，请检查托盘程序' if os.name=='nt' and os.getenv('IPSYNC_WINDOWS')=='1' else '宿主机升级服务未响应，请检查 systemd 服务')
         return result
     if (data/'update-request.json').exists():result['phase']='queued';result['message']='请求已提交，等待宿主机处理'
     return result

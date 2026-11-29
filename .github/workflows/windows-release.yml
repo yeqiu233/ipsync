@@ -1,0 +1,52 @@
+name: Windows portable release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'windows/**'
+      - 'version.json'
+      - 'requirements.txt'
+      - '.github/workflows/windows-release.yml'
+permissions:
+  contents: write
+concurrency:
+  group: windows-release-main
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: 'x64'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and smoke test
+        shell: pwsh
+        run: ./windows/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPSync-Windows-x64
+          path: dist/*.zip*
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Get-Content version.json -Raw | ConvertFrom-Json).version
+          $tag = "v$v"
+          $zip = "dist/IPSync-v$v-windows-x64.zip"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip "$zip.sha256" --clobber
+          } else {
+            gh release create $tag $zip "$zip.sha256" --target "${{ github.sha }}" --title "IP Sync V$v" --notes "Windows x64 portable build. Extract the entire ZIP and launch IPSync.exe. See windows/README.md. Backend smoke tests passed."
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Release publishing failed' }
