@@ -390,7 +390,7 @@ class Manager:
         service=e['service'];p=e['path']
         if service=='local':
             root=local_roots(self.console.data)[e['profile_id']]
-            return ('local',),str((root/p).resolve())
+            return ('local',),(root/p).resolve().as_posix()
         c=sm.saved(self.console,e,service)
         if service=='server':
             # Treat different logins on the same host as a shared filesystem.
@@ -608,7 +608,7 @@ class Manager:
                             if self.endpoint_conflict(e,g):err('任务路径与其他万物同源任务重叠，请避免循环同步')
                 unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory'))
                 j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
-                if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode','extra_targets')):
+                if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
                 self.jobs[ident]=j
                 self.next[ident]=0
@@ -690,6 +690,11 @@ class Manager:
                     except Exception:
                         if attempt+1==attempts:raise
                         time.sleep(min(8,2**attempt))
+            if j['mode']=='archive':
+                sources=[{**j['a'],'path':x['path']} for x in j.get('selections',[])] or [j['a']]
+                targets=[j['b'],*j.get('extra_targets',[])]
+                for i,target in enumerate(targets):
+                    if any(self.endpoint_conflict(target,e) for e in sources+targets[:i]):err('运行时检测到源端或目标路径重叠')
             a=connect(j['a']);b=connect(j['b'])
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
