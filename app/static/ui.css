@@ -2138,3 +2138,52 @@ dialog.unifiedTwoWayDialog[open]>.externalEditorBody>*{flex:0 0 auto;min-width:0
  dialog.windowedDialog.unifiedTwoWayDialog[open]{height:calc(var(--dialog-vh,100dvh) - 16px)!important;max-height:calc(var(--dialog-vh,100dvh) - 16px)!important}
  dialog.unifiedTwoWayDialog[open]>.externalEditorFoot{padding-bottom:max(8px,env(safe-area-inset-bottom))}
 }
+
+/* V1.12.27 — dialog sizing by content type; keep all existing desktop field arrangements. */
+@media(min-width:681px){
+ /* Large workspaces: show more rows, fields and side-by-side panes by default. */
+ dialog.windowedDialog[open]:is(.taskSettingsDialog,.modernUnifiedDialog:not(.unifiedTwoWayDialog),.qualityMappingDialog,.linkConfigDialog:not(.linkIpDialog),.linkTableDialog,.dnsAuditDialog,.recordGroupDialog,.ipGroupDialog,.fmDualDialog,.fmExchangeDialog,.resultDialog:not(.previewResultDialog)){
+  width:min(1360px,calc(100vw - 24px));height:min(960px,calc(100dvh - 24px));max-height:calc(100dvh - 24px)
+ }
+ dialog.windowedDialog[open]:is(.sharedFilePicker,.planManagerDialog,.taskGroupsDialog){
+  width:min(1200px,calc(100vw - 24px));height:min(850px,calc(100dvh - 24px));max-height:calc(100dvh - 24px)
+ }
+ dialog.windowedDialog[open]:is(.dnsReadGroupDialog,.dnsDataOptionDialog,.instanceManagerDialog,.serverEditDialog,.fmShareManagerDialog,.fmTransferDialog:not(.fmUploadDialog):not(.fmDualDialog),.fmLocalMoveDialog,.fmRemoteUploadDialog,.quickBatchDialog,.terminalNetworkDialog,.previewResultDialog){
+  width:min(1060px,calc(100vw - 24px));max-height:calc(100dvh - 24px)
+ }
+ dialog.windowedDialog[open]:is(.fmLocalMoveDialog,.fmShareManagerDialog,.previewResultDialog,.terminalNetworkDialog){
+  height:min(800px,calc(100dvh - 24px))
+ }
+ /* Ordinary forms grow to their content rather than having a large empty default height. */
+ dialog.windowedDialog[open]:is(.taskOptionDialog:not(.outputLayoutV122):not(.dnsDataOptionDialog),.migrationDialog,.countrySettingDialog,.groupManagerDialog,.fmShareDialog,.fmUploadDialog,.quickCommandEditDialog,.linkIpDialog,.terminalTextDialog,.terminalCommandDialog){
+  width:min(900px,calc(100vw - 24px));max-height:calc(100dvh - 24px)
+ }
+ dialog.windowedDialog[open]:is(.qualityDialog:not(.qualityMappingDialog):not(.linkTableDialog),.dnsCreateDialog,.ipgRecordDialog){
+  width:min(820px,calc(100vw - 24px));max-height:calc(100dvh - 24px)
+ }
+ /* Data lists are locally scrollable; use the expanded window rather than old small caps. */
+ .fmExchangeDialog .fmExchangeList{height:clamp(150px,43dvh,520px)}
+ .fmLocalMoveDialog .fmExchangeList{height:clamp(150px,45dvh,520px)}
+ .taskGroupsDialog .taskGroupsNav,.taskGroupsDialog .taskBatchList{max-height:58dvh}
+ .qualityMappingDialog .qualityMappingPreview{max-height:48dvh}
+ .countrySettingDialog .countryManualRows{max-height:48dvh}
+ .resultDialog .historyScroll,.resultDialog .terminal{max-height:none;min-height:0;flex:1 1 auto}
+}
+/* Use the shell's actual available space instead of subtracting the viewport twice. */
+dialog.windowedDialog[open]>:is(.taskSettingsShell,.qualityDialogShell,.linkModalShell,.dnsAuditShell,.ipgShell,.fileManager){
+ flex:1 1 auto;min-height:0;min-width:0;max-height:none;overflow:hidden
+}
+dialog.windowedDialog[open] :is(.taskSettingsHeader,.taskSettingsFooter,.qualityDialogHead,.qualityDialogFoot,.linkModalHeader,.linkModalFooter,.dnsAuditHeader,.dnsAuditFooter,.ipgHeader,.ipgFooter,.fileManagerHeader,.fileManagerFooter){flex:0 0 auto}
+dialog.windowedDialog[open] :is(.taskSettingsContent,.qualityDialogBody,.dnsAuditBody){flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior-y:contain}
+dialog.windowedDialog[open]:is(.modernUnifiedDialog,.taskOptionDialog:not(.outputLayoutV122),.fmExchangeDialog)>.externalEditorBody{flex:1 1 auto;min-height:0;align-content:start;justify-content:flex-start;overflow:auto}
+dialog.windowedDialog[open]:is(.modernUnifiedDialog,.taskOptionDialog:not(.outputLayoutV122),.fmExchangeDialog)>.externalEditorBody>*{flex:0 0 auto;min-width:0}
+dialog.windowedDialog[open]>.recordForm{flex:1 1 auto;min-height:0;max-height:none;overflow:auto;align-content:start;overscroll-behavior-y:contain}
+dialog.windowedDialog[open]>.externalEditorHead,dialog.windowedDialog[open]>.externalEditorFoot{flex:0 0 auto}
+dialog.windowedDialog[open]>.externalEditorBody{min-height:0;min-width:0}
+@media(max-width:680px){
+ dialog.windowedDialog[open]:is(.modernUnifiedDialog,.qualityMappingDialog,.linkTableDialog,.linkConfigDialog:not(.linkIpDialog),.dnsAuditDialog,.resultDialog,.fmExchangeDialog,.fmDualDialog,.fmLocalMoveDialog,.planManagerDialog,.taskGroupsDialog,.instanceManagerDialog){
+  height:calc(var(--dialog-vh,100dvh) - 16px)!important;max-height:calc(var(--dialog-vh,100dvh) - 16px)!important
+ }
+ dialog.windowedDialog[open]>.externalEditorFoot{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+ dialog.windowedDialog[open]:is(.qualityMappingDialog,.linkTableDialog,.dnsAuditDialog) :is(.qualityDialogHead,.dnsAuditHeader){flex-wrap:wrap}
+}
