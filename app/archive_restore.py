@@ -149,6 +149,7 @@ def restore_archive(remote,spool,record,destination,report,stop,strip_root=False
         # Keep staging private; never overwrite the final destination.
         remote.conn.mkdir(remote.absolute(stage),0o700)
         try:
+            report('已建立暂存目录：'+stage,0,total)
             dirs=sorted((r for r in rows.values() if r['type']=='dir'),key=lambda r:(r['name'].count('/'),r['name']))
             for row in dirs:
                 check();remote.conn.mkdir(remote.absolute(stage+'/'+row['name']),0o700)
@@ -177,7 +178,7 @@ def restore_archive(remote,spool,record,destination,report,stop,strip_root=False
         except Exception as exc:
             # Leave only the uniquely named staging directory for inspection.
             # Never recursively delete a directory that may have been modified externally.
-            fail(core.safe_error(exc)+'；未发布恢复目录，暂存位置：'+stage)
+            fail(core.safe_error(exc)+'；恢复结果未确认，请检查目标目录及暂存位置：'+stage)
     return {'files':sum(r['type'] in ('file','hard') for r in rows.values()),'directories':len(dirs),'links':sum(r['type']=='link' for r in rows.values()),'bytes':total}
 
 def execute(manager,job,run,record,copy_index,target,report,strip_root=False):
