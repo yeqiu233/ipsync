@@ -1,6 +1,7 @@
 """Disk-backed full archives with native SSH tar, verified delivery and owned retention."""
 import contextlib
 import gzip
+import fnmatch
 import hashlib
 import json
 import os
@@ -13,7 +14,7 @@ import tarfile
 import tempfile
 import time
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import main as core
@@ -47,19 +48,8 @@ def stream_source(storage,p,write):
     else:
         sm.stream_file(storage,p,write, GITHUB_LIMIT if storage.kind=='github' else float('inf'))
 
-def native_tar(storage,items,out,report):
-    """Run tar on the pinned SSH host. Stream stdout, drain stderr, never invoke a local shell."""
-    remote=storage.remote
-    if not remote.sftp or remote.ssh is None:fail('原地压缩需要 SFTP/SSH')
-    args=['tar','-czf','-']
-    for item in items:
-        p=item['path'];remote.verify(p,directory=item['directory'])
-        absolute=remote.absolute(p)
-        parent,_,base=absolute.rpartition('/')
-        # -C and -T are positional GNU tar options. Prefix a filename with ./ so it is never an option.
-        args.extend(['-C',parent or '/', './'+base])
-    command=' '.join(shlex.quote(x) for x in args)
-    # No remote temporary archive; disk spool is on the IP Sync host.
+def ssh_command(remote,command,write,timeout=300,stage='SSH'):
+    """Drain both streams with inactivity timeout and bounded diagnostics."""
     channel=remote.ssh.get_transport().open_session(timeout=remote.cfg['timeout'])
     last=time.monotonic(); errors=bytearray(); total=0
     try:
@@ -68,21 +58,46 @@ def native_tar(storage,items,out,report):
             moved=False
             if channel.recv_ready():
                 chunk=channel.recv(CHUNK)
-                if chunk:out.write(chunk);total+=len(chunk);report('VPS 原地压缩并传输',total,None);moved=True
+                if chunk:write(chunk);total+=len(chunk);moved=True
             if channel.recv_stderr_ready():
                 chunk=channel.recv_stderr(65536)
                 if chunk:errors.extend(chunk[:max(0,8192-len(errors))]);moved=True
             if moved:last=time.monotonic()
             if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
                 code=channel.recv_exit_status()
-                if code!=0:fail('VPS tar 压缩失败（退出码 '+str(code)+'）：'+errors.decode('utf-8','replace')[:500])
-                break
-            if time.monotonic()-last>max(300,remote.cfg['timeout']):fail('VPS 压缩/传输长时间无响应')
+                if code!=0:fail(stage+' 执行失败（退出码 '+str(code)+'）')
+                return total
+            if time.monotonic()-last>max(timeout,remote.cfg['timeout']):fail(stage+' 长时间无响应')
             if not moved:time.sleep(.05)
-        if not total:fail('VPS 未返回压缩包')
     finally:channel.close()
 
-def walk(storage,items):
+def native_tar(storage,items,out,report,options=None):
+    """Run tar on the pinned SSH host. Stream stdout, drain stderr, never invoke a local shell."""
+    remote=storage.remote
+    if not remote.sftp or remote.ssh is None:fail('原地压缩需要 SFTP/SSH')
+    options=options or {}
+    # gzip level is chosen by tar's compressor; all paths and patterns are shell quoted.
+    args=['tar','-cf','-','-I','gzip -'+str(options.get('compression_level',6))]
+    for pattern in options.get('exclude',[]):
+        args.append('--exclude='+pattern)
+    for item in items:
+        p=item['path'];remote.verify(p,directory=item['directory'])
+        absolute=remote.absolute(p)
+        parent,_,base=absolute.rpartition('/')
+        args.extend(['-C',parent or '/', './'+base])
+    total=0
+    def add(chunk):
+        nonlocal total
+        out.write(chunk);total+=len(chunk);report('VPS 原地压缩并传输',total,None)
+    ssh_command(remote,' '.join(shlex.quote(x) for x in args),add,stage='VPS tar 压缩')
+    if not total:fail('VPS 未返回压缩包')
+
+def excluded(member,patterns):
+    name=member.rstrip('/')
+    parts=name.split('/')
+    return any(fnmatch.fnmatchcase(name,p.rstrip('/')) or fnmatch.fnmatchcase(name.rsplit('/',1)[-1],p.rstrip('/')) or any(fnmatch.fnmatchcase('/'.join(parts[i:]),p.rstrip('/')) for i in range(len(parts))) for p in patterns)
+
+def walk(storage,items,patterns=()):
     import unified_sync as u
     for item in items:
         root=item['path']; base=root.rsplit('/',1)[-1]
@@ -91,6 +106,7 @@ def walk(storage,items):
         stack=[(root,base,e)]
         while stack:
             p,member,e=stack.pop()
+            if excluded(member,patterns):continue
             yield p,member,e
             if e['directory']:
                 rows=u.children(storage,p)
@@ -99,15 +115,18 @@ def walk(storage,items):
                     if q.rpartition('/')[0]!=p:fail('目录路径越界')
                     stack.append((q,member+'/'+q.rsplit('/',1)[-1],child))
 
-def make_archive(storage,items,out,report):
+def make_archive(storage,items,out,report,options=None):
+    options=options or {}
+    patterns=options.get('exclude',[])
+    level=options.get('compression_level',6)
     if storage.kind=='server' and storage.remote.sftp:
-        native_tar(storage,items,out,report)
+        native_tar(storage,items,out,report,options)
         return
     count=0;total=0
     if storage.kind=='server':
         # FTP has no SSH shell. Stage one file at a time on disk for TAR.GZ.
-        with gzip.GzipFile(fileobj=out,mode='wb',mtime=0) as gz, tarfile.open(fileobj=gz,mode='w|') as archive:
-            for p,name,e in walk(storage,items):
+        with gzip.GzipFile(fileobj=out,mode='wb',mtime=0,compresslevel=level) as gz, tarfile.open(fileobj=gz,mode='w|') as archive:
+            for p,name,e in walk(storage,items,patterns):
                 info=tarfile.TarInfo(name);info.mode=0o755 if e['directory'] else 0o644
                 if e['directory']:
                     info.type=tarfile.DIRTYPE;archive.addfile(info)
@@ -117,13 +136,14 @@ def make_archive(storage,items,out,report):
                         archive.addfile(info,temp);total+=info.size
                 count+=1;report('流式压缩 · '+str(count)+' 项',total,None)
     else:
-        with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,allowZip64=True) as archive:
-            for p,name,e in walk(storage,items):
+        with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,allowZip64=True,compresslevel=level) as archive:
+            for p,name,e in walk(storage,items,patterns):
                 if storage.kind=='local':
                     info=zipfile.ZipInfo.from_file(storage.locate(p),name,strict_timestamps=False)
                     info.compress_type=zipfile.ZIP_DEFLATED
                 else:
                     info=zipfile.ZipInfo(name+('/' if e['directory'] else ''));info.compress_type=zipfile.ZIP_DEFLATED
+                info._compresslevel=level
                 if e['directory']:archive.writestr(info,b'')
                 else:
                     with archive.open(info,'w',force_zip64=True) as dest:
@@ -144,7 +164,75 @@ def existing(storage,p):
     return bool(e)
 
 def target_digest(storage,p):
+    if storage.kind=='server' and getattr(storage.remote,'sftp',False) and getattr(storage.remote,'ssh',None):
+        remote=storage.remote;remote.verify(p)
+        result=bytearray()
+        def add(chunk):
+            if len(result)+len(chunk)>4096:fail('SSH SHA-256 返回异常')
+            result.extend(chunk)
+        try:
+            # stdin redirection avoids filename escaping in sha256sum output.
+            ssh_command(remote,'sha256sum < '+shlex.quote(remote.absolute(p)),add,stage='VPS 本地 SHA-256')
+            match=re.fullmatch(rb'([0-9a-fA-F]{64})[ \t]+-\r?\n?',bytes(result))
+            if match:return match.group(1).decode().lower()
+        except Exception:
+            # Restricted SSH shells may disallow exec; retain the streaming verification fallback.
+            pass
     h=hashlib.sha256();stream_source(storage,p,h.update);return h.hexdigest()
+
+def scan_source(storage,items,options):
+    """Metadata preflight; returns a stable signature and total regular-file bytes."""
+    rows=[];total=0;stable=options.get('stable_seconds',0);patterns=options.get('exclude',[])
+    for p,member,e in walk(storage,items,patterns):
+        modified=e.get('modified');size=e.get('size');directory=e['directory']
+        token=None
+        if storage.kind=='server':
+            token=storage.remote.entry_token(p,directory=directory)
+        if not directory:
+            if type(size) is int:total+=size
+            if stable:
+                if isinstance(modified,(int,float)):
+                    modified_time=modified/1e9 if modified>1e15 else modified
+                elif isinstance(modified,str) and re.fullmatch(r'\d{14}(?:\.\d+)?',modified):
+                    modified_time=datetime.strptime(modified[:14],'%Y%m%d%H%M%S').replace(tzinfo=timezone.utc).timestamp()
+                else:fail('源文件缺少可靠修改时间，已停止稳定性检查')
+                if time.time()-modified_time<stable:fail('源文件尚未达到稳定等待时间：'+p)
+        rows.append([p,directory,size,modified,token])
+    return hashlib.sha256(json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode()).hexdigest(),total
+
+ARCHIVE_EXTENSIONS=('.tar.gz','.tgz','.tar.bz2','.tbz2','.tar.xz','.txz','.tar.zst','.zip','.7z','.rar','.gz','.bz2','.xz','.zst','.tar')
+def direct_file(items,options,separate):
+    mode=options.get('file_mode','compress')
+    if not separate or len(items)!=1 or items[0]['directory']:
+        if mode=='direct':fail('直接上传仅支持分别上传的普通文件')
+        return False
+    return mode=='direct' or (mode=='smart' and items[0]['path'].lower().endswith(ARCHIVE_EXTENSIONS))
+
+def check_space(reserve,expected=0):
+    if shutil.disk_usage(tempfile.gettempdir()).free<reserve+expected:fail('IP Sync 临时磁盘空间不足，请释放空间后重试')
+
+class CheckedSpool:
+    def __init__(self,stream,reserve):
+        self.stream=stream;self.reserve=reserve;self.next_check=0
+    def __getattr__(self,name):return getattr(self.stream,name)
+    def write(self,data):
+        if self.stream.tell()>=self.next_check:
+            check_space(self.reserve,len(data));self.next_check=self.stream.tell()+8*CHUNK
+        return self.stream.write(data)
+
+def reconnect(storage):
+    if storage.kind=='server':
+        storage.__exit__(None,None,None);storage.__enter__()
+    elif storage.kind in ('webdav','github'):
+        storage.client.session.close()
+        storage.client=core.WebDAV(storage.cfg) if storage.kind=='webdav' else core.GitHub(storage.cfg)
+
+def run_hook(storage,options,key):
+    command=options.get(key,'').strip()
+    if not command:return
+    if storage.kind!='server' or not storage.remote.sftp:fail('VPS 执行命令仅支持 SSH/SFTP')
+    ssh_command(storage.remote,command,lambda chunk:None,timeout=options.get('hook_timeout',300),stage='VPS '+key)
+
 
 def dav_version(storage,p):
     c=storage.cfg
@@ -154,13 +242,17 @@ def dav_version(storage,p):
         return tag
 
 class ProgressReader:
-    def __init__(self,stream,report,size):
-        self.stream=stream;self.report=report;self.size=size
+    def __init__(self,stream,report,size,rate=0):
+        self.stream=stream;self.report=report;self.size=size;self.rate=rate;self.started=time.monotonic();self.sent=0
     def __getattr__(self,name):return getattr(self.stream,name)
     def read(self,n=-1):
-        data=self.stream.read(n);self.report('正在上传',self.stream.tell(),self.size);return data
+        data=self.stream.read(n);self.sent+=len(data)
+        if self.rate and data:
+            wait=self.sent/self.rate-(time.monotonic()-self.started)
+            if wait>0:time.sleep(wait)
+        self.report('正在上传',self.stream.tell(),self.size);return data
 
-def upload(storage,p,stream,digest,policy,report):
+def upload(storage,p,stream,digest,policy,report,rate=0):
     import unified_sync as u
     u.ensure_directory(storage,p.rpartition('/')[0])
     found=existing(storage,p)
@@ -170,7 +262,7 @@ def upload(storage,p,stream,digest,policy,report):
         if policy=='skip':return 'skipped'
         if policy!='overwrite':fail('目标压缩包已存在：'+p)
     else:actual=None
-    size=size_of(stream);reader=ProgressReader(stream,report,size)
+    size=size_of(stream);reader=ProgressReader(stream,report,size,rate)
     if storage.kind=='local':
         target=storage.locate(p)
         fd,tmp=tempfile.mkstemp(prefix='.ipsync-archive-',dir=target.parent)
@@ -233,7 +325,7 @@ def delete_owned(storage,p,digest):
         else:storage.remote.remove_entry(p)
     return not existing(storage,p)
 
-def cleanup_source(storage,sources,spool,report):
+def cleanup_source(storage,sources,spool,report,direct=False,patterns=()):
     """Only remove ordinary files represented by the verified archive. Keep directories.
     Never follow links, and never remove a changed or newly discovered source file.
     """
@@ -244,31 +336,36 @@ def cleanup_source(storage,sources,spool,report):
     spool.seek(0)
     # Validate archive members and build a path/digest manifest before any deletion.
     files={};unsupported=set();seen=set()
-    with tarfile.open(fileobj=spool,mode='r|gz') as archive:
-        for member in archive:
-            name=member.name
-            while name.startswith('./'):name=name[2:]
-            name=name.rstrip('/')
-            parts=name.split('/')
-            if not name or any(p in ('','.','..') for p in parts) or '\\' in name or any(ord(c)<32 or ord(c)==127 for c in name):
-                fail('压缩包含不安全路径，源文件全部保留')
-            item=roots.get(parts[0])
-            if item is None or (len(parts)>1 and not item['directory']):
-                fail('压缩包路径与源端配置不匹配，源文件全部保留')
-            p=item['path']+('/'+'/'.join(parts[1:]) if len(parts)>1 else '')
-            if p in seen:fail('压缩包存在重复路径，源文件全部保留')
-            seen.add(p)
-            if member.isdir():continue
-            if not member.isfile():
-                unsupported.add(p);continue
-            f=archive.extractfile(member)
-            if f is None:fail('压缩包文件无法校验，源文件全部保留')
-            h=hashlib.sha256()
-            while chunk:=f.read(CHUNK):h.update(chunk)
-            files[p]=h.hexdigest()
+    if direct:
+        if len(sources)!=1 or sources[0]['directory']:fail('直接上传清理范围无效')
+        files[sources[0]['path']]=digest_stream(spool)
+    else:
+        with tarfile.open(fileobj=spool,mode='r|gz') as archive:
+            for member in archive:
+                name=member.name
+                while name.startswith('./'):name=name[2:]
+                name=name.rstrip('/')
+                parts=name.split('/')
+                if not name or any(p in ('','.','..') for p in parts) or '\\' in name or any(ord(c)<32 or ord(c)==127 for c in name):
+                    fail('压缩包含不安全路径，源文件全部保留')
+                item=roots.get(parts[0])
+                if item is None or (len(parts)>1 and not item['directory']):
+                    fail('压缩包路径与源端配置不匹配，源文件全部保留')
+                p=item['path']+('/'+'/'.join(parts[1:]) if len(parts)>1 else '')
+                if p in seen:fail('压缩包存在重复路径，源文件全部保留')
+                seen.add(p)
+                if member.isdir():continue
+                if not member.isfile():
+                    unsupported.add(p);continue
+                f=archive.extractfile(member)
+                if f is None:fail('压缩包文件无法校验，源文件全部保留')
+                h=hashlib.sha256()
+                while chunk:=f.read(CHUNK):h.update(chunk)
+                files[p]=h.hexdigest()
     # Do not follow symlinks/hardlinks; their source paths are left intact.
     retained+=len(unsupported)
     for p,digest in files.items():
+        if excluded(p,patterns):retained+=1;continue
         report('正在清理已备份源文件（已删除 '+str(removed)+'，保留 '+str(retained)+'）',0,None)
         try:
             if not remote.occupied(p):continue
@@ -306,7 +403,7 @@ def execute(manager,j,a,b):
     if policy=='timestamp' or (policy=='legacy' and scheduled):
         bp=u.join(bp,stamp) if separate else bp[:-len(suffix)]+'-'+stamp+suffix
     items=j.get('selections') or [{'path':j['a']['path'],'directory':j['directory']}]
-    tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+suffix)) for item in items] if separate else [(items,bp)]
+    tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+('' if direct_file([item],options,True) else suffix))) for item in items] if separate else [(items,bp)]
     run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled}
     # Every successful output is checkpointed. Retention never enumerates or deletes unrelated files.
     if pending is None:history.append(run)
@@ -328,8 +425,12 @@ def execute(manager,j,a,b):
             manager.jobs[j['id']]['archive_history']=history.copy()
             manager.persist()
     uploaded=skipped=removed=retained=0
+    reserve=options.get('reserve_mib',0)*CHUNK;started=time.monotonic()
     try:
+        if pending is None:run_hook(a,options,'before_command')
         for index,(sources,target) in enumerate(tasks,1):
+            direct=direct_file(sources,options,separate)
+            if direct and excluded(sources[0]['path'],options.get('exclude',[])):skipped+=1;continue
             for item in sources:
                 if manager.same(a,b,{**j['a'],'path':item['path']},{**j['b'],'path':target}):fail('压缩源与目标重叠')
             report('准备压缩',force=True)
@@ -341,7 +442,7 @@ def execute(manager,j,a,b):
                         with tempfile.TemporaryFile() as previous:
                             stream_source(b,completed['path'],previous.write)
                             if digest_stream(previous)!=completed['digest']:fail('目标压缩包变化，源文件保留')
-                            count,left=cleanup_source(a,sources,previous,report)
+                            count,left=cleanup_source(a,sources,previous,report,completed.get('direct',False),options.get('exclude',[]))
                         removed+=count;retained+=left;completed['source_cleanup_done']=True;checkpoint()
                     skipped+=1;continue
                 # Do not overwrite a previously successful output that was externally changed.
@@ -351,15 +452,30 @@ def execute(manager,j,a,b):
                 # A scheduled cleanup job may have consumed all selected files on its previous run.
                 sources=[item for item in sources if a.remote.occupied(item['path'])]
                 if not sources:skipped+=1;continue
-                if not any(not e['directory'] for _,_,e in walk(a,sources)):
+                if not any(not e['directory'] for _,_,e in walk(a,sources,options.get('exclude',[]))):
                     skipped+=1;continue
+            signature=None;source_bytes=None
+            if a.kind=='server' and (options.get('fast_check') or options.get('stable_seconds') or direct):
+                report('检查源文件变化及稳定性',force=True)
+                signature,source_bytes=scan_source(a,sources,options)
+                if options.get('fast_check') and options.get('skip_unchanged') and not clean_source:
+                    prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('signature')==signature and f.get('direct',False)==direct),None)
+                    if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==prior['digest']:
+                        skipped+=1;continue
+            check_space(reserve,source_bytes or 0 if direct else 0)
             with tempfile.TemporaryFile() as spool:
                 for attempt in range(options.get('retries',2)+1):
                     try:
-                        spool.seek(0);spool.truncate();make_archive(a,sources,spool,report);break
+                        spool.seek(0);spool.truncate();checked=CheckedSpool(spool,reserve)
+                        if direct:
+                            stream_source(a,sources[0]['path'],checked.write)
+                        else:make_archive(a,sources,checked,report,options)
+                        if signature is not None and scan_source(a,sources,options)[0]!=signature:fail('源文件在压缩或读取期间发生变化，保留源文件')
+                        break
                     except Exception:
                         if attempt>=options.get('retries',2):raise
                         report('压缩失败，正在重试 '+str(attempt+1),force=True);time.sleep(min(8,2**attempt))
+                        if options.get('reconnect',True):reconnect(a)
                 size=size_of(spool);digest=digest_stream(spool)
                 if options.get('skip_unchanged'):
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
@@ -367,28 +483,30 @@ def execute(manager,j,a,b):
                         record=dict(prior);record['source_cleanup_done']=False;run['files'].append(record);checkpoint()
                         if clean_source:
                             if target_digest(b,prior['path'])!=digest:fail('目标校验失败，源文件保留')
-                            count,left=cleanup_source(a,sources,spool,report);removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
+                            count,left=cleanup_source(a,sources,spool,report,direct,options.get('exclude',[]));removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
                         skipped+=1;continue
                 for attempt in range(options.get('retries',2)+1):
                     try:
                         spool.seek(0)
-                        outcome=upload(b,target,spool,digest,policy,report)
+                        outcome=upload(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024) if options.get('upload_kib') else upload(b,target,spool,digest,policy,report)
                         break
                     except Exception:
                         if attempt>=options.get('retries',2):raise
                         report('上传失败，正在重试 '+str(attempt+1),force=True)
                         time.sleep(min(8,2**attempt))
+                        if options.get('reconnect',True):reconnect(b)
                 if outcome=='skipped':skipped+=1;continue
                 # Identical pre-existing files are not claimed unless this task already owns them.
                 record=None
                 if outcome=='uploaded' or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
-                    record={'path':target,'digest':digest,'size':size,'slot':index};run['files'].append(record);checkpoint()
+                    record={'path':target,'digest':digest,'size':size,'slot':index,'signature':signature,'direct':direct,'source_bytes':source_bytes,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);checkpoint()
                 if outcome=='uploaded':uploaded+=1
                 else:skipped+=1
                 # A same-name skip or unrelated identical file is never a deletion authorization.
                 if clean_source and record is not None:
                     if target_digest(b,target)!=digest:fail('目标校验失败，源文件保留')
                     count,left=cleanup_source(a,sources,spool,report);removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
+        run_hook(a,options,'after_command')
         run['complete']=True
         if not run['files']:history.remove(run)
         checkpoint()
@@ -413,6 +531,8 @@ def execute(manager,j,a,b):
     except Exception as exc:
         if not run['files'] and run in history:history.remove(run)
         checkpoint()
+        try:run_hook(a,options,'failure_command')
+        except Exception as hook_exc:core.LOG.warning('VPS 失败后命令未完成：%s',core.safe_error(hook_exc))
         fail('已上传 '+str(uploaded)+' 个；'+core.safe_error(exc))
     finally:
         with manager.lock:
