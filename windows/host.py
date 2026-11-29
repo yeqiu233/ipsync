@@ -68,7 +68,7 @@ def version(app=None):
     return re.search(r"server_version\s*=\s*['\"]SyncConsole/(\d+\.\d+\.\d+)", src).group(1)
 
 def vt(v):
-    if not re.fullmatch(r'\d+\.\d+\.\d+',v): raise ValueError('版本无效')
+    if not isinstance(v,str) or not re.fullmatch(r'\d+\.\d+\.\d+',v): raise RuntimeError('版本清单中的版本号无效')
     return tuple(map(int,v.split('.')))
 
 def environment():
@@ -174,7 +174,8 @@ def archive(sha):
         for chunk in response.iter_content(1024*1024):
             if buffer.tell()+len(chunk)>128*1024*1024:raise RuntimeError('更新包过大')
             buffer.write(chunk)
-        return zipfile.ZipFile(buffer)
+        try:return zipfile.ZipFile(buffer)
+        except zipfile.BadZipFile:raise RuntimeError('GitHub 返回的不是有效 ZIP 更新包，请检查代理及网络') from None
 
 def member(z,name):
     roots={p.split('/')[0] for p in z.namelist()}
@@ -182,12 +183,17 @@ def member(z,name):
     return next(iter(roots))+'/'+name
 
 def check():
-    r=github('/commits/main');r.raise_for_status();sha=r.json()['sha']
-    if not re.fullmatch('[a-f0-9]{40}',sha):raise RuntimeError('提交无效')
+    with github('/commits/main') as r:
+        try: info=r.json()
+        except ValueError: raise RuntimeError('GitHub 版本接口未返回有效 JSON，请检查 GitHub 代理或网络') from None
+    sha=info.get('sha') if isinstance(info,dict) else None
+    if not isinstance(sha,str) or not re.fullmatch('[a-f0-9]{40}',sha):raise RuntimeError('GitHub 版本接口缺少有效提交标识')
     with archive(sha) as z:
-        manifest=json.loads(z.read(member(z,'version.json')))
-        latest=manifest['version']
-        if manifest['channel']!='stable' or manifest['updater_protocol']!=1:raise RuntimeError('不兼容的更新协议')
+        try:manifest=json.loads(z.read(member(z,'version.json')))
+        except KeyError:raise RuntimeError('下载的源码包缺少 version.json，请检查 GitHub 代理是否返回正确源码包') from None
+        except (ValueError,UnicodeError):raise RuntimeError('下载的 version.json 内容无效') from None
+        if not isinstance(manifest,dict) or manifest.get('channel')!='stable' or manifest.get('updater_protocol')!=1:raise RuntimeError('不兼容的更新协议')
+        latest=manifest.get('version');vt(latest)
         if vt(latest)<=vt(version()):return sha,latest
         # Runtime/launcher changes require a new portable ZIP, never overwrite executables in place.
         for name in ('requirements.txt','windows/requirements.txt','windows/host.py','windows/IPSync.csproj','windows/Program.cs'):
@@ -246,7 +252,7 @@ def install(proc,port,sha,latest):
             steps.append('已恢复旧版')
             report('rolled_back',message='升级失败，已恢复上一版：'+reason,failure=reason,steps=steps)
         else:
-            JOURNAL.unlink();steps.append('更新完成')
+            JOURNAL.unlink(missing_ok=True);steps.append('更新完成')
             report('success',message='升级成功，请刷新页面',failure='',steps=steps)
             try:
                 atomic(ROOT/'version.json',{'version':latest,'channel':'stable','updater_protocol':1})
@@ -272,7 +278,12 @@ def main():
             if proc.poll() is not None:raise RuntimeError('后台意外退出')
             if REQUEST.exists():
                 try:
-                    obj=json.loads(REQUEST.read_text(encoding='utf-8'));REQUEST.unlink()
+                    try:raw=REQUEST.read_text(encoding='utf-8')
+                    except FileNotFoundError:continue
+                    REQUEST.unlink(missing_ok=True)
+                    try:obj=json.loads(raw)
+                    except ValueError:
+                        report('error',message='更新请求文件内容无效，请重新检查更新',failure='更新请求文件格式无效');continue
                     if not isinstance(obj,dict):continue
                     if obj.get('action')=='check':
                         report('checking',message='检查 GitHub 版本',steps=[],failure='')

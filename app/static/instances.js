@@ -57,7 +57,7 @@ function decode(hash){
  if(!list.some(y=>y.origin===current))throw Error('传入列表不包含当前实例');
  return list;
 }
-function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+function same(a,b){const known=new Set(b.map(x=>x.origin));return a.every(x=>known.has(x.origin));}
 function closePopover(){node('instancePopover').hidden=true;node('instanceToggle').setAttribute('aria-expanded','false');}
 function render(){
  const selected=instances.find(x=>x.origin===current),list=node('instanceList');
@@ -82,7 +82,7 @@ async function switchTo(origin,dialog){
  if(document.querySelector('dialog[open]'))throw Error('请先关闭正在使用的弹窗或编辑器');
  switching=true;render();
  try{
-  if(!await uiConfirm('切换到「'+item.name+'」\n'+item.origin+'\n当前页面将重新加载；请先关闭或保存文件编辑、终端等工作。各实例后台任务继续独立运行。将传递当前实例名称与地址列表，不传递凭据。'+(item.origin.startsWith('http:')?'\n注意：HTTP 登录未加密，仅在可信网络使用。':''),{title:'切换后端',confirmText:'切换',tone:'warning'}))return;
+  // The address was already explicitly trusted when added or imported.
   await ensureSaved();
   if(hasBusyFiles())throw Error('有文件操作正在执行，请完成后再切换');
   const fragment=encode(instances);if(fragment.length>16000)throw Error('实例列表过长，请缩短名称或地址');
@@ -120,10 +120,10 @@ async function reviewIncoming(){
  history.replaceState(history.state,'',location.pathname+location.search);
  try{
   const incoming=decode(hash);if(!incoming||same(incoming,instances))return;
-  const {d,body,footer}=editorModal('确认接收实例列表','来自切换链接，确认后保存到当前后端，其他设备也能读取');d.classList.add('instanceManagerDialog');
-  body.append(create('p','请检查下方所有实际地址。仅接受自己管理的可信服务器；不会导入任何账号、密码、Token 或任务数据。','muted'));
+  const {d,body,footer}=editorModal('确认接收实例列表','发现尚未接受的新后端地址，首次确认后保存至当前后端');d.classList.add('instanceManagerDialog');
+  body.append(create('p','仅首次接收新的后端地址时确认。已知地址不再重复提示；不会导入账号、密码、Token 或任务数据。','muted'));
   const list=create('div',undefined,'instanceImportList');for(const item of incoming){const row=create('div');row.append(create('strong',item.name+(item.origin===current?' · 当前实例':'')),create('small',item.origin,'muted'));list.append(row);}
-  body.append(list);footer.append(button('保留当前后端列表',()=>d.close()),button('接受并保存',async()=>{await persist(incoming);d.close();notice('已同步实例列表至当前后端');},'primary'));
+  body.append(list);footer.append(button('保留当前后端列表',()=>d.close()),button('接受并保存',async()=>{const existing=new Set(instances.map(x=>x.origin)),merged=[...instances,...incoming.filter(x=>!existing.has(x.origin))];if(merged.length>MAX)throw Error('合并后超过20个后端，请先移除不再使用的地址');await persist(merged);d.close();notice('已同步新的后端地址');},'primary'));
  }catch{notice('传入的实例列表无效，已忽略',true);}
 }
 node('instanceToggle').addEventListener('click',()=>{const p=node('instancePopover'),open=p.hidden;p.hidden=!open;node('instanceToggle').setAttribute('aria-expanded',String(open));});

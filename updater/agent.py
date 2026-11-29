@@ -93,7 +93,7 @@ def consume(project):
         except FileNotFoundError:
             return None
         except OSError:
-            os.unlink('update-request.json', dir_fd=fd)
+            with contextlib.suppress(FileNotFoundError):os.unlink('update-request.json', dir_fd=fd)
             return None
         with os.fdopen(n, 'rb') as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
@@ -104,7 +104,7 @@ def consume(project):
                     obj = json.loads(raw) if len(raw) <= 4096 else None
                 except ValueError:
                     obj = None
-        os.unlink('update-request.json', dir_fd=fd)
+        with contextlib.suppress(FileNotFoundError):os.unlink('update-request.json', dir_fd=fd)
         if not isinstance(obj, dict) or obj.get('action') not in ('check', 'install'):
             return None
         if obj['action'] == 'install':
@@ -132,6 +132,14 @@ class Agent:
     def current(self):
         return version((self.project/'app/webui.py').read_text())
 
+    def sync_manifest(self,target):
+        # App source remains the authoritative installed version. Repair a stale/missing root manifest.
+        path=self.project/'version.json'
+        obj={'version':target,'channel':'stable','updater_protocol':1}
+        if read_json(path)!=obj:
+            atomic_json(path,obj)
+            path.chmod(0o644)
+
     def report(self, **fields):
         self.status.update(fields, updated=int(time.time()),heartbeat=int(time.time()),check_mode='manual')
         publish(self.project, self.status)
@@ -143,8 +151,12 @@ class Agent:
         sha = self.git('rev-parse', 'FETCH_HEAD').decode().strip()
         if not SHA_RE.fullmatch(sha):
             raise RuntimeError('Git 提交标识无效')
-        manifest = json.loads(self.git('show', sha+':version.json'))
-        target = manifest['version']; version_tuple(target)
+        try: raw=self.git('show', sha+':version.json')
+        except RuntimeError:raise RuntimeError('Git 提交缺少 version.json 或版本清单不可读') from None
+        try:manifest=json.loads(raw)
+        except (ValueError,UnicodeError):raise RuntimeError('仓库 version.json 内容无效') from None
+        if not isinstance(manifest,dict):raise RuntimeError('仓库版本清单格式无效')
+        target = manifest.get('version'); version_tuple(target)
         if manifest.get('channel') != 'stable' or manifest.get('updater_protocol') != 1:
             raise RuntimeError('更新渠道或升级协议不兼容')
         if version(self.git('show', sha+':app/webui.py').decode()) != target:
@@ -216,6 +228,7 @@ class Agent:
             self.compose('start','webdav-github-sync')
             if not self.health(old):
                 raise RuntimeError('旧版本回滚后健康检查失败，请人工检查 Docker 日志')
+        self.sync_manifest(old)
         (STATE/'journal.json').unlink(missing_ok=True)
         self.report(phase='rolled_back',current=old,message='升级中断或失败，已恢复上一版本')
 
@@ -241,7 +254,8 @@ class Agent:
                 os.replace(folder/'app',self.project/'app')
                 self.compose('start','webdav-github-sync')
                 if not self.health(target):raise RuntimeError('新版本健康检查失败')
-                (STATE/'journal.json').unlink()
+                self.sync_manifest(target)
+                (STATE/'journal.json').unlink(missing_ok=True)
             except BaseException:
                 if (STATE/'journal.json').exists():self.recover()
                 else:self.compose('start','webdav-github-sync')
@@ -250,6 +264,7 @@ class Agent:
 
     def tick(self, bootstrap=False):
         self.recover()
+        self.sync_manifest(self.current())
         req=consume(self.project)
         if bootstrap: req={'action':'bootstrap'}
         if not req:

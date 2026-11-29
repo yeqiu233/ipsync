@@ -1,6 +1,7 @@
 'use strict';
 // Only explicit POST requests check GitHub or install. GET polls local status.
-let systemUpdate=null, updatePolling=false, updateRequested=false, updateSending=false, updateGeneration=0;
+let systemUpdate=null, updatePolling=false, updateRequested=false, updateSending=false, updateGeneration=0,updateInterruptedAt=0;
+const updateActive=()=>updateRequested||['queued','installing'].includes(systemUpdate?.phase);
 function updateDisplay(s){
   const mismatch=s.check_mode!=='manual'&&!['unconfigured','offline'].includes(s.phase);
   const states={unconfigured:['未配置','warn','尚未启用升级服务。'],offline:['服务离线','bad','升级服务未响应。'],queued:['等待处理','busy','正在等待升级服务…'],checking:['检查中','busy','正在检查更新…'],installing:['升级中','busy','正在升级，请勿关闭服务器。'],available:['发现新版本','warn','有新版本可用。'],ready:s.last_check?['已是最新','good','当前已是最新版本。']:['未检查','neutral','尚未检查更新。'],success:['升级成功','good','已升级至最新版本。'],rolled_back:['已回滚','bad','升级失败，已恢复上一版本。'],error:['操作失败','bad','操作失败，请查看详情。']};
@@ -34,9 +35,12 @@ async function refreshSystemUpdate(){
   try{
     const r=await fetch('/api/system-update',{cache:'no-store'});
     if(r.status===401&&updateRequested){location.reload();return;}
-    if(!r.ok)throw Error('更新服务暂不可用');
-    const s=await r.json();if(!updateSending&&generation===updateGeneration)showUpdateState(s);
-  }catch(e){if(!updateSending&&generation===updateGeneration){$('updateBadge').textContent=updateRequested?'等待恢复':'连接异常';$('updateBadge').dataset.tone=updateRequested?'busy':'bad';$('updateMessage').textContent=updateRequested?'升级中，正在等待服务恢复…':'暂时无法读取更新状态。';$('updateDetailMessage').textContent=e.message;$('updateCheck').disabled=true;$('updateInstall').disabled=true;}}
+    if(!r.ok)throw Error('更新服务暂不可用（HTTP '+r.status+'）');
+    const type=r.headers.get('content-type')||'';if(!type.toLowerCase().includes('application/json'))throw Error('更新服务返回了非 JSON 响应，请检查反向代理或登录状态');
+    let s;try{s=await r.json();}catch(_){throw Error('更新服务状态响应不完整');}
+    if(!s||typeof s!=='object'||typeof s.phase!=='string'||typeof s.current!=='string')throw Error('更新服务状态格式无效');
+    updateInterruptedAt=0;if(!updateSending&&generation===updateGeneration)showUpdateState(s);
+  }catch(e){if(!updateSending&&generation===updateGeneration){if(!updateInterruptedAt)updateInterruptedAt=Date.now();const waiting=updateActive()&&Date.now()-updateInterruptedAt<180000;$('updateBadge').textContent=waiting?'等待恢复':'连接异常';$('updateBadge').dataset.tone=waiting?'busy':'bad';$('updateMessage').textContent=waiting?'后端正在重启，正在等待服务恢复…':'暂时无法读取更新状态，请检查升级服务。';$('updateDetailMessage').textContent=waiting?'服务恢复后自动重新读取更新状态。':e.message;$('updateCheck').disabled=true;$('updateInstall').disabled=true;}}
   finally{updatePolling=false;}
 }
 async function sendUpdate(action){
@@ -50,8 +54,10 @@ async function sendUpdate(action){
       if(dirty||saving||saveFlight){notice('请先完成当前配置保存',true);return;}
       if(!await uiConfirm('升级到 V'+systemUpdate.latest+'？请先关闭全部文件编辑窗口。服务会短暂重启。',{title:'在线更新',confirmText:'立即升级',tone:'warning'}))return;
     }
-    const s=await api('/api/system-update',{action,...(action==='install'?{sha:systemUpdate.sha}:{})});
-    updateRequested=action==='install';systemUpdate=s;
+    const payload={action,...(action==='install'?{sha:systemUpdate.sha}:{})};
+    const r=await fetch('/api/system-update',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(payload)});
+    if(!r.ok){let msg='更新请求失败（HTTP '+r.status+'）';try{const error=await r.json();if(error.error)msg=error.error;}catch(_){}throw Error(msg);}
+    updateRequested=action==='install';let s;try{s=await r.json();}catch(_){systemUpdate={...systemUpdate,phase:'queued'};return;}if(s&&typeof s.phase==='string')systemUpdate=s;
   }catch(e){$('updateDetails').open=true;throw e;}
   finally{updateSending=false;showUpdateState(systemUpdate);refreshSystemUpdate();}
 }

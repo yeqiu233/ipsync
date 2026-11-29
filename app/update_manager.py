@@ -6,16 +6,21 @@ import re
 import tempfile
 import time
 
-VERSION = '1.12.43'
+VERSION = '1.12.44'
 
 
 def state(data):
     data=Path(data)
     try:
-        with (data/'update-status.json').open('rb') as f: result=json.loads(f.read(16384))
+        with (data/'update-status.json').open('rb') as f:
+            raw=f.read(262145)
+        if len(raw)>262144:raise ValueError('更新状态文件超出限制')
+        result=json.loads(raw)
         if not isinstance(result,dict) or result.get('phase') not in ('checking','installing','available','ready','success','error','rolled_back') or not isinstance(result.get('heartbeat'),(int,float)):raise ValueError()
-    except (OSError,ValueError):
+    except FileNotFoundError:
         return {'current':VERSION,'phase':'unconfigured','message':'Windows 升级服务尚未启动' if os.name=='nt' and os.getenv('IPSYNC_WINDOWS')=='1' else '未安装宿主机升级服务，请按首次安装说明启用'}
+    except (OSError,ValueError):
+        return {'current':VERSION,'phase':'offline','message':'更新状态文件暂不可读或内容不完整，请检查升级服务'}
     result={key:result[key] for key in ('phase','latest','sha','message','last_check','updated','heartbeat','check_mode','steps','failure') if key in result}
     result['current']=VERSION
     if time.time()-result.get('heartbeat',0)>1200:

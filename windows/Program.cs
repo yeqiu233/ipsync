@@ -25,11 +25,15 @@ sealed class Desktop : Form {
     Process? host;
     bool exiting;
     readonly HashSet<string> allowedBackends=new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> trustedBackends=new(StringComparer.OrdinalIgnoreCase);
+    string TrustFile=>Path.Combine(data,"desktop-trusted-backends.json");
+    void LoadTrust(){try{foreach(var value in JsonSerializer.Deserialize<string[]>(File.ReadAllText(TrustFile))??Array.Empty<string>()){if(Uri.TryCreate(value,UriKind.Absolute,out var u)&&(u.Scheme=="http"||u.Scheme=="https")&&u.UserInfo==""&&u.AbsolutePath=="/"&&u.Query==""&&u.Fragment=="")trustedBackends.Add(u.GetLeftPart(UriPartial.Authority));}}catch{}}
+    void SaveTrust(){try{var temp=TrustFile+".tmp";File.WriteAllText(temp,JsonSerializer.Serialize(trustedBackends));File.Move(temp,TrustFile,true);}catch{}}
     public Desktop(string root){
         this.root=root;data=Path.Combine(root,"data");ready=Path.Combine(data,"desktop-ready.json");
         Icon=brandIcon;tray.Icon=brandIcon;tray.Visible=true;
         Text="IP Sync";Width=1320;Height=880;MinimumSize=new Size(850,580);
-        Directory.CreateDirectory(data);
+        Directory.CreateDirectory(data);LoadTrust();
         Controls.Add(view);Controls.Add(status);status.BringToFront();
         var menu=new ContextMenuStrip();
         menu.Items.Add("打开 IP Sync",null,(_,_)=>ShowWindow());
@@ -106,7 +110,10 @@ sealed class Desktop : Form {
                     origins.Add(site);
                 }
                 if(!origins.Contains(from)||!origins.Contains(target))return false;
-                if(!allowed.Contains(target)&&MessageBox.Show(this,"在 IP Sync 内打开已绑定后端？\n"+target,"切换后端",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return false;
+                if(!allowed.Contains(target)&&!trustedBackends.Contains(target)){
+                    if(MessageBox.Show(this,"首次信任此后端？\n"+target+"\n后续切换不再询问。","首次后端授权",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return false;
+                    trustedBackends.Add(target);SaveTrust();
+                }
                 allowed.Add(target);return true;
             }catch{return false;}
         }
