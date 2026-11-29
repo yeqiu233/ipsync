@@ -404,10 +404,16 @@ class Manager:
                 path=sm.path(item.get('path',''));base=path.rsplit('/',1)[-1].casefold()
                 if base in seen:err('压缩对象名称重复，请分别创建任务')
                 seen.add(base);selections.append({'path':path,'directory':item.get('directory') is True})
+        group=obj.get('group')
+        if group is not None:
+            if not isinstance(group,str) or len(group)>60 or any(ord(ch)<32 for ch in group):err('任务分组无效')
+            group=group.strip()
         spec={k:obj[k] for k in ('plan_source','plan') if k in obj}
         task_plan.resolve(spec,self.read_plans())
-        return dict(**spec,name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
+        result=dict(**spec,name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
                     initial=initial,mirror=(not obj['incremental'] if mode=='oneway' and 'incremental' in obj else obj.get('mirror',False)),enabled=obj.get('enabled',True))
+        if group is not None:result['group']=group
+        return result
 
     def read_plans(self):
         path=self.console.path();stamp=(str(path),path.stat().st_mtime_ns)
@@ -503,7 +509,7 @@ class Manager:
                             if e['service']==g['service'] and e['profile_id']==g['profile_id'] and (e['service']!='github' or all(e.get(k)==g.get(k) for k in ('owner','repo','branch'))) and overlaps(e['path'],g['path']):
                                 err('任务路径与其他万物同源任务重叠，请避免循环同步')
                 unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory'))
-                j.update(id=ident,group=old.get('group','') if old else '',state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
+                j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
                 self.jobs[ident]=j
                 self.next[ident]=0
                 self.plan_deadlines.pop(ident,None)
