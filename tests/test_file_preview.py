@@ -59,7 +59,17 @@ class FilePreview(unittest.TestCase):
         dav.return_value.download.return_value=b'IP,region\n,USA\n'
         self.assertEqual(self.console.test_file(self.obj)['samples'],[])
         dav.return_value.download.return_value=b'IP\n'+b'1.1.1.1\n'*10
-        r=self.console.test_file(self.obj);self.assertEqual(r['count'],10);self.assertEqual(len(r['samples']),5)
+        r=self.console.test_file(self.obj);self.assertEqual(r['count'],10);self.assertEqual(len(r['samples']),10)
+    @patch('main.WebDAV')
+    def test_manual_ip_and_ten_preview_rows(self,dav):
+        dav.return_value.download.return_value=b'country,ip\n'+b'HK,1.1.1.1\n'*12
+        self.obj['task'].update(ip_column='B',output_fields=[{'column':'A','prefix':'#'}])
+        data=self.console.test_file(self.obj)
+        self.assertEqual(data['count'],12)
+        self.assertEqual(len(data['samples']),10)
+        result=self.console.format_sample({'task':self.obj['task'],'samples':data['samples']})
+        self.assertEqual([r['text'] for r in result['rows']],['1.1.1.1 #HK']*10)
+
     @patch('main.WebDAV')
     def test_invalid_encoding(self,dav):
         dav.return_value.download.return_value=b'IP\n\xff\n'

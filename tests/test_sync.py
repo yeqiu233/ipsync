@@ -75,7 +75,7 @@ class Tests(unittest.TestCase):
 
     def test_invalid_custom_config(self):
         import yaml
-        cases = [dict(ip_column='B'), dict(output_fields=[{'column': 'XFE'}]),
+        cases = [dict(ip_column='XFE'), dict(output_fields=[{'column': 'XFE'}]),
                  dict(output_fields=[{'column': 'H', 'suffix': '\n'}]),
                  dict(output_fields=[{'column': 'F', 'decimals': -1}]),
                  dict(output_fields=[{'column': 'H', 'typo': True}]),
@@ -87,6 +87,15 @@ class Tests(unittest.TestCase):
                 path.write_text(yaml.safe_dump(cfg), encoding='utf-8')
                 with self.assertRaises(SyncError):
                     load_config(path)
+
+    def test_manual_ip_column(self):
+        task = dict(self.task, source='x.csv', ip_column='B', output_fields=[{'column':'A','prefix':'#'}])
+        raw = b'country,ip\nHK,1.1.1.1\nUS,\nJP,8.8.8.8\n'
+        self.assertEqual(extract(raw, task), ['1.1.1.1 #HK', '8.8.8.8 #JP'])
+        from table_sync import extract_batch
+        labels, rows = extract_batch(raw, dict(task, table_mode='all'))
+        self.assertEqual(labels, ['日期','ip','country'])
+        self.assertEqual(rows, [['1.1.1.1','HK'],['8.8.8.8','JP']])
 
     def test_custom_invalid_number(self):
         task = dict(self.task, output_fields=[{'column': 'H', 'decimals': 2}])

@@ -325,8 +325,10 @@ def load_config(path, allow_no_tasks=False):
         for k in ('create_if_missing', 'remove_empty_lines'):
             if type(task[k]) is not bool:
                 raise SyncError(f'{name}: {k} 必须为布尔值')
-        if not isinstance(task['ip_column'], str) or task['ip_column'].upper() != 'A':
-            raise SyncError(f'{name}: IP 固定在 A 列')
+        if not isinstance(task['ip_column'], str):
+            raise SyncError(f'{name}: IP 列必须为文本列名')
+        task['ip_column'] = task['ip_column'].strip().upper()
+        col_index(task['ip_column'], f'{name}: IP 列')
         if kind in ('webdav_table', 'local_table') and task.get('table_mode','all') == 'all':
             pass  # Unused custom columns do not affect copying the entire row.
         elif 'output_fields' in task:
@@ -471,9 +473,9 @@ def output_spec(task):
     return indexed, separator
 
 
-def format_row(row, i, indexed, separator):
+def format_row(row, i, indexed, separator, ip_index=0):
     """Shared by real sync and preview: identical empty/zero/rounding rules."""
-    ip = clean_cell(row[0] if row else None)
+    ip = clean_cell(row[ip_index] if ip_index < len(row) else None)
     if not ip:
         return None
     parts = []
@@ -496,18 +498,19 @@ def format_row(row, i, indexed, separator):
 
 def extract(data, task):
     indexed, separator = output_spec(task)
-    cols = [0] + [index for index, _ in indexed]
+    ip_index = col_index(task.get('ip_column', 'A'), 'IP 列')
+    cols = [ip_index] + [index for index, _ in indexed]
     result = []
     invalid_ips = 0
     for i, row in enumerate(iter_rows(data, task, cols), task['start_row']):
-        line = format_row(row, i, indexed, separator)
+        line = format_row(row, i, indexed, separator, ip_index)
         if line is None:
             continue
-        if ip_key(clean_cell(row[0])) is None:
+        if ip_key(clean_cell(row[ip_index])) is None:
             invalid_ips += 1
         result.append(line)
     if invalid_ips:
-        LOG.warning('A列包含 %d 条非标准 IP，按原值输出；仅合法 IPv4/IPv6 参与 IP 去重', invalid_ips)
+        LOG.warning('指定 IP 列包含 %d 条非标准 IP，按原值输出；仅合法 IPv4/IPv6 参与 IP 去重', invalid_ips)
     return result
 
 
@@ -732,7 +735,7 @@ def run_task(task, cfg, dav, gh, state, data_dir, force=False, progress=None):
     lines = extract(raw, task)
     if progress is not None: progress['extracted'] = len(lines)
     if not lines:
-        LOG.warning('[%s] 表格没有 A 列有效内容，跳过且不修改 GitHub', task['name'])
+        LOG.warning('[%s] 指定 IP 列没有有效内容，跳过且不修改 GitHub', task['name'])
         return 'empty'
     local = ('\n'.join(lines) + '\n').encode('utf-8')
     content_hash = digest(local)

@@ -612,7 +612,7 @@ class Console:
         task = obj.get('task')
         if not isinstance(task, dict):
             raise core.SyncError('任务配置格式无效')
-        keys = ('source', 'sheet', 'start_row', 'csv_encoding', 'csv_delimiter')
+        keys = ('source', 'sheet', 'start_row', 'csv_encoding', 'csv_delimiter', 'ip_column')
         selected = {k: task[k] for k in keys if k in task}
         selected.update(name='文件测试', enabled=True, target='preview.txt')
         if formatting:
@@ -622,6 +622,8 @@ class Console:
                 selected.update(sync_type='webdav_table',table_mode=task.get('table_mode','all'),target='preview-target.xlsx')
         else:
             selected['output_fields'] = []
+            if not selected.get('ip_column'):
+                selected.pop('ip_column', None)
         candidate = {'webdav': {'url':'https://example.invalid'}, 'github': {'owner':'placeholder','repo':'placeholder'}, 'tasks':[selected]}
         if not formatting:
             if str(selected.get('source','')).startswith('server://'):
@@ -650,24 +652,28 @@ class Console:
         start = task['start_row']
         header, samples = [], []
         count = valid = width = data_width = 0
+        raw_ip = obj['task'].get('ip_column', 'A')
+        ip_index = core.col_index(task['ip_column'], 'IP 列') if raw_ip else None
         # Read actual cells, not just the currently selected output columns.
         # Header is the row immediately preceding the configured start row.
         first = max(1, start-1)
         try:
             for i, row in enumerate(core.iter_rows(raw, dict(task,start_row=first), None), first):
-                if i < start or (row and core.clean_cell(row[0])):
+                ip_value = core.clean_cell(row[ip_index]) if ip_index is not None and ip_index < len(row) else ''
+                has_record = bool(ip_value) if ip_index is not None else any(core.clean_cell(v) for v in row)
+                if i < start or has_record:
                     n = len(row)
                     while n and row[n-1] in (None,''): n -= 1
                     data_width = max(data_width,n)
-                if i < start or len(samples) < 5:
+                if i < start or len(samples) < 10:
                     cells = [core.clean_cell(v) for v in row]
                     while cells and not cells[-1]: cells.pop()
                     if i < start: header = cells
-                # Count non-empty A rows across entire sheet, including gaps.
-                if i >= start and row and core.clean_cell(row[0]):
+                # Count records in the selected IP column, or nonempty rows before selection.
+                if i >= start and has_record:
                     count += 1
-                    valid += core.ip_key(core.clean_cell(row[0])) is not None
-                    if len(samples) < 5:
+                    valid += core.ip_key(ip_value) is not None
+                    if len(samples) < 10:
                         samples.append({'row':i,'cells':cells})
                 width = max(width, len(row))
         except UnicodeError:
@@ -684,7 +690,7 @@ class Console:
     def format_sample(self, obj):
         task = self.preview_config(obj, formatting=True)['tasks'][0]
         samples = obj.get('samples')
-        if not isinstance(samples,list) or len(samples)>5:
+        if not isinstance(samples,list) or len(samples)>10:
             raise core.SyncError('预览样本无效')
         if tables.is_table(task):
             indexed, separator = [], ''
@@ -706,7 +712,7 @@ class Console:
                         values += [None]*max(0,width-len(values))
                     line = tables.text_preview([values],task=task).rstrip('\n') if values is not None else ''
                 else:
-                    line = core.format_row(item['cells'], item['row'], indexed, separator)
+                    line = core.format_row(item['cells'], item['row'], indexed, separator, core.col_index(task['ip_column'], 'IP 列'))
                 entry = {'row':item['row'],'text':line or ''}
                 if tables.is_table(task) and values is not None:
                     entry['cells'] = [tables.date_text(tables.date.today()), *[core.clean_cell(v) for v in tables.display_values(values,task)]]
@@ -1313,7 +1319,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.12.21'
+        server_version = 'SyncConsole/1.12.22'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):

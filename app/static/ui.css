@@ -2041,3 +2041,47 @@ dialog.modernUnifiedDialog[open]>.externalEditorBody{flex:1 1 auto;min-height:0;
 .logSubNav .moduleNavButton{min-height:30px;padding:5px 11px;font-size:12px}
 .logCategoryNav{gap:7px;flex-wrap:wrap}
 @media(max-width:680px){.logSubNav{gap:5px;padding:7px}.logSubNav>span{flex:1 1 100%;margin:0}.logSubNav .moduleNavButton{flex:1 1 auto}}
+
+/* V1.12.22 — UI-001 output composition, scoped to this dialog only. */
+dialog.outputLayoutV122[open]{width:min(1360px,calc(100vw - 24px));height:min(1100px,calc(100dvh - 24px));max-height:calc(100dvh - 24px)}
+dialog.outputLayoutV122[open]>.externalEditorHead,dialog.outputLayoutV122[open]>.externalEditorFoot{flex:none;padding:14px 20px}
+dialog.outputLayoutV122[open]>.externalEditorBody{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1.28fr) minmax(0,1fr);grid-template-rows:clamp(174px,23dvh,250px) minmax(0,1fr);grid-template-areas:"source source" "fields preview";align-content:stretch;align-items:stretch;gap:12px;padding:12px 16px;overflow:hidden}
+.outputLayoutV122 .taskOptionCard{display:flex;flex-direction:column;min-height:0;min-width:0;gap:10px;padding:12px;background:var(--surface);border-radius:10px}
+.outputLayoutV122 .outputSectionTitle{display:flex;align-items:center;gap:7px;font-size:14px;margin:0;min-width:0;font-weight:650}
+.outputLayoutV122 .outputSectionIcon{display:grid;place-items:center;width:26px;height:26px;flex:none;background:var(--soft);color:var(--accent);border-radius:7px;font-size:17px}
+.outputLayoutV122 .outputSourceHead,.outputLayoutV122 .planSectionHead{flex:none;min-height:30px}
+.outputLayoutV122 .outputSourceHead .testFileButton,.outputLayoutV122 .planSectionHead button{font-size:12px;min-height:32px;padding:6px 12px}
+.outputLayoutV122 .outputSourceResult{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;padding:8px;gap:6px;background:var(--surface2);overflow:hidden}
+.outputLayoutV122 .outputSourceResult .outputSourceTableScroll{flex:1;min-height:0;max-height:none;overflow:auto}
+.outputLayoutV122 .outputSourceTable th,.outputLayoutV122 .outputSourceTable td{font-size:11px;padding:5px 8px}
+.outputLayoutV122 .outputEmptyState{display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;gap:6px;text-align:center;min-height:0}
+.outputLayoutV122 .outputEmptyIcon{font-size:32px;color:var(--accent);line-height:1}
+.outputLayoutV122 .outputEmptyState strong{font-size:16px;color:var(--text)}
+.outputLayoutV122 .outputFieldConfig{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:start;gap:12px;padding:11px;background:var(--surface2);border:1px solid var(--line);border-radius:9px;flex:none}
+.outputLayoutV122 .outputModeBox,.outputLayoutV122 .outputIpBox{display:flex;flex-direction:column;gap:7px;min-width:0}
+.outputLayoutV122 .outputIpBox{border-left:1px solid var(--line);padding-left:12px}
+.outputLayoutV122 .outputFieldConfig .field{min-width:0;max-width:none;width:100%;gap:5px}
+.outputLayoutV122 .outputFieldConfig .field>small{font-size:11px;line-height:1.3}
+.outputLayoutV122 .outputFieldConfig input,.outputLayoutV122 .outputFieldConfig select{min-height:34px;font-size:12px;padding:5px 9px}
+.outputLayoutV122 .outputFieldGrid{display:flex;flex-direction:column;min-height:0;flex:1;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:var(--surface2)}
+.outputLayoutV122 .outputFieldGrid[hidden]{display:none!important}
+.outputLayoutV122 .outputFieldHeader,.outputLayoutV122 .outputFieldRow{display:grid;grid-template-columns:24px minmax(0,.8fr) minmax(0,1fr) minmax(0,1fr) minmax(0,.75fr) 86px;gap:6px;align-items:center;padding:6px 8px}
+.outputLayoutV122 .outputFieldHeader{flex:none;border-bottom:1px solid var(--line);font-size:12px;font-weight:600}
+.outputLayoutV122 .outputFieldHeader span:last-child{text-align:center}
+.outputLayoutV122 .outputRows{display:flex;flex-direction:column;gap:0;min-height:0;flex:1;max-height:none;overflow:auto;background:var(--surface)}
+.outputLayoutV122 .outputFieldRow{border:0;border-radius:0;border-bottom:1px solid var(--line);background:var(--surface2);flex:none;min-height:44px}
+.outputLayoutV122 .outputFieldRow .field>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.outputLayoutV122 .outputFieldRow input{width:100%;min-width:0;min-height:32px;font-size:12px}
+.outputLayoutV122 .outputFieldActions{display:flex;justify-content:flex-end;gap:3px}
+.outputLayoutV122 .outputFieldActions button{min-width:25px;min-height:29px;padding:3px;font-size:14px}
+.outputLayoutV122 .outputPreview{flex:none;min-height:35px;padding:7px;gap:5px}
+.outputLayoutV122 .outputChip{font-size:11px}
+.outputLayoutV122 .outputActualPreview{display:flex;flex-direction:column;flex:1;min-height:0;margin:0;padding:10px;border:1px dashed var(--line);border-radius:9px;background:var(--surface2);overflow:hidden}
+.outputLayoutV122 .outputActualPreview>b{font-size:12px;flex:none;margin-bottom:9px}
+.outputLayoutV122 .outputActualPreview .sampleLines{flex:1;min-height:0;max-height:none;overflow:auto;display:flex;flex-direction:column;gap:5px}
+.outputLayoutV122 .outputActualPreview .sampleLine{display:grid;grid-template-columns:65px minmax(0,1fr);align-items:center;flex:none;gap:6px;padding:0;border:0;min-height:28px}
+.outputLayoutV122 .sampleLine .outputLineText{display:block;min-width:0;max-width:100%;white-space:pre;overflow:hidden;text-overflow:ellipsis;font:500 11px/1.4 ui-monospace,SFMono-Regular,Consolas,"Microsoft YaHei",monospace;font-variant-numeric:tabular-nums;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);tab-size:2}
+.outputLayoutV122 .sampleLine .errorText{color:var(--bad)}
+@media(max-height:800px) and (min-width:861px){dialog.outputLayoutV122[open]>.externalEditorBody{grid-template-rows:175px minmax(0,1fr);gap:8px;padding:8px 12px}.outputLayoutV122 .taskOptionCard{padding:8px;gap:7px}.outputLayoutV122 .outputFieldConfig{padding:7px;gap:8px}.outputLayoutV122 .outputFieldRow{min-height:38px;padding-block:3px}.outputLayoutV122 .outputSectionIcon{width:22px;height:22px}.outputLayoutV122 .outputActualPreview .sampleLine{min-height:25px}.outputLayoutV122 .sampleLine .outputLineText{padding-block:4px}}
+@media(max-width:860px){dialog.outputLayoutV122[open]>.externalEditorBody{grid-template-columns:minmax(0,1fr);grid-template-rows:210px auto minmax(240px,auto);grid-template-areas:"source" "fields" "preview";overflow:auto;padding:10px}.outputLayoutV122 .outputFieldGrid{flex:none;min-height:246px;max-height:380px}.outputLayoutV122 .outputActualPreview{min-height:180px}.outputLayoutV122 .outputActualPreview .sampleLines{max-height:340px}}
+@media(max-width:500px){.outputLayoutV122 .outputFieldConfig{grid-template-columns:1fr}.outputLayoutV122 .outputIpBox{border-left:0;border-top:1px solid var(--line);padding:8px 0 0}.outputLayoutV122 .outputFieldHeader{display:none}.outputLayoutV122 .outputFieldRow{grid-template-columns:20px repeat(2,minmax(0,1fr));gap:5px}.outputLayoutV122 .outputFieldRow .field>span{position:static;width:auto;height:auto;overflow:visible;clip-path:none}.outputLayoutV122 .outputFieldRow>.field:nth-of-type(3){grid-column:2}.outputLayoutV122 .outputFieldActions{grid-column:2/-1}.outputLayoutV122 .outputFieldGrid{max-height:420px}.outputLayoutV122 .outputActualPreview .sampleLine{grid-template-columns:52px minmax(0,1fr)}}
