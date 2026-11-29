@@ -269,7 +269,7 @@ def cleanup_source(storage,sources,spool,report):
     # Do not follow symlinks/hardlinks; their source paths are left intact.
     retained+=len(unsupported)
     for p,digest in files.items():
-        report('正在清理已备份源文件',removed+retained,None,force=True)
+        report('正在清理已备份源文件（已删除 '+str(removed)+'，保留 '+str(retained)+'）',0,None)
         try:
             if not remote.occupied(p):continue
             before=remote.entry_token(p)
@@ -366,6 +366,7 @@ def execute(manager,j,a,b):
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==digest:
                         record=dict(prior);record['source_cleanup_done']=False;run['files'].append(record);checkpoint()
                         if clean_source:
+                            if target_digest(b,prior['path'])!=digest:fail('目标校验失败，源文件保留')
                             count,left=cleanup_source(a,sources,spool,report);removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
                         skipped+=1;continue
                 for attempt in range(options.get('retries',2)+1):
