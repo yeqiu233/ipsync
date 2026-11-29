@@ -251,4 +251,35 @@ class ResumeMultiTargetTests(unittest.TestCase):
             backup.remove_spool(path)
             self.assertFalse(path.exists())
 
+
+class ParallelArchiveTests(unittest.TestCase):
+    def test_parallel_requires_disjoint_vps_endpoints(self):
+        manager=unified.Manager.__new__(unified.Manager)
+        manager.endpoint_location=lambda e:((e['service'],e['profile_id']),e['path'])
+        def job(host,target):
+            return {'mode':'archive','a':{'service':'server','profile_id':host,'path':'data'},'b':{'service':'webdav','profile_id':'cloud','path':target}}
+        one=job('vps1','backup/one');two=job('vps2','backup/two')
+        self.assertTrue(manager.parallel_safe(one,two))
+        self.assertFalse(manager.parallel_safe(one,job('vps1','backup/two')))
+        self.assertFalse(manager.parallel_safe(one,job('vps2','backup/one/child')))
+        two['extra_targets']=[{'service':'webdav','profile_id':'cloud','path':'backup/one'}]
+        self.assertFalse(manager.parallel_safe(one,two))
+
+    def test_multi_target_failure_never_reaches_cleanup(self):
+        import io
+        import hashlib
+        class Destination:
+            kind='local'
+        targets=backup.MultiTarget([(Destination(),'one'),(Destination(),'two')],True,'.tar.gz')
+        stream=io.BytesIO(b'backup');digest=hashlib.sha256(b'backup').hexdigest()
+        # Inject a transport failure on the second individual upload; the
+        # composite operation must propagate it rather than report success.
+        original=backup.upload
+        def transport(storage,*args,**kwargs):
+            if storage is targets:return original(storage,*args,**kwargs)
+            if storage is targets.targets[1][0]:raise OSError('simulated disconnect')
+            return 'uploaded'
+        with patch.object(backup,'upload',side_effect=transport):
+            with self.assertRaises(OSError):backup.upload(targets,'one/backup.tar.gz',stream,digest,'timestamp',lambda *a:None)
+
 if __name__=='__main__':unittest.main()
