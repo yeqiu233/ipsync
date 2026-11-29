@@ -443,7 +443,7 @@ class Manager:
             patterns=options.get('exclude',[])
             if not isinstance(patterns,list) or len(patterns)>100 or any(not isinstance(x,str) or not x.strip() or len(x)>256 or any(ord(c)<32 for c in x) for x in patterns):err('排除规则无效，最多100项')
             extra['exclude']=patterns
-            for key in ('before_command','after_command','failure_command'):
+            for key in ('before_command','after_compress_command','after_command','failure_command'):
                 command=options.get(key,'')
                 if not isinstance(command,str) or len(command)>8192 or chr(0) in command:err('VPS 执行命令无效')
                 if command.strip() and a['service']!='server':err('备份执行命令仅支持 VPS 源端')
@@ -626,7 +626,15 @@ class Manager:
 
     def execute(self,j,resolution):
         with self.console.file_write_lock, ExitStack() as stack:
-            a=stack.enter_context(self.open(j['a'],j['mode']=='archive'));b=stack.enter_context(self.open(j['b'],j['mode']=='archive'))
+            def connect(ep):
+                archive=j['mode']=='archive';options=j.get('archive_options',{})
+                attempts=options.get('retries',2)+1 if archive and options.get('reconnect',True) else 1
+                for attempt in range(attempts):
+                    try:return stack.enter_context(self.open(ep,archive))
+                    except Exception:
+                        if attempt+1==attempts:raise
+                        time.sleep(min(8,2**attempt))
+            a=connect(j['a']);b=connect(j['b'])
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
             mode=j['mode'];directory=j['directory']
