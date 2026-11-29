@@ -48,10 +48,10 @@ def stream_source(storage,p,write):
     else:
         sm.stream_file(storage,p,write, GITHUB_LIMIT if storage.kind=='github' else float('inf'))
 
-def ssh_command(remote,command,write,timeout=300,stage='SSH'):
+def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None):
     """Drain both streams with inactivity timeout and bounded diagnostics."""
     channel=remote.ssh.get_transport().open_session(timeout=remote.cfg['timeout'])
-    last=time.monotonic(); errors=bytearray(); total=0
+    last=time.monotonic(); started=last; errors=bytearray(); total=0
     try:
         channel.exec_command(command)
         while True:
@@ -67,6 +67,7 @@ def ssh_command(remote,command,write,timeout=300,stage='SSH'):
                 code=channel.recv_exit_status()
                 if code!=0:fail(stage+' 执行失败（退出码 '+str(code)+'）')
                 return total
+            if hard_timeout and time.monotonic()-started>hard_timeout:fail(stage+' 超过执行时限')
             if time.monotonic()-last>max(timeout,remote.cfg['timeout']):fail(stage+' 长时间无响应')
             if not moved:time.sleep(.05)
     finally:channel.close()
@@ -182,7 +183,7 @@ def target_digest(storage,p):
 
 def scan_source(storage,items,options):
     """Metadata preflight; returns a stable signature and total regular-file bytes."""
-    rows=[];total=0;stable=options.get('stable_seconds',0);patterns=options.get('exclude',[])
+    rows=[['options',options.get('compression_level',6),options.get('file_mode','compress'),options.get('exclude',[])]];total=0;stable=options.get('stable_seconds',0);patterns=options.get('exclude',[])
     for p,member,e in walk(storage,items,patterns):
         modified=e.get('modified');size=e.get('size');directory=e['directory']
         token=None
@@ -231,7 +232,7 @@ def run_hook(storage,options,key):
     command=options.get(key,'').strip()
     if not command:return
     if storage.kind!='server' or not storage.remote.sftp:fail('VPS 执行命令仅支持 SSH/SFTP')
-    ssh_command(storage.remote,command,lambda chunk:None,timeout=options.get('hook_timeout',300),stage='VPS '+key)
+    ssh_command(storage.remote,command,lambda chunk:None,timeout=options.get('hook_timeout',300),stage='VPS '+key,hard_timeout=options.get('hook_timeout',300))
 
 
 def dav_version(storage,p):
@@ -404,6 +405,7 @@ def execute(manager,j,a,b):
         bp=u.join(bp,stamp) if separate else bp[:-len(suffix)]+'-'+stamp+suffix
     items=j.get('selections') or [{'path':j['a']['path'],'directory':j['directory']}]
     tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+('' if direct_file([item],options,True) else suffix))) for item in items] if separate else [(items,bp)]
+    if len({target.casefold() for _,target in tasks})!=len(tasks):fail('压缩或直传后目标文件名重复，请调整源对象')
     run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled}
     # Every successful output is checkpointed. Retention never enumerates or deletes unrelated files.
     if pending is None:history.append(run)
@@ -440,7 +442,7 @@ def execute(manager,j,a,b):
                     if clean_source and not completed.get('source_cleanup_done'):
                         # Re-read the verified target archive for cleanup after interruption.
                         with tempfile.TemporaryFile() as previous:
-                            stream_source(b,completed['path'],previous.write)
+                            stream_source(b,completed['path'],CheckedSpool(previous,reserve).write)
                             if digest_stream(previous)!=completed['digest']:fail('目标压缩包变化，源文件保留')
                             count,left=cleanup_source(a,sources,previous,report,completed.get('direct',False),options.get('exclude',[]))
                         removed+=count;retained+=left;completed['source_cleanup_done']=True;checkpoint()
@@ -475,7 +477,8 @@ def execute(manager,j,a,b):
                     except Exception:
                         if attempt>=options.get('retries',2):raise
                         report('压缩失败，正在重试 '+str(attempt+1),force=True);time.sleep(min(8,2**attempt))
-                        if options.get('reconnect',True):reconnect(a)
+                        if options.get('reconnect',True):
+                            with contextlib.suppress(Exception):reconnect(a)
                 size=size_of(spool);digest=digest_stream(spool)
                 if options.get('skip_unchanged'):
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
@@ -494,7 +497,8 @@ def execute(manager,j,a,b):
                         if attempt>=options.get('retries',2):raise
                         report('上传失败，正在重试 '+str(attempt+1),force=True)
                         time.sleep(min(8,2**attempt))
-                        if options.get('reconnect',True):reconnect(b)
+                        if options.get('reconnect',True):
+                            with contextlib.suppress(Exception):reconnect(b)
                 if outcome=='skipped':skipped+=1;continue
                 # Identical pre-existing files are not claimed unless this task already owns them.
                 record=None
@@ -505,8 +509,9 @@ def execute(manager,j,a,b):
                 # A same-name skip or unrelated identical file is never a deletion authorization.
                 if clean_source and record is not None:
                     if target_digest(b,target)!=digest:fail('目标校验失败，源文件保留')
-                    count,left=cleanup_source(a,sources,spool,report);removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
+                    count,left=cleanup_source(a,sources,spool,report,direct,options.get('exclude',[]));removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
         run_hook(a,options,'after_command')
+        run['elapsed_seconds']=round(time.monotonic()-started,2);run['uploaded']=uploaded;run['skipped']=skipped;run['source_removed']=removed;run['source_retained']=retained
         run['complete']=True
         if not run['files']:history.remove(run)
         checkpoint()
@@ -517,6 +522,7 @@ def execute(manager,j,a,b):
             keep_ids={id(x) for x in complete[-keep_count:]} if keep_count else set()
             for old in history[:]:
                 if old is run or not old.get('complete') or old.get('scope')!=scope:continue
+                old_parents={f['path'].rpartition('/')[0] for f in old['files']}
                 if not ((keep_count and id(old) not in keep_ids) or (keep_days and old['time']<time.time()-keep_days*86400)):continue
                 for f in old['files'][:]:
                     if f['path'] in protected or any(f['path']==n['path'] for newer in history[history.index(old)+1:] if newer.get('scope')==scope for n in newer['files']):
@@ -525,7 +531,16 @@ def execute(manager,j,a,b):
                         if delete_owned(b,f['path'],f['digest']):old['files'].remove(f)
                         else:core.LOG.warning('备份保留：目标内容已变化，跳过清理 %s',f['path'])
                     except Exception as exc:core.LOG.warning('备份保留清理失败：%s',core.safe_error(exc))
-                if not old['files']:history.remove(old)
+                if not old['files']:
+                    if options.get('clean_empty_dirs',True) and separate and old.get('stamp'):
+                        for parent in old_parents:
+                            if parent!=u.join(j['b']['path'],old['stamp']):continue
+                            try:
+                                if b.kind=='local':b.locate(parent).rmdir()
+                                elif b.kind=='server' and b.remote.sftp:b.remote.remove_entry(parent,directory=True)
+                                # WebDAV DELETE may recursively delete a concurrently added file; never use it on directories.
+                            except Exception:pass
+                    history.remove(old)
             checkpoint()
         return {},[],uploaded,'压缩上传完成：上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
     except Exception as exc:
