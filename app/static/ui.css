@@ -2041,3 +2041,5 @@ dialog.modernUnifiedDialog[open]>.externalEditorBody{flex:1 1 auto;min-height:0;
 .logSubNav .moduleNavButton{min-height:30px;padding:5px 11px;font-size:12px}
 .logCategoryNav{gap:7px;flex-wrap:wrap}
 @media(max-width:680px){.logSubNav{gap:5px;padding:7px}.logSubNav>span{flex:1 1 100%;margin:0}.logSubNav .moduleNavButton{flex:1 1 auto}}
+
+.outputSourceResult.fileTestResult{margin:0;padding:7px 8px;border-radius:8px}.outputSourceResult .fileTestHead{gap:6px}.outputSourceResult .fileTestHead .tag{font-size:10px;padding:3px 6px}.outputSourceResult>p{margin:2px 0;font-size:11px}
