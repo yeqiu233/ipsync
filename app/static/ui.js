@@ -38,13 +38,15 @@ const el = (tag, text, cls) => { const x = document.createElement(tag); if (text
 let cfg, revision, dirty = false, managed = false, paused = false, activeView = 'overview', logText = '', refreshBusy = false, logBusy = false, lastStatus;
 let logGeneration = 0, clearingLogs = false;
 let logRecords=[],logCategory='all',logUnifiedMode='all',logUnifiedExpanded=false,logLevel='all',logQuery='';
-const titles = {overview:'系统状态', tasksView:'任务管理', dnsView:'DNS 管理', filesView:'文件管理', terminalView:'在线终端', unifiedView:'万物同源', settings:'高级设置', logsView:'运行日志'};
+const titles = {overview:'系统状态', tasksView:'任务管理', dnsView:'DNS 管理', filesView:'文件管理', terminalView:'在线终端', unifiedArchiveView:'压缩上传', unifiedOnewayView:'单向同步', unifiedTwowayView:'双向同步', settings:'高级设置', logsView:'运行日志'};
 const labels = {waiting:'等待',running:'运行中',retrying:'等待重试',unchanged:'无变化',empty:'空表跳过',no_records:'无记录',baseline:'已建立基线',synced:'处理完成',recovered:'重试恢复',error:'失败'};
 let credentialEdits = {}, credentialStatus = {}, credentialValues = {}, savedConfig = null, saving = false;
 let saveFlight=null, saveError='', viewRequest=0, taskEditor=null, syncStatuses={};
 // Only completed configuration operations are submitted. Do not redraw live forms on save.
 let editingConfigField=null, configInputEvent=null, autoSaveTimer=null, autoSaveRequested=false, loadingConfig=false;
-const consoleViewKeys=['activeView','overviewGroup','activeProfiles','settingsPage'];
+const consoleViewKeys=['activeView','overviewGroup','activeProfiles','settingsPage','unifiedTab'];
+const unifiedViewRoutes={unifiedArchiveView:'archive',unifiedOnewayView:'oneway',unifiedTwowayView:'twoway'};
+function normalizeView(name){if(name==='unifiedView'){const mode=sessionRead('unifiedTab');return Object.keys(unifiedViewRoutes).find(key=>unifiedViewRoutes[key]===mode)||'unifiedArchiveView';}return name;}
 // Keep tab-specific navigation, with a last-used fallback for reopening a tab
 // during the same authenticated browser session. Login creates a fresh epoch.
 function syncViewEpoch(){try{const epoch=localStorage.getItem('ipsync.viewEpoch');if(epoch&&sessionStorage.getItem('ipsync.viewEpoch')!==epoch){for(const key of consoleViewKeys)sessionStorage.removeItem('ipsync.'+key);sessionStorage.setItem('ipsync.viewEpoch',epoch);}}catch(_){}}
@@ -183,10 +185,12 @@ function drawNavigation(){
   document.querySelector('.workspace').inert=open&&!pinned;
   $('navPin').setAttribute('aria-pressed',String(pinned));$('navPin').title=pinned?'取消固定':'固定功能栏';$('navPin').setAttribute('aria-label',$('navPin').title);
   $('settingsNav').classList.toggle('active',activeView==='settings');
+  $('unifiedSidebarNav').classList.toggle('active',Object.hasOwn(unifiedViewRoutes,activeView));
 }
 function setNavPinned(value){navPinned=value;try{localStorage.setItem('ipsync.navPinned',String(value));}catch(_){} }
 function closeNavigation(){if(navMedia.matches)setNavPinned(false);navDrawerOpen=false;drawNavigation();$('navOpen').focus({preventScroll:true});}
 function dismissOverlay(){if(navMedia.matches&&navPinned)return;const wasOpen=navDrawerOpen;navDrawerOpen=false;drawNavigation();if(wasOpen)$('navOpen').focus({preventScroll:true});}
+function toggleUnifiedNav(expand){$('unifiedNavChildren').hidden=!expand;$('unifiedSidebarNav').setAttribute('aria-expanded',String(expand));}
 function toggleSettingsNav(expand){$('settingsNavChildren').hidden=!expand;$('settingsNav').setAttribute('aria-expanded',String(expand));}
 function initFloatingNav(){const b=$('navOpen');let position=null,drag=null,suppress=false;try{const saved=JSON.parse(localStorage.getItem('ipsync.navFloatPosition')||'null');if(saved&&Number.isFinite(saved.x)&&Number.isFinite(saved.y))position=saved;}catch(_){}function bounds(x,y){return {x:Math.max(6,Math.min(innerWidth-b.offsetWidth-6,x)),y:Math.max(6,Math.min(innerHeight-b.offsetHeight-6,y))};}function place(){if(!position||b.hidden)return;const p=bounds(position.x,position.y);b.style.left=p.x+'px';b.style.top=p.y+'px';b.style.right='auto';b.style.bottom='auto';}function finish(e){if(!drag||e.pointerId!==drag.id)return;if(drag.moved){suppress=true;try{localStorage.setItem('ipsync.navFloatPosition',JSON.stringify(position));}catch(_){}setTimeout(()=>suppress=false,350);}drag=null;}b.addEventListener('pointerdown',e=>{if(e.button!==0)return;const q=b.getBoundingClientRect();drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:q.left,top:q.top,moved:false};b.setPointerCapture(e.pointerId);});b.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)<6)return;drag.moved=true;position=bounds(drag.left+dx,drag.top+dy);place();});b.addEventListener('pointerup',finish);b.addEventListener('pointercancel',finish);b.addEventListener('lostpointercapture',finish);b.addEventListener('click',e=>{if(suppress){e.preventDefault();e.stopImmediatePropagation();suppress=false;}},true);window.addEventListener('resize',place);new MutationObserver(place).observe(b,{attributes:true,attributeFilter:['hidden']});place();}
 function initNavigation(){initFloatingNav();
@@ -194,6 +198,7 @@ function initNavigation(){initFloatingNav();
   $('navClose').addEventListener('click',closeNavigation);$('navBackdrop').addEventListener('click',dismissOverlay);
   $('navPin').addEventListener('click',()=>{if(!navMedia.matches)return;setNavPinned(!navPinned);navDrawerOpen=true;drawNavigation();});
   $('settingsNav').addEventListener('click',()=>toggleSettingsNav($('settingsNavChildren').hidden));
+  $('unifiedSidebarNav').addEventListener('click',()=>toggleUnifiedNav($('unifiedNavChildren').hidden));
   document.querySelectorAll('[data-setting]').forEach(b=>b.addEventListener('click',()=>view('settings',b.dataset.setting)));
   navMedia.addEventListener('change',()=>{navDrawerOpen=false;drawNavigation();});
   document.addEventListener('keydown',e=>{if(!document.body.classList.contains('navOverlayOpen')||document.querySelector('dialog[open]'))return;if(e.key==='Escape'){e.preventDefault();dismissOverlay();}else if(e.key==='Tab'){const list=[...$('appSidebar').querySelectorAll('button:not(:disabled)')].filter(b=>b.getClientRects().length);const first=list[0],last=list.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
@@ -212,17 +217,21 @@ function selectSettingPage(key){
   if(activeSetting==='update'&&typeof refreshSystemUpdate==='function')refreshSystemUpdate();
 }
 async function view(name,setting){
+  name=normalizeView(name);
   if(!Object.hasOwn(titles,name))return;
   if(name==='settings'&&['server','update'].includes(setting||sessionRead('settingsPage'))){const legacy=setting||sessionRead('settingsPage');sessionWrite('settingsPage','webdav');if(legacy==='server'){await view('terminalView');window.ipTerminal?.hosts();}else window.openUpdateDialog?.();return;}
   const nextSetting=name==='settings'?(setting||sessionRead('settingsPage')||'webdav'):activeSetting;
   const request=++viewRequest;
   if((name!==activeView||nextSetting!==activeSetting)&&cfg&&(dirty||saving)){try{await ensureSaved();}catch(e){fail(e);return;}if(request!==viewRequest)return;}
   activeView=name;sessionWrite('activeView',name);
-  for(const key of Object.keys(titles))$(key).hidden=key!==name;
+  const unifiedMode=unifiedViewRoutes[name];
+  for(const key of Object.keys(titles)){if(!Object.hasOwn(unifiedViewRoutes,key))$(key).hidden=key!==name;}
+  $('unifiedView').hidden=!unifiedMode;
+  if(unifiedMode){toggleUnifiedNav(true);sessionWrite('unifiedTab',unifiedMode);$('unifiedPageTitle').textContent=titles[name];}
   document.querySelectorAll('.nav[data-view]').forEach(b=>{const current=b.dataset.view===name;b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   if(name==='settings'){toggleSettingsNav(true);selectSettingPage(nextSetting);}else for(const b of document.querySelectorAll('[data-setting]')){b.classList.remove('active');b.removeAttribute('aria-current');}
   drawNavigation();dismissOverlay();window.scrollTo(0,0);
-  if(name==='settings'&&activeSetting==='monitor'&&cfg)loadMonitorAssignments().catch(fail);if(name==='overview')scheduleQualityRank();if(name==='tasksView'&&cfg)renderTasks();if(name==='dnsView'&&cfg)renderDnsTasks();if(name==='logsView'&&!paused)logs().catch(fail);if(name==='filesView')openStorageManager().catch(fail);if(name==='terminalView')window.ipTerminal?.show();if(name==='unifiedView')window.ipUnified?.show();
+  if(name==='settings'&&activeSetting==='monitor'&&cfg)loadMonitorAssignments().catch(fail);if(name==='overview')scheduleQualityRank();if(name==='tasksView'&&cfg)renderTasks();if(name==='dnsView'&&cfg)renderDnsTasks();if(name==='logsView'&&!paused)logs().catch(fail);if(name==='filesView')openStorageManager().catch(fail);if(name==='terminalView')window.ipTerminal?.show();if(unifiedMode)window.ipUnified?.show(unifiedMode);
 }
 async function api(path,data,signal){const opt=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(data)};if(signal)opt.signal=signal;const r=await fetch(path,opt);if(r.status===401){clearConsoleView();location.replace('/login');throw new Error('登录已失效');}const j=await r.json();if(!r.ok)throw new Error(j.error||`HTTP ${r.status}`);return j;}
 function saveIndicator(){for(const id of ['save','saveTasks','saveDns'])$(id).disabled=!cfg||!dirty||saving;const badge=$('autoSaveStatus');if(badge){badge.dataset.state=saving?'saving':saveError?'error':dirty?'pending':cfg?'saved':'loading';badge.textContent=saving?'保存中…':saveError?'保存失败 · 重试':dirty?'待保存 · 完成后应用':cfg?'配置已保存':'加载中…';badge.disabled=!cfg||saving||!dirty;badge.title=saveError||'输入框失去焦点或完成操作后自动保存；点击可立即保存';}if(taskEditor){taskEditor.indicator.textContent=saving?'保存中…':saveError?'保存失败：'+saveError:dirty?'完成当前输入后自动保存':'已保存';taskEditor.indicator.classList.toggle('errorText',!!saveError);}$('configSource').textContent=dirty?'存在未保存的修改':managed?'当前使用 data/web-config.yaml（网页托管配置）':'当前使用 config.yaml（初始配置）';$('saveStatus').textContent=dirty?'● 配置尚未保存':'配置已加载';$('saveStatus').classList.toggle('dirty',dirty);}
@@ -591,7 +600,7 @@ function normalizeSystemPreferences(raw){
  if([5,10,20,50,100].includes(raw.pageSize))p.pageSize=raw.pageSize;
  if([3,5,10,15,30,60].includes(raw.refreshSeconds))p.refreshSeconds=raw.refreshSeconds;
  for(const k of ['rememberWindows','rememberTextarea','rememberPage','rememberView','editorWrap','editorLineNumbers'])if(typeof raw[k]==='boolean')p[k]=raw[k];
- if(['overview','tasksView','dnsView','filesView','terminalView','unifiedView','settings','logsView'].includes(raw.startView))p.startView=raw.startView;
+ if(Object.hasOwn(titles,normalizeView(raw.startView)))p.startView=normalizeView(raw.startView);
  if(['auto','fixed'].includes(raw.dialogMode))p.dialogMode=raw.dialogMode;
  for(const [k] of systemDialogGroups)for(const axis of ['Width','Height']){const n=raw[k+axis];if(Number.isInteger(n)&&n>=320&&n<=2400)p[k+axis]=n;}
  return p;
@@ -1707,7 +1716,7 @@ $('qualitySourceActions').addEventListener('click',e=>{if(e.target.closest('butt
 $('qualityDays').addEventListener('change',()=>{qualityPeriodValue=$('qualityDays').value;});on('qualityRead',()=>refreshQuality(qualityPeriodValue==='all'?null:Number(qualityPeriodValue)));
 on('qualityAddSource',qualitySourceDialog);on('qualityLayout',qualityLayoutDialog);on('qualityRemoveSource',async()=>{if(!(await uiConfirm('移除手动来源及其统计缓存？不会删除实际文件。',{"title":"移除统计来源","confirmText":"移除来源","tone":"danger"})))return;await qualityAction({action:'remove_source',source:qualitySource,confirm:true});});
 loadQuality().catch(fail);
-window.addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});load(true).catch(fail).then(()=>{const pref=readSystemPreferences();let initial=pref.startView;const saved=sessionRead('activeView');if(pref.rememberView&&Object.hasOwn(titles,saved))initial=saved;return view(initial);}).catch(fail);refresh().catch(fail);logs().catch(fail);function scheduleInterfaceRefresh(){setTimeout(()=>{refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);scheduleInterfaceRefresh();},readSystemPreferences().refreshSeconds*1000);}scheduleInterfaceRefresh();
+window.addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});load(true).catch(fail).then(()=>{const pref=readSystemPreferences();let initial=pref.startView;const saved=normalizeView(sessionRead('activeView'));if(pref.rememberView&&Object.hasOwn(titles,saved))initial=saved;return view(initial);}).catch(fail);refresh().catch(fail);logs().catch(fail);function scheduleInterfaceRefresh(){setTimeout(()=>{refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);scheduleInterfaceRefresh();},readSystemPreferences().refreshSeconds*1000);}scheduleInterfaceRefresh();
 
 function dnsSelectionText(r){const lines=r.speed_column&&Array.isArray(r.selection_details)?r.selection_details.map(x=>`${x.date.replaceAll('-','/')}  ${x.ip}  ${x.speed===null?'无有效网速':x.speed+' MB/S'}`):r.ips.slice();if(r.bad_speeds)lines.push('',`提示：${r.bad_speeds} 行网速为空或无效，已按同日末位处理。`);if(r.fallback_ips?.length)lines.push('',`旧 DNS 补足 ${r.fallback_ips.length} 条（不代表重新通过筛选）：`,...r.fallback_ips);if(Number.isInteger(r.total))lines.push('',`预计最终记录 ${r.total} 条`);return lines.join('\n');}
 
