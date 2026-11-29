@@ -240,7 +240,7 @@ const samplePanels=new WeakMap();
 function samplePanel(task,ephemeral=false,cacheTask=null){
   if(!ephemeral&&samplePanels.has(task))return samplePanels.get(task);
   const result=el('div',undefined,'fileTestResult outputSourceResult');result.hidden=!ephemeral;result.setAttribute('aria-live','polite');if(ephemeral)result.append(el('p','暂无数据，请先点击「读取数据」获取真实数据。','muted outputEmpty'));
-  const preview=el('div',undefined,'example realExample outputActualPreview'),label=el('b','输出结果预览（真实数据）'),code=el('div','测试文件后，这里显示实际输出内容。','sampleLines');
+  const preview=el('div',undefined,'example realExample outputActualPreview'),label=el('b','输出结果预览（真实数据）'),code=el('div','读取数据后，这里显示实际输出内容。','sampleLines');
   preview.append(label,code);
   let requestId=0,testId=0,timer,dataListener=()=>{};
   const test=button('读取数据',async()=>{
@@ -262,7 +262,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
     const head=el('div',undefined,'fileTestHead');head.append(el('span','读取成功','tag good'),el('strong',data.source));result.append(head);
     const rows=(data.samples||[]).slice(0,3),width=Math.min(data.width||0,12);
     result.append(el('small','标题行 + '+rows.length+' 行真实数据 · 共 '+data.count+' 条记录 · '+data.width+' 列','muted outputSourceMeta'));
-    if(!rows.length){result.append(el('p','读取成功，但起始行之后 A 列没有内容。','muted'));dataListener(data);update();return;}
+    if(!rows.length){result.append(el('p','读取成功，但没有找到可预览的数据行。请检查起始行和手动指定的 IP 列。','muted'));dataListener(data);update();return;}
     const scroll=el('div',undefined,'sampleTableScroll outputSourceTableScroll'),table=el('table',undefined,'sampleTable outputSourceTable'),thead=el('thead'),tr=el('tr');tr.append(el('th','标题行'));
     for(let i=0;i<width;i++){const th=el('th'),letter=el('strong',colLetter(i)),title=el('small',data.header?.[i]||'—','muted');th.append(letter,title);tr.append(th);}thead.append(tr);table.append(thead);
     const tbody=el('tbody');for(const item of rows){const row=el('tr');row.append(el('td',String(item.row)));for(let i=0;i<width;i++)row.append(el('td',item.cells[i]||'—'));tbody.append(row);}table.append(tbody);scroll.append(table);result.append(scroll);
@@ -290,7 +290,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
   }
   if(!ephemeral){
     let lastSignature=sourceSignature(task);
-    sampleInvalidators.push(()=>{const sig=sourceSignature(task);if(sig===lastSignature)return;lastSignature=sig;requestId++;testId++;clearTimeout(timer);taskSamples.delete(task);test.disabled=false;test.textContent='读取数据';result.hidden=false;result.replaceChildren(el('p','数据来源配置已修改，请重新测试。','muted'));code.textContent='请重新测试文件后查看输出预览。';dataListener(null);});
+    sampleInvalidators.push(()=>{const sig=sourceSignature(task);if(sig===lastSignature)return;lastSignature=sig;requestId++;testId++;clearTimeout(timer);taskSamples.delete(task);test.disabled=false;test.textContent='读取数据';result.hidden=false;result.replaceChildren(el('p','暂无数据，数据来源配置已修改，请点击「读取数据」重新获取。','muted outputEmpty'));code.textContent='请重新读取数据后查看输出预览。';dataListener(null);});
   }
   const panel={test,result,preview,update,getSample,onData(fn){dataListener=typeof fn==='function'?fn:()=>{};const data=getSample();if(data)dataListener(data);}};
   if(!ephemeral){samplePanels.set(task,panel);if(getSample())draw();}
@@ -495,7 +495,7 @@ function outputDialog(task){
  const config=el('div',undefined,'outputFieldConfig');
  if(table){for(const [v,t] of [['all','复制全部数据（整行）'],['custom','自定义输出组合']]){const o=el('option',t);o.value=v;mode.append(o);}mode.value=draft.table_mode||'all';mode.onchange=()=>{draft.table_mode=mode.value;draw();sample.update();};config.append(el('label',undefined,'field'));const modeLabel=config.firstElementChild;modeLabel.append(el('span','输出方式'),mode);}
  summary.textContent=table?'IP 列手动指定用于识别与去重；不自动添加日期。':'IP 列手动指定并作为首项输出；不自动添加日期。';
- const ipField=editorField('IP 列（手动指定，用于识别 / 去重）','text',draft.ip_column??'');ipField.i.placeholder='例如 A 或 B';ipField.i.setAttribute('list',columnList.id);ipField.i.oninput=()=>{draft.ip_column=ipField.i.value.trim().toUpperCase();drawPreview();sample.update();};config.append(ipField.w);
+ const ipField=editorField('IP 列（手动指定，用于识别 / 去重）','text',draft.ip_column??'');ipField.i.placeholder='例如 A 或 B';ipField.i.setAttribute('list',columnList.id);ipField.i.oninput=()=>{draft.ip_column=ipField.i.value.trim().toUpperCase();drawPreview();sample.update();};ipField.w.append(el('small','按源表中 IP 实际所在列填写；未指定前不能执行同步。','muted'));config.append(ipField.w);
  if(!table){const x=editorField('字段分隔符','text',draft.field_separator??' ');x.i.oninput=()=>{draft.field_separator=x.i.value;sample.update();};config.append(x.w);}
  config.append(summary);fieldCard.append(config,rows,columnList);
  function drawPreview(){
@@ -529,6 +529,7 @@ function outputDialog(task){
   save.disabled=true;try{
    const ipColumn=String(draft.ip_column||'').trim().toUpperCase();if(!/^[A-Z]{1,3}$/.test(ipColumn))throw Error('请手动指定有效的 IP 列，例如 A 或 B');
    for(const f of fields){if(!String(f.column||'').trim())throw Error('请输入列名');if(f.decimals!=null&&(!Number.isInteger(f.decimals)||f.decimals<0||f.decimals>15))throw Error('小数位无效');}
+   if(!(table&&mode.value==='all')&&fields.some(f=>String(f.column||'').trim().toUpperCase()===ipColumn))throw Error(ipColumn+' 列已作为 IP 列自动输出，请从自定义字段中移除。');
    task.ip_column=ipColumn;task.output_fields=fields;if(table)task.table_mode=mode.value;else task.field_separator=draft.field_separator??' ';
    changed();await ensureSaved();renderTasks();d.close();
   }finally{save.disabled=false;}
@@ -838,7 +839,7 @@ async function downloadTable(name){
   const href=URL.createObjectURL(await r.blob()),a=el('a');a.href=href;a.download=match?decodeURIComponent(match[1]):'汇总.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000);
 }
 function fmt(value,kind='full'){if(!value)return '—';const d=new Date(value);if(Number.isNaN(d.getTime()))return String(value);if(kind==='time')return d.toLocaleTimeString('zh-CN',{hour12:false});if(kind==='date')return d.toLocaleDateString('zh-CN');return d.toLocaleString('zh-CN',{hour12:false});}
-function ipMetric(label,value){const box=el('div',undefined,'ipMetric');box.append(el('small',label,'muted ipMetricLabel'),el('strong',Number.isInteger(value)?value.toLocaleString('zh-CN'):'—'));box.title=({'筛选 IP 数':'最近一次成功筛选后实际选中的唯一 IP 数（已限制保留个数）','原有记录':'最近一次成功核验前的 DNS 记录数','删除记录':'最近一次成功执行实际删除的 DNS 记录数（全量上传为旧记录数）','新增记录':'最近一次成功执行实际创建的 DNS 记录数（全量上传为重建数）','最终记录':'最近一次成功核验的 DNS 记录总数','本地提取':'最近一次成功同步提取的非空 A 列记录数（含重复）','去重':'最近一次成功同步合并时删除的重复合法 IP 行数','新增 IP 数':'最近一次成功同步新加入的唯一 IP 数量','总 IP 数':'最近一次核对的目标文件去重后有效 IP 总数'})[label];return box;}
+function ipMetric(label,value){const box=el('div',undefined,'ipMetric');box.append(el('small',label,'muted ipMetricLabel'),el('strong',Number.isInteger(value)?value.toLocaleString('zh-CN'):'—'));box.title=({'筛选 IP 数':'最近一次成功筛选后实际选中的唯一 IP 数（已限制保留个数）','原有记录':'最近一次成功核验前的 DNS 记录数','删除记录':'最近一次成功执行实际删除的 DNS 记录数（全量上传为旧记录数）','新增记录':'最近一次成功执行实际创建的 DNS 记录数（全量上传为重建数）','最终记录':'最近一次成功核验的 DNS 记录总数','本地提取':'最近一次成功同步提取的手动指定 IP 列非空记录数（含重复）','去重':'最近一次成功同步合并时删除的重复合法 IP 行数','新增 IP 数':'最近一次成功同步新加入的唯一 IP 数量','总 IP 数':'最近一次核对的目标文件去重后有效 IP 总数'})[label];return box;}
 let lastDnsOverview='';
 let qualityData=null, qualitySource='', qualityBusy=false, qualityLoadSerial=0;
 let qualityRankPage=1,qualityRankKey='',qualityRankLayout=null,qualityRankFrame=0,qualityRankObserver=null;
@@ -2490,7 +2491,7 @@ on('fmOpenWith',()=>fmOpenWith(fmChosen()[0]));on('fmQueueAudio',fmAddSelectedAu
 // V1.9.8: contextual help, without occupying a toolbar slot.
 const pageHelpContent={
  overview:['运行总览',[['任务状态','查看普通同步、DNS 任务的最近执行结果、下次执行时间与统计；可手动执行、预览或查看历史。'],['优选统计','切换顶部「优选统计」页面，选择数据来源和周期后读取统计；可查看国家明细、复制或删除记录。'],['自动同步流程','从 WebDAV 表格提取数据，自定义组合并去重，写入 GitHub 文本、WebDAV 或本地汇总表格。']]],
- tasksView:['任务管理',[['输出规则','固定读取 A 列 IP，按指定顺序拼接其他列，空字段自动跳过。'],['任务操作','拖动卡片排序；设置中可配置源文件、目标路径、监控策略与输出列。输入结束离开输入框即自动保存，开关及选项修改立即保存。']]],
+ tasksView:['任务管理',[['输出规则','手动指定 IP 所在列，按指定顺序拼接其他列，空字段自动跳过。'],['任务操作','拖动卡片排序；设置中可配置源文件、目标路径、监控策略与输出列。输入结束离开输入框即自动保存，开关及选项修改立即保存。']]],
  dnsView:['DNS 管理',[['先预览，再启用自动同步','DNS 任务仅管理选定域名、记录名称及类型。按日期优先、同日网速降序筛选。'],['上传策略','保守上传保留相同 IP，全量上传重建记录组。无符合条件的 IP 时保留原记录，数量不足时用符合保护规则的旧 IP 补足。'],['任务设置','拖动卡片排序；输入结束离开输入框即自动保存，开关及选项修改立即保存。历史记录可查看变更前后 IP。']]],
  filesView:['文件管理',[['多窗口工作区','选择已保存的 WebDAV 或 GitHub 连接，支持多窗口浏览、文件与文件夹上传、下载、复制及移动。'],['打开与预览','文本、表格使用内置或可选在线编辑器；点击音频、视频文件可在线播放，支持格式取决于浏览器。'],['传输保护','同名文件不会自动覆盖。跨存储移动先复制并校验，再安全删除源文件。']]],
  settings:['系统设置',[['连接与运行','管理 WebDAV、GitHub、Cloudflare 连接组、监控策略和编辑器服务。'],['保存与备份','完成当前输入或选择后自动保存配置；可在高级设置导入或导出配置。导出文件可能包含认证信息，请妥善保管。']]],

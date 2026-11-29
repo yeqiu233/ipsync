@@ -42,8 +42,10 @@ def validate(task, dav):
         raise core.SyncError('allow_unsafe_put 必须为布尔值')
     if task.get('keep', 'last') != 'last':
         raise core.SyncError('汇总表格仅支持保留最后一条 IP 记录')
-    if task.get('table_mode', 'all') == 'custom' and isinstance(task.get('output_fields'),list) and any(str(f.get('column','')).upper() == 'A' for f in task['output_fields'] if isinstance(f,dict)):
-        raise core.SyncError('A 列 IP 会自动输出，无需在自定义列中重复添加')
+    ip_column = str(task.get('ip_column', 'A') or '').strip().upper()
+    if task.get('table_mode', 'all') == 'custom' and ip_column and isinstance(task.get('output_fields'), list):
+        if any(str(f.get('column', '')).strip().upper() == ip_column for f in task['output_fields'] if isinstance(f, dict)):
+            raise core.SyncError(f'{ip_column} 列已作为 IP 列自动输出，无需在自定义列中重复添加')
 
 
 def cell_value(value, csv_source=False):
@@ -58,12 +60,16 @@ def cell_value(value, csv_source=False):
 
 
 def project_row(row, task, rownum, preview=False):
-    ip = core.clean_cell(row[0] if row else None)
+    ip_column = str(task.get('ip_column') or '').strip().upper()
+    if not ip_column:
+        raise core.SyncError(f'{task.get("name", "任务")}: 请在输出组合中手动指定 IP 列（例如 A 或 B）')
+    ip_index = core.col_index(ip_column, f'{task.get("name", "任务")}: IP 列')
+    ip = core.clean_cell(row[ip_index] if row and ip_index < len(row) else None)
     if not ip:
         return None
     if task.get('table_mode','all') == 'all':
         csv_source = Path(task['source']).suffix.lower() == '.csv'
-        return [ip] + [cell_value(v, csv_source) for v in row[1:]]
+        return [ip] + [cell_value(v, csv_source) for i, v in enumerate(row) if i != ip_index]
     values = [ip]
     for idx, spec in core.output_spec(task)[0]:
         value = row[idx] if idx < len(row) else None
@@ -105,11 +111,19 @@ def extract_batch(raw, task):
         if projected is not None:
             rows.append(projected)
             width = max(width,len(row))
+    ip_column = str(task.get('ip_column') or '').strip().upper()
+    if not ip_column:
+        raise core.SyncError(f'{task.get("name", "任务")}: 请在输出组合中手动指定 IP 列（例如 A 或 B）')
+    ip_index = core.col_index(ip_column, f'{task.get("name", "任务")}: IP 列')
     if task.get('table_mode','all') == 'all':
-        cols = range(width)
+        cols = [ip_index] + [i for i in range(width) if i != ip_index]
     else:
-        cols = [0] + [i for i,_ in core.output_spec(task)[0]]
-    labels = [core.clean_cell(header[i] if i < len(header) else None) or ('IP 地址' if i == 0 else get_column_letter(i+1)) for i in cols]
+        cols = [ip_index] + [i for i,_ in core.output_spec(task)[0]]
+    labels = [
+        core.clean_cell(header[i] if i < len(header) else None)
+        or ('IP 地址' if position == 0 else get_column_letter(i+1))
+        for position, i in enumerate(cols)
+    ]
     labels = ['日期'] + labels
     if len(labels)>16384:
         raise core.SyncError('源列数加日期列后超过 XLSX 列数限制')
@@ -548,7 +562,7 @@ def run(task,cfg,dav,state,data_dir,force=False,progress=None):
     labels,rows=extract_batch(raw,task)
     if progress is not None: progress['extracted'] = len(rows)
     if not rows:
-        core.LOG.warning('[%s] 源表格无 A 列内容，未修改汇总表格',task['name']); return 'empty'
+        core.LOG.warning('[%s] 指定 IP 列 %s 无有效内容，未修改汇总表格', task['name'], task.get('ip_column') or '未设置'); return 'empty'
     content_hash=core.digest(json.dumps([labels,rows],ensure_ascii=False,default=str).encode())
     if not force and content_hash==previous.get('content_sha256'):
         state.record(key,content_hash,raw_hash); return 'unchanged'

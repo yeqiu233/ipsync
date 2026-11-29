@@ -325,8 +325,11 @@ def load_config(path, allow_no_tasks=False):
         for k in ('create_if_missing', 'remove_empty_lines'):
             if type(task[k]) is not bool:
                 raise SyncError(f'{name}: {k} 必须为布尔值')
-        task['ip_column'] = task['ip_column'].upper() if isinstance(task['ip_column'], str) else task['ip_column']
-        col_index(task['ip_column'], f'{name}: IP 列')
+        if not isinstance(task['ip_column'], str):
+            raise SyncError(f'{name}: IP 列必须为文本列名')
+        task['ip_column'] = task['ip_column'].strip().upper()
+        if task['ip_column']:
+            col_index(task['ip_column'], f'{name}: IP 列')
         if kind in ('webdav_table', 'local_table') and task.get('table_mode','all') == 'all':
             pass  # Unused custom columns do not affect copying the entire row.
         elif 'output_fields' in task:
@@ -338,6 +341,8 @@ def load_config(path, allow_no_tasks=False):
                 if not isinstance(field, dict) or set(field) - {'column', 'prefix', 'suffix', 'decimals'}:
                     raise SyncError(f'{label} 必须包含 column，其他可选项为 prefix、suffix、decimals')
                 col_index(field.get('column'), label)
+                if task['ip_column'] and str(field.get('column') or '').strip().upper() == task['ip_column']:
+                    raise SyncError(f'{label}: {task["ip_column"]} 列已作为 IP 列自动输出，不能重复添加')
                 for k in ('prefix', 'suffix'):
                     validate_text(field.get(k, ''), f'{label}.{k}')
                 if 'decimals' in field and (type(field['decimals']) is not int or not 0 <= field['decimals'] <= 10):
@@ -496,7 +501,10 @@ def format_row(row, i, indexed, separator, ip_index=0):
 
 def extract(data, task):
     indexed, separator = output_spec(task)
-    ip_index = col_index(task['ip_column'], f'{task["name"]}: IP 列')
+    ip_column = str(task.get('ip_column') or '').strip().upper()
+    if not ip_column:
+        raise SyncError(f'{task["name"]}: 请在输出组合中手动指定 IP 列（例如 A 或 B）')
+    ip_index = col_index(ip_column, f'{task["name"]}: IP 列')
     cols = [ip_index] + [index for index, _ in indexed]
     result = []
     invalid_ips = 0
@@ -733,7 +741,7 @@ def run_task(task, cfg, dav, gh, state, data_dir, force=False, progress=None):
     lines = extract(raw, task)
     if progress is not None: progress['extracted'] = len(lines)
     if not lines:
-        LOG.warning('[%s] 表格没有 A 列有效内容，跳过且不修改 GitHub', task['name'])
+        LOG.warning('[%s] 指定 IP 列 %s 没有有效内容，跳过且不修改 GitHub', task['name'], task.get('ip_column') or '未设置')
         return 'empty'
     local = ('\n'.join(lines) + '\n').encode('utf-8')
     content_hash = digest(local)
