@@ -115,4 +115,51 @@ class SourceCleanupTests(unittest.TestCase):
         with self.assertRaises(Exception):
             backup.cleanup_source(Storage(),[{'path':'backup','directory':True}],spool,lambda *args,**kwargs:None)
 
+
+class AdvancedArchiveTests(unittest.TestCase):
+    def test_smart_mode_preserves_original_archive_name(self):
+        options={'file_mode':'smart'}
+        self.assertTrue(backup.direct_file([{'path':'backup/db.sql.gz','directory':False}],options,True))
+        self.assertFalse(backup.direct_file([{'path':'backup','directory':True}],options,True))
+        self.assertFalse(backup.direct_file([{'path':'backup/db.sql.gz','directory':False}],options,False))
+        self.assertFalse(backup.direct_file([{'path':'backup/db.sql','directory':False}],options,True))
+
+    def test_exclusion_patterns(self):
+        self.assertTrue(backup.excluded('app/logs',['logs']))
+        self.assertTrue(backup.excluded('app/test.log',['*.log']))
+        self.assertFalse(backup.excluded('app/config.yaml',['*.log','logs']))
+
+    def test_source_stability_rejects_recent_file(self):
+        import time
+        class Remote:
+            def entry_token(self,p,directory=False):return 'token'
+        class Storage:
+            kind='server'
+            remote=Remote()
+        rows=[('db.sql','db.sql',{'directory':False,'modified':time.time(),'size':100})]
+        with patch.object(backup,'walk',return_value=iter(rows)):
+            with self.assertRaises(backup.SourceNotStable):
+                backup.scan_source(Storage(),[],{'stable_seconds':60})
+
+    def test_direct_cleanup_uses_raw_file_digest(self):
+        import io
+        class Remote:
+            def __init__(self):self.files={'backup/db.sql.gz':b'compressed backup'}
+            def occupied(self,p):return p in self.files
+            def entry_token(self,p):return self.files[p]
+            def stream_read(self,p,write):write(self.files[p])
+            def remove_entry(self,p):del self.files[p]
+        class Storage:
+            kind='server'
+            remote=Remote()
+        storage=Storage()
+        source=[{'path':'backup/db.sql.gz','directory':False}]
+        result=backup.cleanup_source(storage,source,io.BytesIO(b'compressed backup'),lambda *args,**kwargs:None,direct=True)
+        self.assertEqual(result,(1,0))
+        self.assertFalse(storage.remote.files)
+
+    def test_space_reservation(self):
+        with patch.object(backup.shutil,'disk_usage',return_value=type('Usage',(),{'free':10})()):
+            with self.assertRaises(Exception):backup.check_space(11)
+
 if __name__=='__main__':unittest.main()
