@@ -2216,3 +2216,48 @@ dialog.windowedDialog[open]>.externalEditorBody{min-height:0;min-width:0}
 @container dns-strategy (max-width:500px){
  .modernTaskDialog .dnsEditorGrid .dnsStrategyGrid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* V1.12.32 · shared run & protection design system, scoped to task editors. */
+.taskConfigCard.taskRunProtectionCard{margin:0;min-width:0;container-type:inline-size;container-name:run-protection}
+.taskConfigCard.taskRunProtectionCard>h3{margin:0 0 11px;padding-bottom:9px}
+.taskConfigCard.taskRunProtectionCard .taskRunProtectionContent{display:grid;gap:12px;min-width:0}
+.taskRunProtectionCard .taskRunGroup{display:grid;gap:7px;min-width:0}
+.taskRunProtectionCard .taskRunGroupLabel{font-size:11px;font-weight:650;letter-spacing:.02em;color:var(--muted);line-height:1.4}
+.taskConfigCard.taskRunProtectionCard .taskRunGroup>.taskSettingTiles,
+.taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0;align-items:stretch}
+.taskConfigCard.taskRunProtectionCard .taskRunGroup>.taskSettingTiles>:only-child,
+.taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid>:only-child{grid-column:1/-1}
+.taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid>.taskRunSwitch:last-child:nth-child(odd){grid-column:1/-1}
+.taskConfigCard.taskRunProtectionCard .taskSettingTile,
+.taskConfigCard.taskRunProtectionCard .taskRunSelectTile{display:flex;align-items:center;gap:10px;padding:11px 12px;min-height:68px;min-width:0;width:100%;height:auto;margin:0;border:1px solid var(--line);border-radius:9px;background:var(--surface2);box-shadow:none;text-align:left;color:var(--text)}
+.taskConfigCard.taskRunProtectionCard button.taskSettingTile:hover{background:var(--soft);border-color:var(--accent)}
+.taskConfigCard.taskRunProtectionCard .taskSettingIcon{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;border-radius:9px;background:var(--soft);color:var(--accent)}
+.taskRunProtectionCard .taskSettingIcon svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.taskConfigCard.taskRunProtectionCard .taskSettingInfo{display:grid;gap:4px;flex:1;min-width:0}
+.taskConfigCard.taskRunProtectionCard .taskSettingInfo strong,.taskRunProtectionCard .taskRunSwitchInfo strong{font-size:13px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
+.taskConfigCard.taskRunProtectionCard .taskSettingInfo small,.taskRunProtectionCard .taskRunSwitchInfo small,.taskRunProtectionCard .taskRunSelectInfo>small{display:block;font-size:11px;line-height:1.45;font-weight:400;color:var(--muted);white-space:normal;overflow-wrap:anywhere}
+.taskRunProtectionCard .taskSettingArrow{flex:none;font-size:21px;line-height:1;color:var(--muted)}
+.taskRunProtectionCard .taskRunSelectTile{align-items:flex-start}
+.taskRunProtectionCard .taskRunSelectInfo{display:grid;gap:4px;flex:1;min-width:0}
+.taskRunProtectionCard .taskRunSelectInfo .field{margin:0;min-width:0}
+.taskRunProtectionCard .taskRunSelectInfo .field>span{font-size:13px;font-weight:650}
+.taskRunProtectionCard .taskRunSelectInfo select{width:100%;min-width:0;min-height:32px}
+.taskConfigCard.taskRunProtectionCard .taskRunSwitch{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:11px 12px;min-height:64px;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--surface);cursor:pointer}
+.taskRunProtectionCard .taskRunSwitch:hover{border-color:var(--accent)}
+.taskRunProtectionCard .taskRunSwitchInfo{display:grid;gap:4px;min-width:0;flex:1}
+.taskRunProtectionCard .taskRunSwitch input.switchControl{margin:0;flex:none}
+.taskRunProtectionCard .taskRunSwitchWarning:has(input:checked) .taskRunSwitchInfo small{color:var(--warn,var(--muted))}
+.taskConfigCard.taskRunProtectionCard .taskRunActions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:11px;margin:0}
+.taskRunProtectionCard .taskRunActions>button{min-height:36px;padding:7px 15px;border-radius:7px;font-size:12px}
+@container run-protection (max-width:480px){
+ .taskConfigCard.taskRunProtectionCard .taskRunGroup>.taskSettingTiles,
+ .taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid{grid-template-columns:minmax(0,1fr)}
+ .taskConfigCard.taskRunProtectionCard .taskSettingTile,
+ .taskConfigCard.taskRunProtectionCard .taskRunSelectTile,
+ .taskConfigCard.taskRunProtectionCard .taskRunSwitch{padding:9px 10px;min-height:60px}
+ .taskRunProtectionCard .taskRunActions>button{flex:1 1 auto;min-width:0}
+}
+@media(max-width:480px){
+ .taskConfigCard.taskRunProtectionCard .taskRunGroup>.taskSettingTiles,
+ .taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid{grid-template-columns:minmax(0,1fr)}
+}

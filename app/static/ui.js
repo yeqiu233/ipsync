@@ -458,8 +458,12 @@ function scheduleSummary(task,kind){
  if(kind==='dns')return task.linked_task?'跟随 '+task.linked_task:'仅手动';
  return task.mode==='archive'?'仅手动':'实时监听 · 远程 '+(task.interval||30)+' 秒';
 }
+function taskRunIcon(kind){
+ const paths={clock:'M12 7v5l3 2 M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18',output:'M4 6h16M4 12h16M4 18h16 M8 4v4m8 2v4m-6 2v4',conflict:'M7 4v5a3 3 0 0 0 3 3h4a3 3 0 0 1 3 3v5 M17 4v5a3 3 0 0 1-3 3 M7 20v-5a3 3 0 0 1 3-3 M5 6l2-2 2 2m6 12 2 2 2-2'};
+ const node=el('span',undefined,'taskSettingIcon'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(svg.namespaceURI,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('aria-hidden','true');p.setAttribute('d',paths[kind]||paths.output);svg.append(p);node.append(svg);return node;
+}
 function taskSettingButton(title,summary,action,icon){
- const b=button('',action,'taskSettingTile'),i=el('span',icon,'taskSettingIcon'),info=el('span',undefined,'taskSettingInfo');info.append(el('strong',title),el('small',summary));b.append(i,info,el('span','›','taskSettingArrow'));return b;
+ const b=button('',action,'taskSettingTile'),i=taskRunIcon(icon==='◷'?'clock':'output'),info=el('span',undefined,'taskSettingInfo'),arrow=el('span','›','taskSettingArrow');arrow.setAttribute('aria-hidden','true');info.append(el('strong',title),el('small',summary));b.append(i,info,arrow);return b;
 }
 function scheduleDialog(task,kind,commit){
  const draft=JSON.parse(JSON.stringify(task)),{d,body,footer}=editorModal('定时设置',task.name||'任务监控与执行策略',false,'taskOptionDialog scheduleOptionDialog');
@@ -541,11 +545,20 @@ function outputDialog(task){
  footer.append(button('取消',()=>d.close()),save);
 }
 function taskConfigCard(title,content){const card=el('section',undefined,'taskConfigCard');card.append(el('h3',title),content);return card;}
+function taskRunProtectionSwitch(label,description,{warning=false}={}){
+  const input=label.querySelector('input'),caption=label.querySelector('span'),info=el('span',undefined,'taskRunSwitchInfo'),title=el('strong',caption.textContent),detail=el('small',description);
+  label.classList.add('taskRunSwitch');if(warning)label.classList.add('taskRunSwitchWarning');
+  info.append(title,detail);label.replaceChildren(info,input);return label;
+}
+function taskRunProtectionSelect(field,description){
+  const tile=el('div',undefined,'taskRunSelectTile'),info=el('div',undefined,'taskRunSelectInfo');
+  info.append(field,el('small',description,'muted'));tile.append(taskRunIcon('conflict'),info);return tile;
+}
 function taskRunProtectionCard(settings,{checks=null,actions=null}={}){
-  const content=el('div',undefined,'taskRunProtectionContent');
-  if(checks)content.append(checks);
-  content.append(settings);
-  if(actions)content.append(actions);
+  const content=el('div',undefined,'taskRunProtectionContent'),group=(title,node)=>{const section=el('div',undefined,'taskRunGroup');section.append(el('div',title,'taskRunGroupLabel'),node);return section;};
+  content.append(group('执行设置',settings));
+  if(checks){checks.classList.add('taskRunSwitchGrid');content.append(group('行为与保护',checks));}
+  if(actions){actions.classList.add('taskRunActions');content.append(actions);}
   const card=taskConfigCard('运行与保护',content);card.classList.add('taskRunProtectionCard');return card;
 }
 // V1.8.12 — shared file manager for every source and target field.
@@ -777,7 +790,7 @@ function renderTasks(){
     if(!table)dataGrid.append(separatorField('字段分隔符',task,'field_separator'));
     const configGrid=el('div',undefined,'syncEditorGrid');
     configGrid.append(taskConfigCard('任务与连接',identityGrid),taskConfigCard('数据来源与目标',pathsGrid),taskConfigCard('表格与数据处理',dataGrid));
-    const checks=el('div',undefined,'taskChecks');checks.append(check('允许创建目标文件',task,'create_if_missing',false),check('删除空行',task,'remove_empty_lines',true));if(task.sync_type==='webdav_table'){const unsafe=check('WebDAV 兼容上传（仅单写入者）',task,'allow_unsafe_put',false);unsafe.title='无强 ETag 或 HTTP 412 且目标内容未变化时使用；仅本程序写入，无法保证并发修改不被覆盖';checks.append(unsafe);}
+    const checks=el('div',undefined,'taskRunSwitchGrid');checks.append(taskRunProtectionSwitch(check('允许创建目标文件',task,'create_if_missing',false),'目标文件不存在时允许自动创建。'),taskRunProtectionSwitch(check('删除空行',task,'remove_empty_lines',true),'处理数据时移除空白行。'));if(task.sync_type==='webdav_table'){const unsafe=taskRunProtectionSwitch(check('WebDAV 兼容上传（仅单写入者）',task,'allow_unsafe_put',false),'仅单写入者环境启用；无法保证并发修改不被覆盖。',{warning:true});unsafe.title='无强 ETag 或 HTTP 412 且目标内容未变化时使用；仅本程序写入，无法保证并发修改不被覆盖';checks.append(unsafe);}
     const settings=el('div',undefined,'taskSettingTiles');settings.append(taskMonitorPanel(task),taskSettingButton('输出组合',all?'复制全部数据':fieldsFor(task).length+' 个自定义字段',()=>outputDialog(task),'≡'));
     body.append(configGrid,taskRunProtectionCard(settings,{checks}));
     card.append(head,taskCardDetails('sync',task,typeName),taskCardFooter('sync',task));root.append(card);attachTaskBody('sync',task,body);
