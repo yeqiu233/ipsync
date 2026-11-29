@@ -494,7 +494,6 @@ function outputDialog(task){
  if(table)option('all','复制全部数据（整行）');option('custom','自定义输出组合');mode.value=table?(draft.table_mode||'all'):'custom';
  mode.onchange=()=>{if(table)draft.table_mode=mode.value;draw();sample.update();};
  const modeLabel=el('label',undefined,'field');modeLabel.append(title('输出方式','⌘'),mode);modeBox.append(modeLabel);
- if(!table){const sep=editorField('字段分隔符','text',draft.field_separator??' ');sep.i.oninput=()=>{draft.field_separator=sep.i.value;sample.update();};modeBox.append(sep.w);}
  const ip=editorField('IP 列（手动指定）','text',draft.ip_column??'A');ip.w.firstElementChild.replaceWith(title('IP 列（手动指定）','◎'));ip.i.placeholder='例如 A、B、C';ip.i.setAttribute('list',columnList.id);
  ip.w.append(el('small','填写源文件中 IP 实际所在列（如：A、B、C…）','muted'));ipBox.append(ip.w);
  ip.i.oninput=()=>{const v=ip.i.value.trim().toUpperCase();if(v===(draft.ip_column??'A'))return;draft.ip_column=v;sample.reset();drawPreview();};
