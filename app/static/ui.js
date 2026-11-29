@@ -475,17 +475,59 @@ function taskMonitorPanel(task,kind='sync'){
 }
 function taskPlanPanel(task){return taskMonitorPanel(task,'dns');}
 function outputDialog(task){
- const draft=JSON.parse(JSON.stringify(task)),table=['webdav_table','local_table'].includes(draft.sync_type),fields=fieldsFor(draft),{d,body,footer}=editorModal('输出组合',task.name||'设置输出字段与排列顺序',false,'taskOptionDialog outputOptionDialog');
- const mode=el('select'),rows=el('div',undefined,'outputRows'),summary=el('div',undefined,'outputFixed'),sample=el('div',undefined,'outputPreview'),add=button('＋ 添加字段',()=>{fields.push({column:'B'});draw();},'primary');
+ const draft=JSON.parse(JSON.stringify(task)),table=['webdav_table','local_table'].includes(draft.sync_type),fields=fieldsFor(draft),{d,body,footer}=editorModal('输出组合',task.name||'测试来源数据并设置输出字段',false,'taskOptionDialog outputOptionDialog');
  const source=taskSamples.get(task);if(source&&source.sig===sourceSignature(task))taskSamples.set(draft,source);
- const header=el('div',undefined,'taskOptionCard');header.append(el('h3','输出结构'));if(table){for(const [v,t] of [['all','复制全部数据（整行）'],['custom','自定义输出组合']]){const o=el('option',t);o.value=v;mode.append(o);}mode.value=draft.table_mode||'all';mode.onchange=()=>{draft.table_mode=mode.value;draw();};header.append(mode);}header.append(summary);
- const fieldCard=el('section',undefined,'taskOptionCard'),fieldHead=el('div',undefined,'planSectionHead');fieldHead.append(el('h3','自定义字段'),add);fieldCard.append(fieldHead,rows);
- const previewCard=el('section',undefined,'taskOptionCard');previewCard.append(el('h3','输出顺序预览'),sample,el('small','此处展示字段结构；真实数据可通过任务的测试文件功能读取。','muted'));
- function drawPreview(){sample.replaceChildren();sample.append(el('span',table?'日期':'IP','outputChip fixed'));if(table)sample.append(el('span','IP','outputChip fixed'));if(table&&mode.value==='all')sample.append(el('span','源表其他列（原顺序）','outputChip'));else for(const f of fields)sample.append(el('span',(f.prefix||'')+'['+(f.column||'?')+']'+(f.suffix||''),'outputChip'));}
- function draw(){const all=table&&mode.value==='all';fieldCard.hidden=all;summary.textContent=table?'日期及 IP 固定在前两列':'A 列 IP 固定为首项';rows.replaceChildren();fields.forEach((f,j)=>{const row=el('div',undefined,'outputFieldRow'),n=el('span',String(j+1).padStart(2,'0'),'outputOrdinal');row.append(n);for(const [k,label,type] of [['column','列名','text'],['prefix','前缀','text'],['suffix','后缀','text'],['decimals','小数位','number']]){const x=editorField(label,type,f[k]??'');if(k==='decimals'){x.i.min='0';x.i.max='15';}x.i.oninput=()=>{if(k==='decimals'){if(x.i.value==='')delete f[k];else f[k]=Number(x.i.value);}else f[k]=x.i.value;drawPreview();};row.append(x.w);}const actions=el('div',undefined,'outputFieldActions'),up=button('↑',()=>{[fields[j-1],fields[j]]=[fields[j],fields[j-1]];draw();}),down=button('↓',()=>{[fields[j+1],fields[j]]=[fields[j],fields[j+1]];draw();});up.disabled=j===0;down.disabled=j===fields.length-1;actions.append(up,down,button('删除',()=>{fields.splice(j,1);draw();},'danger'));row.append(actions);rows.append(row);});if(!fields.length)rows.append(el('p','暂无自定义字段','muted'));drawPreview();}
- if(!table){const x=editorField('字段分隔符','text',draft.field_separator??' ');x.i.oninput=()=>{draft.field_separator=x.i.value;};header.append(x.w);}
- body.append(header,fieldCard,previewCard);draw();
- const save=button('保存组合',async()=>{save.disabled=true;try{for(const f of fields){if(!String(f.column||'').trim())throw Error('请输入列名');if(f.decimals!=null&&(!Number.isInteger(f.decimals)||f.decimals<0||f.decimals>15))throw Error('小数位无效');}task.output_fields=fields;if(table)task.table_mode=mode.value;else task.field_separator=draft.field_separator??' ';changed();await ensureSaved();renderTasks();d.close();}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);
+ const sample=samplePanel(draft,true,task),mode=el('select'),rows=el('div',undefined,'outputRows'),summary=el('div',undefined,'outputFixed'),structure=el('div',undefined,'outputPreview'),columnList=el('datalist');
+ columnList.id='outputColumns'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+ const sourceCard=el('section',undefined,'taskOptionCard outputSourceCard'),sourceHead=el('div',undefined,'outputSourceHead');
+ sourceHead.append(el('h3','数据来源预览'),sample.test);sourceCard.append(sourceHead,sample.result);
+ const fieldCard=el('section',undefined,'taskOptionCard outputFieldCard'),fieldHead=el('div',undefined,'planSectionHead'),add=button('＋ 添加字段',()=>{fields.push({column:'B'});draw();},'primary');
+ fieldHead.append(el('h3','自定义字段'),add);fieldCard.append(fieldHead);
+ const previewCard=el('section',undefined,'taskOptionCard outputPreviewCard');previewCard.append(el('h3','输出顺序预览'),structure,sample.preview);
+ function refreshColumnOptions(data){
+  columnList.replaceChildren();if(!data)return;
+  for(let i=0;i<Math.min(data.width||0,256);i++){const option=el('option');option.value=colLetter(i);option.label=(colLetter(i)+' · '+(data.header?.[i]||'无标题'));columnList.append(option);}
+ }
+ sample.onData(refreshColumnOptions);
+ const config=el('div',undefined,'outputFieldConfig');
+ if(table){for(const [v,t] of [['all','复制全部数据（整行）'],['custom','自定义输出组合']]){const o=el('option',t);o.value=v;mode.append(o);}mode.value=draft.table_mode||'all';mode.onchange=()=>{draft.table_mode=mode.value;draw();sample.update();};config.append(el('label',undefined,'field'));const modeLabel=config.firstElementChild;modeLabel.append(el('span','输出方式'),mode);}
+ summary.textContent=table?'日期和 IP 固定在前两列':'A 列 IP 固定为首项';
+ if(!table){const x=editorField('字段分隔符','text',draft.field_separator??' ');x.i.oninput=()=>{draft.field_separator=x.i.value;sample.update();};config.append(x.w);}
+ config.append(summary);fieldCard.append(config,rows,columnList);
+ function drawPreview(){
+  structure.replaceChildren();structure.append(el('span',table?'日期':'IP','outputChip fixed'));
+  if(table)structure.append(el('span','IP','outputChip fixed'));
+  if(table&&mode.value==='all')structure.append(el('span','源表其他列（原顺序）','outputChip'));
+  else for(const f of fields)structure.append(el('span',(f.prefix||'')+'['+(f.column||'?')+']'+(f.suffix||''),'outputChip'));
+ }
+ function draw(){
+  const all=table&&mode.value==='all';rows.replaceChildren();fieldCard.classList.toggle('outputAllMode',all);
+  fieldHead.querySelector('button').hidden=all;summary.textContent=table?'日期和 IP 固定在前两列':'A 列 IP 固定为首项';
+  if(!all){
+   fields.forEach((f,j)=>{
+    const row=el('div',undefined,'outputFieldRow'),n=el('span',String(j+1).padStart(2,'0'),'outputOrdinal');row.append(n);
+    for(const [k,label,type] of [['column','列名','text'],['prefix','前缀','text'],['suffix','后缀','text'],['decimals','小数位','number']]){
+     const x=editorField(label,type,f[k]??'');if(k==='decimals'){x.i.min='0';x.i.max='15';}
+     if(k==='column')x.i.setAttribute('list',columnList.id);
+     x.i.oninput=()=>{if(k==='decimals'){if(x.i.value==='')delete f[k];else f[k]=Number(x.i.value);}else f[k]=x.i.value;drawPreview();sample.update();};
+     row.append(x.w);
+    }
+    const actions=el('div',undefined,'outputFieldActions'),up=button('↑',()=>{[fields[j-1],fields[j]]=[fields[j],fields[j-1]];draw();sample.update();}),down=button('↓',()=>{[fields[j+1],fields[j]]=[fields[j],fields[j+1]];draw();sample.update();});
+    up.disabled=j===0;down.disabled=j===fields.length-1;actions.append(up,down,button('删除',()=>{fields.splice(j,1);draw();sample.update();},'danger'));row.append(actions);rows.append(row);
+   });
+   if(!fields.length)rows.append(el('p','暂无自定义字段，点击「添加字段」开始设置。','muted'));
+  }
+  drawPreview();
+ }
+ body.append(sourceCard,fieldCard,previewCard);draw();
+ const save=button('保存组合',async()=>{
+  save.disabled=true;try{
+   for(const f of fields){if(!String(f.column||'').trim())throw Error('请输入列名');if(f.decimals!=null&&(!Number.isInteger(f.decimals)||f.decimals<0||f.decimals>15))throw Error('小数位无效');}
+   task.output_fields=fields;if(table)task.table_mode=mode.value;else task.field_separator=draft.field_separator??' ';
+   changed();await ensureSaved();renderTasks();d.close();
+  }finally{save.disabled=false;}
+ },'primary');
+ footer.append(button('取消',()=>d.close()),save);
 }
 function taskConfigCard(title,content){const card=el('section',undefined,'taskConfigCard');card.append(el('h3',title),content);return card;}
 // V1.8.12 — shared file manager for every source and target field.
