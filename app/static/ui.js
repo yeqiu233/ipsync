@@ -1153,7 +1153,7 @@ function parseLogRecords(raw){
     const [,time,rawLevel,msg]=match,level=rawLevel==='WARN'?'WARNING':rawLevel,bracket=/^\[([^\]]+)\]\s*(.*)$/.exec(msg);
     let category='system',source='系统',message=msg,unifiedMode=null;
     const unified=/^\[万物同源\]\[(压缩上传|单向同步|双向同步)\]\s*(.*)$/.exec(msg);
-    if(unified){category='unified';unifiedMode=unifiedModes[unified[1]];source=unified[1];message=unified[2];}
+    if(unified){category='unified';unifiedMode=unifiedModes[unified[1]];const task=/^\[([^\]]+)\]\s*(.*)$/.exec(unified[2]);source=unified[1]+(task?' · '+task[1]:'');message=task?task[2]:unified[2];}
     else if(bracket&&/^DNS(?:\s|$)/i.test(bracket[1])){category='dns';source=bracket[1].replace(/^DNS\s*/i,'')||'DNS';message=bracket[2];}
     else if(bracket){category='sync';source=bracket[1].replace(/^同步\s*/,'')||'同步任务';message=bracket[2];}
     else if(/^DNS(?:\s|状态)/i.test(msg)){category='dns';source='DNS';}
