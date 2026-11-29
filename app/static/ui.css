@@ -2354,3 +2354,32 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
  #settings #advancedPanel{padding:12px}
  dialog.recordDialog.fileWorkspace[open]:not(.dialogSized):not(.workspaceMax){height:min(calc(var(--editor-content-height,220px) + var(--editor-chrome,190px)),var(--system-dialog-file-height,2400px),92dvh)!important}
 }
+
+/* V1.12.39 · compact system settings; reuse the existing collapsible action bar. */
+#settings[data-setting-page=advanced]{--system-pref-gap:6px}
+#settings[data-setting-page=advanced]>.modulePageNav,
+#settings[data-setting-page=advanced]>.modulePageActions{margin-bottom:var(--system-pref-gap)}
+#settings[data-setting-page=advanced] #systemPreferences{gap:var(--system-pref-gap);margin:0 0 var(--system-pref-gap);padding:0}
+#settings[data-setting-page=advanced] #systemPreferences>.systemPrefCard,
+#settings[data-setting-page=advanced] #advancedPanel{margin:0;padding:11px 14px;min-width:0}
+#settings[data-setting-page=advanced] .systemPrefHeading,
+#settings[data-setting-page=advanced] #advancedPanel>.systemPrefBackupHeading{align-items:center;gap:8px;padding-bottom:8px;margin:0 0 8px}
+#settings[data-setting-page=advanced] .systemPrefCollapsed>.systemPrefHeading,
+#settings[data-setting-page=advanced] #advancedPanel.systemPrefCollapsed>.systemPrefBackupHeading{margin:0;padding:0;border:0}
+#settings[data-setting-page=advanced] .systemPrefHeading h3{margin:0 0 2px}
+#settings[data-setting-page=advanced] .systemPrefHeading p{margin:0;line-height:1.4}
+#settings[data-setting-page=advanced] .systemPrefFold{min-height:28px;padding:4px 9px}
+#settings[data-setting-page=advanced] .systemPrefGrid{gap:8px}
+#settings[data-setting-page=advanced] .systemPrefGrid>.systemPrefField,
+#settings[data-setting-page=advanced] .systemPrefGrid>.systemPrefToggle{padding:8px 10px}
+#settings[data-setting-page=advanced] .systemPrefField small{min-height:0}
+#settings[data-setting-page=advanced] .systemPrefSizes{margin-top:8px}
+#settings[data-setting-page=advanced] .systemPrefSizeRow{padding:7px 10px;gap:8px}
+#settings[data-setting-page=advanced] .systemPrefActions{margin-top:8px}
+#settings[data-setting-page=advanced] #advancedPanel .systemPrefBackupBody>.heading{margin:0 0 8px}
+@media(max-width:680px){
+ #settings[data-setting-page=advanced] #systemPreferences>.systemPrefCard,
+ #settings[data-setting-page=advanced] #advancedPanel{padding:9px 10px}
+ #settings[data-setting-page=advanced] .systemPrefGrid{gap:7px}
+ #settings[data-setting-page=advanced] .systemPrefSizeRow{padding:6px 8px;gap:6px}
+}
