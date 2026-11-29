@@ -1472,6 +1472,8 @@ def make_handler(console, username, password):
                 return
             if path.startswith('/api/storage/play/'):
                 self.media_capability(path);return
+            if path in ('/favicon.svg','/brand.svg'):
+                self.send(200,(ROOT/'static'/path[1:]).read_bytes(),'image/svg+xml');return
             if path in ('/login','/login.css','/login.js') or (path=='/' and not self.authenticated()):
                 filename,kind={'/login.css':('login.css','text/css'),'/login.js':('login.js','application/javascript')}.get(path,('login.html','text/html'))
                 self.send(200,(ROOT/'static'/filename).read_bytes(),kind+'; charset=utf-8');return

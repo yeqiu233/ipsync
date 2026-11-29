@@ -20,11 +20,13 @@ sealed class Desktop : Form {
     readonly string root, data, ready;
     readonly WebView2 view=new(){Dock=DockStyle.Fill};
     readonly Label status=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,Text="正在启动 IP Sync…"};
-    readonly NotifyIcon tray=new(){Icon=SystemIcons.Application,Text="IP Sync",Visible=true};
+    readonly NotifyIcon tray=new(){Text="IP Sync"};
+    readonly Icon brandIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? (Icon)SystemIcons.Application.Clone();
     Process? host;
     bool exiting;
     public Desktop(string root){
         this.root=root;data=Path.Combine(root,"data");ready=Path.Combine(data,"desktop-ready.json");
+        Icon=brandIcon;tray.Icon=brandIcon;tray.Visible=true;
         Text="IP Sync";Width=1320;Height=880;MinimumSize=new Size(850,580);
         Directory.CreateDirectory(data);
         Controls.Add(view);Controls.Add(status);status.BringToFront();
@@ -91,7 +93,7 @@ sealed class Desktop : Form {
             var deferral=e.GetDeferral();
             Form? popup=null;
             try{
-                popup=new Form(){Text="IP Sync",Width=1100,Height=760};
+                popup=new Form(){Text="IP Sync",Icon=brandIcon,Width=1100,Height=760};
                 var child=new WebView2(){Dock=DockStyle.Fill};popup.Controls.Add(child);popup.Show(this);
                 await child.EnsureCoreWebView2Async(environment);
                 ConfigureWebView(child,environment,origin);

@@ -15,3 +15,6 @@
 ## 免构建更新架构
 
 `IPSync.exe` 仅负责桌面窗口和启动 `runtime/python.exe`；`windows/host.py` 独立负责更新和进程管理。`app/` 是 Windows 与 Docker 共用的业务源码（含前端资源），按 GitHub main 的固定提交下载并整体替换，跳过中间版本也无需重新构建。`.env`、`config.yaml`、`data/` 不参与覆盖。更新失败回退程序源码，不回退数据库。依赖、启动器或监督程序变化仍需要一次完整包更新。普通源码发布不触发 Windows 构建。
+
+## 品牌图标
+构建时由 generate_icons.py 生成多尺寸 ICO 和透明 PNG 素材，EXE、窗口及托盘使用统一品牌标识。网页侧栏与登录标识跟随五种主题和明暗模式；浏览器 Favicon 保持统一品牌配色。原生图标变更需手动构建一次 Windows 完整包。

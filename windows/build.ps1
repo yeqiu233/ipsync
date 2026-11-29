@@ -4,6 +4,8 @@ $version = (Get-Content version.json -Raw | ConvertFrom-Json).version
 $out = Join-Path $PWD 'dist/IPSync'
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out | Out-Null
+python windows/generate_icons.py
+if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
 dotnet publish windows/IPSync.csproj -c Release -r win-x64 --self-contained true -o $out
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
 $pythonRoot = python -c "import sys; print(sys.base_prefix)"
@@ -17,6 +19,8 @@ Copy-Item app "$out/app" -Recurse
 New-Item -ItemType Directory -Force "$out/windows" | Out-Null
 Copy-Item windows/host.py,windows/requirements.txt,windows/IPSync.csproj,windows/Program.cs "$out/windows/"
 Copy-Item requirements.txt,version.json,config.yaml,windows/README.md "$out/"
+Copy-Item windows/IPSync.ico "$out/"
+Copy-Item windows/icons "$out/icons" -Recurse
 & "$runtime/python.exe" -c "import pathlib,sys,yaml; p=pathlib.Path(sys.argv[1]); cfg=yaml.safe_load(p.read_bytes()); cfg['tasks']=[]; cfg['dns_tasks']=[]; p.write_text(yaml.safe_dump(cfg,allow_unicode=True),encoding='utf-8')" "$out/config.yaml"
 if ($LASTEXITCODE -ne 0) { throw 'Config initialization failed' }
 # Run smoke test against the actual portable runtime and source.
