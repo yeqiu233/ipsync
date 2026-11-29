@@ -1,5 +1,4 @@
 """Verified history restore to a new SFTP directory, with staged publication."""
-import contextlib
 import hashlib
 import math
 import posixpath
@@ -8,7 +7,6 @@ import secrets
 import stat
 import tarfile
 import tempfile
-import time
 import zipfile
 from contextlib import ExitStack
 from datetime import datetime
@@ -29,7 +27,7 @@ def safe_name(name):
     return name
 
 def safe_link(name,target):
-    if not target or target.startswith('/') or '\\' in target or any(ord(c)<32 or ord(c)==127 for c in target):
+    if not target or target.startswith('/') or '\\' in target or '..' in target.split('/') or any(ord(c)<32 or ord(c)==127 for c in target):
         fail('压缩包含外部或不安全符号链接：'+name)
     resolved=posixpath.normpath(posixpath.join(posixpath.dirname(name),target))
     if resolved=='..' or resolved.startswith('../') or resolved.startswith('/'):
@@ -95,8 +93,10 @@ def write_verified(remote,path,reader,size,report):
             out.write(chunk);h.update(chunk);report(len(chunk))
         out.flush()
     if count!=size:fail('恢复文件长度不匹配')
-    verify=hashlib.sha256()
-    remote.stream_read(path,verify.update)
+    verify=hashlib.sha256();absolute=remote.absolute(path)
+    if not stat.S_ISREG(remote.conn.lstat(absolute).st_mode):fail('恢复文件类型异常')
+    with remote.conn.open(absolute,'rb') as actual:
+        while chunk:=actual.read(backup.CHUNK):verify.update(chunk);report(0)
     if verify.hexdigest()!=h.hexdigest():fail('恢复文件 SHA-256 校验失败：'+path)
 
 def apply_metadata(remote,path,row):
