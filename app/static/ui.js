@@ -239,7 +239,7 @@ function colLetter(n){let s='';for(n++;n>0;n=Math.floor((n-1)/26))s=String.fromC
 const samplePanels=new WeakMap();
 function samplePanel(task,ephemeral=false,cacheTask=null){
   if(!ephemeral&&samplePanels.has(task))return samplePanels.get(task);
-  const result=el('div',undefined,'fileTestResult outputSourceResult');result.hidden=!ephemeral;result.setAttribute('aria-live','polite');if(ephemeral)result.append(el('p','暂无数据，请先点击右上角「读取数据」获取真实数据。','muted outputEmpty'));
+  const result=el('div',undefined,'fileTestResult outputSourceResult');result.hidden=!ephemeral;result.setAttribute('aria-live','polite');if(ephemeral)result.append(el('p','暂无数据，请先点击「读取数据」获取真实数据。','muted outputEmpty'));
   const preview=el('div',undefined,'example realExample outputActualPreview'),label=el('b','输出结果预览（真实数据）'),code=el('div','测试文件后，这里显示实际输出内容。','sampleLines');
   preview.append(label,code);
   let requestId=0,testId=0,timer,dataListener=()=>{};
@@ -260,7 +260,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
     const data=getSample();if(!data)return;
     result.hidden=false;result.replaceChildren();
     const head=el('div',undefined,'fileTestHead');head.append(el('span','读取成功','tag good'),el('strong',data.source));result.append(head);
-    const rows=(data.samples||[]).slice(0,3),width=Math.min(data.width||0,12);
+    const rows=(data.samples||[]).slice(0,5),width=Math.min(data.width||0,12);
     result.append(el('small','标题行 + '+rows.length+' 行真实数据 · 共 '+data.count+' 条记录 · '+data.width+' 列','muted outputSourceMeta'));
     if(!rows.length){result.append(el('p','读取成功，但起始行之后 A 列没有内容。','muted'));dataListener(data);update();return;}
     const scroll=el('div',undefined,'sampleTableScroll outputSourceTableScroll'),table=el('table',undefined,'sampleTable outputSourceTable'),thead=el('thead'),tr=el('tr');tr.append(el('th','标题行'));
@@ -735,6 +735,7 @@ function selectOverviewPage(name,persist=true){
   if(persist)sessionWrite('overviewGroup',quality?'quality':'overview');if(quality)requestAnimationFrame(()=>scheduleQualityRank());
 }
 function setupOverviewCollapse(){for(const id of ['syncStatusGroup','dnsStatusGroup']){const group=$(id),head=group.previousElementSibling,actions=el('div',undefined,'moduleHeadingActions');let hidden=false;try{hidden=localStorage.getItem('ipsync.collapse.'+id)==='true';}catch(_){}const b=button('',()=>{group.hidden=!group.hidden;draw();try{localStorage.setItem('ipsync.collapse.'+id,String(group.hidden));}catch(_){}});function draw(){b.textContent=group.hidden?'展开 ▾':'收起 ▴';b.setAttribute('aria-expanded',String(!group.hidden));}group.hidden=hidden;b.setAttribute('aria-controls',id);for(const child of [...head.children])if(child.matches('button'))actions.append(child);actions.append(b);head.append(actions);draw();}}
+function taskTargetPathLabel(task){return ['webdav_table','local_table'].includes(task.sync_type)?'目标表格路径':'文本目标路径';}
 function renderTasks(){
   sampleInvalidators=[];const root=$('tasks');root.replaceChildren();const groupFilter=taskGroupFilter('sync',cfg.tasks,renderTasks);
   if(!cfg.tasks.length){const p=el('section',undefined,'panel');p.append(el('p','尚未添加任务。点击右上角「添加任务」开始配置。','empty'));root.append(p);return;}
@@ -752,7 +753,7 @@ function renderTasks(){
     const webdavField=field('WebDAV 连接组',task,'webdav_profile','select','default',profileOptions('webdav'),()=>renderTasks());
     const githubField=!table?field('GitHub 仓库组',task,'github_profile','select','default',profileOptions('github'),()=>renderTasks()):null;
     const sourcePath=pathField('源文件路径',task,'source');
-    const targetPath=pathField(table?'目标表格路径':'文本目标路径',task,'target');
+    const targetPath=pathField(taskTargetPathLabel(task),task,'target');
     const identityGrid=el('div',undefined,'formgrid syncIdentityGrid');identityGrid.append(nameField,typeField,webdavField);if(githubField)identityGrid.append(githubField);
     const pathsGrid=el('div',undefined,'formgrid syncPathGrid');pathsGrid.append(sourcePath,targetPath);
     const dataGrid=el('div',undefined,'formgrid syncDataGrid');dataGrid.append(sheetField('源工作表',task,'sheet'),field('起始行',task,'start_row','number',2));
