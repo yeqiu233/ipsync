@@ -1153,8 +1153,8 @@ function parseLogRecords(raw){
     const [,time,rawLevel,msg]=match,level=rawLevel==='WARN'?'WARNING':rawLevel,bracket=/^\[([^\]]+)\]\s*(.*)$/.exec(msg);
     let category='system',source='系统',message=msg,unifiedMode=null;
     const unified=/^\[万物同源\]\[(压缩上传|单向同步|双向同步)\]\s*(.*)$/.exec(msg);
-    if(unified){category='unified';unifiedMode=unifiedModes[unified[1]];const task=/^\[([^\]]+)\]\s*(.*)$/.exec(unified[2]);source=unified[1]+(task?' · '+task[1]:'');message=task?task[2]:unified[2];}
-    else if(bracket&&/^万物同源$/i.test(bracket[1])){category='unified';source='万物同源';message=bracket[2];}
+    if(unified){category='unified';unifiedMode=unifiedModes[unified[1]];const task=/^\[([^\]]+)\]\s*(.*)$/.exec(unified[2]);source=unified[1]+(task?' · '+task[1]:'');message=(task?task[2]:unified[2]).replace(/^[：:\s]+/,'');}
+    else if(bracket&&/^万物同源$/i.test(bracket[1])){category='unified';const legacy=/^(.+?)[：:]\s*(.*)$/.exec(bracket[2]);source='万物同源'+(legacy?' · '+legacy[1]:'');message=legacy?legacy[2]:bracket[2];}
     else if(bracket&&/^DNS(?:\s|$)/i.test(bracket[1])){category='dns';source=bracket[1].replace(/^DNS\s*/i,'')||'DNS';message=bracket[2];}
     else if(bracket){category='sync';source=bracket[1].replace(/^同步\s*/,'')||'同步任务';message=bracket[2];}
     else if(/^DNS(?:\s|状态)/i.test(msg)){category='dns';source='DNS';}
