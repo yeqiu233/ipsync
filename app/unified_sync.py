@@ -427,6 +427,28 @@ class Manager:
             if type(options.get('cleanup_source',False)) is not bool:err('源端自动清理配置无效')
             if options.get('cleanup_source') and a['service']!='server':err('上传后自动清理仅支持 VPS 服务器源端')
             result['archive_options']={'policy':policy,'keep_count':options.get('keep_count',0),'keep_days':options.get('keep_days',0),'retries':options.get('retries',2),'skip_unchanged':options.get('skip_unchanged',False),'cleanup_source':options.get('cleanup_source',False)}
+            extra=result['archive_options']
+            file_mode=options.get('file_mode','compress')
+            if file_mode not in ('compress','smart','direct'):err('文件处理方式无效')
+            if file_mode=='direct' and (archive_mode!='separate' or directory or any(x['directory'] for x in selections)):err('直接上传仅支持分别上传的普通文件')
+            extra['file_mode']=file_mode
+            for key,default,low,high in (('compression_level',6,1,9),('stable_seconds',0,0,86400),('reserve_mib',256,0,1048576),('upload_kib',0,0,1048576),('hook_timeout',300,1,86400)):
+                value=options.get(key,default)
+                if type(value) is not int or not low<=value<=high:err('压缩、空间、限速或命令超时参数无效')
+                extra[key]=value
+            for key,default in (('fast_check',False),('reconnect',True),('clean_empty_dirs',True)):
+                value=options.get(key,default)
+                if type(value) is not bool:err('压缩开关配置无效')
+                extra[key]=value
+            patterns=options.get('exclude',[])
+            if not isinstance(patterns,list) or len(patterns)>100 or any(not isinstance(x,str) or not x.strip() or len(x)>256 or any(ord(c)<32 for c in x) for x in patterns):err('排除规则无效，最多100项')
+            extra['exclude']=patterns
+            for key in ('before_command','after_command','failure_command'):
+                command=options.get(key,'')
+                if not isinstance(command,str) or len(command)>8192 or chr(0) in command:err('VPS 执行命令无效')
+                if command.strip() and a['service']!='server':err('备份执行命令仅支持 VPS 源端')
+                extra[key]=command
+
         if group is not None:result['group']=group
         return result
 
@@ -442,6 +464,11 @@ class Manager:
     def handle(self,obj):
         action=obj.get('action')
         if action=='connections':return self.connections()
+        if action=='archive_history':
+            with self.lock:
+                job=self.jobs.get(obj.get('id'))
+                if not job or job.get('mode')!='archive':err('找不到压缩任务')
+                return {'history':copy.deepcopy(job.get('archive_history',[])[-100:])}
         if action=='browse':
             ep=self.endpoint(obj.get('endpoint'))
             with self.open(ep) as storage:
