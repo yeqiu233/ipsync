@@ -164,8 +164,8 @@ def existing(storage,p):
     if e and e['directory']:fail('目标路径是目录：'+p)
     return bool(e)
 
-def target_digest(storage,p):
-    if storage.kind=='server' and getattr(storage.remote,'sftp',False) and getattr(storage.remote,'ssh',None):
+def target_digest(storage,p,native=False):
+    if native and storage.kind=='server' and getattr(storage.remote,'sftp',False) and getattr(storage.remote,'ssh',None):
         remote=storage.remote;remote.verify(p)
         result=bytearray()
         def add(chunk):
@@ -374,7 +374,7 @@ def cleanup_source(storage,sources,spool,report,direct=False,patterns=()):
         try:
             if not remote.occupied(p):continue
             before=remote.entry_token(p)
-            if target_digest(storage,p)!=digest or remote.entry_token(p)!=before:
+            if target_digest(storage,p,native=True)!=digest or remote.entry_token(p)!=before:
                 retained+=1;continue
             remote.remove_entry(p)
             removed+=1
@@ -486,6 +486,7 @@ def execute(manager,j,a,b):
                         if options.get('reconnect',True):
                             with contextlib.suppress(Exception):reconnect(a)
                 size=size_of(spool);digest=digest_stream(spool)
+                run_hook(a,options,'after_compress_command')
                 if options.get('skip_unchanged'):
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==digest:
