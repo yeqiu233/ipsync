@@ -90,6 +90,7 @@
     card.append(el('h3',r.name+' · '+(states[r.state]||r.state)),el('p',r.path+' · '+new Date(r.time*1000).toLocaleString(),'muted'),el('p',r.message||''));
     if(r.total>0&&r.state==='running'){const progress=el('progress');progress.max=r.total;progress.value=Math.min(r.bytes||0,r.total);progress.style.width='100%';card.append(progress,el('small',((r.bytes||0)/1048576).toFixed(2)+' / '+(r.total/1048576).toFixed(2)+' MiB','muted'));}
     if(r.result)card.append(el('p','已校验 '+r.result.files+' 个文件、'+r.result.directories+' 个目录、'+r.result.links+' 个链接'));
+    if(r.state==='error'&&r.staging_path)card.append(el('p','请检查暂存目录：'+r.staging_path,'muted'));
     body.append(card);
    }
    if(rows.some(r=>r.state==='waiting'||r.state==='running'))timer=setTimeout(()=>load().catch(fail),1500);
