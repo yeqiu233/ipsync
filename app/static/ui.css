@@ -1698,3 +1698,10 @@ dialog.sharedFilePicker[open]>.externalEditorBody>.pickerTableWrap{flex:1 1 0;mi
 dialog.sharedFilePicker[open]>.externalEditorBody>:not(.pickerTableWrap){flex:0 0 auto}
 dialog.sharedFilePicker[open]>.externalEditorFoot{margin-top:auto}
 @media(max-width:680px){dialog.sharedFilePicker.windowedDialog[open]{height:calc(var(--dialog-vh,100dvh) - 16px)!important}dialog.sharedFilePicker[open]>.externalEditorBody{padding:8px;gap:5px}.sharedFilePicker .pickerNavigation{flex-wrap:wrap}.sharedFilePicker .pickerNavigation input{min-width:80px}.sharedFilePicker .pickerActions{gap:4px;padding:4px 0}}
+
+/* Semantic setting switches; selection checkboxes remain ordinary checkboxes. */
+input.switchControl[type=checkbox]{appearance:none;-webkit-appearance:none;width:38px!important;height:22px!important;min-width:38px;margin:0 4px 0 0;display:inline-block;vertical-align:middle;border:1px solid var(--line);border-radius:999px;background:var(--surface2);position:relative;cursor:pointer;transition:background .16s,border-color .16s;flex:none;box-shadow:inset 0 1px 2px #0001}
+input.switchControl[type=checkbox]::before{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--muted);transition:transform .16s,background .16s;box-shadow:0 1px 3px #0002}
+input.switchControl[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}input.switchControl[type=checkbox]:checked::before{transform:translateX(16px);background:#fff}
+input.switchControl:focus-visible{outline:2px solid var(--accent);outline-offset:3px}input.switchControl:disabled{opacity:.5;cursor:not-allowed}
+.planEditor,.planSourceEditor{display:grid;gap:9px;min-width:0}.planPeriod{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.planTimes{display:grid;gap:6px}.planTimeRow{display:flex;gap:8px}.planTimeRow input{flex:1}.planPeriod[hidden],.planTimes[hidden],.planEditor[hidden]{display:none!important}

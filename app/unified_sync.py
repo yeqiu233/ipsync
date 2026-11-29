@@ -15,6 +15,9 @@ from contextlib import ExitStack
 import main as core
 import storage_manager as sm
 import file_manage as fm
+import task_plan
+import yaml
+from datetime import datetime
 from unified_watch import Watch
 
 LIMIT = 128 * 1024 * 1024
@@ -321,6 +324,9 @@ class Manager:
             if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
             if j.get('state')=='running':j['state']='waiting'
         self.next={}
+        self.plan_deadlines={}
+        self.plan_config={}
+        self.plan_revision=None
         self.watchers={}
         self.events={}
         self.event_paths={}
@@ -398,8 +404,16 @@ class Manager:
                 path=sm.path(item.get('path',''));base=path.rsplit('/',1)[-1].casefold()
                 if base in seen:err('压缩对象名称重复，请分别创建任务')
                 seen.add(base);selections.append({'path':path,'directory':item.get('directory') is True})
-        return dict(name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
+        spec={k:obj[k] for k in ('plan_source','plan') if k in obj}
+        task_plan.resolve(spec,self.read_plans())
+        return dict(**spec,name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
                     initial=initial,mirror=(not obj['incremental'] if mode=='oneway' and 'incremental' in obj else obj.get('mirror',False)),enabled=obj.get('enabled',True))
+
+    def read_plans(self):
+        path=self.console.path();stamp=(str(path),path.stat().st_mtime_ns)
+        if stamp!=self.plan_revision:
+            self.plan_config=yaml.safe_load(path.read_bytes()) or {};self.plan_revision=stamp
+        return self.plan_config
 
     def public(self,j):
         return {k:v for k,v in j.items() if k not in ('baseline','index_a','index_b')}
@@ -447,6 +461,22 @@ class Manager:
                     core.atomic_write(self.group_path,json.dumps(self.groups,ensure_ascii=False).encode())
                 self.persist();self.wake.set()
             return {'ok':True}
+        if action=='plan_batch':
+            changes=obj.get('changes')
+            if not isinstance(changes,list) or len(changes)>50:err('任务计划参数无效')
+            cfg=self.read_plans()
+            with self.lock:
+                for x in changes:
+                    if not isinstance(x,dict) or x.get('id') not in self.jobs:err('任务不存在')
+                    task_plan.resolve(x,cfg)
+                for x in changes:
+                    j=self.jobs[x['id']]
+                    for key in ('plan_source','plan'):
+                        if key in x:j[key]=x[key]
+                        else:j.pop(key,None)
+                    self.plan_deadlines.pop(x['id'],None)
+                self.persist();self.wake.set()
+            return {'ok':True}
         if action=='save_batch':
             drafts=obj.get('jobs')
             if not isinstance(drafts,list) or not 1<=len(drafts)<=50:err('请选择1至50个同步对象')
@@ -476,6 +506,7 @@ class Manager:
                 j.update(id=ident,group=old.get('group','') if old else '',state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
                 self.jobs[ident]=j
                 self.next[ident]=0
+                self.plan_deadlines.pop(ident,None)
                 self.drop_watch(ident)
                 self.queued.pop(ident,None)
                 self.persist();self.wake.set()
@@ -549,6 +580,12 @@ class Manager:
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
             mode=j['mode'];directory=j['directory']
+            if mode=='archive' and j.get('_scheduled'):
+                stamp=datetime.now().strftime('%Y%m%d-%H%M%S')
+                if j.get('archive_mode')=='separate':bp=join(bp,stamp)
+                else:
+                    ext='.tar.gz' if bp.endswith('.tar.gz') else '.zip';bp=bp[:-len(ext)]+'-'+stamp+ext
+                j['b']={**j['b'],'path':bp}
             if mode!='archive' and resolution is None:
                 result=self.targeted(j,a,b)
                 if result is not None:return result
@@ -673,16 +710,30 @@ class Manager:
     def loop(self):
         while not self.console.stop.is_set():
             picked=None
+            try:config=self.read_plans()
+            except Exception:config=self.plan_config
             with self.lock:
                 now=time.monotonic()
                 for ident,j in self.jobs.items():
-                    self.monitor(ident,j)
+                    try:plan=task_plan.resolve(j,config)
+                    except ValueError:plan={'mode':'manual','interval':1800,'times':[]}
+                    if plan and j['enabled']:
+                        prior=self.plan_deadlines.get(ident)
+                        if not prior or prior[0]!=plan:
+                            self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
+                        planned_due=self.plan_deadlines[ident][1]
+                        j['next_plan']=None if planned_due==float('inf') else time.time()+max(0,planned_due-now)
+                    else:
+                        self.plan_deadlines.pop(ident,None);planned_due=float('inf');j['next_plan']=None
+                    if plan:self.drop_watch(ident)
+                    else:self.monitor(ident,j)
                     remote=any(j[x]['service']!='local' for x in ('a','b'))
                     gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 30 if remote else 2
                     due=self.events.get(ident,float('inf'))<=now and not self.failures.get(ident) and now>=self.last_run.get(ident,-1e9)+gap
-                    if ident in self.queued or (j['mode']!='archive' and j['enabled'] and (now>=self.next.get(ident,0) or due)):
+                    if ident in self.queued or (j['enabled'] and ((plan is not None and now>=planned_due and now>=self.next.get(ident,0)) or (plan is None and j['mode']!='archive' and (now>=self.next.get(ident,0) or due)))):
+                        if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
                         picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy=ident;self.last_run[ident]=now
-                        j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_events']=list(pending) if due and not manual and now<self.next.get(ident,0) else []
+                        j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if due and not manual and now<self.next.get(ident,0) else []
                         break
             if picked is None:
                 self.wake.wait(1);self.wake.clear();continue
@@ -694,7 +745,10 @@ class Manager:
                 core.LOG.warning('[万物同源] %s: %s',draft['name'],result['message'])
             with self.lock:
                 j=self.jobs[picked];j.update(result,last=int(time.time()))
-                if result['state']=='error':
+                if draft.get('plan_source','legacy')!='legacy':
+                    delay=0
+                    if result['state']=='error':delay=60
+                elif result['state']=='error':
                     self.failures[picked]=min(8,self.failures.get(picked,0)+1)
                     delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])
                 else:

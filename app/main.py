@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 import requests
+import task_plan
 import yaml
 from openpyxl import load_workbook
 from openpyxl.utils.cell import column_index_from_string
@@ -191,7 +192,7 @@ def validate_monitor(settings, label, defaults=False):
 
 
 def effective_monitor(task, cfg):
-    return {**cfg['monitor'], **task.get('monitor', {})}
+    return {**cfg['monitor'], **task.get('monitor', {}), 'plan':task_plan.resolve(task,cfg)}
 
 
 def webdav_download_gb(settings):
@@ -234,6 +235,8 @@ def load_config(path, allow_no_tasks=False):
         raise SyncError('ui_settings_collapsed 必须为布尔值映射')
     mon = cfg.setdefault('monitor', {})
     validate_monitor(mon, 'monitor', defaults=True)
+    try:task_plan.config_validate(cfg)
+    except ValueError as exc:raise SyncError(str(exc)) from None
     for sec in ('webdav', 'github'):
         if not isinstance(cfg.get(sec), dict):
             raise SyncError(f'缺少 {sec} 配置')
@@ -764,12 +767,14 @@ class TaskSchedule:
             policy = effective_monitor(task, cfg)
             entry = self.entries.get(name)
             if entry is None or entry['key'] != key:
-                entry = dict(key=key, due=tick, finished=None, attempt=0,
+                entry = dict(key=key, due=tick+task_plan.next_delay(policy['plan']) if policy['plan'] else tick, finished=None, attempt=0,
                              forced=False, series=None, policy=policy)
             else:
                 # Recalculate normal deadlines on policy edits, not on unrelated saves.
                 # An in-progress retry sequence retains its retry policy until completion.
-                if entry['attempt'] == 0 and entry['finished'] is not None and entry['policy']['interval'] != policy['interval']:
+                if entry['attempt']==0 and entry['policy'].get('plan')!=policy.get('plan'):
+                    entry['due']=tick+task_plan.next_delay(policy['plan']) if policy['plan'] else tick
+                elif entry['attempt'] == 0 and entry['finished'] is not None and entry['policy']['interval'] != policy['interval'] and not policy['plan']:
                     entry['due'] = entry['finished'] + policy['interval']
                 entry['policy'] = policy
             current[name] = entry
@@ -801,7 +806,7 @@ class TaskSchedule:
 
     def finish(self, name, tick, defer_force=False):
         entry = self.entries[name]
-        entry.update(due=tick + entry['policy']['interval'], finished=tick,
+        entry.update(due=tick + (task_plan.next_delay(entry['policy']['plan']) if entry['policy']['plan'] else entry['policy']['interval']), finished=tick,
                      attempt=0, forced=defer_force, series=None)
 
     def delay(self, tick, ceiling=60):

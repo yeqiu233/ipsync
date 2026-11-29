@@ -1001,11 +1001,12 @@ class Console:
                     due=entry['due']+task.get('delay_seconds',0)
                     kind='estimated'
                 status['schedule_kind']=kind
-                status['next_run']=(wall+timedelta(seconds=max(0,due-tick))).isoformat(timespec='seconds') if due is not None else None
+                status['next_run']=(wall+timedelta(seconds=max(0,due-tick))).isoformat(timespec='seconds') if due is not None and due!=float('inf') else None
 
     def worker(self):
         schedule = core.TaskSchedule()
         delayed = {}
+        dns_plans={}
         while not self.stop.is_set():
             dav = gh = None
             delay = 60
@@ -1025,6 +1026,15 @@ class Console:
                 with self.lock:
                     self.dns_status = {t['name']:self.dns_status.get(t['name'],{'state':'waiting'}) for t in dns_tasks}
                 tick = time.monotonic()
+                active_plans={}
+                for dt in dns_tasks:
+                    plan=core.task_plan.resolve(dt,cfg)
+                    if plan:
+                        name=dt['name'];previous=dns_plans.get(name)
+                        active_plans[name]=previous if previous and previous[0]==plan else (plan,tick+core.task_plan.next_delay(plan))
+                        if active_plans[name][1]<=tick:
+                            dns_forced.add(name);active_plans[name]=(plan,tick+core.task_plan.next_delay(plan))
+                dns_plans=active_plans
                 active_dns={t['name']:t for t in dns_tasks}
                 delayed={n:v for n,v in delayed.items() if n in active_dns and v[2]==dns.delay_signature(active_dns[n])}
                 schedule.refresh(cfg, tick)
@@ -1034,7 +1044,7 @@ class Console:
                 state = core.State(self.data / 'state.json')
                 def next_time(name):
                     remaining = max(0, schedule.entries[name]['due'] - time.monotonic())
-                    return (datetime.now().astimezone() + timedelta(seconds=remaining)).isoformat(timespec='seconds')
+                    return (datetime.now().astimezone() + timedelta(seconds=remaining)).isoformat(timespec='seconds') if remaining!=float('inf') else None
                 with self.lock:
                     statuses = {}
                     for name, task in by_name.items():
@@ -1080,7 +1090,7 @@ class Console:
                             if result in ('synced','unchanged'):
                                 for dt in dns_tasks:
                                     if self.stop.is_set(): break
-                                    if dt.get('linked_task')==name:
+                                    if dt.get('linked_task')==name and core.task_plan.resolve(dt,cfg) is None:
                                         n=dt['name']; force_dns=n in dns_forced or (result=='synced' and dt['upload_mode']=='full')
                                         wait=dt.get('delay_seconds',0)
                                         if wait and n not in dns_forced:
@@ -1111,7 +1121,11 @@ class Console:
                     elif n in delayed and delayed[n][0]<=time.monotonic():
                         _,force_dns,_=delayed.pop(n);self.execute_dns(dt,cfg,force=force_dns)
                 self.dns_schedule_status(dns_tasks,schedule,delayed)
-                delay = min(schedule.delay(time.monotonic()),max(0,min((v[0]-time.monotonic() for v in delayed.values()),default=60)))
+                with self.lock:
+                    for n,(plan,due) in dns_plans.items():
+                        if n in self.dns_status:
+                            self.dns_status[n].update(schedule_kind='planned',next_run=(datetime.now().astimezone()+timedelta(seconds=max(0,due-time.monotonic()))).isoformat(timespec='seconds') if due!=float('inf') else None)
+                delay = min(min((max(0,v[1]-time.monotonic()) for v in dns_plans.values()),default=60),schedule.delay(time.monotonic()),max(0,min((v[0]-time.monotonic() for v in delayed.values()),default=60)))
             except Exception as exc:
                 msg = core.safe_error(exc)
                 with self.lock:
@@ -1299,7 +1313,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.12.9'
+        server_version = 'SyncConsole/1.12.10'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
