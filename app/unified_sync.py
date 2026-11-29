@@ -562,6 +562,8 @@ class Manager:
                 status=self.restores[ident]
                 if status.get('message')==message and now-last<.5:return
                 last=now;status.update(message=message,bytes=done,total=total)
+                if message.startswith('已建立暂存目录：'):
+                    status['staging_path']=message.split('：',1)[1];self.persist_restores()
         with self.lock:
             self.restores[ident].update(state='running',message='正在检查恢复条件');self.persist_restores()
         try:
