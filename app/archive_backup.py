@@ -179,6 +179,7 @@ def upload(storage,p,stream,digest,policy,report):
             if found:
                 if target_digest(storage,p)!=actual:fail('目标在上传期间变化')
                 os.replace(tmp,target)
+            elif os.name=='nt':os.rename(tmp,target)
             else:os.link(tmp,target)
         finally:
             with contextlib.suppress(FileNotFoundError):os.unlink(tmp)
@@ -234,7 +235,7 @@ def delete_owned(storage,p,digest):
 
 def storage_scope(storage):
     if storage.kind=='local':identity=[str(storage.root)]
-    elif storage.kind=='server':identity=[storage.cfg.get(k) for k in ('protocol','host','port','username','root')]
+    elif storage.kind=='server':identity=[storage.cfg.get(k) for k in ('protocol','host','port','username','root','fingerprint')]
     elif storage.kind=='github':identity=[storage.cfg.get(k) for k in ('owner','repo','branch')]
     else:identity=[storage.cfg.get('url'),sm.dav_account(storage)]
     return hashlib.sha256(json.dumps([storage.kind,identity],ensure_ascii=False).encode()).hexdigest()
@@ -246,15 +247,16 @@ def execute(manager,j,a,b):
     scope=storage_scope(b);source_scope=storage_scope(a)
     history=j.setdefault('archive_history',[])
     # Resume a partially completed run on the same source/destination and policy.
-    pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('scheduled')==bool(j.get('_scheduled')) and x.get('stamp')),None)
+    pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp')),None)
     stamp=pending['stamp'] if pending else datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     bp=j['b']['path'];separate=j.get('archive_mode')=='separate'
     suffix='.tar.gz' if a.kind=='server' else '.zip'
-    if policy=='timestamp' or (policy=='legacy' and j.get('_scheduled')):
+    scheduled=pending['scheduled'] if pending else bool(j.get('_scheduled'))
+    if policy=='timestamp' or (policy=='legacy' and scheduled):
         bp=u.join(bp,stamp) if separate else bp[:-len(suffix)]+'-'+stamp+suffix
     items=j.get('selections') or [{'path':j['a']['path'],'directory':j['directory']}]
     tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+suffix)) for item in items] if separate else [(items,bp)]
-    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':bool(j.get('_scheduled'))}
+    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled}
     # Every successful output is checkpointed. Retention never enumerates or deletes unrelated files.
     if pending is None:history.append(run)
     last_report=0;last_stage=None;last_bytes=0;speed=0
@@ -298,7 +300,7 @@ def execute(manager,j,a,b):
                 if options.get('skip_unchanged'):
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==digest:
-                        skipped+=1;continue
+                        run['files'].append(dict(prior));checkpoint();skipped+=1;continue
                 for attempt in range(options.get('retries',2)+1):
                     try:
                         spool.seek(0)
