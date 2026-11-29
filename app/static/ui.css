@@ -2033,12 +2033,13 @@ dialog.modernUnifiedDialog[open]>.externalEditorBody{flex:1 1 auto;min-height:0;
 }
 
 /* Unified sync log sub-navigation. */
-.logSubNav{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:0 0 10px;padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface2)}
+.logSubNav{justify-content:flex-start}
 .logSubNav[hidden]{display:none!important}
-.logSubNav>span{font-size:12px;font-weight:650;color:var(--muted);margin-right:auto}
-.logSubNav .moduleNavButton{min-height:30px;padding:5px 11px;font-size:12px}
+.logSubNav>.moduleNavButton{flex:0 0 auto}
+.logSubNav>button.moduleNavButton:not(.active){color:var(--text);background:var(--surface2);border-color:var(--line)}
+.logSubNav>button.moduleNavButton.active{color:var(--accent);background:var(--soft);border-color:var(--accent)}
+.logSubNav>button.moduleNavButton:hover:not(:disabled){border-color:var(--accent);color:var(--accent);background:var(--soft)}
 .logCategoryNav{gap:7px;flex-wrap:wrap}
-@media(max-width:680px){.logSubNav{gap:5px;padding:7px}.logSubNav>span{flex:1 1 100%;margin:0}.logSubNav .moduleNavButton{flex:1 1 auto}}
 
 /* V1.12.22 — UI-001 output composition, scoped to this dialog only. */
 dialog.outputLayoutV122[open]{width:min(1360px,calc(100vw - 24px));height:min(1100px,calc(100dvh - 24px));max-height:calc(100dvh - 24px)}
