@@ -2336,7 +2336,6 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
 .systemPrefCard .systemPrefGrid>.systemPrefToggle{align-self:stretch}
 
 /* V1.12.37 · collapsible system settings and explicit content-fit limits. */
-.systemPrefToolbar{justify-content:flex-end;margin:0;gap:8px}
 .systemPrefHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .systemPrefIntro{min-width:0;flex:1}
 .systemPrefFold{flex:none;white-space:nowrap}
