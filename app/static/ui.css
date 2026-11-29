@@ -1847,3 +1847,32 @@ dialog.modernUnifiedDialog[open]>.externalEditorBody{display:flex;flex-direction
 }
 .dnsDataOptionDialog .dnsDataCard .formgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:680px){.dnsDataOptionDialog .dnsDataCard .formgrid{grid-template-columns:1fr}}
+
+/* Sync task editor: follow the DNS editor's grouped-card hierarchy. */
+.syncEditorGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.syncEditorGrid>.taskConfigCard{margin:0;min-width:0;box-shadow:none}
+.syncEditorGrid>.taskConfigCard:last-child{grid-column:1/-1}
+.syncEditorGrid .formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0;align-items:start}
+.syncIdentityGrid>.field:first-child{grid-column:1/-1}
+.syncPathGrid>.field{grid-column:span 1}
+.syncDataGrid{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+.syncEditorGrid .field{min-width:0}
+.syncEditorGrid .field input,.syncEditorGrid .field select{min-width:0}
+@media(max-width:900px){.syncEditorGrid{grid-template-columns:1fr}.syncEditorGrid>.taskConfigCard:last-child{grid-column:auto}.syncDataGrid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:680px){.syncEditorGrid .formgrid,.syncDataGrid{grid-template-columns:1fr!important}.syncIdentityGrid>.field:first-child,.syncPathGrid>.field{grid-column:1/-1}}
+
+/* Balanced execution controls for one-way and two-way synchronization. */
+.unifiedBasicsGrid>.field:first-child{grid-column:1/-1}
+.unifiedPolicyGrid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.unifiedPolicyCard{display:grid;align-content:start;gap:12px;min-width:0;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface2)}
+.unifiedPolicyCard>h3{margin:0;font-size:14px}
+.unifiedPolicyCard>small,.unifiedPolicyCard>p{margin:0;color:var(--muted);font-size:12px;line-height:1.55}
+.unifiedPolicyCard .taskSettingTiles{grid-template-columns:1fr;gap:0}
+.unifiedPolicyCard .taskSettingTile{width:100%;min-height:64px;background:var(--surface);box-shadow:none}
+.unifiedConflictCard .field{margin:0}
+.unifiedSyncPolicy .unifiedBehaviorCard{grid-column:1/-1}
+.unifiedArchivePolicy .unifiedBehaviorCard{grid-column:auto}
+.unifiedBehaviorGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.unifiedBehaviorGrid .check{display:flex;align-items:center;min-width:0;min-height:58px;margin:0;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.unifiedBehaviorGrid .check span{line-height:1.45}
+@media(max-width:680px){.unifiedPolicyGrid,.unifiedBehaviorGrid{grid-template-columns:1fr}.unifiedSyncPolicy .unifiedBehaviorCard{grid-column:auto}.unifiedPolicyCard{padding:12px}.unifiedBasicsGrid>.field:first-child{grid-column:auto}}
