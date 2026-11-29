@@ -1,5 +1,6 @@
 """Disk-backed full archives with native SSH tar, verified delivery and owned retention."""
 import contextlib
+import copy
 import gzip
 import fnmatch
 import hashlib
@@ -527,7 +528,7 @@ def execute(manager,j,a,b):
                 live['message']=msg;live['archive_progress']={'stage':stage,'bytes':done,'total':total,'index':index,'count':len(tasks),'average_bps':speed}
     def checkpoint():
         with manager.lock:
-            manager.jobs[j['id']]['archive_history']=history.copy()
+            manager.jobs[j['id']]['archive_history']=copy.deepcopy(history)
             manager.persist()
     uploaded=skipped=removed=retained=deferred=0
     spool_path=None;index=0
