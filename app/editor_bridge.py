@@ -162,7 +162,7 @@ class Bridge:
         obj['token']=sign(obj,settings['secret']);return {'config':obj,'office_url':settings['office_url']}
     def handle(self,obj):
         action=obj.get('action')
-        if action=='settings': return self.public()
+        if action=='settings': return self.public() | {'secret':self.settings().get('secret','')}
         if action=='ensure_assets':
             self.assets.ensure(force=True);return self.public()
         if action=='test_office':
@@ -197,7 +197,7 @@ class Bridge:
                 return result(False,'无法连接或读取文档服务；请检查容器 DNS、网络、端口、防火墙及反向代理')
             except requests.RequestException:
                 return result(False,'健康检查请求失败；请检查文档服务与反向代理')
-        if action=='configure': return self.configure(obj)
+        if action=='configure': return self.configure(obj) | {'secret':self.settings().get('secret','')}
         if action=='install_monaco':
             self.assets.ensure(force=True)
             return self.public()

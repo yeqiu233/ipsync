@@ -42,13 +42,18 @@ function decode(hash){
  return list;
 }
 function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+function closePopover(){node('instancePopover').hidden=true;node('instanceToggle').setAttribute('aria-expanded','false');}
 function render(){
- const selected=instances.find(x=>x.origin===current);
- const sel=node('instanceSelect');sel.replaceChildren();
- for(const item of instances){const opt=create('option',item.name+(item.origin===current?'（当前）':'')+' · '+new URL(item.origin).host);opt.value=item.origin;sel.append(opt);}
- sel.value=current;sel.disabled=switching;node('instanceManage').disabled=switching;node('instanceQuickManage').disabled=switching;
- for(const id of ['instanceAddress','instanceCurrentAddress']){node(id).textContent=current;node(id).title=current;}
- node('instanceCurrentName').textContent=selected?.name||new URL(current).host;node('instanceCurrentName').title=selected?.name||current;
+ const selected=instances.find(x=>x.origin===current),list=node('instanceList');
+ list.replaceChildren();
+ for(const item of instances){
+  const active=item.origin===current,row=create('button',undefined,'instanceChoice'+(active?' active':''));
+  row.type='button';row.disabled=switching;row.title=item.origin;row.setAttribute('aria-current',active?'true':'false');
+  const dot=create('i',undefined,'dot'+(active?' online':'')),label=create('span',item.name),state=create('small',active?'当前':'','muted');
+  row.append(dot,label,state);row.addEventListener('click',()=>{closePopover();switchTo(item.origin).catch(fail);});list.append(row);
+ }
+ node('instanceToggle').disabled=switching;node('instanceManage').disabled=switching;
+ node('instanceCurrentName').textContent=selected?.name||new URL(current).host;node('instanceToggle').title=current;
  document.title=(selected?.name||new URL(current).host)+' · IP Sync';
 }
 function hasBusyFiles(){return (typeof fmWindows!=='undefined'&&[...fmWindows.values()].some(w=>w.controller?.state?.busy))||!!window.ipTerminal?.switchState?.().busy;}
@@ -71,7 +76,7 @@ async function switchTo(origin,dialog){
 }
 function openManager(){
  const {d,body,footer}=editorModal('多后端管理','在当前标签页切换不同的 IP Sync 实例');d.classList.add('instanceManagerDialog');
- const tip=create('p','添加其他已部署 IP Sync 的站点根地址。登录会话、配置、数据和执行任务彼此独立；请仅添加自己信任的实例。','muted');
+ const tip=create('p','添加、编辑或移除已绑定的后端。各服务器独立运行。','muted');
  const form=create('div',undefined,'instanceManagerForm'),name=editorField('实例名称','text'),addr=editorField('服务器根地址','url');
  name.i.maxLength=60;name.i.placeholder='例如：电信服务器';addr.i.maxLength=512;addr.i.placeholder='https://sync.example.com:8443';
  const trust=create('label',undefined,'instanceTrust'),trusted=create('input');trusted.type='checkbox';trust.append(trusted,create('span','这是我信任的 IP Sync 实例，允许在切换时向它传递实例名称及地址列表（不含凭据）。'));
@@ -105,8 +110,10 @@ function reviewIncoming(){
   body.append(list);footer.append(button('保留本地列表',()=>d.close()),button('接受列表',()=>{persist(incoming);d.close();notice('已接收实例列表');},'primary'));
  }catch{notice('传入的实例列表无效，已忽略',true);}
 }
-node('instanceSelect').addEventListener('change',()=>{const target=node('instanceSelect').value;node('instanceSelect').value=current;switchTo(target).catch(fail);});
-for(const id of ['instanceManage','instanceQuickManage'])node(id).addEventListener('click',()=>{try{openManager();}catch(e){fail(e);}});
+node('instanceToggle').addEventListener('click',()=>{const p=node('instancePopover'),open=p.hidden;p.hidden=!open;node('instanceToggle').setAttribute('aria-expanded',String(open));});
+node('instanceManage').addEventListener('click',()=>{closePopover();try{openManager();}catch(e){fail(e);}});
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.instanceBottom'))closePopover();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!node('instancePopover').hidden){closePopover();node('instanceToggle').focus();}});
 window.addEventListener('storage',e=>{if(e.key===KEY){instances=read();render();}});
 render();reviewIncoming();
 })();

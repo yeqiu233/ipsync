@@ -186,6 +186,11 @@ def manage(console,obj):
     if action=='groups':return change_group(console,obj)
     if action=='prepare':return {'sftp':dependency(data,True)}
     ident=obj.get('id')
+    if action=='credentials':
+        if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('服务器标识无效')
+        with console.lock:
+            c=saved(data,ident)
+            return {k:c.get(k,'') for k in ('password','private_key','passphrase')}
     if action=='test_draft':
         if ident is not None and (not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident)):raise core.SyncError('服务器标识无效')
         draft=obj.get('config')

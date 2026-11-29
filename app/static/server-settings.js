@@ -22,7 +22,8 @@ function serverSecret(field,placeholder){
   function draw(){const visible=field.type==='text';eye.innerHTML='<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/>'+(visible?'<path d="M3 3l18 18"/>':'')+'</svg>';eye.setAttribute('aria-label',visible?'隐藏密码':'显示密码');eye.setAttribute('aria-pressed',String(visible));}
   draw();wrap.append(eye);
 }
-function serverEdit(existing,refresh){
+async function serverEdit(existing,refresh){
+  const credentials=existing?await serverApi('credentials',{id:existing.id}):{};
   const {d,body,footer}=editorModal(existing?'编辑服务器':'添加服务器','');d.classList.add('serverEditDialog');
   function section(title){const card=el('section',undefined,'externalEditorCard serverFormCard'),grid=el('div',undefined,'serverFields');card.append(el('h3',title),grid);body.append(card);return grid;}
   const form=section('连接信息');
@@ -33,15 +34,16 @@ function serverEdit(existing,refresh){
   const auth=section('身份认证');
   const user=serverField(auth,'用户名','username','text',existing?.username);
   const mode=serverField(auth,'登录方式','auth_mode','select',existing?.auth_mode||'password',[['password','账号密码'],['key','SSH 私钥']]);
-  const pwd=serverField(auth,'密码','password','password','');serverSecret(pwd,existing?.has_password?'已保存 · 留空保留':'请输入密码');
-  const key=serverField(auth,'SSH 私钥','private_key','textarea','');key.placeholder=existing?.has_key?'已保存 · 留空保留':'粘贴 SSH 私钥内容';
-  const pass=serverField(auth,'私钥口令（可选）','passphrase','password','');serverSecret(pass,existing?.has_passphrase?'已保存 · 留空保留':'未设置可留空');
+  const pwd=serverField(auth,'密码','password','password',credentials.password||'');serverSecret(pwd,existing?.has_password?'已保存 · 留空保留':'请输入密码');
+  const key=serverField(auth,'SSH 私钥','private_key','textarea',credentials.private_key||'');key.placeholder=existing?.has_key?'已保存 · 留空保留':'粘贴 SSH 私钥内容';
+  const pass=serverField(auth,'私钥口令（可选）','passphrase','password',credentials.passphrase||'');serverSecret(pass,existing?.has_passphrase?'已保存 · 留空保留':'未设置可留空');
+  const keyWrap=el('div',undefined,'secretControl');key.parentElement.append(keyWrap);keyWrap.append(key);key.classList.add('secretMasked');const keyEye=button('',()=>{const visible=!key.classList.toggle('secretMasked');keyEye.setAttribute('aria-pressed',String(visible));keyEye.title=visible?'隐藏私钥':'显示私钥';keyEye.setAttribute('aria-label',keyEye.title);},'secondary eyeButton');keyEye.innerHTML='<svg viewBox="0 0 24 24" fill="none"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';keyEye.title='显示私钥';keyEye.setAttribute('aria-label','显示私钥');keyEye.setAttribute('aria-pressed','false');keyWrap.append(keyEye);
   const options=section('访问范围');
   const rootDir=serverField(options,'根目录','root','text',existing?.root||'/');
   const timeout=serverField(options,'连接超时（秒）','timeout','number',existing?.timeout||30);timeout.min='3';timeout.max='120';
   const publicLink=el('label',undefined,'check serverWide'),publicCheck=el('input');publicCheck.type='checkbox';publicCheck.checked=!!existing?.public_links;publicLink.append(publicCheck,el('span','允许外链分享与外部播放'));options.append(publicLink);
   const hint=el('p','','muted serverFormHint');body.append(hint);const error=el('p','','errorText');error.setAttribute('role','alert');error.hidden=true;body.append(error);
-  function sync(reset=false){if(reset)port.value=protocol.value==='sftp'?22:21;const ssh=protocol.value==='sftp';mode.parentElement.hidden=!ssh;if(!ssh)mode.value='password';const useKey=ssh&&mode.value==='key';pwd.closest('.field').hidden=useKey;key.parentElement.hidden=!useKey;pass.closest('.field').hidden=!useKey;hint.textContent=(protocol.value==='ftp'?'FTP 为明文协议，仅用于可信网络。':ssh?'首次检测连接时确认信任服务器。':'FTPS 自动验证 TLS 证书。')+(publicCheck.checked?' 分享仅限根目录已隔离的账号。':'');}
+  function sync(reset=false){if(reset)port.value=protocol.value==='sftp'?22:21;const ssh=protocol.value==='sftp';mode.parentElement.hidden=!ssh;if(!ssh)mode.value='password';const useKey=ssh&&mode.value==='key';pwd.closest('.field').hidden=useKey;key.closest('.field').hidden=!useKey;pass.closest('.field').hidden=!useKey;hint.textContent=(protocol.value==='ftp'?'FTP 为明文协议，仅用于可信网络。':ssh?'首次检测连接时确认信任服务器。':'FTPS 自动验证 TLS 证书。')+(publicCheck.checked?' 分享仅限根目录已隔离的账号。':'');}
   protocol.addEventListener('change',()=>sync(true));mode.addEventListener('change',()=>sync());publicCheck.addEventListener('change',()=>sync());sync();
   const testArea=el('div',undefined,'serverTestArea'),testStatus=el('span','可在保存前检测连接','serverTestStatus muted');testStatus.setAttribute('role','status');testStatus.setAttribute('aria-live','polite');
   const fields=[name,group,description,protocol,host,port,user,mode,pwd,key,pass,rootDir,timeout,publicCheck];let busy=false,verified=null;

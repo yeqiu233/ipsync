@@ -142,17 +142,20 @@ def migrate_settings(console,bridge,obj):
         raw=console.path().read_bytes();stored=yaml.safe_load(raw);cfg=copy.deepcopy(stored)
         items=server_storage.profiles(console.data)
         def cf_entries():return [('default',cfg.get('cloudflare',{})),*cfg.get('profiles',{}).get('cloudflare',{}).items()]
-        def clean(service,value):
+        def clean(service,value,resolve_env=False):
             value=copy.deepcopy(value)
             if service=='cloudflare':
                 value.pop('record_filter',None);value.pop('link_naming',None)
             if not sensitive:
                 for k in CREDENTIALS[service]:value.pop(k,None);value.pop(k+'_env',None)
+            elif resolve_env:
+                for k,env in CREDENTIALS[service].items():
+                    if k not in value:value[k]=os.environ.get(value.get(k+'_env',env),'')
             return value
         if obj.get('action')=='export':
             out={}
             for k in keys:
-                if k in CREDENTIALS:out[k]={'default':clean(k,cfg.get(k,{})),'groups':{i:clean(k,v) for i,v in cfg.get('profiles',{}).get(k,{}).items()}}
+                if k in CREDENTIALS:out[k]={'default':clean(k,cfg.get(k,{}),True),'groups':{i:clean(k,v) for i,v in cfg.get('profiles',{}).get(k,{}).items()}}
                 elif k in ('sync','dns'):out[k]=cfg.get('tasks' if k=='sync' else 'dns_tasks',[])
                 elif k=='monitor':out[k]={x:cfg.get(x,{}) for x in ('monitor','logging')}
                 elif k in ('dns_filters','link_rules'):
@@ -1287,7 +1290,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.11.2'
+        server_version = 'SyncConsole/1.11.3'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
