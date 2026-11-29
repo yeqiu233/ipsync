@@ -1642,3 +1642,26 @@ button.fmAudioQueuePick{flex:1;min-width:0;text-align:left;background:none;borde
 #appSidebar .sideFooter .footerLogout svg{width:18px;height:18px}
 #appSidebar .sideFooter .footerLogout:hover{color:var(--bad);background:var(--badBg);border-color:var(--bad)}
 @media(max-width:360px){#appSidebar .sidebarBottom{padding-inline:8px}#appSidebar .sideFooter{gap:4px}#appSidebar .sideFooter .footerVersion{padding-inline:4px}}
+
+/* 万物同源：沿用文件管理及在线终端的模块导航与主题变量 */
+.unifiedPanel{padding:14px}
+.unifiedToolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.unifiedToolbar .muted{margin-left:auto}
+.unifiedContent{display:grid;gap:10px;margin-top:12px}
+.unifiedCard{border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:13px;min-width:0}
+.unifiedCardHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.unifiedRoute{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px}
+.unifiedEndpoint{display:grid;gap:5px;padding:10px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere;min-width:0}
+.unifiedArrow{color:var(--accent);font-size:22px}
+.unifiedActions{display:flex;flex-wrap:wrap;gap:6px}
+.unifiedCard p{margin:10px 0;font-size:12px}
+.unifiedDialog{width:min(960px,calc(100% - 24px))}
+.unifiedFormGrid,.unifiedEndpointGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:9px 0}
+.unifiedEndpointForm{border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}
+.unifiedEndpointForm h3{margin:0 0 8px}
+.unifiedPathRow{display:flex;align-items:end;gap:6px}
+.unifiedPathRow .field{min-width:0;flex:1}
+.unifiedGitHub[hidden]{display:none}
+.unifiedBrowseList{display:grid;gap:5px;max-height:50vh;overflow:auto}
+.unifiedBrowseList button{text-align:left;overflow-wrap:anywhere}
+@media(max-width:650px){.unifiedEndpointGrid,.unifiedFormGrid,.unifiedRoute{grid-template-columns:1fr}.unifiedArrow{text-align:center;transform:rotate(90deg)}.unifiedToolbar .muted{margin-left:0}}

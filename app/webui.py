@@ -24,6 +24,7 @@ import table_sync as tables
 import file_browser
 import file_manage
 import storage_manager
+import unified_sync
 import server_storage
 import terminal_service
 import media_preview
@@ -300,6 +301,7 @@ class Console:
         self.quality_path = self.data / "quality-summary.json"
         self.wake = threading.Event()
         self.stop = threading.Event()
+        self.unified = unified_sync.Manager(self)
         self.pending = set()
         self.dns_pending = set()
         self.dns_state_path = self.data/'dns-state.json'
@@ -1296,7 +1298,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.11.5'
+        server_version = 'SyncConsole/1.12.0'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1521,7 +1523,7 @@ def make_handler(console, username, password):
                     if not file.is_relative_to(root) or not file.is_file() or file.suffix not in ('.js','.mjs','.bcmap','.pfb','.ttf','.otf','.css') or file.stat().st_size>32*1024*1024: self.send(404,{'error':'资源未安装'});return
                     kind='application/javascript' if file.suffix in ('.mjs','.js') else mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
                     self.send(200,file.read_bytes(),kind);return
-                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/instances.js':('instances.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
+                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/instances.js':('instances.js','application/javascript'), '/unified-sync.js':('unified-sync.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
                 if path in static:
                     filename, kind = static[path]
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
@@ -1618,6 +1620,7 @@ def make_handler(console, username, password):
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
+                elif path == '/api/unified-sync': self.send(200,console.unified.handle(obj))
                 elif path == '/api/storage/files':
                     result=storage_manager.handle(console,obj,stream_download=True)
                     if obj.get('action') in ('download','preview_download'): self.send(200,result[0],'application/octet-stream',attachment=result[1])
@@ -1651,6 +1654,7 @@ def main():
             threading.Thread(target=server.shutdown, daemon=True).start()
         for sig in (signal.SIGINT,signal.SIGTERM): signal.signal(sig,stop)
         worker = threading.Thread(target=console.worker, daemon=True); worker.start()
+        unified_worker=threading.Thread(target=console.unified.loop,daemon=True); unified_worker.start()
         if windows:
             import sys
             def watch_parent():
@@ -1661,7 +1665,7 @@ def main():
         core.LOG.info('Web 管理后台已启动，容器端口 8080')
         try: server.serve_forever(poll_interval=0.5)
         finally:
-            console.stop.set(); console.wake.set(); server.server_close(); worker.join()
+            console.stop.set(); console.wake.set(); server.server_close(); worker.join(); unified_worker.join()
         return 0
 
 if __name__ == '__main__':

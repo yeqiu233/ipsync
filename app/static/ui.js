@@ -4,7 +4,7 @@ const el = (tag, text, cls) => { const x = document.createElement(tag); if (text
 let cfg, revision, dirty = false, managed = false, paused = false, activeView = 'overview', logText = '', refreshBusy = false, logBusy = false, lastStatus;
 let logGeneration = 0, clearingLogs = false;
 let logRecords=[],logCategory='all',logLevel='all',logQuery='';
-const titles = {overview:'系统状态', tasksView:'任务管理', dnsView:'DNS 管理', filesView:'文件管理', terminalView:'在线终端', settings:'系统设置', logsView:'运行日志'};
+const titles = {overview:'系统状态', tasksView:'任务管理', dnsView:'DNS 管理', filesView:'文件管理', terminalView:'在线终端', unifiedView:'万物同源', settings:'系统设置', logsView:'运行日志'};
 const labels = {waiting:'等待',running:'运行中',retrying:'等待重试',unchanged:'无变化',empty:'空表跳过',no_records:'无记录',baseline:'已建立基线',synced:'处理完成',recovered:'重试恢复',error:'失败'};
 let credentialEdits = {}, credentialStatus = {}, credentialValues = {}, savedConfig = null, saving = false;
 let saveFlight=null, saveError='', viewRequest=0, taskEditor=null, syncStatuses={};
@@ -180,7 +180,7 @@ async function view(name,setting){
   document.querySelectorAll('.nav[data-view]').forEach(b=>{const current=b.dataset.view===name;b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   if(name==='settings'){toggleSettingsNav(true);selectSettingPage(nextSetting);}else for(const b of document.querySelectorAll('[data-setting]')){b.classList.remove('active');b.removeAttribute('aria-current');}
   drawNavigation();dismissOverlay();window.scrollTo(0,0);
-  if(name==='overview')scheduleQualityRank();if(name==='tasksView'&&cfg)renderTasks();if(name==='dnsView'&&cfg)renderDnsTasks();if(name==='logsView'&&!paused)logs().catch(fail);if(name==='filesView')openStorageManager().catch(fail);if(name==='terminalView')window.ipTerminal?.show();
+  if(name==='overview')scheduleQualityRank();if(name==='tasksView'&&cfg)renderTasks();if(name==='dnsView'&&cfg)renderDnsTasks();if(name==='logsView'&&!paused)logs().catch(fail);if(name==='filesView')openStorageManager().catch(fail);if(name==='terminalView')window.ipTerminal?.show();if(name==='unifiedView')window.ipUnified?.show();
 }
 async function api(path,data,signal){const opt=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(data)};if(signal)opt.signal=signal;const r=await fetch(path,opt);if(r.status===401){clearConsoleView();location.replace('/login');throw new Error('登录已失效');}const j=await r.json();if(!r.ok)throw new Error(j.error||`HTTP ${r.status}`);return j;}
 function saveIndicator(){for(const id of ['save','saveTasks','saveDns'])$(id).disabled=!cfg||!dirty||saving;const badge=$('autoSaveStatus');if(badge){badge.dataset.state=saving?'saving':saveError?'error':dirty?'pending':cfg?'saved':'loading';badge.textContent=saving?'保存中…':saveError?'保存失败 · 重试':dirty?'待保存 · 完成后应用':cfg?'配置已保存':'加载中…';badge.disabled=!cfg||saving||!dirty;badge.title=saveError||'输入框失去焦点或完成操作后自动保存；点击可立即保存';}if(taskEditor){taskEditor.indicator.textContent=saving?'保存中…':saveError?'保存失败：'+saveError:dirty?'完成当前输入后自动保存':'已保存';taskEditor.indicator.classList.toggle('errorText',!!saveError);}$('configSource').textContent=dirty?'存在未保存的修改':managed?'当前使用 data/web-config.yaml（网页托管配置）':'当前使用 config.yaml（初始配置）';$('saveStatus').textContent=dirty?'● 配置尚未保存':'配置已加载';$('saveStatus').classList.toggle('dirty',dirty);}

@@ -82,3 +82,10 @@ IPSYNC
 快速命令支持从 [TLDR Pages](https://github.com/tldr-pages/tldr) 在线查询 Linux / 通用命令示例（CC BY 4.0，优先中文，英文回退）。首次查询需要 IP Sync 服务端能访问 raw.githubusercontent.com，结果短期缓存。导入仅保存命令，不自动执行；请检查示例参数。独立命令可逐行拆分，复杂脚本请整体保存。
 
 文件管理：万物互传支持两个独立存储空间双向传输，默认复制；本空间移动可选择目标目录或拖拽到文件夹，复制后可粘贴至目标目录。同名目标不覆盖，同目录复制会生成副本名称。
+
+### 万物同源（V1.12.0）
+
+- 压缩上传：服务器源生成 TAR.GZ，GitHub、WebDAV、本地源生成 ZIP；指定目标文件名，手动执行，不覆盖已有压缩包。
+- 单向 / 双向：后台独立于页面运行，内容哈希基线持久化；首次同名异内容及双端同时修改默认提示冲突。默认不传递删除；启用删除后仍不会递归删除整个目录。
+- 本地范围：data/local-tables、data/unified-files；可用宿主环境变量 IPSYNC_UNIFIED_LOCAL_ROOT 指定附加目录（Docker 需挂载目录）。
+- 轮询最短 2 秒，涉及 GitHub 最短 60 秒；每端每轮最多 1000 项、128 MiB。任务保存在 data/unified-sync.json，重启后继续。压缩在 IP Sync 后端执行，暂不调用远程服务器 tar 命令。

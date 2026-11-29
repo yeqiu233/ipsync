@@ -1,0 +1,408 @@
+"""万物同源：持久化后台任务、双端内容基线及保守冲突处理。"""
+import copy
+import io
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import tarfile
+import threading
+import time
+import zipfile
+from contextlib import ExitStack
+
+import main as core
+import storage_manager as sm
+
+LIMIT = 128 * 1024 * 1024
+MAX_ENTRIES = 1000
+MODES = ('archive', 'oneway', 'twoway')
+SERVICES = ('local', 'server', 'github', 'webdav')
+
+
+def err(message):
+    raise core.SyncError(message)
+
+
+def join(root, rel):
+    return root + ('/' + rel if rel and root else rel)
+
+
+def overlaps(a, b):
+    return a == b or a.startswith(b + '/') or b.startswith(a + '/')
+
+
+def local_roots(data):
+    roots = {'local-tables': Path(data)/'local-tables', 'unified-files': Path(data)/'unified-files'}
+    if os.environ.get('IPSYNC_UNIFIED_LOCAL_ROOT'):
+        roots['custom'] = Path(os.environ['IPSYNC_UNIFIED_LOCAL_ROOT']).expanduser()
+    return roots
+
+
+class Local:
+    kind = 'local'
+    def __init__(self, data, ident):
+        self.root = local_roots(data)[ident]
+        if ident != 'custom':
+            self.root.mkdir(parents=True, exist_ok=True)
+        if not self.root.is_dir() or self.root.is_symlink():
+            err('本地工作目录不存在或为符号链接')
+        self.root = self.root.resolve()
+
+    def __enter__(self): return self
+    def __exit__(self, *_): pass
+
+    def locate(self, p):
+        p = sm.path(p, root=True)
+        target = self.root
+        for part in p.split('/') if p else []:
+            if ':' in part or part.rstrip(' .') != part:
+                err('本地路径含不支持的文件名')
+            target = target / part
+            if target.is_symlink() or getattr(target, 'is_junction', lambda: False)():
+                err('禁止同步符号链接或联接点')
+        if not target.resolve().is_relative_to(self.root):
+            err('本地路径超出工作目录')
+        return target
+
+    def list(self, p):
+        folder = self.locate(p)
+        if not folder.is_dir(): err('本地目录不存在')
+        rows = []
+        for item in folder.iterdir():
+            self.locate(join(p, item.name))
+            if not (item.is_dir() or item.is_file()): err('本地目录包含特殊文件')
+            rows.append({'path': join(p,item.name), 'name':item.name, 'directory':item.is_dir()})
+        return rows
+
+    def read(self,p,missing=False):
+        path = self.locate(p)
+        if missing and not path.exists(): return None,None
+        if not path.is_file(): err('本地文件不存在或类型错误')
+        if path.stat().st_size > LIMIT: err('文件超过同步大小上限')
+        with path.open('rb') as handle: raw = handle.read(LIMIT+1)
+        if len(raw)>LIMIT: err('文件超过同步大小上限')
+        return raw,core.digest(raw)
+
+    def apply(self,p,raw,version,delete=False,create=False):
+        old,ver = self.read(p,True)
+        if (create and old is not None) or (not create and (old is None or ver!=version)):
+            err('目标文件已经变化')
+        path=self.locate(p)
+        if delete: path.unlink()
+        elif create:
+            with path.open('xb') as handle: handle.write(raw)
+        else: core.atomic_write(path,raw)
+
+    def mkdir(self,p): self.locate(p).mkdir()
+
+
+def children(storage,p):
+    if storage.kind=='local': return storage.list(p)
+    if storage.kind=='server': return storage.remote.strict_list(p)
+    return sm.children(storage,p)
+
+
+def entry(storage,p):
+    return next((e for e in children(storage,p.rpartition('/')[0]) if e['path']==p),None)
+
+
+def ensure_directory(storage,p):
+    if not p or storage.kind=='github': return
+    for i in range(1,len(p.split('/'))+1):
+        q='/'.join(p.split('/')[:i])
+        e=entry(storage,q)
+        if e:
+            if not e['directory']: err('目录路径与已有文件冲突：'+q)
+        elif storage.kind=='local': storage.mkdir(q)
+        else: sm.operate(storage,{'action':'mkdir','path':q,'confirm':True})
+
+
+def snapshot(storage,root,directory,allow_missing=False):
+    if not directory:
+        raw,ver=storage.read(root,True)
+        if raw is None and not allow_missing: err('源文件不存在')
+        return ({'': (core.digest(raw),raw,ver)} if raw is not None else {}),set(),raw is not None
+    if root:
+        e=entry(storage,root)
+        if not e:
+            if allow_missing: return {},set(),False
+            err('源文件夹不存在')
+        if not e['directory']: err('指定路径不是文件夹')
+    dirs={''}; todo=['']; files={}; size=0
+    while todo:
+        folder=todo.pop()
+        for e in children(storage,join(root,folder)):
+            full=sm.path(e['path'])
+            parent=join(root,folder)
+            if full.rpartition('/')[0]!=parent: err('目录返回越界路径')
+            rel=full[len(root)+1:] if root else full
+            if len(dirs)+len(files)>=MAX_ENTRIES: err('单任务最多1000个文件及目录，请缩小范围')
+            if e['directory']:
+                if rel in dirs: err('目录重复')
+                dirs.add(rel);todo.append(rel)
+            else:
+                if rel in files: err('文件重复')
+                if isinstance(e.get('size'),int) and size+e['size']>LIMIT: err('单端扫描超过128 MiB，请缩小范围')
+                raw,ver=storage.read(full)
+                size+=len(raw)
+                if size>LIMIT: err('单端扫描超过128 MiB，请缩小范围')
+                files[rel]=(core.digest(raw),raw,ver)
+    return files,dirs,True
+
+
+def put(storage,p,source,previous):
+    ensure_directory(storage,p.rpartition('/')[0])
+    current,ver=storage.read(p,True)
+    expected=previous[0] if previous else None
+    if (core.digest(current) if current is not None else None)!=expected:
+        err('目标在同步过程中发生变化：'+p)
+    storage.apply(p,source[1],ver,create=current is None)
+    actual,_=storage.read(p)
+    if core.digest(actual)!=source[0]: err('写入校验失败：'+p)
+
+
+def remove(storage,p,previous):
+    raw,ver=storage.read(p,True)
+    if raw is None:return
+    if not previous or core.digest(raw)!=previous[0]:err('删除前目标已变化：'+p)
+    storage.apply(p,None,ver,delete=True)
+    if storage.read(p,True)[0] is not None:err('删除校验失败：'+p)
+
+
+def choose(mode, a, b, old, initial='safe', mirror=False, resolution=None):
+    """Return a, b (direction), keep, conflict, or delete-a/b; no wall-clock guesses."""
+    if a==b:return 'keep'
+    if old is None:
+        if mode=='oneway':
+            if a is None:return 'keep'
+            return 'a' if b is None or initial=='a' or resolution=='a' else 'conflict'
+        if a is None:return 'b'
+        if b is None:return 'a'
+        return resolution or (initial if initial in ('a','b') else 'conflict')
+    ac,bc=a!=old[0],b!=old[1]
+    if mode=='oneway':
+        if not ac:return 'keep'
+        if a is None:
+            if not mirror:return 'keep'
+            if bc and resolution!='a':return 'conflict'
+            return 'delete-b'
+        if bc and resolution!='a':return 'conflict'
+        return 'a'
+    if ac and bc:
+        if resolution=='a':return 'delete-b' if a is None and mirror else 'a' if a is not None else 'conflict'
+        if resolution=='b':return 'delete-a' if b is None and mirror else 'b' if b is not None else 'conflict'
+        return 'conflict'
+    if ac:
+        if a is None:return 'delete-b' if mirror else 'b'
+        return 'a'
+    if bc:
+        if b is None:return 'delete-a' if mirror else 'a'
+        return 'b'
+    return 'keep'
+
+
+class Manager:
+    def __init__(self,console):
+        self.console=console
+        self.path=console.data/'unified-sync.json'
+        self.lock=threading.RLock()
+        self.wake=threading.Event()
+        self.jobs={}
+        self.busy=None
+        self.queued={}
+        if self.path.exists():
+            raw=json.loads(self.path.read_text(encoding='utf-8'))
+            if not isinstance(raw,dict):err('万物同源任务文件格式无效')
+            self.jobs=raw
+        for j in self.jobs.values():
+            if j.get('state')=='running':j['state']='waiting'
+        self.next={}
+
+    def persist(self):
+        core.atomic_write(self.path,json.dumps(self.jobs,ensure_ascii=False).encode())
+
+    def connections(self):
+        out=sm.connections(self.console)
+        out['local']=[{'id':k,'label':{'local-tables':'本地汇总目录','unified-files':'万物同源目录','custom':'自定义本地目录'}[k],
+                       'root':str(v)} for k,v in local_roots(self.console.data).items()]
+        return out
+
+    def endpoint(self,obj):
+        if not isinstance(obj,dict) or obj.get('service') not in SERVICES:err('请选择存储类型')
+        service=obj['service'];ident=obj.get('profile_id','default')
+        if not isinstance(ident,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',ident):err('连接组无效')
+        ep={'service':service,'profile_id':ident,'path':sm.path(obj.get('path',''),root=True)}
+        if service=='local':
+            if ident not in local_roots(self.console.data):err('本地目录未配置')
+        else:
+            if service=='github':
+                for k in ('owner','repo','branch'):
+                    if obj.get(k):ep[k]=obj[k]
+            cfg=sm.saved(self.console,ep,service)
+            if service=='github':
+                for k in ('owner','repo','branch'):ep[k]=cfg[k]
+        return ep
+
+    def open(self,ep):
+        if ep['service']=='local':return Local(self.console.data,ep['profile_id'])
+        return sm.ManagedStorage(ep['service'],sm.saved(self.console,ep,ep['service']),self.console.data,max_bytes=LIMIT)
+
+    def same(self,a,b,ae,be):
+        if a.kind==b.kind=='local':
+            p,q=a.locate(ae['path']),b.locate(be['path'])
+            return p==q or p.is_relative_to(q) or q.is_relative_to(p)
+        if 'local' in (a.kind,b.kind):return False
+        return sm.same_scope(a,b) and overlaps(ae['path'],be['path'])
+
+    def draft(self,obj):
+        mode=obj.get('mode');name=obj.get('name')
+        if mode not in MODES or not isinstance(name,str) or not name.strip() or len(name)>100:err('请输入任务名称及类型')
+        a,b=self.endpoint(obj.get('a')),self.endpoint(obj.get('b'))
+        directory=obj.get('directory') is True
+        if not a['path'] or not b['path']:err('请选择具体文件或文件夹，不允许同步整个存储根目录')
+        if mode=='archive':
+            ext='.tar.gz' if a['service']=='server' else '.zip'
+            if not b['path'].lower().endswith(ext):err('目标文件须以 '+ext+' 结尾')
+        interval=obj.get('interval',5)
+        if type(interval) is not int or not 2<=interval<=86400:err('扫描间隔须为2至86400秒')
+        if 'github' in (a['service'],b['service']):interval=max(60,interval)
+        initial=obj.get('initial','safe')
+        if initial not in ('safe','a','b') or (mode=='oneway' and initial=='b'):err('首次同步策略无效')
+        if type(obj.get('mirror',False)) is not bool or type(obj.get('enabled',True)) is not bool:err('任务开关无效')
+        return dict(name=name.strip(),mode=mode,a=a,b=b,directory=directory,interval=interval,
+                    initial=initial,mirror=obj.get('mirror',False),enabled=obj.get('enabled',True) and mode!='archive')
+
+    def public(self,j):
+        return {k:v for k,v in j.items() if k!='baseline'}
+
+    def handle(self,obj):
+        action=obj.get('action')
+        if action=='connections':return self.connections()
+        if action=='browse':
+            ep=self.endpoint(obj.get('endpoint'))
+            with self.open(ep) as storage:
+                return {'entries':children(storage,ep['path'])}
+        if action=='list':
+            with self.lock:return {'jobs':[self.public(j) for j in self.jobs.values()]}
+        if action=='save':
+            j=self.draft(obj.get('job') or {})
+            ident=obj.get('id') or secrets.token_hex(10)
+            with self.lock:
+                if self.busy==ident:err('任务执行中，请稍后修改')
+                old=self.jobs.get(ident)
+                if obj.get('id') and not old:err('任务不存在')
+                if not old and len(self.jobs)>=50:err('最多50个万物同源任务')
+                for other_id,other in self.jobs.items():
+                    if other_id==ident:continue
+                    for x in ('a','b'):
+                        for y in ('a','b'):
+                            e,g=j[x],other[y]
+                            if e['service']==g['service'] and e['profile_id']==g['profile_id'] and (e['service']!='github' or all(e.get(k)==g.get(k) for k in ('owner','repo','branch'))) and overlaps(e['path'],g['path']):
+                                err('任务路径与其他万物同源任务重叠，请避免循环同步')
+                unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory'))
+                j.update(id=ident,state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
+                self.jobs[ident]=j
+                self.next[ident]=0
+                self.queued.pop(ident,None)
+                self.persist();self.wake.set()
+                return {'job':self.public(j)}
+        ident=obj.get('id')
+        if not isinstance(ident,str):err('请选择任务')
+        with self.lock:
+            j=self.jobs.get(ident)
+            if not j:err('任务不存在')
+            if action=='run' or action=='resolve':
+                if self.busy==ident:err('任务执行中')
+                resolution=obj.get('prefer') if action=='resolve' else None
+                if action=='resolve' and (resolution not in ('a','b') or (j['mode']=='oneway' and resolution!='a')):err('请选择冲突处理方向')
+                if action=='resolve' and obj.get('confirm') is not True:err('请确认冲突处理')
+                self.queued[ident]=resolution
+                self.wake.set()
+            elif action=='toggle':
+                if type(obj.get('enabled')) is not bool or j['mode']=='archive':err('任务开关无效')
+                j['enabled']=obj['enabled'];self.next[ident]=0
+                self.persist();self.wake.set()
+            elif action=='delete':
+                if self.busy==ident:err('任务执行中，不能删除')
+                if obj.get('confirm') is not True:err('请确认删除任务')
+                self.jobs.pop(ident);self.queued.pop(ident,None);self.next.pop(ident,None);self.persist()
+            else:err('未知操作')
+        return {'ok':True}
+
+    def execute(self,j,resolution):
+        with self.console.file_write_lock, ExitStack() as stack:
+            a=stack.enter_context(self.open(j['a']));b=stack.enter_context(self.open(j['b']))
+            ap,bp=j['a']['path'],j['b']['path']
+            if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
+            mode=j['mode'];directory=j['directory']
+            af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway')
+            if mode=='archive':
+                if not ae:err('压缩源不存在')
+                out=io.BytesIO();base=ap.rsplit('/',1)[-1]
+                if a.kind=='server':
+                    with tarfile.open(fileobj=out,mode='w:gz') as z:
+                        for d in sorted(ad):
+                            info=tarfile.TarInfo(join(base,d));info.type=tarfile.DIRTYPE;info.mode=0o755;z.addfile(info)
+                        for rel,v in af.items():
+                            info=tarfile.TarInfo(join(base,rel));info.size=len(v[1]);info.mode=0o644;z.addfile(info,io.BytesIO(v[1]))
+                else:
+                    with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+                        for d in sorted(ad):z.writestr(join(base,d)+'/',b'')
+                        for rel,v in af.items():z.writestr(join(base,rel),v[1])
+                raw=out.getvalue()
+                if len(raw)>LIMIT:err('压缩包超过128 MiB')
+                ensure_directory(b,bp.rpartition('/')[0])
+                if b.read(bp,True)[0] is not None:err('压缩目标已存在，请指定新文件名')
+                put(b,bp,(core.digest(raw),raw,None),None)
+                return {},[],len(af),'压缩上传完成'
+            bf,bd,be=snapshot(b,bp,directory,allow_missing=True)
+            old=j.get('baseline',{})
+            if not ae and not be:err('两端均不存在，未执行任何修改')
+            if old and directory and (not ae or not be):err('同步根目录消失，已停止以避免批量误删；请恢复目录或修改任务')
+            if directory:
+                for d in sorted(ad,key=lambda x:(x.count('/'),x)):ensure_directory(b,join(bp,d))
+                if mode=='twoway':
+                    for d in sorted(bd,key=lambda x:(x.count('/'),x)):ensure_directory(a,join(ap,d))
+            baseline={};conflicts=[];changed=0
+            for rel in sorted(set(af)|set(bf)|set(old)):
+                if self.console.stop.is_set():err('服务正在停止')
+                av,bv=af.get(rel),bf.get(rel)
+                ah,bh=av[0] if av else None,bv[0] if bv else None
+                direction=choose(mode,ah,bh,old.get(rel),j['initial'],j['mirror'],resolution)
+                pa,pb=join(ap,rel),join(bp,rel)
+                if direction=='a':put(b,pb,av,bv);bh=ah;changed+=1
+                elif direction=='b':put(a,pa,bv,av);ah=bh;changed+=1
+                elif direction=='delete-a':remove(a,pa,av);ah=None;changed+=1
+                elif direction=='delete-b':remove(b,pb,bv);bh=None;changed+=1
+                elif direction=='conflict':
+                    conflicts.append(rel or ap)
+                    if rel in old:baseline[rel]=old[rel]
+                    continue
+                if ah is not None or bh is not None:baseline[rel]=[ah,bh]
+            return baseline,conflicts,changed,'本轮同步完成'
+
+    def loop(self):
+        while not self.console.stop.is_set():
+            picked=None
+            with self.lock:
+                now=time.monotonic()
+                for ident,j in self.jobs.items():
+                    if ident in self.queued or (j['enabled'] and now>=self.next.get(ident,0)):
+                        picked=ident;resolution=self.queued.pop(ident,None);self.busy=ident
+                        j['state']='running';j['message']='正在扫描并同步';draft=copy.deepcopy(j)
+                        break
+            if picked is None:
+                self.wake.wait(1);self.wake.clear();continue
+            try:
+                baseline,conflicts,changed,message=self.execute(draft,resolution)
+                result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed)
+            except Exception as exc:
+                result=dict(state='error',message=core.safe_error(exc))
+                core.LOG.warning('[万物同源] %s: %s',draft['name'],result['message'])
+            with self.lock:
+                j=self.jobs[picked];j.update(result,last=int(time.time()))
+                self.next[picked]=time.monotonic()+j['interval']
+                self.busy=None
+                self.persist()
