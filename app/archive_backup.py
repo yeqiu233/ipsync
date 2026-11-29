@@ -2,6 +2,7 @@
 import contextlib
 import gzip
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -135,6 +136,7 @@ def make_archive(storage,items,out,report):
 
 def existing(storage,p):
     import unified_sync as u
+    if storage.kind=='github':return storage.read(p,True)[1] is not None
     if storage.kind=='server' and storage.remote.occupied(p):
         storage.remote.verify(p);return True
     e=u.entry(storage,p)
@@ -230,33 +232,44 @@ def delete_owned(storage,p,digest):
         else:storage.remote.remove_entry(p)
     return not existing(storage,p)
 
+def storage_scope(storage):
+    if storage.kind=='local':identity=[str(storage.root)]
+    elif storage.kind=='server':identity=[storage.cfg.get(k) for k in ('protocol','host','port','username','root')]
+    elif storage.kind=='github':identity=[storage.cfg.get(k) for k in ('owner','repo','branch')]
+    else:identity=[storage.cfg.get('url'),sm.dav_account(storage)]
+    return hashlib.sha256(json.dumps([storage.kind,identity],ensure_ascii=False).encode()).hexdigest()
+
 def execute(manager,j,a,b):
     import unified_sync as u
     options=j.get('archive_options',{})
     policy=options.get('policy','legacy')
-    stamp=datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    scope=storage_scope(b);source_scope=storage_scope(a)
+    history=j.setdefault('archive_history',[])
+    # Resume a partially completed run on the same source/destination and policy.
+    pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('scheduled')==bool(j.get('_scheduled')) and x.get('stamp')),None)
+    stamp=pending['stamp'] if pending else datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     bp=j['b']['path'];separate=j.get('archive_mode')=='separate'
     suffix='.tar.gz' if a.kind=='server' else '.zip'
     if policy=='timestamp' or (policy=='legacy' and j.get('_scheduled')):
         bp=u.join(bp,stamp) if separate else bp[:-len(suffix)]+'-'+stamp+suffix
     items=j.get('selections') or [{'path':j['a']['path'],'directory':j['directory']}]
     tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+suffix)) for item in items] if separate else [(items,bp)]
-    history=j.setdefault('archive_history',[])
-    run={'time':int(time.time()),'files':[],'complete':False}
+    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':bool(j.get('_scheduled'))}
     # Every successful output is checkpointed. Retention never enumerates or deletes unrelated files.
-    history.append(run)
-    last_report=0;started=time.monotonic()
+    if pending is None:history.append(run)
+    last_report=0;last_stage=None;last_bytes=0;speed=0
     def report(stage,done=0,total=None,force=False):
-        nonlocal last_report
+        nonlocal last_report,last_stage,last_bytes,speed
         now=time.monotonic()
-        if not force and now-last_report<.5:return
-        last_report=now
+        if stage==last_stage and not force and now-last_report<.5:return
+        speed=int(max(0,done-last_bytes)/max(.1,now-last_report)) if stage==last_stage else 0
+        last_report=now;last_stage=stage;last_bytes=done
         msg=stage+' · '+str(index)+'/'+str(len(tasks))+' · '+format(done/1048576,'.2f')+' MiB'
         if total:msg+=' / '+format(total/1048576,'.2f')+' MiB'
         with manager.lock:
             live=manager.jobs.get(j['id'])
             if live is not None:
-                live['message']=msg;live['archive_progress']={'stage':stage,'bytes':done,'total':total,'index':index,'count':len(tasks),'average_bps':int(done/max(.1,now-started))}
+                live['message']=msg;live['archive_progress']={'stage':stage,'bytes':done,'total':total,'index':index,'count':len(tasks),'average_bps':speed}
     def checkpoint():
         with manager.lock:
             manager.jobs[j['id']]['archive_history']=history.copy()
@@ -267,11 +280,23 @@ def execute(manager,j,a,b):
             for item in sources:
                 if manager.same(a,b,{**j['a'],'path':item['path']},{**j['b'],'path':target}):fail('压缩源与目标重叠')
             report('准备压缩',force=True)
+            completed=next((f for f in run['files'] if f.get('slot')==index),None)
+            if completed:
+                if existing(b,completed['path']) and target_digest(b,completed['path'])==completed['digest']:
+                    skipped+=1;continue
+                # Do not overwrite a previously successful output that was externally changed.
+                if existing(b,completed['path']):fail('已完成备份在续跑前被修改：'+completed['path'])
+                run['files'].remove(completed);checkpoint()
             with tempfile.TemporaryFile() as spool:
-                make_archive(a,sources,spool,report)
+                for attempt in range(options.get('retries',2)+1):
+                    try:
+                        spool.seek(0);spool.truncate();make_archive(a,sources,spool,report);break
+                    except Exception:
+                        if attempt>=options.get('retries',2):raise
+                        report('压缩失败，正在重试 '+str(attempt+1),force=True);time.sleep(min(8,2**attempt))
                 size=size_of(spool);digest=digest_stream(spool)
                 if options.get('skip_unchanged'):
-                    prior=next((f for old in reversed(history[:-1]) for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
+                    prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==digest:
                         skipped+=1;continue
                 for attempt in range(options.get('retries',2)+1):
@@ -285,7 +310,7 @@ def execute(manager,j,a,b):
                         time.sleep(min(8,2**attempt))
                 if outcome=='skipped':skipped+=1;continue
                 # Identical pre-existing files are not claimed unless this task already owns them.
-                if outcome=='uploaded' or any(f['path']==target and f['digest']==digest for old in history[:-1] for f in old['files']):
+                if outcome=='uploaded' or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
                     run['files'].append({'path':target,'digest':digest,'size':size,'slot':index});checkpoint()
                 if outcome=='uploaded':uploaded+=1
                 else:skipped+=1
@@ -293,15 +318,15 @@ def execute(manager,j,a,b):
         if not run['files']:history.remove(run)
         checkpoint()
         keep_count=options.get('keep_count',0);keep_days=options.get('keep_days',0)
-        if uploaded and (keep_count or keep_days):
+        if run['files'] and (keep_count or keep_days):
             protected={f['path'] for f in run['files']}
-            complete=[x for x in history if x.get('complete')]
+            complete=[x for x in history if x.get('complete') and x.get('scope')==scope]
             keep_ids={id(x) for x in complete[-keep_count:]} if keep_count else set()
             for old in history[:]:
-                if old is run or not old.get('complete'):continue
+                if old is run or not old.get('complete') or old.get('scope')!=scope:continue
                 if not ((keep_count and id(old) not in keep_ids) or (keep_days and old['time']<time.time()-keep_days*86400)):continue
                 for f in old['files'][:]:
-                    if f['path'] in protected or any(f['path']==n['path'] for newer in history[history.index(old)+1:] for n in newer['files']):
+                    if f['path'] in protected or any(f['path']==n['path'] for newer in history[history.index(old)+1:] if newer.get('scope')==scope for n in newer['files']):
                         old['files'].remove(f);continue
                     try:
                         if delete_owned(b,f['path'],f['digest']):old['files'].remove(f)
