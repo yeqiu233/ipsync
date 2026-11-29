@@ -35,6 +35,15 @@ def overlaps(a, b):
 
 def local_roots(data):
     roots = {'local-tables': Path(data)/'local-tables', 'unified-files': Path(data)/'unified-files'}
+    if os.name=='nt':
+        import ctypes
+        mask=ctypes.windll.kernel32.GetLogicalDrives()
+        for i in range(26):
+            if mask & (1<<i):
+                letter=chr(65+i)
+                roots['drive-'+letter]=Path(letter+':/')
+    else:
+        roots['filesystem']=Path('/')
     if os.environ.get('IPSYNC_UNIFIED_LOCAL_ROOT'):
         roots['custom'] = Path(os.environ['IPSYNC_UNIFIED_LOCAL_ROOT']).expanduser()
     return roots
@@ -44,7 +53,7 @@ class Local:
     kind = 'local'
     def __init__(self, data, ident):
         self.root = local_roots(data)[ident]
-        if ident != 'custom':
+        if ident in ('local-tables','unified-files'):
             self.root.mkdir(parents=True, exist_ok=True)
         if not self.root.is_dir() or self.root.is_symlink():
             err('本地工作目录不存在或为符号链接')
@@ -66,14 +75,20 @@ class Local:
             err('本地路径超出工作目录')
         return target
 
-    def list(self, p):
+    def list(self, p, strict=False):
         folder = self.locate(p)
         if not folder.is_dir(): err('本地目录不存在')
         rows = []
         for item in folder.iterdir():
-            self.locate(join(p, item.name))
-            if not (item.is_dir() or item.is_file()): err('本地目录包含特殊文件')
-            rows.append({'path': join(p,item.name), 'name':item.name, 'directory':item.is_dir()})
+            if item.is_symlink() or getattr(item,'is_junction',lambda:False)() or not (item.is_dir() or item.is_file()):
+                if strict:err('目录包含链接或特殊文件，请选择具体普通文件')
+                continue
+            try:
+                self.locate(join(p,item.name)); st=item.stat()
+            except (OSError,core.SyncError):
+                if strict:raise
+                continue
+            rows.append({'path':join(p,item.name),'name':item.name,'directory':item.is_dir(),'size':None if item.is_dir() else st.st_size,'modified':st.st_mtime})
         return rows
 
     def read(self,p,missing=False):
@@ -99,12 +114,15 @@ class Local:
 
 
 def children(storage,p):
-    if storage.kind=='local': return storage.list(p)
+    if storage.kind=='local': return storage.list(p,strict=True)
     if storage.kind=='server': return storage.remote.strict_list(p)
     return sm.children(storage,p)
 
 
 def entry(storage,p):
+    if storage.kind=='local':
+        q=storage.locate(p)
+        return {'path':p,'directory':q.is_dir()} if q.exists() else None
     return next((e for e in children(storage,p.rpartition('/')[0]) if e['path']==p),None)
 
 
@@ -225,7 +243,7 @@ class Manager:
 
     def connections(self):
         out=sm.connections(self.console)
-        out['local']=[{'id':k,'label':{'local-tables':'本地汇总目录','unified-files':'万物同源目录','custom':'自定义本地目录'}[k],
+        out['local']=[{'id':k,'label':{'local-tables':'本地汇总目录','unified-files':'万物同源目录','custom':'自定义本地目录','filesystem':'系统根目录 /'}.get(k,k.replace('drive-','')+': 盘'),
                        'root':str(v)} for k,v in local_roots(self.console.data).items()]
         return out
 
@@ -271,7 +289,17 @@ class Manager:
         initial=obj.get('initial','safe')
         if initial not in ('safe','a','b') or (mode=='oneway' and initial=='b'):err('首次同步策略无效')
         if type(obj.get('mirror',False)) is not bool or type(obj.get('enabled',True)) is not bool:err('任务开关无效')
-        return dict(name=name.strip(),mode=mode,a=a,b=b,directory=directory,interval=interval,
+        selections=[]
+        if mode=='archive' and obj.get('selections'):
+            raw=obj['selections']
+            if not isinstance(raw,list) or len(raw)>50:err('最多选择50个压缩对象')
+            seen=set()
+            for item in raw:
+                if not isinstance(item,dict):err('压缩对象无效')
+                path=sm.path(item.get('path',''));base=path.rsplit('/',1)[-1].casefold()
+                if base in seen:err('压缩对象名称重复，请分别创建任务')
+                seen.add(base);selections.append({'path':path,'directory':item.get('directory') is True})
+        return dict(name=name.strip(),mode=mode,a=a,b=b,selections=selections,directory=directory,interval=interval,
                     initial=initial,mirror=obj.get('mirror',False),enabled=obj.get('enabled',True) and mode!='archive')
 
     def public(self,j):
@@ -283,9 +311,19 @@ class Manager:
         if action=='browse':
             ep=self.endpoint(obj.get('endpoint'))
             with self.open(ep) as storage:
-                return {'entries':children(storage,ep['path'])}
+                return {'entries':storage.list(ep['path']) if storage.kind=='local' else children(storage,ep['path'])}
         if action=='list':
             with self.lock:return {'jobs':[self.public(j) for j in self.jobs.values()]}
+        if action=='save_batch':
+            drafts=obj.get('jobs')
+            if not isinstance(drafts,list) or not 1<=len(drafts)<=50:err('请选择1至50个同步对象')
+            with self.lock:
+                previous=copy.deepcopy(self.jobs);previous_next=dict(self.next);previous_queue=dict(self.queued)
+                try:
+                    result=[self.handle({'action':'save','job':draft})['job'] for draft in drafts]
+                except Exception:
+                    self.jobs=previous;self.next=previous_next;self.queued=previous_queue;self.persist();raise
+            return {'jobs':result}
         if action=='save':
             j=self.draft(obj.get('job') or {})
             ident=obj.get('id') or secrets.token_hex(10)
@@ -337,10 +375,18 @@ class Manager:
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
             mode=j['mode'];directory=j['directory']
-            af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway')
+            if mode=='archive' and j.get('selections'):
+                af,ad,ae={},set(),True
+                for item in j['selections']:
+                    q=item['path'];base=q.rsplit('/',1)[-1]
+                    if self.same(a,b,{**j['a'],'path':q},j['b']):err('压缩源与目标重叠')
+                    files,dirs,_=snapshot(a,q,item['directory'])
+                    af.update({join(base,k):v for k,v in files.items()});ad.update(join(base,k) for k in dirs)
+                    if len(af)+len(ad)>MAX_ENTRIES or sum(len(v[1]) for v in af.values())>LIMIT:err('压缩对象总量超过限制')
+            else:af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway')
             if mode=='archive':
                 if not ae:err('压缩源不存在')
-                out=io.BytesIO();base=ap.rsplit('/',1)[-1]
+                out=io.BytesIO();base='' if j.get('selections') else ap.rsplit('/',1)[-1]
                 if a.kind=='server':
                     with tarfile.open(fileobj=out,mode='w:gz') as z:
                         for d in sorted(ad):

@@ -35,6 +35,7 @@ sealed class Desktop : Form {
         menu.Items.Add("打开数据目录",null,(_,_)=>Process.Start(new ProcessStartInfo(data){UseShellExecute=true}));
         menu.Items.Add("更新令牌设置",null,(_,_)=>ConfigureToken());
         menu.Items.Add("退出",null,(_,_)=>{exiting=true;Close();});
+        menu.Items.Add("返回本地后端",null,(_,_)=>{if(view.CoreWebView2!=null&&File.Exists(ready)){try{using var doc=JsonDocument.Parse(File.ReadAllText(ready));view.Source=new Uri("http://127.0.0.1:"+doc.RootElement.GetProperty("port").GetInt32()+"/");ShowWindow();}catch{}}});
         tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
         Shown+=async(_,_)=>await StartAsync();
         FormClosing+=Closing;
@@ -84,10 +85,33 @@ sealed class Desktop : Form {
         }catch(Exception ex){status.Text=ex.Message;MessageBox.Show(ex.Message,"启动失败");}
     }
     void ConfigureWebView(WebView2 control,CoreWebView2Environment environment,string origin){
-        bool Local(string uri)=>uri.StartsWith(origin+"/",StringComparison.Ordinal)||uri.StartsWith("blob:"+origin+"/",StringComparison.Ordinal)||uri=="about:blank";
+        var allowed=new HashSet<string>(StringComparer.OrdinalIgnoreCase){origin};
+        string? Site(string uri){
+            if(!Uri.TryCreate(uri,UriKind.Absolute,out var u)||(u.Scheme!="http"&&u.Scheme!="https")||!string.IsNullOrEmpty(u.UserInfo))return null;
+            return u.GetLeftPart(UriPartial.Authority);
+        }
+        bool Local(string uri)=>uri=="about:blank"||(Site(uri) is string site&&allowed.Contains(site))||(uri.StartsWith("blob:",StringComparison.Ordinal)&&Site(uri.Substring(5)) is string blobSite&&allowed.Contains(blobSite));
+        bool BackendSwitch(string uri){
+            if(!Uri.TryCreate(uri,UriKind.Absolute,out var u)||Site(uri) is not string target||u.AbsolutePath!="/"||!string.IsNullOrEmpty(u.Query)||!u.Fragment.StartsWith("#ipsync-instances=",StringComparison.Ordinal)||u.Fragment.Length>16000)return false;
+            if(Site(control.Source?.AbsoluteUri??"") is not string from||!allowed.Contains(from))return false;
+            try{
+                using var doc=JsonDocument.Parse(Uri.UnescapeDataString(u.Fragment.Substring("#ipsync-instances=".Length)));
+                if(doc.RootElement.GetProperty("v").GetInt32()!=1)return false;
+                var entries=doc.RootElement.GetProperty("instances");if(entries.GetArrayLength()>20)return false;
+                var origins=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach(var entry in entries.EnumerateArray()){
+                    string? value=entry.GetProperty("origin").GetString();
+                    if(value==null||Site(value) is not string site||!Uri.TryCreate(value,UriKind.Absolute,out var parsed)||parsed.AbsolutePath!="/"||parsed.Query!=""||parsed.Fragment!="")return false;
+                    origins.Add(site);
+                }
+                if(!origins.Contains(from)||!origins.Contains(target))return false;
+                if(!allowed.Contains(target)&&MessageBox.Show(this,"在 IP Sync 内打开已绑定后端？\n"+target,"切换后端",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return false;
+                allowed.Add(target);return true;
+            }catch{return false;}
+        }
         control.CoreWebView2.Settings.AreHostObjectsAllowed=false;
         control.CoreWebView2.Settings.IsWebMessageEnabled=false;
-        control.CoreWebView2.NavigationStarting+=(_,e)=>{if(!Local(e.Uri)){e.Cancel=true;OpenExternal(e.Uri);}};
+        control.CoreWebView2.NavigationStarting+=(_,e)=>{if(!Local(e.Uri)&&!BackendSwitch(e.Uri)){e.Cancel=true;if(!e.Uri.Contains("#ipsync-instances="))OpenExternal(e.Uri);}};
         control.CoreWebView2.NewWindowRequested+=async(_,e)=>{
             if(!Local(e.Uri)){e.Handled=true;OpenExternal(e.Uri);return;}
             var deferral=e.GetDeferral();
