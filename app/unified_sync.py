@@ -424,7 +424,9 @@ class Manager:
                 value=options.get(key,default)
                 if type(value) is not int or not 0<=value<=upper:err('备份保留或重试参数无效')
             if type(options.get('skip_unchanged',False)) is not bool:err('跳过未变更配置无效')
-            result['archive_options']={'policy':policy,'keep_count':options.get('keep_count',0),'keep_days':options.get('keep_days',0),'retries':options.get('retries',2),'skip_unchanged':options.get('skip_unchanged',False)}
+            if type(options.get('cleanup_source',False)) is not bool:err('源端自动清理配置无效')
+            if options.get('cleanup_source') and a['service']!='server':err('上传后自动清理仅支持 VPS 服务器源端')
+            result['archive_options']={'policy':policy,'keep_count':options.get('keep_count',0),'keep_days':options.get('keep_days',0),'retries':options.get('retries',2),'skip_unchanged':options.get('skip_unchanged',False),'cleanup_source':options.get('cleanup_source',False)}
         if group is not None:result['group']=group
         return result
 
