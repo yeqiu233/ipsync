@@ -2188,3 +2188,19 @@ dialog.windowedDialog[open]>.externalEditorBody{min-height:0;min-width:0}
  dialog.windowedDialog[open]>.externalEditorFoot{padding-bottom:max(8px,env(safe-area-inset-bottom))}
  dialog.windowedDialog[open]:is(.qualityMappingDialog,.linkTableDialog,.dnsAuditDialog) :is(.qualityDialogHead,.dnsAuditHeader){flex-wrap:wrap}
 }
+
+/* V1.12.30 · shared run and protection module for sync and DNS task editors. */
+.modernTaskDialog .taskRunProtectionCard{margin:0;min-width:0}
+.modernTaskDialog .taskRunProtectionContent{display:grid;gap:10px;min-width:0}
+.modernTaskDialog .taskRunProtectionContent>.taskChecks{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin:0;padding:0;border:0;min-width:0}
+.modernTaskDialog .taskRunProtectionContent>.taskChecks>.check{margin:0;max-width:100%}
+.modernTaskDialog .taskRunProtectionContent>.taskSettingTiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.modernTaskDialog .taskRunProtectionContent .taskSettingTile{background:var(--surface2);box-shadow:none;min-width:0}
+.modernTaskDialog .taskRunProtectionContent .taskSettingTile:hover{background:var(--soft);border-color:var(--accent)}
+.modernTaskDialog .taskRunProtectionContent>.taskRunActions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:10px;margin:0}
+@media(max-width:680px){
+ .modernTaskDialog .taskRunProtectionContent{gap:8px}
+ .modernTaskDialog .taskRunProtectionContent>.taskSettingTiles{grid-template-columns:minmax(0,1fr)}
+ .modernTaskDialog .taskRunProtectionContent>.taskChecks{gap:8px 12px}
+ .modernTaskDialog .taskRunProtectionContent>.taskRunActions>button{flex:1 1 auto;min-width:0}
+}

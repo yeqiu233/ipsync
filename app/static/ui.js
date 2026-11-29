@@ -541,6 +541,13 @@ function outputDialog(task){
  footer.append(button('取消',()=>d.close()),save);
 }
 function taskConfigCard(title,content){const card=el('section',undefined,'taskConfigCard');card.append(el('h3',title),content);return card;}
+function taskRunProtectionCard(settings,{checks=null,actions=null}={}){
+  const content=el('div',undefined,'taskRunProtectionContent');
+  if(checks)content.append(checks);
+  content.append(settings);
+  if(actions)content.append(actions);
+  const card=taskConfigCard('运行与保护',content);card.classList.add('taskRunProtectionCard');return card;
+}
 // V1.8.12 — shared file manager for every source and target field.
 // Shared desktop dialog window chrome. Native modal semantics and existing close/cancel logic are unchanged.
 
@@ -706,8 +713,8 @@ function openTaskEditor(kind,task){
   if(taskEditor)return;
   const d=el('dialog',undefined,'recordDialog taskSettingsDialog'),shell=el('div',undefined,'taskSettingsShell'),head=el('header',undefined,'taskSettingsHeader'),heading=el('div'),title=el('h2',task.name||'任务设置'),subtitle=el('p',kind==='dns'?'DNS 任务设置 · 筛选及上传策略':'同步任务设置 · 来源、目标及监控策略','muted'),content=el('div',undefined,'taskSettingsContent'),foot=el('footer',undefined,'taskSettingsFooter'),indicator=el('span','','muted');
   heading.append(title,subtitle);const close=button('×',finish,'secondary dialogClose');close.setAttribute('aria-label','关闭任务设置');head.append(heading,close);
-  const done=button('完成',finish,'primary');foot.append(indicator,done);shell.append(head,content,foot);d.append(shell);
-  d.classList.add('modernTaskDialog',kind==='dns'?'dnsTaskDialog':'syncTaskDialog');taskEditor={kind,task,d,content,title,indicator,closing:false};
+  const done=button(kind==='dns'?'完成设置':'完成',finish,'primary');foot.append(indicator);if(kind!=='dns')foot.append(done);shell.append(head,content,foot);d.append(shell);
+  d.classList.add('modernTaskDialog',kind==='dns'?'dnsTaskDialog':'syncTaskDialog');taskEditor={kind,task,d,content,title,indicator,done,closing:false};
   async function finish(){const ed=taskEditor;if(!ed||ed.d!==d||ed.closing)return;ed.closing=true;done.disabled=close.disabled=true;try{await ensureSaved();taskEditor=null;d.close();kind==='dns'?renderDnsTasks():renderTasks();}catch(e){indicator.textContent='保存失败：'+(e.message||e);indicator.classList.add('errorText');}finally{ed.closing=false;done.disabled=close.disabled=false;}}
   d.addEventListener('cancel',e=>{e.preventDefault();finish();});
   d.addEventListener('close',()=>{if(taskEditor?.d===d){taskEditor=null;kind==='dns'?renderDnsTasks():renderTasks();}});
@@ -772,8 +779,7 @@ function renderTasks(){
     configGrid.append(taskConfigCard('任务与连接',identityGrid),taskConfigCard('数据来源与目标',pathsGrid),taskConfigCard('表格与数据处理',dataGrid));
     const checks=el('div',undefined,'taskChecks');checks.append(check('允许创建目标文件',task,'create_if_missing',false),check('删除空行',task,'remove_empty_lines',true));if(task.sync_type==='webdav_table'){const unsafe=check('WebDAV 兼容上传（仅单写入者）',task,'allow_unsafe_put',false);unsafe.title='无强 ETag 或 HTTP 412 且目标内容未变化时使用；仅本程序写入，无法保证并发修改不被覆盖';checks.append(unsafe);}
     const settings=el('div',undefined,'taskSettingTiles');settings.append(taskMonitorPanel(task),taskSettingButton('输出组合',all?'复制全部数据':fieldsFor(task).length+' 个自定义字段',()=>outputDialog(task),'≡'));
-    const options=taskConfigCard('同步选项',checks);options.classList.add('syncOptionsCard');
-    body.append(configGrid,settings,options);
+    body.append(configGrid,taskRunProtectionCard(settings,{checks}));
     card.append(head,taskCardDetails('sync',task,typeName),taskCardFooter('sync',task));root.append(card);attachTaskBody('sync',task,body);
   });refreshTaskCards();
 }
@@ -1440,7 +1446,7 @@ const dnsTaskRecordCache=new Map();
 function dnsDefaults(){return {name:'',enabled:false,zone_id:'',record_name:'',record_type:'A',filter_mode:'blacklist',countries:'',count:5,linked_task:'',upload_mode:'conservative',proxy_mode:'inherit',source_kind:'local',source:'',all_countries:true,delay_seconds:0,window_days:3,ip_column:'B',country_column:'J',date_column:'A',speed_column:'G',sheet:0,start_row:2};}
 function addDnsTask(){if(!cfg)throw new Error('请先加载配置');let n=1;while(cfg.dns_tasks.some(t=>t.name==='DNS 任务 '+n))n++;cfg.dns_tasks.push({...dnsDefaults(),name:'DNS 任务 '+n,zone_id:cfg.cloudflare.zones?.[0]?.id||''});renderDnsTasks();changed();openTaskEditor('dns',cfg.dns_tasks.at(-1));}
 function dnsDataDialog(t){
- const {d,body,footer}=editorModal('数据设置',t.name||'数据来源与字段',false,'taskOptionDialog dnsDataOptionDialog');d.dnsTask=t;d.addEventListener('close',()=>renderDnsTasks());
+ const {d,body,footer}=editorModal('输出组合',t.name||'数据来源与字段',false,'taskOptionDialog dnsDataOptionDialog');d.dnsTask=t;d.addEventListener('close',()=>renderDnsTasks());
  function draw(){
  const strategy=el('section',undefined,'taskOptionCard dnsDataCard'),g=el('div',undefined,'formgrid'),sb=el('div',undefined,'dnsDataBody');strategy.append(el('h3','数据来源与字段'),sb);
      g.append(field('表格文件来源',t,'source_kind','select','local',[['local','本地汇总表格'],['webdav','WebDAV 表格'],['server','服务器表格']],()=>draw()),...(t.source_kind==='webdav'?[field('WebDAV 连接组',t,'webdav_profile','select','default',profileOptions('webdav'),()=>draw())]:[]),pathField('表格文件路径',t,'source',(t.source_kind||'local')==='local'?'local_table':'webdav_table',(t.source_kind||'local')==='local'?'target':'source'),field('时间周期（天，包含今天）',t,'window_days','number',(t.days??2)+1,[],()=>{delete t.days;changed();}),dnsColumn(t,'国家列','country_column','J'),dnsColumn(t,'IP 列','ip_column','B'),dnsColumn(t,'日期列','date_column','A'),dnsColumn(t,'网速列（留空按原行序）','speed_column',''),sheetField('工作表',t,'sheet'),field('起始行',t,'start_row','number',2));if(t.source_kind==='webdav')g.append(field('CSV 编码',t,'csv_encoding','text','utf-8-sig'),separatorField('CSV 分隔符',t,'csv_delimiter'));sb.append(g,button('读取表格列及国家',()=>loadDnsColumns(t),'primary'),el('p','例如 3 天 = 今天、昨天、前天。日期从新到旧，同一天网速从高到低（空值或无效网速排最后）；去重后截取保留个数。数量不足时用原有 DNS 补足（已知被排除的国家不补入）；零条时保留原记录。网速列留空则按原行序。','muted dnsHint'));
@@ -1460,9 +1466,10 @@ function renderDnsTasks(){const root=$('dnsTasks');if(!root||!cfg)return;root.re
     const read=button('读取',async()=>{const id=t.cloudflare_profile||'default',settings=profileSettings('cloudflare',id),signature=cfSignature(id);if(!settings.zones?.length)throw new Error('请先在系统设置保存或选择此账户的托管域名');read.disabled=true;hint.textContent='正在读取 DNS 记录…';try{const r=await api('/api/dns/records',{profile_id:id,settings,credentials:profileEdits('cloudflare',id),keyword:''});if(signature!==cfSignature(id)||id!==(t.cloudflare_profile||'default')||!cfg.dns_tasks.includes(t))return;dnsTaskRecordCache.set(id,{groups:r.records||[],signature});renderDnsTasks();const errors=r.errors||[];notice('已读取 '+(r.records||[]).length+' 个记录组'+(errors.length?'；'+errors.map(e=>e.zone+'：'+e.error).join('；'):'。'),!!errors.length);}catch(e){hint.textContent='读取失败：'+e.message;fail(e);}finally{read.disabled=false;}},'secondary');pickRow.append(select,read);pick.append(el('span','已有 DNS 记录组'),pickRow,hint);
     const linked=[['','不关联（仅手动执行）'],...cfg.tasks.filter(x=>x.name).map(x=>[x.name,x.name+(x.enabled===false?'（已停用）':'')])];if(t.linked_task&&!linked.some(x=>x[0]===t.linked_task))linked.push([t.linked_task,t.linked_task+'（已删除）']);
     base.append(field('任务名称',t,'name','text','',[],()=>{name.textContent=t.name;status.dataset.dnsStatus=t.name;}),field('DNS 托管账户',t,'cloudflare_profile','select','default',profileOptions('cloudflare'),()=>{t.zone_id='';renderDnsTasks();}),field('托管域名',t,'zone_id','select','',zones,()=>{renderDnsTasks();}),pick,field('目标 DNS 记录名称（完整域名）',t,'record_name'),field('记录类型',t,'record_type','select','A',[['A','A · IPv4'],['AAAA','AAAA · IPv6']]),field('国家筛选模式',t,'filter_mode','select','blacklist',[['whitelist','白名单 · 只保留指定国家'],['blacklist','黑名单 · 排除指定国家']],()=>renderDnsTasks()),countryField(t),field('保留个数',t,'count','number',5),field('关联任务',t,'linked_task','select','',linked),minuteField('关联任务完成后延迟（分钟，0 = 立即）',t,'delay_seconds',0,0,604800),field('上传方式',t,'upload_mode','select','conservative',[['conservative','保守上传 · 仅更新差异'],['full','全量上传 · 重建全部记录']]),field('代理状态',t,'proxy_mode','select','inherit',[['inherit','继承原记录（新建默认未开启）'],['on','开启小黄云'],['off','未开启']]));const parts=[...base.children];const identityGrid=el('div',undefined,'formgrid dnsIdentityGrid'),recordGrid=el('div',undefined,'formgrid dnsRecordGrid'),strategyGrid=el('div',undefined,'formgrid dnsStrategyGrid');identityGrid.append(...parts.slice(0,3));recordGrid.append(...parts.slice(3,6),parts[12]);strategyGrid.append(...parts.slice(6,9),parts[11],...parts.slice(9,11));const dnsTop=el('div',undefined,'dnsEditorGrid');dnsTop.append(taskConfigCard('任务与账户',identityGrid),taskConfigCard('目标 DNS 记录',recordGrid),taskConfigCard('筛选、上传与关联',strategyGrid));body.append(dnsTop);
-    const settings=el('div',undefined,'taskSettingTiles');settings.append(taskPlanPanel(t),taskSettingButton('数据设置',(t.source||'未设置数据文件')+' · '+(t.window_days??((t.days??2)+1))+' 天',()=>dnsDataDialog(t),'≡'));body.append(settings);
-    const controls=el('div',undefined,'actions dnsActions'),result=el('div',undefined,'dnsResults');const test=button('预览筛选与变更',async()=>{await ensureSaved();await previewDnsOverview(t.name);});
-    const execute=button('立即执行 DNS',async()=>{await ensureSaved();if(!(await uiConfirm('立即更新「'+t.record_name+'」的 '+t.record_type+' 记录？新 IP 优先，不足时保留可用旧记录补足；数量充足时会替换不需要的旧记录。',{"title":"立即更新 DNS","confirmText":"立即更新","tone":"warning"})))return;await api('/api/dns/run',{name:t.name,confirm:true});notice('DNS 执行请求已加入队列。');await refresh();},'primary');controls.append(test,execute);body.append(taskConfigCard('预览与执行',controls),result);card.append(taskCardDetails('dns',t),taskCardFooter('dns',t));root.append(card);attachTaskBody('dns',t,body);
+    const settings=el('div',undefined,'taskSettingTiles');settings.append(taskPlanPanel(t),taskSettingButton('输出组合',(t.source||'未设置数据文件')+' · '+(t.window_days??((t.days??2)+1))+' 天',()=>dnsDataDialog(t),'≡'));
+    const controls=el('div',undefined,'actions taskRunActions');const test=button('预览筛选与变更',async()=>{await ensureSaved();await previewDnsOverview(t.name);});
+    controls.append(test);if(taskEditor?.kind==='dns'&&taskEditor.task===t)controls.append(taskEditor.done);
+    body.append(taskRunProtectionCard(settings,{actions:controls}));card.append(taskCardDetails('dns',t),taskCardFooter('dns',t));root.append(card);attachTaskBody('dns',t,body);
   }updateDnsStatus(dnsStatuses);refreshTaskCards();
 }
 function profileKey(service,id='default'){return !id||id==='default'?service:service+':'+id;}
