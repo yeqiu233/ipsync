@@ -283,6 +283,10 @@ class Manager:
             if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
             if j.get('state')=='running':j['state']='waiting'
         self.next={}
+        self.group_path=console.data/'unified-groups.json'
+        try:self.groups=json.loads(self.group_path.read_text(encoding='utf-8'))
+        except (OSError,ValueError):self.groups={}
+        if not isinstance(self.groups,dict):self.groups={}
 
     def persist(self):
         core.atomic_write(self.path,json.dumps(self.jobs,ensure_ascii=False).encode())
@@ -369,11 +373,13 @@ class Manager:
             with self.console.file_write_lock,self.open(ep) as storage:
                 return picker_operation(storage,path,operation)
         if action=='list':
-            with self.lock:return {'jobs':[self.public(j) for j in self.jobs.values()]}
+            with self.lock:return {'jobs':[self.public(j) for j in self.jobs.values()],'groups':self.groups}
         if action=='batch':
             mode=obj.get('mode');changes=obj.get('changes');op=obj.get('operation')
             if mode not in MODES or op not in ('group','enabled','run') or not isinstance(changes,list) or len(changes)>50:err('批量任务参数无效')
             with self.lock:
+                groups=obj.get('groups') if op=='group' else None
+                if groups is not None and (not isinstance(groups,list) or len(groups)>200 or any(not isinstance(g,str) or not g.strip() or len(g)>60 or any(ord(c)<32 for c in g) for g in groups)):err('分组列表无效')
                 seen=set()
                 for change in changes:
                     if not isinstance(change,dict) or not isinstance(change.get('id'),str):err('任务标识无效')
@@ -389,6 +395,9 @@ class Manager:
                         j['enabled']=change['enabled'];self.next[ident]=0
                         if not j['enabled']:self.queued.pop(ident,None)
                     elif j.get('enabled',True) and self.busy!=ident:self.queued[ident]=None
+                if groups is not None:
+                    self.groups[mode]=list(dict.fromkeys(groups))
+                    core.atomic_write(self.group_path,json.dumps(self.groups,ensure_ascii=False).encode())
                 self.persist();self.wake.set()
             return {'ok':True}
         if action=='save_batch':

@@ -4,7 +4,7 @@
  const labels={archive:'压缩上传',oneway:'单向同步',twoway:'双向同步'};
  const kinds={local:'本地文件',server:'服务器',github:'GitHub',webdav:'WebDAV'};
  const states={waiting:'等待执行',running:'运行中',success:'已完成',conflict:'存在冲突',error:'执行失败'};
- let tab='archive',jobs=[],loading=false,connections=null,expanded=true;
+ let tab='archive',jobs=[],loading=false,connections=null,expanded=true,groupCatalog={};
  try{const saved=sessionStorage.getItem('ipsync.unifiedTab');if(Object.hasOwn(labels,saved))tab=saved;}catch(_){}
  function endpointText(e){const c=connections?.[e.service]?.find(x=>x.id===e.profile_id);return kinds[e.service]+' · '+(c?.label||e.profile_id)+(e.service==='github'?' · '+e.owner+'/'+e.repo+' @ '+e.branch:'')+' / '+e.path;}
  function render(){
@@ -32,7 +32,7 @@
  }
  async function refresh(){
   if(loading)return;loading=true;
-  try{const result=await call('list');jobs=result.jobs||[];render();}finally{loading=false;}
+  try{const result=await call('list');jobs=result.jobs||[];groupCatalog=result.groups||{};render();}finally{loading=false;}
  }
  function selectField(label,options,value){
   const w=el('label',undefined,'field'),i=el('select');w.append(el('span',label),i);
@@ -73,8 +73,8 @@
  on('unifiedAdd',()=>openEditor());
  async function unifiedBatch(action){
    await refresh();const mode=tab,items=jobs.filter(j=>j.mode===mode).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||''}));
-   const apply=async(operation,changes)=>{await call('batch',{mode,operation,changes});await refresh();notice(operation==='run'?'已加入执行队列':'任务设置已保存');};
-   if(action==='Group'||action==='Selective')return taskBatchDialog(action==='Group'?'任务分组':'按需启停',items,action==='Group'?'group':'enabled',changes=>apply(action==='Group'?'group':'enabled',changes));
+   const apply=async(operation,changes,groups)=>{await call('batch',{mode,operation,changes,groups});await refresh();notice(operation==='run'?'已加入执行队列':'任务设置已保存');};
+   if(action==='Group'||action==='Selective')return taskBatchDialog(action==='Group'?'任务分组':'按需启停',items,action==='Group'?'group':'enabled',(changes,groups)=>apply(action==='Group'?'group':'enabled',changes,groups),groupCatalog[mode]||[]);
    if(!items.length){notice('暂无任务');return;}
    const run=action==='RunAll',enable=action==='EnableAll',label=run?'全部执行':enable?'全部启用':'全部停止',targets=run?items.filter(x=>x.enabled):items;
    if(!targets.length){notice('没有启用的任务');return;}

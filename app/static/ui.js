@@ -2397,16 +2397,36 @@ const pageHelpContent={
 };
 for(const b of document.querySelectorAll('[data-page-help]'))b.addEventListener('click',()=>{const help=pageHelpContent[b.dataset.pageHelp];if(!help)return;const {d,body,footer}=editorModal(help[0]+' · 使用说明','功能与操作指南');d.classList.add('pageGuideDialog');for(const [title,text] of help[1]){const section=el('section',undefined,'pageGuideItem');section.append(el('h3',title),el('p',text,'muted'));body.append(section);}footer.append(button('知道了',()=>d.close(),'primary'));});
 
-function taskBatchDialog(title,items,mode,commit){
- const {d,body,footer}=editorModal(title,mode==='group'?'设置任务所属分组，留空为未分组。':'勾选需要启用的任务，未勾选的任务停止后续自动执行。');d.classList.add('taskBatchDialog');
- const top=el('div',undefined,'taskBatchTools'),list=el('div',undefined,'taskBatchList'),search=el('input'),count=el('span','','muted'),rows=[],dl=el('datalist');dl.id='taskGroups-'+Math.random().toString(36).slice(2);
- for(const g of [...new Set(items.map(x=>x.group).filter(Boolean))]){const o=el('option');o.value=g;dl.append(o);}
- search.type='search';search.placeholder='搜索任务名称';
- function stats(){count.textContent=mode==='group'?items.length+' 项任务':rows.filter(x=>x.input.checked).length+' / '+items.length+' 项已启用';}
- for(const item of items){const node=el('label',undefined,'taskBatchRow'),name=el('span',item.name),input=el('input');if(mode==='group'){input.type='text';input.maxLength=60;input.placeholder='未分组';input.value=item.group||'';input.setAttribute('list',dl.id);node.append(name,input);}else{input.type='checkbox';input.checked=!!item.enabled;node.append(input,name);}input.setAttribute('aria-label',item.name);input.oninput=stats;list.append(node);rows.push({node,input,item});}
- if(mode==='group'){const g=el('input');g.placeholder='分组名称';g.maxLength=60;g.setAttribute('list',dl.id);top.append(g,button('应用到当前列表',()=>{for(const r of rows)if(!r.node.hidden)r.input.value=g.value.trim();}));}else for(const [label,fn] of [['全选',()=>true],['全不选',()=>false],['反选',v=>!v]])top.append(button(label,()=>{for(const r of rows)if(!r.node.hidden)r.input.checked=fn(r.input.checked);stats();}));
- top.append(search);search.oninput=()=>{for(const r of rows)r.node.hidden=!r.item.name.toLowerCase().includes(search.value.trim().toLowerCase());};if(!items.length)list.append(el('p','暂无任务','empty'));body.append(top,dl,list,count);
- const save=button('保存设置',async()=>{save.disabled=true;try{await commit(rows.map(r=>({id:r.item.id,...(mode==='group'?{group:r.input.value.trim()}:{enabled:r.input.checked})})));d.close();}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);stats();
+function taskBatchDialog(title,items,mode,commit,catalog=[]){
+ const grouping=mode==='group',{d,body,footer}=editorModal(title,grouping?'创建分组，搜索并勾选任务后批量分配。':'按分组或单个任务启停，保存后统一生效。');d.classList.add('taskBatchDialog','taskGroupsDialog');
+ const groups=new Set([...catalog,...items.map(x=>x.group)].filter(Boolean)),draft=items.map(x=>({...x,group:x.group||''})),selected=new Set();
+ const layout=el('div',undefined,'taskGroupsLayout'),side=el('aside',undefined,'taskGroupsSide'),main=el('div',undefined,'taskGroupsMain'),nav=el('div',undefined,'taskGroupsNav'),tools=el('div',undefined,'taskBatchTools'),list=el('div',undefined,'taskBatchList'),search=el('input'),count=el('span','','muted'),dest=el('select');
+ let filter=null;
+ search.type='search';search.placeholder='搜索任务名称';search.setAttribute('aria-label','搜索任务名称');dest.setAttribute('aria-label','分配到分组');
+ const visible=()=>draft.filter(x=>(filter===null||x.group===filter)&&x.name.toLowerCase().includes(search.value.trim().toLowerCase()));
+ function modifyGroup(old,remove=false){
+  const m=editorModal(remove?'删除分组':old?'重命名分组':'创建分组',remove?'组内任务将移至未分组，不会删除任务。':'请输入分组名称');const field=editorField('分组名称','text',old||'');if(!remove)m.body.append(field.w);
+  m.footer.append(button('取消',()=>m.d.close()),button(remove?'删除':'确定',()=>{const name=field.i.value.trim();if(!remove&&(!name||name.length>60||/[\x00-\x1f]/.test(name)))throw Error('分组名称无效');if(!remove&&name!==old&&groups.has(name))throw Error('分组已存在');if(old){groups.delete(old);for(const x of draft)if(x.group===old)x.group=remove?'':name;if(filter===old)filter=remove?'':name;}if(!remove){groups.add(name);filter=old?filter:null;}m.d.close();draw();},remove?'danger':'primary'));
+ }
+ function draw(){
+  nav.replaceChildren();const names=[...groups].sort((a,b)=>a.localeCompare(b));for(const g of [null,'',...names]){
+   const members=draft.filter(x=>g===null||x.group===g),row=el('div',undefined,'taskGroupNavRow'),label=g===null?'全部任务':g||'未分组',pick=button(label+' ('+members.length+')',()=>{filter=g;draw();},'secondary taskGroupNavButton');pick.classList.toggle('active',filter===g);row.append(pick);
+   if(!grouping){const cb=el('input');cb.type='checkbox';cb.checked=!!members.length&&members.every(x=>x.enabled);cb.indeterminate=!cb.checked&&members.some(x=>x.enabled);cb.disabled=!members.length;cb.setAttribute('aria-label',label+' 启停');cb.onchange=()=>{for(const x of members)x.enabled=cb.checked;draw();};row.prepend(cb);}
+   else if(g){const rename=button('✎',()=>modifyGroup(g)),del=button('×',()=>modifyGroup(g,true));rename.title='重命名分组';del.title='删除分组';row.append(rename,del);}
+   nav.append(row);
+  }
+  const previous=dest.value;dest.replaceChildren();for(const g of ['',...names]){const o=el('option',g||'未分组');o.value=g;dest.append(o);}if([...dest.options].some(o=>o.value===previous))dest.value=previous;
+  list.replaceChildren();for(const x of visible()){
+   const row=el('label',undefined,'taskBatchRow'),cb=el('input');cb.type='checkbox';cb.checked=grouping?selected.has(x.id):!!x.enabled;cb.setAttribute('aria-label',x.name);cb.onchange=()=>{if(grouping){if(cb.checked)selected.add(x.id);else selected.delete(x.id);}else x.enabled=cb.checked;draw();};row.append(cb,el('span',x.name),el('small',x.group||'未分组','muted'));list.append(row);
+  }
+  if(!visible().length)list.append(el('p','暂无匹配任务','empty'));
+  count.textContent=grouping?'已选择 '+selected.size+' 项 · 共 '+draft.length+' 项任务':draft.filter(x=>x.enabled).length+' / '+draft.length+' 项已启用';
+ }
+ for(const [label,fn] of [['全选',()=>true],['全不选',()=>false],['反选',v=>!v]])tools.append(button(label,()=>{for(const x of visible()){if(grouping){if(fn(selected.has(x.id)))selected.add(x.id);else selected.delete(x.id);}else x.enabled=fn(!!x.enabled);}draw();}));
+ tools.append(search);search.oninput=draw;
+ side.append(el('strong','任务分组'),nav);if(grouping)side.append(button('＋ 创建分组',()=>modifyGroup(null),'primary'));
+ main.append(tools);if(grouping){const assign=el('div',undefined,'taskBatchTools');assign.append(dest,button('分配所选任务',()=>{if(!selected.size)throw Error('请先勾选需要分配的任务');for(const x of draft)if(selected.has(x.id))x.group=dest.value;selected.clear();draw();},'primary'));main.append(assign);}main.append(list,count);layout.append(side,main);body.append(layout);
+ const save=button('保存设置',async()=>{save.disabled=true;try{if(grouping&&selected.size)throw Error('还有已勾选但未分配的任务，请先点击分配所选任务或取消勾选');await commit(draft.map(x=>({id:x.id,...(grouping?{group:x.group}:{enabled:!!x.enabled})})),[...groups]);d.close();}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);draw();
 }
 function taskGroupFilter(kind,items,render){
  const id=kind+'GroupFilter',bar=$(kind==='unified'?'unifiedActionsBar':kind+'TaskActions');if(!bar)return '';
@@ -2418,7 +2438,7 @@ function taskGroupMatches(t,f){const g=t.group||t.ui_group||'';return !f||(f==='
 async function configTaskBatch(kind,action){
  if(!cfg)throw Error('请先加载配置');await ensureSaved();const list=kind==='dns'?cfg.dns_tasks:cfg.tasks,render=kind==='dns'?renderDnsTasks:renderTasks,items=list.map((t,i)=>({id:i,name:t.name||'未命名任务',enabled:t.enabled??(kind==='sync'),group:t.ui_group||''}));
  const signature=()=>JSON.stringify((kind==='dns'?cfg.dns_tasks:cfg.tasks).map(t=>[t.name,t.enabled,t.ui_group])),before=signature();
- async function apply(changes){if(before!==signature())throw Error('任务已变化，请重新打开设置');const backup=list.map(t=>({enabled:t.enabled,ui_group:t.ui_group}));for(const x of changes){const t=list[x.id];if('enabled'in x)t.enabled=x.enabled;if('group'in x)t.ui_group=x.group;}changed(true);try{await ensureSaved();render();notice('任务设置已保存');}catch(e){for(let i=0;i<list.length;i++)for(const k of ['enabled','ui_group']){if(backup[i][k]===undefined)delete list[i][k];else list[i][k]=backup[i][k];}changed(true);render();throw e;}}
- if(action==='Group'||action==='Selective')return taskBatchDialog(action==='Group'?'任务分组':'按需启停',items,action==='Group'?'group':'enabled',apply);
+ async function apply(changes,groups){if(before!==signature())throw Error('任务已变化，请重新打开设置');const backup=list.map(t=>({enabled:t.enabled,ui_group:t.ui_group})),oldGroups=cfg.ui_task_groups; if(groups){cfg.ui_task_groups={...(cfg.ui_task_groups||{}),[kind]:groups};}for(const x of changes){const t=list[x.id];if('enabled'in x)t.enabled=x.enabled;if('group'in x)t.ui_group=x.group;}changed(true);try{await ensureSaved();render();notice('任务设置已保存');}catch(e){if(oldGroups===undefined)delete cfg.ui_task_groups;else cfg.ui_task_groups=oldGroups;for(let i=0;i<list.length;i++)for(const k of ['enabled','ui_group']){if(backup[i][k]===undefined)delete list[i][k];else list[i][k]=backup[i][k];}changed(true);render();throw e;}}
+ if(action==='Group'||action==='Selective')return taskBatchDialog(action==='Group'?'任务分组':'按需启停',items,action==='Group'?'group':'enabled',apply,cfg.ui_task_groups?.[kind]||[]);
  if(!items.length){notice('暂无任务');return;}const enable=action==='EnableAll';if(await uiConfirm((enable?'启用':'停止')+'全部 '+items.length+' 项任务？'+(!enable?'正在执行的操作不会强制中断。':''),{title:enable?'全部启用':'全部停止',confirmText:enable?'启用':'停止',tone:'warning'}))await apply(items.map(x=>({id:x.id,enabled:enable})));
 }
