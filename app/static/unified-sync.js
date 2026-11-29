@@ -92,6 +92,6 @@
  }
  for(const action of ['Group','Selective','EnableAll','StopAll','RunAll'])on('unified'+action,()=>unifiedBatch(action));
  window.ipUnified={show:async()=>{try{connections=await call('connections');await refresh();}catch(e){fail(e);}}};
- setInterval(()=>{if(activeView==='unifiedView')refresh().catch(()=>{});},3000);
+ function scheduleUnifiedRefresh(){setTimeout(()=>{if(activeView==='unifiedView')refresh().catch(()=>{});scheduleUnifiedRefresh();},readSystemPreferences().unifiedRefreshSeconds*1000);}scheduleUnifiedRefresh();
  render();
 })();
