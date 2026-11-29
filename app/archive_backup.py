@@ -181,6 +181,9 @@ def target_digest(storage,p):
             pass
     h=hashlib.sha256();stream_source(storage,p,h.update);return h.hexdigest()
 
+class SourceNotStable(core.SyncError):
+    pass
+
 def scan_source(storage,items,options):
     """Metadata preflight; returns a stable signature and total regular-file bytes."""
     rows=[['options',options.get('compression_level',6),options.get('file_mode','compress'),options.get('exclude',[])]];total=0;stable=options.get('stable_seconds',0);patterns=options.get('exclude',[])
@@ -197,7 +200,7 @@ def scan_source(storage,items,options):
                 elif isinstance(modified,str) and re.fullmatch(r'\d{14}(?:\.\d+)?',modified):
                     modified_time=datetime.strptime(modified[:14],'%Y%m%d%H%M%S').replace(tzinfo=timezone.utc).timestamp()
                 else:fail('源文件缺少可靠修改时间，已停止稳定性检查')
-                if time.time()-modified_time<stable:fail('源文件尚未达到稳定等待时间：'+p)
+                if time.time()-modified_time<stable:raise SourceNotStable('源文件尚未达到稳定等待时间：'+p)
         rows.append([p,directory,size,modified,token])
     return hashlib.sha256(json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode()).hexdigest(),total
 
@@ -395,8 +398,9 @@ def execute(manager,j,a,b):
     if clean_source and a.kind!='server':fail('上传后清理目前仅支持 VPS 服务器源端')
     scope=storage_scope(b);source_scope=storage_scope(a)
     history=j.setdefault('archive_history',[])
+    config_key=hashlib.sha256(json.dumps([j.get('archive_mode'),j.get('a'),j.get('b'),j.get('selections'),j.get('directory'),options],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     # Resume a partially completed run on the same source/destination and policy.
-    pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp')),None)
+    pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp') and (x.get('config_key')==config_key or ('config_key' not in x and options.get('file_mode','compress')=='compress' and not options.get('exclude')))),None)
     stamp=pending['stamp'] if pending else datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     bp=j['b']['path'];separate=j.get('archive_mode')=='separate'
     suffix='.tar.gz' if a.kind=='server' else '.zip'
@@ -406,7 +410,7 @@ def execute(manager,j,a,b):
     items=j.get('selections') or [{'path':j['a']['path'],'directory':j['directory']}]
     tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+('' if direct_file([item],options,True) else suffix))) for item in items] if separate else [(items,bp)]
     if len({target.casefold() for _,target in tasks})!=len(tasks):fail('压缩或直传后目标文件名重复，请调整源对象')
-    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled}
+    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled,'config_key':config_key}
     # Every successful output is checkpointed. Retention never enumerates or deletes unrelated files.
     if pending is None:history.append(run)
     last_report=0;last_stage=None;last_bytes=0;speed=0
@@ -426,10 +430,10 @@ def execute(manager,j,a,b):
         with manager.lock:
             manager.jobs[j['id']]['archive_history']=history.copy()
             manager.persist()
-    uploaded=skipped=removed=retained=0
-    reserve=options.get('reserve_mib',0)*CHUNK;started=time.monotonic()
+    uploaded=skipped=removed=retained=deferred=0
+    reserve=options.get('reserve_mib',256)*CHUNK;started=time.monotonic()
     try:
-        if pending is None:run_hook(a,options,'before_command')
+        run_hook(a,options,'before_command')
         for index,(sources,target) in enumerate(tasks,1):
             direct=direct_file(sources,options,separate)
             if direct and excluded(sources[0]['path'],options.get('exclude',[])):skipped+=1;continue
@@ -459,11 +463,13 @@ def execute(manager,j,a,b):
             signature=None;source_bytes=None
             if a.kind=='server' and (options.get('fast_check') or options.get('stable_seconds') or direct):
                 report('检查源文件变化及稳定性',force=True)
-                signature,source_bytes=scan_source(a,sources,options)
+                try:signature,source_bytes=scan_source(a,sources,options)
+                except SourceNotStable:
+                    deferred+=1;continue
                 if options.get('fast_check') and options.get('skip_unchanged') and not clean_source:
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('signature')==signature and f.get('direct',False)==direct),None)
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==prior['digest']:
-                        skipped+=1;continue
+                        run['files'].append(dict(prior));checkpoint();skipped+=1;continue
             check_space(reserve,source_bytes or 0 if direct else 0)
             with tempfile.TemporaryFile() as spool:
                 for attempt in range(options.get('retries',2)+1):
@@ -510,13 +516,14 @@ def execute(manager,j,a,b):
                 if clean_source and record is not None:
                     if target_digest(b,target)!=digest:fail('目标校验失败，源文件保留')
                     count,left=cleanup_source(a,sources,spool,report,direct,options.get('exclude',[]));removed+=count;retained+=left;record['source_cleanup_done']=True;checkpoint()
+        if deferred:fail(str(deferred)+' 个对象未达到稳定等待时间，已保留源文件，等待下次执行')
         run_hook(a,options,'after_command')
         run['elapsed_seconds']=round(time.monotonic()-started,2);run['uploaded']=uploaded;run['skipped']=skipped;run['source_removed']=removed;run['source_retained']=retained
         run['complete']=True
-        if not run['files']:history.remove(run)
+        if not run['files'] or (not uploaded and pending is None and not clean_source):history.remove(run)
         checkpoint()
         keep_count=options.get('keep_count',0);keep_days=options.get('keep_days',0)
-        if run['files'] and (keep_count or keep_days):
+        if run in history and run['files'] and (keep_count or keep_days):
             protected={f['path'] for f in run['files']}
             complete=[x for x in history if x.get('complete') and x.get('scope')==scope]
             keep_ids={id(x) for x in complete[-keep_count:]} if keep_count else set()
