@@ -162,4 +162,93 @@ class AdvancedArchiveTests(unittest.TestCase):
         with patch.object(backup.shutil,'disk_usage',return_value=type('Usage',(),{'free':10})()):
             with self.assertRaises(Exception):backup.check_space(11)
 
+
+class ResumeMultiTargetTests(unittest.TestCase):
+    def test_sftp_resumes_at_verified_offset(self):
+        import io
+        from types import SimpleNamespace
+        from contextlib import contextmanager
+        data=bytearray(b'abc')
+        writes=[]
+        class Connection:
+            def lstat(self,path):return SimpleNamespace(st_size=len(data))
+            @contextmanager
+            def open(self,path,mode):
+                f=io.BytesIO(bytes(data))
+                yield f
+                if mode=='r+b':
+                    writes.append(f.getvalue())
+                    data[:]=f.getvalue()
+        class Remote:
+            conn=Connection()
+            def verify(self,*args,**kwargs):return True
+            def occupied(self,p):return True
+            def absolute(self,p):return p
+        stream=io.BytesIO(b'abcdef')
+        reader=backup.ProgressReader(stream,lambda *a:None,6)
+        backup.resume_sftp(Remote(),'backup/.part',stream,reader,6,lambda *a:None)
+        self.assertEqual(bytes(data),b'abcdef')
+        self.assertEqual(reader.sent,3)
+        self.assertEqual(writes,[b'abcdef'])
+
+    def test_sftp_rejects_wrong_prefix(self):
+        import io
+        from types import SimpleNamespace
+        class Connection:
+            def lstat(self,path):return SimpleNamespace(st_size=3)
+            def open(self,path,mode):
+                if mode!='rb':raise AssertionError('must not overwrite unverified bytes')
+                return io.BytesIO(b'bad')
+        class Remote:
+            conn=Connection()
+            def verify(self,*args,**kwargs):return True
+            def occupied(self,p):return True
+            def absolute(self,p):return p
+        stream=io.BytesIO(b'abcdef')
+        reader=backup.ProgressReader(stream,lambda *a:None,6)
+        with self.assertRaises(Exception):
+            backup.resume_sftp(Remote(),'backup/.part',stream,reader,6,lambda *a:None)
+
+    def test_multi_target_requires_all_verified(self):
+        import io
+        import hashlib
+        with tempfile.TemporaryDirectory() as root:
+            a=unified.Local(Path(root),'local-tables')
+            b=unified.Local(Path(root),'unified-files')
+            storage=backup.MultiTarget([(a,'backup'),(b,'backup')],True,'.zip')
+            stream=io.BytesIO(b'archive bytes');digest=hashlib.sha256(stream.getvalue()).hexdigest()
+            report=lambda *args:None
+            self.assertEqual(backup.upload(storage,'backup/a.zip',stream,digest,'timestamp',report),'uploaded')
+            self.assertEqual(a.locate('backup/a.zip').read_bytes(),b.locate('backup/a.zip').read_bytes())
+            b.locate('backup/a.zip').write_bytes(b'conflict')
+            self.assertIsNone(backup.target_digest(storage,'backup/a.zip'))
+            with self.assertRaises(Exception):
+                backup.upload(storage,'backup/a.zip',stream,digest,'skip',report)
+
+    def test_retention_preserves_unowned_target(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as root:
+            a=unified.Local(Path(root),'local-tables')
+            b=unified.Local(Path(root),'unified-files')
+            for dest in (a,b):
+                dest.locate('backup').mkdir()
+                dest.locate('backup/a.zip').write_bytes(b'archive')
+            storage=backup.MultiTarget([(a,'backup'),(b,'backup')],True,'.zip')
+            digest=hashlib.sha256(b'archive').hexdigest()
+            self.assertTrue(backup.delete_owned(storage,'backup/a.zip',digest,[0]))
+            self.assertFalse(a.locate('backup/a.zip').exists())
+            self.assertTrue(b.locate('backup/a.zip').exists())
+
+    def test_spool_survives_interruption(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as root:
+            manager=SimpleNamespace(console=SimpleNamespace(data=Path(root)))
+            job={'id':'a'*20};run={'stamp':'test-run'}
+            with backup.backup_spool(manager,job,run,1,True) as (stream,path):
+                stream.write(b'archive')
+            with backup.backup_spool(manager,job,run,1,True) as (stream,path):
+                self.assertEqual(stream.read(),b'archive')
+            backup.remove_spool(path)
+            self.assertFalse(path.exists())
+
 if __name__=='__main__':unittest.main()
