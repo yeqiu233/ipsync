@@ -12,6 +12,8 @@ import threading
 import time
 import zipfile
 import requests
+import yaml
+from urllib.parse import urlsplit
 
 ROOT = Path(sys.argv[1]).resolve()
 DATA = ROOT / 'data'
@@ -97,12 +99,45 @@ def report(phase, **kw):
     state.update(phase=phase,current=version(),heartbeat=int(time.time()),check_mode='manual',**kw)
     atomic(STATUS,state)
 
+def update_proxy():
+    path=DATA/'web-config.yaml'
+    if not path.exists():path=ROOT/'config.yaml'
+    cfg=yaml.safe_load(path.read_bytes()) or {}
+    gh=cfg.get('github',{})
+    mode=gh.get('proxy_mode','off')
+    address=gh.get('proxy_url','').rstrip('/')
+    if mode not in ('off','relay','forward'):raise RuntimeError('GitHub 更新代理模式无效')
+    if mode!='off':
+        try:
+            u=urlsplit(address)
+            if not u.hostname or u.username or u.password or u.query or u.fragment or any(c.isspace() for c in address) or u.scheme not in (('https',) if mode=='relay' else ('http','https')) or (mode=='forward' and u.path not in ('','/')):raise ValueError()
+            _=u.port
+        except ValueError:raise RuntimeError('GitHub 更新代理地址无效') from None
+    return mode,address
+
 def github(path,stream=False):
     token_path=ROOT/'update-token.txt'
     token=token_path.read_text(encoding='utf-8-sig').strip() if token_path.is_file() else ''
-    headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}
-    if token:headers['Authorization']='Bearer '+token
-    return requests.get(API+path,headers=headers,timeout=(10,60),stream=stream)
+    mode,address=update_proxy()
+    headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Cache-Control':'no-cache'}
+    # Public repository updates do not require sending a token to a relay.
+    if token and mode!='relay':headers['Authorization']='Bearer '+token
+    url=API+path
+    if mode=='relay':url=address+'/'+url
+    proxies={'http':address,'https':address} if mode=='forward' else None
+    last='未知错误'
+    for attempt in range(3):
+        try:
+            with requests.Session() as session:
+                if mode!='off':session.trust_env=False
+                response=session.get(url,headers=headers,proxies=proxies,timeout=(10,60),stream=stream)
+            if response.status_code==200:return response
+            status=response.status_code;response.close()
+            last=f'HTTP {status}'
+            if status not in (429,500,502,503,504):break
+        except requests.RequestException as exc:last=type(exc).__name__
+        if attempt<2:time.sleep(2**attempt)
+    raise RuntimeError(f'GitHub 更新请求失败（{mode}，{last}）')
 
 def archive(sha):
     with github('/zipball/'+sha,stream=True) as response:
@@ -128,7 +163,7 @@ def check():
         if vt(latest)<=vt(version()):return sha,latest
         # Runtime/launcher changes require a new portable ZIP, never overwrite executables in place.
         for name in ('requirements.txt','windows/requirements.txt','windows/host.py','windows/IPSync.csproj','windows/Program.cs'):
-            if z.read(member(z,name))!=(ROOT/name).read_bytes():raise RuntimeError('运行环境或启动器有变化，请下载新版完整 Windows 包')
+            if z.read(member(z,name)).replace(b'\r\n',b'\n')!=(ROOT/name).read_bytes().replace(b'\r\n',b'\n'):raise RuntimeError('运行环境或启动器有变化：'+name+'，请下载新版完整 Windows 包')
     return sha,latest
 
 def extract_app(z,dest):
@@ -163,12 +198,24 @@ def install(proc,port,sha,latest):
             recover();proc,port=launch(port);report('rolled_back',message='升级失败，已恢复上一版')
         else:
             JOURNAL.unlink();report('success',message='升级成功，请刷新页面')
+            try:
+                atomic(ROOT/'version.json',{'version':latest,'channel':'stable','updater_protocol':1})
+            except OSError:LOG.write('根目录版本文件同步失败\n');LOG.flush()
     return proc,port
 
 def main():
     recover()
     REQUEST.unlink(missing_ok=True)
-    proc,port=launch()
+    port_file=DATA/'desktop-port.json'
+    saved_port=0
+    for candidate in (port_file,CHILD_READY):
+        try:
+            saved_port=int(json.loads(candidate.read_text(encoding='utf-8'))['port'])
+            if 1024<=saved_port<=65535:break
+        except (OSError,ValueError,KeyError,TypeError):pass
+        saved_port=0
+    proc,port=launch(saved_port)
+    atomic(port_file,{'port':port})
     report('ready',message='Windows 升级服务就绪；公开仓库无需令牌')
     try:
         while not STOP.wait(1):
@@ -184,6 +231,7 @@ def main():
                     elif obj.get('action')=='install' and state.get('phase')=='available' and obj.get('sha')==state.get('sha'):
                         proc,port=install(proc,port,state['sha'],state['latest'])
                 except Exception as exc:
+                    LOG.write('更新失败：'+type(exc).__name__+' '+(str(exc) if isinstance(exc,RuntimeError) else '')+'\n');LOG.flush()
                     report('error',message=str(exc) if isinstance(exc,RuntimeError) else '更新失败；请检查网络、GitHub 限流或可选只读令牌',last_check=int(time.time()))
             elif int(time.time())-state.get('heartbeat',0)>=15:
                 report(state['phase'])

@@ -270,7 +270,9 @@ def migrate_settings(console,bridge,obj):
             old=bridge.settings();o=b.get('office_url','');u=b.get('sync_url','');o=editor_bridge.origin(o) if o else '';u=editor_bridge.origin(u) if u else ''
             key=b.get('secret',old.get('secret','')) if sensitive else old.get('secret','')
             if not isinstance(key,str) or len(key)>4096 or any(ch in key for ch in '\r\n\x00'):raise core.SyncError('JWT 密钥无效')
-            if o and (not u or o==u or u.startswith('https:') and o.startswith('http:') or len(key)<16):raise core.SyncError('Office 地址无效或缺少 JWT 密钥，请先设置凭据')
+            if o and (not u or o==u or u.startswith('https:') and o.startswith('http:') or len(key)<16):
+                if not u or o==u or u.startswith('https:') and o.startswith('http:'):raise core.SyncError('Office 地址无效')
+                messages.append('Office 缺少 JWT 密钥，已保留地址并等待补填密钥后启用')
             writes[bridge.settings_path]=json.dumps({'office_url':o,'sync_url':u,'secret':key,'local_enabled':False}).encode()
         previous={p:p.read_bytes() if p.exists() else None for p in writes};done=[]
         try:
@@ -373,9 +375,10 @@ class Console:
     def validate_config(self, cfg, server_items=None):
         normalize_download_settings(cfg)
         raw = yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False).encode()
-        with tempfile.NamedTemporaryFile(dir=self.data, suffix='.yaml') as tmp:
-            tmp.write(raw); tmp.flush()
-            checked = core.load_config(tmp.name, allow_no_tasks=True)
+        with tempfile.TemporaryDirectory(dir=self.data,prefix='.validate-') as tmp_dir:
+            tmp_path=Path(tmp_dir)/'config.yaml'
+            tmp_path.write_bytes(raw)
+            checked = core.load_config(tmp_path, allow_no_tasks=True)
             for task in checked['tasks']:
                 if task['source'].startswith('server://'):
                     ident,_=server_storage.parse_reference(task['source']);server_storage.saved(self.data,ident) if server_items is None else (server_items[ident] if ident in server_items else (_ for _ in ()).throw(core.SyncError('服务器连接不存在：'+ident)))
@@ -509,9 +512,10 @@ class Console:
             if not isinstance(edits, dict):
                 raise core.SyncError('认证信息格式无效')
             candidate = with_credentials(relevant, stored, {service: edits.get(service,{})})
-            with tempfile.NamedTemporaryFile(dir=self.data, suffix='.yaml') as tmp:
-                tmp.write(yaml.safe_dump(candidate).encode()); tmp.flush()
-                cfg = core.load_config(tmp.name, allow_no_tasks=True)[service]
+            with tempfile.TemporaryDirectory(dir=self.data,prefix='.validate-') as tmp_dir:
+                tmp_path=Path(tmp_dir)/'config.yaml'
+                tmp_path.write_bytes(yaml.safe_dump(candidate).encode())
+                cfg = core.load_config(tmp_path, allow_no_tasks=True)[service]
         cfg['timeout'] = min(cfg['timeout'], 15)
         tasks = draft.get('tasks', [])
         if isinstance(tasks,list): tasks=[t for t in tasks if isinstance(t,dict) and (t.get(service+'_profile') or 'default')==(obj.get('profile_id') or 'default')]
@@ -627,9 +631,10 @@ class Console:
                 with self.lock:
                     _,stored=self.scoped_request(obj,'webdav')
                     candidate = with_credentials(candidate, stored, {'webdav': edits} )
-        with tempfile.NamedTemporaryFile(dir=self.data, suffix='.yaml') as tmp:
-            tmp.write(yaml.safe_dump(candidate).encode()); tmp.flush()
-            return core.load_config(tmp.name)
+        with tempfile.TemporaryDirectory(dir=self.data,prefix='.validate-') as tmp_dir:
+            tmp_path=Path(tmp_dir)/'config.yaml'
+            tmp_path.write_bytes(yaml.safe_dump(candidate).encode())
+            return core.load_config(tmp_path)
 
     def test_file(self, obj):
         cfg = self.preview_config(obj)
@@ -742,9 +747,10 @@ class Console:
             candidate={'github':{'owner':'placeholder','repo':'placeholder'},'webdav':{'url':'https://example.invalid'},'tasks':[]}
             candidate[service]=settings
             candidate=with_credentials(candidate,stored,{service:edits.get(service,{})})
-            with tempfile.NamedTemporaryFile(dir=self.data,suffix='.yaml') as tmp:
-                tmp.write(yaml.safe_dump(candidate).encode());tmp.flush()
-                cfg=core.load_config(tmp.name,allow_no_tasks=True)[service]
+            with tempfile.TemporaryDirectory(dir=self.data,prefix='.validate-') as tmp_dir:
+                tmp_path=Path(tmp_dir)/'config.yaml'
+                tmp_path.write_bytes(yaml.safe_dump(candidate).encode())
+                cfg=core.load_config(tmp_path,allow_no_tasks=True)[service]
         cfg['timeout']=min(cfg['timeout'],30)
         if service=='github' and (not cfg.get('owner') or not cfg.get('repo')): raise core.SyncError('请先选择 GitHub 仓库和分支')
         return cfg
@@ -1290,7 +1296,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.11.4'
+        server_version = 'SyncConsole/1.11.5'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):

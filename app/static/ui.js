@@ -1149,7 +1149,7 @@ function migrationDialog(bundle=null){
    let result={messages:[]};
    try{for(const k of local)for(const [n,v] of Object.entries(bundle.sections[k]))migrationWriteLocal(k,n,v);if(server.length)result=await api('/api/config/migrate',{action:'import',sections:server,data:Object.fromEntries(server.map(k=>[k,bundle.sections[k]])),include_secrets:secret.checked&&bundle.includes_secrets===true,revision,confirm:true});}
    catch(e){for(const [n,v] of Object.entries(backup)){if(v===null)localStorage.removeItem(n);else localStorage.setItem(n,v);}throw e;}
-   d.close();if(local.length){alert('配置迁移完成，页面将刷新。'+(result.messages||[]).join('；'));location.reload();}else{await load(true);await loadQuality();editorPageReady=false;window.ipTerminal?.refreshHosts();notice('配置迁移完成。'+(result.messages||[]).join('；'));}
+   d.close();if(local.length){alert('配置迁移完成，页面将刷新。'+(result.messages||[]).join('；'));location.reload();}else{await load(true);editorPageReady=false;window.ipTerminal?.refreshHosts();notice('配置迁移完成。'+(result.messages||[]).join('；'));loadQuality().catch(()=>{});}
   }finally{action.disabled=false;}
  }
 }
