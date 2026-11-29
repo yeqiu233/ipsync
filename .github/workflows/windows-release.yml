@@ -1,6 +1,12 @@
 name: Windows portable release
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/Program.cs'
+      - 'windows/IPSync.csproj'
+      - '.github/workflows/windows-release.yml'
 permissions:
   contents: write
 concurrency:

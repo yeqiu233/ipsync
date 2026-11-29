@@ -1,5 +1,5 @@
 'use strict';
-/* Independent origins: never send credentials or API writes through another instance. */
+/* Server-persisted instance directory; each origin retains its own login and API. */
 (()=>{
 const KEY='ipsync.instances.v1', PREFIX='#ipsync-instances=', MAX=20;
 const current=location.origin;
@@ -26,12 +26,28 @@ function cleanList(raw){
 }
 function includeCurrent(list){if(list.some(x=>x.origin===current))return list;return [{origin:current,name:new URL(current).host},...list].slice(0,MAX);}
 function read(){try{return includeCurrent(cleanList(JSON.parse(localStorage.getItem(KEY)||'[]')));}catch{return includeCurrent([]);}}
-let instances=read(),switching=false;
-function persist(next){
- const safe=includeCurrent(cleanList(next));if(encode(safe).length>16000)throw Error('实例列表过长，请缩短名称或地址');
- try{localStorage.setItem(KEY,JSON.stringify(safe));}catch{throw Error('浏览器无法保存实例列表，请检查本地存储权限');}
- instances=safe;render();
+let instances=read(),switching=false,registryRevision=null,registryReady=false,registryBusy=false,registryFlight=null;
+function cache(list){try{localStorage.setItem(KEY,JSON.stringify(list));}catch{}}
+function setRegistry(result){registryRevision=result.revision;instances=includeCurrent(cleanList(result.instances));registryReady=true;cache(instances);render();}
+async function loadRegistry(migrate=false){
+ if(registryFlight)return registryFlight;
+ if(registryBusy)throw Error('实例名单正在保存，请稍后重试');
+ registryBusy=true;registryFlight=(async()=>{
+  const previous=read(),result=await api('/api/instances');
+  if(migrate&&!result.initialized&&(previous.length>1||previous[0]?.name!==new URL(current).host)){
+   try{setRegistry(await api('/api/instances',{revision:result.revision,instances:previous}));}catch(e){const latest=await api('/api/instances');if(!latest.initialized)throw e;setRegistry(latest);}
+  }else setRegistry(result);
+ })();try{await registryFlight;}finally{registryBusy=false;registryFlight=null;}
 }
+async function persist(next){
+ if(registryBusy)throw Error('实例名单正在读取，请稍后重试');
+ if(!registryReady)await loadRegistry(false);
+ if(!registryReady)throw Error('无法读取后端名单');
+ const safe=includeCurrent(cleanList(next));if(encode(safe).length>16000)throw Error('实例列表过长，请缩短名称或地址');
+ registryBusy=true;try{setRegistry(await api('/api/instances',{revision:registryRevision,instances:safe}));}
+ catch(e){registryBusy=false;await loadRegistry(false).catch(()=>{});throw e;}finally{registryBusy=false;}
+}
+window.ipInstances={exportList:async()=>{await loadRegistry(false);return instances.map(x=>({...x}));},importList:async(list)=>{await loadRegistry(false);await persist(list);}};
 function encode(list){return PREFIX+encodeURIComponent(JSON.stringify({v:1,instances:list}));}
 function decode(hash){
  if(!hash.startsWith(PREFIX)||hash.length>16000)return null;
@@ -48,7 +64,7 @@ function render(){
  list.replaceChildren();
  for(const item of instances){
   const active=item.origin===current,row=create('button',undefined,'instanceChoice'+(active?' active':''));
-  row.type='button';row.disabled=switching;row.title=item.origin;row.setAttribute('aria-current',active?'true':'false');
+  row.type='button';row.disabled=switching||!registryReady;row.title=item.origin;row.setAttribute('aria-current',active?'true':'false');
   const dot=create('i',undefined,'dot'+(active?' online':'')),label=create('span',item.name),state=create('small',active?'当前':'','muted');
   row.append(dot,label,state);row.addEventListener('click',()=>{closePopover();switchTo(item.origin).catch(fail);});list.append(row);
  }
@@ -71,18 +87,18 @@ async function switchTo(origin,dialog){
   if(hasBusyFiles())throw Error('有文件操作正在执行，请完成后再切换');
   const fragment=encode(instances);if(fragment.length>16000)throw Error('实例列表过长，请缩短名称或地址');
   const destination=item.origin+'/'+fragment;
-  location.assign(destination);
+  if(window.ipSyncDesktopNavigation===true&&window.chrome?.webview){window.chrome.webview.postMessage({type:'ipsync-backend-switch',destination});}else location.assign(destination);
  }finally{switching=false;render();}
 }
 function openManager(){
- const {d,body,footer}=editorModal('多后端管理','在当前标签页切换不同的 IP Sync 实例');d.classList.add('instanceManagerDialog');
- const tip=create('p','添加、编辑或移除已绑定的后端。各服务器独立运行。','muted');
+ const {d,body,footer}=editorModal('多后端管理','名单保存至当前后端，其他设备登录后自动加载；Windows 客户端内直接切换。');d.classList.add('instanceManagerDialog');
+ const tip=create('p','名单在服务器持久化；切换到其他可信后端后可接收并保存相同名单。各服务器独立登录、独立运行。','muted');
  const form=create('div',undefined,'instanceManagerForm'),name=editorField('实例名称','text'),addr=editorField('服务器根地址','url');
  name.i.maxLength=60;name.i.placeholder='例如：电信服务器';addr.i.maxLength=512;addr.i.placeholder='https://sync.example.com:8443';
  const trust=create('label',undefined,'instanceTrust'),trusted=create('input');trusted.type='checkbox';trust.append(trusted,create('span','这是我信任的 IP Sync 实例，允许在切换时向它传递实例名称及地址列表（不含凭据）。'));
  const actions=create('div',undefined,'instanceFormActions'),list=create('div',undefined,'instanceManagerList');let editing=null;
  function reset(){editing=null;name.i.value='';addr.i.value='';addr.i.readOnly=false;trusted.checked=false;trust.hidden=false;save.textContent='添加实例';cancel.hidden=true;}
- const save=button('添加实例',()=>{const nextName=normalizeName(name.i.value),origin=normalizeOrigin(addr.i.value);if(editing!==origin&&!trusted.checked)throw Error('请确认这是可信的自有 IP Sync 实例');if(instances.some(x=>x.origin===origin&&x.origin!==editing))throw Error('该地址已经存在');if(editing===current&&origin!==current)throw Error('不能修改当前实例的地址');if(!editing&&instances.length>=MAX)throw Error('最多管理 20 个实例');const item={origin,name:nextName},next=editing?instances.map(x=>x.origin===editing?item:x):[...instances,item];persist(next);reset();draw();notice('实例列表已保存');},'primary'),cancel=button('取消编辑',reset);cancel.hidden=true;actions.append(cancel,save);form.append(name.w,addr.w,trust,actions);
+ const save=button('添加实例',async()=>{const nextName=normalizeName(name.i.value),origin=normalizeOrigin(addr.i.value);if(editing!==origin&&!trusted.checked)throw Error('请确认这是可信的自有 IP Sync 实例');if(instances.some(x=>x.origin===origin&&x.origin!==editing))throw Error('该地址已经存在');if(editing===current&&origin!==current)throw Error('不能修改当前实例的地址');if(!editing&&instances.length>=MAX)throw Error('最多管理 20 个实例');const item={origin,name:nextName},next=editing?instances.map(x=>x.origin===editing?item:x):[...instances,item];save.disabled=true;try{await persist(next);reset();draw();notice('实例列表已保存至后端');}finally{save.disabled=false;}},'primary'),cancel=button('取消编辑',reset);cancel.hidden=true;actions.append(cancel,save);form.append(name.w,addr.w,trust,actions);
  function edit(item){editing=item.origin;name.i.value=item.name;addr.i.value=item.origin;addr.i.readOnly=item.origin===current;trusted.checked=false;trust.hidden=item.origin===current;save.textContent='保存修改';cancel.hidden=false;name.i.focus();}
  function draw(){
   list.replaceChildren();
@@ -91,29 +107,30 @@ function openManager(){
    identity.append(create('strong',item.name+(active?' · 当前实例':'')),create('small',item.origin,'muted'));
    if(!active)acts.append(button('切换',()=>switchTo(item.origin,d),'primary'));
    acts.append(button('编辑',()=>edit(item)));
-   if(!active)acts.append(button('移除',async()=>{if(!await uiConfirm('从管理列表移除「'+item.name+'」？不会删除该服务器的数据。',{title:'移除实例',confirmText:'移除'}))return;persist(instances.filter(x=>x.origin!==item.origin));if(editing===item.origin)reset();draw();}));
+   if(!active)acts.append(button('移除',async()=>{if(!await uiConfirm('从管理列表移除「'+item.name+'」？不会删除该服务器的数据。',{title:'移除实例',confirmText:'移除'}))return;await persist(instances.filter(x=>x.origin!==item.origin));if(editing===item.origin)reset();draw();notice('已保存后端名单');}));
    row.append(identity,acts);list.append(row);
   }
  }
  body.append(tip,form,list);footer.append(button('关闭',()=>d.close()));draw();
 }
-function reviewIncoming(){
+async function reviewIncoming(){
  try{sessionStorage.removeItem('ipsync.instanceLoginChecked');}catch{}
  const hash=location.hash;if(!hash.startsWith(PREFIX))return;
  // Remove the fragment before any further navigation; never trust incoming names/URLs silently.
  history.replaceState(history.state,'',location.pathname+location.search);
  try{
   const incoming=decode(hash);if(!incoming||same(incoming,instances))return;
-  const {d,body,footer}=editorModal('确认接收实例列表','来自切换链接，确认后替换本浏览器当前实例的管理列表');d.classList.add('instanceManagerDialog');
+  const {d,body,footer}=editorModal('确认接收实例列表','来自切换链接，确认后保存到当前后端，其他设备也能读取');d.classList.add('instanceManagerDialog');
   body.append(create('p','请检查下方所有实际地址。仅接受自己管理的可信服务器；不会导入任何账号、密码、Token 或任务数据。','muted'));
   const list=create('div',undefined,'instanceImportList');for(const item of incoming){const row=create('div');row.append(create('strong',item.name+(item.origin===current?' · 当前实例':'')),create('small',item.origin,'muted'));list.append(row);}
-  body.append(list);footer.append(button('保留本地列表',()=>d.close()),button('接受列表',()=>{persist(incoming);d.close();notice('已接收实例列表');},'primary'));
+  body.append(list);footer.append(button('保留当前后端列表',()=>d.close()),button('接受并保存',async()=>{await persist(incoming);d.close();notice('已同步实例列表至当前后端');},'primary'));
  }catch{notice('传入的实例列表无效，已忽略',true);}
 }
 node('instanceToggle').addEventListener('click',()=>{const p=node('instancePopover'),open=p.hidden;p.hidden=!open;node('instanceToggle').setAttribute('aria-expanded',String(open));});
-node('instanceManage').addEventListener('click',()=>{closePopover();try{openManager();}catch(e){fail(e);}});
+node('instanceManage').addEventListener('click',async()=>{closePopover();try{await loadRegistry(!registryReady);openManager();}catch(e){fail(e);}});
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.instanceBottom'))closePopover();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!node('instancePopover').hidden){closePopover();node('instanceToggle').focus();}});
-window.addEventListener('storage',e=>{if(e.key===KEY){instances=read();render();}});
-render();reviewIncoming();
+window.addEventListener('focus',()=>{if(registryReady&&!registryBusy&&!switching&&!document.querySelector('dialog[open]'))loadRegistry(false).catch(()=>{});});
+window.chrome?.webview?.addEventListener?.('message',e=>{if(e.data?.type==='ipsync-backend-switch-failed')notice(e.data.message||'切换后端已取消',true);});
+render();loadRegistry(true).then(reviewIncoming).catch(e=>{notice('读取后端名单失败：'+e.message,true);});
 })();

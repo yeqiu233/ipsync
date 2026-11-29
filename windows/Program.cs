@@ -24,6 +24,7 @@ sealed class Desktop : Form {
     readonly Icon brandIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? (Icon)SystemIcons.Application.Clone();
     Process? host;
     bool exiting;
+    readonly HashSet<string> allowedBackends=new(StringComparer.OrdinalIgnoreCase);
     public Desktop(string root){
         this.root=root;data=Path.Combine(root,"data");ready=Path.Combine(data,"desktop-ready.json");
         Icon=brandIcon;tray.Icon=brandIcon;tray.Visible=true;
@@ -76,7 +77,7 @@ sealed class Desktop : Form {
             try{
                 var environment=await CoreWebView2Environment.CreateAsync(userDataFolder:Path.Combine(data,"webview"));
                 await view.EnsureCoreWebView2Async(environment);
-                ConfigureWebView(view,environment,origin);
+                await ConfigureWebView(view,environment,origin);
                 view.Source=new Uri(origin+"/");status.Visible=false;
             }catch{
                 status.Text="WebView2 不可用，已在默认浏览器打开。安装 Microsoft Edge WebView2 Runtime 后可使用独立窗口。";
@@ -84,8 +85,8 @@ sealed class Desktop : Form {
             }
         }catch(Exception ex){status.Text=ex.Message;MessageBox.Show(ex.Message,"启动失败");}
     }
-    void ConfigureWebView(WebView2 control,CoreWebView2Environment environment,string origin){
-        var allowed=new HashSet<string>(StringComparer.OrdinalIgnoreCase){origin};
+    async Task ConfigureWebView(WebView2 control,CoreWebView2Environment environment,string origin){
+        var allowed=allowedBackends;allowed.Add(origin);
         string? Site(string uri){
             if(!Uri.TryCreate(uri,UriKind.Absolute,out var u)||(u.Scheme!="http"&&u.Scheme!="https")||!string.IsNullOrEmpty(u.UserInfo))return null;
             return u.GetLeftPart(UriPartial.Authority);
@@ -93,7 +94,7 @@ sealed class Desktop : Form {
         bool Local(string uri)=>uri=="about:blank"||(Site(uri) is string site&&allowed.Contains(site))||(uri.StartsWith("blob:",StringComparison.Ordinal)&&Site(uri.Substring(5)) is string blobSite&&allowed.Contains(blobSite));
         bool BackendSwitch(string uri){
             if(!Uri.TryCreate(uri,UriKind.Absolute,out var u)||Site(uri) is not string target||u.AbsolutePath!="/"||!string.IsNullOrEmpty(u.Query)||!u.Fragment.StartsWith("#ipsync-instances=",StringComparison.Ordinal)||u.Fragment.Length>16000)return false;
-            if(Site(control.Source?.AbsoluteUri??"") is not string from||!allowed.Contains(from))return false;
+            if(Site(control.CoreWebView2.Source??"") is not string from||!allowed.Contains(from))return false;
             try{
                 using var doc=JsonDocument.Parse(Uri.UnescapeDataString(u.Fragment.Substring("#ipsync-instances=".Length)));
                 if(doc.RootElement.GetProperty("v").GetInt32()!=1)return false;
@@ -110,9 +111,22 @@ sealed class Desktop : Form {
             }catch{return false;}
         }
         control.CoreWebView2.Settings.AreHostObjectsAllowed=false;
-        control.CoreWebView2.Settings.IsWebMessageEnabled=false;
+        control.CoreWebView2.Settings.IsWebMessageEnabled=true;
+        await control.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("if(window.top===window)Object.defineProperty(window,'ipSyncDesktopNavigation',{value:true,writable:false,configurable:false});");
+        control.CoreWebView2.WebMessageReceived+=(_,e)=>{
+            try{
+                if(Site(e.Source) is not string from||!allowed.Contains(from)||!string.Equals(from,Site(control.CoreWebView2.Source),StringComparison.OrdinalIgnoreCase))return;
+                if(e.WebMessageAsJson.Length>24000)return;
+                using var doc=JsonDocument.Parse(e.WebMessageAsJson);
+                var msg=doc.RootElement;if(msg.GetProperty("type").GetString()!="ipsync-backend-switch")return;
+                var destination=msg.GetProperty("destination").GetString();
+                if(destination==null||!BackendSwitch(destination)){control.CoreWebView2.PostWebMessageAsJson("{\"type\":\"ipsync-backend-switch-failed\",\"message\":\"切换已取消或地址校验失败\"}");return;}
+                control.CoreWebView2.Navigate(destination);
+            }catch{try{control.CoreWebView2.PostWebMessageAsJson("{\"type\":\"ipsync-backend-switch-failed\",\"message\":\"切换后端失败\"}");}catch{}}
+        };
         control.CoreWebView2.NavigationStarting+=(_,e)=>{if(!Local(e.Uri)&&!BackendSwitch(e.Uri)){e.Cancel=true;if(!e.Uri.Contains("#ipsync-instances="))OpenExternal(e.Uri);}};
         control.CoreWebView2.NewWindowRequested+=async(_,e)=>{
+            if(e.Uri.Contains("#ipsync-instances=",StringComparison.Ordinal)){e.Handled=true;if(BackendSwitch(e.Uri))control.CoreWebView2.Navigate(e.Uri);return;}
             if(!Local(e.Uri)){e.Handled=true;OpenExternal(e.Uri);return;}
             var deferral=e.GetDeferral();
             Form? popup=null;
@@ -120,7 +134,7 @@ sealed class Desktop : Form {
                 popup=new Form(){Text="IP Sync",Icon=brandIcon,Width=1100,Height=760};
                 var child=new WebView2(){Dock=DockStyle.Fill};popup.Controls.Add(child);popup.Show(this);
                 await child.EnsureCoreWebView2Async(environment);
-                ConfigureWebView(child,environment,origin);
+                await ConfigureWebView(child,environment,origin);
                 child.CoreWebView2.WindowCloseRequested+=(_,_)=>popup.Close();
                 e.NewWindow=child.CoreWebView2;e.Handled=true;
             }catch{popup?.Close();e.Handled=true;}

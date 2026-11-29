@@ -32,6 +32,20 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.get('/ui.js').status_code,200)
         self.assertEqual(self.get('/../main.py').status_code,404)
         self.assertEqual(requests.post(self.url+'/api/run',auth=self.auth,json={},timeout=5).status_code,403)
+    def test_instance_registry_persistent_and_revision(self):
+        self.assertEqual(requests.get(self.url+'/api/instances',timeout=5).status_code,401)
+        initial=self.get('/api/instances').json()
+        self.assertFalse(initial['initialized'])
+        entries=[{'origin':'https://sync.example.com:8443','name':'远程服务器'}]
+        r=self.post('/api/instances',{'revision':initial['revision'],'instances':entries})
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(self.get('/api/instances').json()['instances'],entries)
+        self.assertEqual(self.post('/api/instances',{'revision':None,'instances':[]}).status_code,400)
+        from webui import instance_registry
+        self.assertEqual(instance_registry(Console(ROOT/'config.yaml',self.data))['instances'],entries)
+        self.assertEqual(self.post('/api/instances',{'revision':r.json()['revision'],'instances':[{'name':'bad','origin':'https://user:pwd@example.com'}]}).status_code,400)
+        self.assertEqual(self.get('/api/instances').json()['instances'],entries)
+        self.assertEqual(requests.post(self.url+'/api/instances',auth=self.auth,json={'revision':r.json()['revision'],'instances':[]},timeout=5).status_code,403)
     def test_save_revision_and_disabled_tasks(self):
         obj=self.get('/api/config').json(); self.assertFalse(obj['managed'])
         obj['config']['tasks'][0]['output_fields']=[{'column':'AA','suffix':'ms'}]

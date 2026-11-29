@@ -289,6 +289,58 @@ def migrate_settings(console,bridge,obj):
         return {'ok':True,'messages':messages}
 
 
+def normalize_instances(raw):
+    if not isinstance(raw,list) or len(raw)>20:
+        raise core.SyncError('实例列表格式无效或超过20个')
+    result=[];seen=set()
+    for entry in raw:
+        if not isinstance(entry,dict) or set(entry)!={'origin','name'}:
+            raise core.SyncError('实例列表仅允许名称和服务器地址')
+        origin,name=entry['origin'],entry['name']
+        if not isinstance(origin,str) or not 1<=len(origin)<=512 or re.search(r'[\s\x00-\x1f\x7f\\]',origin):
+            raise core.SyncError('服务器地址无效')
+        if not isinstance(name,str) or not 1<=len(name.strip())<=60 or re.search(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]',name):
+            raise core.SyncError('实例名称无效')
+        try:
+            u=urlsplit(origin)
+            host=u.hostname;port=u.port
+            if u.scheme not in ('http','https') or not host or u.username is not None or u.password is not None or u.path not in ('','/') or '?' in origin or '#' in origin or '%' in host:
+                raise ValueError()
+            if ':' in host:
+                import ipaddress
+                host='['+ipaddress.IPv6Address(host).compressed+']'
+            elif not re.fullmatch(r'[a-z0-9.-]+',host):
+                raise ValueError()
+            if port is not None and not 1<=port<=65535:raise ValueError()
+            value=u.scheme+'://'+host
+            if port is not None and port!=(443 if u.scheme=='https' else 80):
+                value+=':'+str(port)
+        except (ValueError,TypeError):
+            raise core.SyncError('仅支持不含凭据及路径的 HTTP/HTTPS 根地址')
+        if value in seen:raise core.SyncError('实例地址重复')
+        seen.add(value);result.append({'origin':value,'name':name.strip()})
+    return result
+
+
+def instance_registry(console,obj=None):
+    path=console.data/'instances.json'
+    with console.lock:
+        try:
+            raw=path.read_bytes()
+        except FileNotFoundError:
+            raw=None
+        entries=normalize_instances(json.loads(raw)) if raw is not None else []
+        revision=core.digest(raw) if raw is not None else None
+        if obj is None:
+            return {'instances':entries,'revision':revision,'initialized':raw is not None}
+        if obj.get('revision')!=revision:
+            raise core.SyncError('实例列表已被其他设备修改，请刷新后重试')
+        entries=normalize_instances(obj.get('instances'))
+        data=json.dumps(entries,ensure_ascii=False,separators=(',',':')).encode('utf-8')
+        core.atomic_write(path,data)
+        return {'instances':entries,'revision':core.digest(data),'initialized':True}
+
+
 class Console:
     def __init__(self, config, data):
         self.seed = Path(config)
@@ -1319,7 +1371,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.12.42'
+        server_version = 'SyncConsole/1.12.43'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1553,6 +1605,7 @@ def make_handler(console, username, password):
                 elif path == '/api/status': self.send(200, console.snapshot())
                 elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary())
+                elif path == '/api/instances': self.send(200, instance_registry(console))
                 elif path == '/api/config': self.send(200, console.config())
                 elif path == '/api/logs': self.send(200, {'text':console.logs()})
                 else: self.send(404, {'error':'Not found'})
@@ -1607,6 +1660,7 @@ def make_handler(console, username, password):
                         if not valid():raise core.SyncError('请使用网页登录')
                         bridge.assets.ensure();self.send(200,bridge.assets.status())
                     else:self.send(200,terminals.handle(sid,obj,valid))
+                elif path == '/api/instances': self.send(200, instance_registry(console,obj))
                 elif path == '/api/config': self.send(200, console.save(obj))
                 elif path == '/api/system-update':
                     try:self.send(202, update_manager.request(console.data,obj))

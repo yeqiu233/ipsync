@@ -1364,12 +1364,13 @@ function migrationDialog(bundle=null){
   if(importing&&!await uiConfirm('确认导入所选 '+selected.length+' 项？任务列表会替换，连接与主机按 ID 合并。',{title:'确认配置迁移',confirmText:'导入',tone:'warning'}))return;
   if(secret.checked&&!await uiConfirm(importing?'确认应用包内认证信息？':'认证信息将以明文保存，请妥善保管。确认继续？',{title:'敏感认证信息',confirmText:'确认',tone:'warning'}))return;
   action.disabled=true;try{await ensureSaved();const server=selected.filter(k=>!migrationLocal[k]),local=selected.filter(k=>migrationLocal[k]);
-   if(!importing){const data=server.length?(await api('/api/config/migrate',{action:'export',sections:server,include_secrets:secret.checked})).sections:{};for(const k of local)data[k]=migrationReadLocal(k);migrationDownload({format:'ipsync-settings',version:1,includes_secrets:secret.checked,sections:data});d.close();notice('已导出所选配置');return;}
+   if(!importing){const data=server.length?(await api('/api/config/migrate',{action:'export',sections:server,include_secrets:secret.checked})).sections:{};for(const k of local)data[k]=k==='instances'?{'ipsync.instances.v1':JSON.stringify(await window.ipInstances.exportList())}:migrationReadLocal(k);migrationDownload({format:'ipsync-settings',version:1,includes_secrets:secret.checked,sections:data});d.close();notice('已导出所选配置');return;}
    for(const k of local)migrationValidateLocal(k,bundle.sections[k]);
    const backup={};for(const k of local)for(const n of migrationLocal[k])backup[n]=localStorage.getItem(n);
    let result={messages:[]};
-   try{for(const k of local)for(const [n,v] of Object.entries(bundle.sections[k]))migrationWriteLocal(k,n,v);if(server.length)result=await api('/api/config/migrate',{action:'import',sections:server,data:Object.fromEntries(server.map(k=>[k,bundle.sections[k]])),include_secrets:secret.checked&&bundle.includes_secrets===true,revision,confirm:true});}
+   try{for(const k of local)if(k!=='instances')for(const [n,v] of Object.entries(bundle.sections[k]))migrationWriteLocal(k,n,v);if(server.length)result=await api('/api/config/migrate',{action:'import',sections:server,data:Object.fromEntries(server.map(k=>[k,bundle.sections[k]])),include_secrets:secret.checked&&bundle.includes_secrets===true,revision,confirm:true});}
    catch(e){for(const [n,v] of Object.entries(backup)){if(v===null)localStorage.removeItem(n);else localStorage.setItem(n,v);}throw e;}
+   if(local.includes('instances')&&bundle.sections.instances['ipsync.instances.v1']!==undefined)await window.ipInstances.importList(JSON.parse(bundle.sections.instances['ipsync.instances.v1']));
    d.close();if(local.length){alert('配置迁移完成，页面将刷新。'+(result.messages||[]).join('；'));location.reload();}else{await load(true);editorPageReady=false;window.ipTerminal?.refreshHosts();notice('配置迁移完成。'+(result.messages||[]).join('；'));loadQuality().catch(()=>{});}
   }finally{action.disabled=false;}
  }
