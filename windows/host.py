@@ -98,9 +98,11 @@ def report(phase, **kw):
     atomic(STATUS,state)
 
 def github(path,stream=False):
-    token=(ROOT/'update-token.txt').read_text(encoding='utf-8-sig').strip()
-    if not token:raise RuntimeError('请在托盘菜单设置 GitHub Contents 只读令牌')
-    return requests.get(API+path,headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'},timeout=(10,60),stream=stream)
+    token_path=ROOT/'update-token.txt'
+    token=token_path.read_text(encoding='utf-8-sig').strip() if token_path.is_file() else ''
+    headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}
+    if token:headers['Authorization']='Bearer '+token
+    return requests.get(API+path,headers=headers,timeout=(10,60),stream=stream)
 
 def archive(sha):
     with github('/zipball/'+sha,stream=True) as response:
@@ -150,9 +152,9 @@ def install(proc,port,sha,latest):
         if version(stage)!=latest:raise RuntimeError('源码版本不一致')
         if STOP.is_set():return proc,port
         report('installing',message='正在等待后台任务停止')
-        stop(proc)
         if BACKUP.exists():shutil.rmtree(BACKUP)
         atomic(JOURNAL,{'previous':version()})
+        stop(proc)
         try:
             (ROOT/'app').rename(BACKUP)
             stage.rename(ROOT/'app')
@@ -167,7 +169,7 @@ def main():
     recover()
     REQUEST.unlink(missing_ok=True)
     proc,port=launch()
-    report('ready',message='Windows 升级服务就绪；私有仓库需配置只读令牌')
+    report('ready',message='Windows 升级服务就绪；公开仓库无需令牌')
     try:
         while not STOP.wait(1):
             if proc.poll() is not None:raise RuntimeError('后台意外退出')
@@ -182,7 +184,7 @@ def main():
                     elif obj.get('action')=='install' and state.get('phase')=='available' and obj.get('sha')==state.get('sha'):
                         proc,port=install(proc,port,state['sha'],state['latest'])
                 except Exception as exc:
-                    report('error',message=str(exc) if isinstance(exc,RuntimeError) else '更新失败；请检查网络和只读令牌',last_check=int(time.time()))
+                    report('error',message=str(exc) if isinstance(exc,RuntimeError) else '更新失败；请检查网络、GitHub 限流或可选只读令牌',last_check=int(time.time()))
             elif int(time.time())-state.get('heartbeat',0)>=15:
                 report(state['phase'])
     finally:

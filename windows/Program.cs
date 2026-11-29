@@ -39,9 +39,9 @@ sealed class Desktop : Form {
     }
     void ShowWindow(){Show();WindowState=FormWindowState.Normal;Activate();}
     void ConfigureToken(){
-        using var dialog=new Form(){Text="GitHub 更新令牌（Contents 只读）",Width=510,Height=150,StartPosition=FormStartPosition.CenterScreen};
+        using var dialog=new Form(){Text="GitHub 更新令牌（可选，Contents 只读）",Width=510,Height=150,StartPosition=FormStartPosition.CenterScreen};
         var input=new TextBox(){Dock=DockStyle.Top,UseSystemPasswordChar=true};
-        var save=new Button(){Text="保存（留空关闭）",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};
+        var save=new Button(){Text="保存（留空使用公开访问）",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};
         dialog.Controls.Add(input);dialog.Controls.Add(save);dialog.AcceptButton=save;
         if(dialog.ShowDialog(this)==DialogResult.OK){
             var path=Path.Combine(root,"update-token.txt");
