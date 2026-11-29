@@ -75,4 +75,44 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(first.with_name('two.txt.zip').exists())
         self.assertEqual(len(list(self.b.locate('backups').iterdir())),1)
 
+
+class SourceCleanupTests(unittest.TestCase):
+    def test_only_matching_archived_regular_files_are_removed(self):
+        import io
+        import tarfile
+        class Remote:
+            def __init__(self):
+                self.files={'backup/old.sql':b'old','backup/changed.sql':b'new','backup/new.sql':b'new file','backup/link':b'leave'}
+            def occupied(self,p):return p in self.files
+            def entry_token(self,p):return self.files[p]
+            def stream_read(self,p,write):write(self.files[p])
+            def remove_entry(self,p):del self.files[p]
+        class Storage:
+            kind='server'
+            remote=Remote()
+        storage=Storage()
+        spool=io.BytesIO()
+        with tarfile.open(fileobj=spool,mode='w:gz') as archive:
+            for name,raw in [('old.sql',b'old'),('changed.sql',b'old content')]:
+                member=tarfile.TarInfo('./backup/'+name);member.size=len(raw)
+                archive.addfile(member,io.BytesIO(raw))
+            member=tarfile.TarInfo('./backup/link');member.type=tarfile.SYMTYPE;member.linkname='old.sql'
+            archive.addfile(member)
+        result=backup.cleanup_source(storage,[{'path':'backup','directory':True}],spool,lambda *args,**kwargs:None)
+        self.assertEqual(result,(1,2))
+        self.assertEqual(storage.remote.files,{'backup/changed.sql':b'new','backup/new.sql':b'new file','backup/link':b'leave'})
+
+    def test_invalid_archive_path_prevents_all_deletion(self):
+        import io
+        import tarfile
+        class Storage:
+            kind='server'
+            remote=None
+        spool=io.BytesIO()
+        with tarfile.open(fileobj=spool,mode='w:gz') as archive:
+            member=tarfile.TarInfo('backup/../../outside');member.size=1
+            archive.addfile(member,io.BytesIO(b'x'))
+        with self.assertRaises(Exception):
+            backup.cleanup_source(Storage(),[{'path':'backup','directory':True}],spool,lambda *args,**kwargs:None)
+
 if __name__=='__main__':unittest.main()
