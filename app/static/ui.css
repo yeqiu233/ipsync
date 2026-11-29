@@ -2383,3 +2383,23 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
  #settings[data-setting-page=advanced] .systemPrefGrid{gap:7px}
  #settings[data-setting-page=advanced] .systemPrefSizeRow{padding:6px 8px;gap:6px}
 }
+
+/* V1.12.40 · identical right-aligned fold controls for every system preference module. */
+#settings[data-setting-page=advanced] #systemPreferences{grid-template-columns:minmax(0,1fr)}
+#settings[data-setting-page=advanced] #systemPreferences>.systemPrefCard,
+#settings[data-setting-page=advanced] #advancedPanel{width:100%;max-width:none;box-sizing:border-box;justify-self:stretch}
+#settings[data-setting-page=advanced] .systemPrefHeading,
+#settings[data-setting-page=advanced] #advancedPanel>.systemPrefBackupHeading{
+ display:grid;grid-template-columns:minmax(0,1fr) max-content;grid-template-rows:auto;
+ align-items:center;justify-content:stretch;justify-items:stretch;column-gap:10px;row-gap:0;width:100%;box-sizing:border-box;
+}
+#settings[data-setting-page=advanced] .systemPrefIntro{grid-column:1;grid-row:1;min-width:0;overflow-wrap:anywhere}
+#settings[data-setting-page=advanced] .systemPrefFold{
+ grid-column:2;grid-row:1;justify-self:end;align-self:center;
+ display:inline-flex;align-items:center;justify-content:center;gap:6px;
+ box-sizing:border-box;width:calc(68px + max(0px, 22px * (var(--system-font-scale,1) - 1)));min-width:0;max-width:none;
+ height:30px;min-height:30px;margin:0;padding:0 8px;
+ font-size:calc(12px * var(--system-font-scale,1));line-height:1;white-space:nowrap;border-radius:6px;
+}
+#settings[data-setting-page=advanced] .systemPrefFoldArrow{display:block;flex:0 0 6px;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-top:-3px}
+#settings[data-setting-page=advanced] .systemPrefFold[aria-expanded=true] .systemPrefFoldArrow{transform:rotate(225deg);margin-top:3px}
