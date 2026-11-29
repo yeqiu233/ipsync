@@ -40,7 +40,7 @@
  }
  async function openEditor(existing=null){
   connections=await call('connections');const listing=await call('list');groupCatalog=listing.groups||groupCatalog;jobs=listing.jobs||jobs;
-  const mode=existing?.mode||tab,{d,body,footer}=editorModal(existing?'编辑'+labels[mode]:'新建'+labels[mode],'配置数据来源、目标位置与运行方式。',false,'unifiedDialog');d.classList.add('modernUnifiedDialog');
+  const mode=existing?.mode||tab,{d,body,footer}=editorModal(existing?'编辑'+labels[mode]:'新建'+labels[mode],'配置数据来源、目标位置与运行方式。',false,mode==='twoway'?'unifiedDialog modernUnifiedDialog unifiedTwoWayDialog':'unifiedDialog modernUnifiedDialog');
   const name=editorField('任务名称','text',existing?.name||''),type=selectField('对象类型',[['file','文件'],['directory','文件夹']],existing?(existing.directory?'directory':'file'):'directory');
   const groupNames=[...new Set([...(Array.isArray(groupCatalog[mode])?groupCatalog[mode]:[]),existing?.group||''].filter(Boolean))].sort((a,b)=>a.localeCompare(b));const group=selectField('任务分组',[['','未分组'],...groupNames.map(x=>[x,x])],existing?.group||'');
   const archiveMode=selectField('压缩方式',[['merge','合并压缩上传'],['separate','分别压缩上传']],existing?(existing.archive_mode||'merge'):'separate');const top=el('div',undefined,'unifiedFormGrid unifiedBasicsGrid');top.append(name.w,type.w,group.w);if(mode==='archive'){top.append(archiveMode.w);top.classList.add('unifiedArchiveBasics');}body.append(taskConfigCard('基础配置',top));

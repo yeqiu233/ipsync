@@ -2128,3 +2128,13 @@ dialog.outputLayoutV122[open]>.externalEditorBody{flex:1 1 0;min-height:0;displa
  .planManagerNav{flex-wrap:wrap}
  .planNavButton{white-space:normal;min-width:75px}
 }
+
+/* V1.12.26 — full-size two-way sync editor; preserve existing field layout. */
+dialog.modernUnifiedDialog.unifiedTwoWayDialog[open]{width:min(1360px,calc(100vw - 24px));height:min(960px,calc(100dvh - 24px));max-height:calc(100dvh - 24px)}
+dialog.unifiedTwoWayDialog[open]>.externalEditorHead,dialog.unifiedTwoWayDialog[open]>.externalEditorFoot{flex:0 0 auto}
+dialog.unifiedTwoWayDialog[open]>.externalEditorBody{flex:1 1 0;min-height:0;min-width:0;align-items:stretch;justify-content:flex-start;overflow:auto;overscroll-behavior-y:contain}
+dialog.unifiedTwoWayDialog[open]>.externalEditorBody>*{flex:0 0 auto;min-width:0}
+@media(max-width:680px){
+ dialog.windowedDialog.unifiedTwoWayDialog[open]{height:calc(var(--dialog-vh,100dvh) - 16px)!important;max-height:calc(var(--dialog-vh,100dvh) - 16px)!important}
+ dialog.unifiedTwoWayDialog[open]>.externalEditorFoot{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+}
