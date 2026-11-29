@@ -169,7 +169,7 @@ function notice(msg,error=false){
 function fail(e){notice(e.message || String(e),true);}
 function on(id,fn){$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));}
 function button(text,fn,cls='secondary'){const b=el('button',text,cls);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));return b;}
-const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'监控策略',editor:'编辑器配置',advanced:'系统设置'};
+const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',advanced:'系统设置'};
 let activeSetting='webdav';
 const navMedia=matchMedia('(min-width: 901px)');
 let navPinned=true,navDrawerOpen=false;
@@ -451,12 +451,12 @@ function render(){cfg.monitor??={};cfg.webdav??={};cfg.github??={};cfg.tasks??=[
 }
 function scheduleSummary(task,kind){
  const ref=task.plan_source||'legacy';
- if(ref==='global')return '继承全局 · '+planSummary(cfg?.task_plan);
- if(ref==='custom')return '独立计划 · '+planSummary(task.plan);
- if(ref.startsWith('rule:'))return ref.slice(5)+' · '+planSummary(cfg?.task_plans?.[ref.slice(5)]);
- if(kind==='sync')return '轮询 '+minuteValue(task.monitor?.interval??cfg?.monitor?.interval??60)+' 分钟';
- if(kind==='dns')return task.linked_task?'跟随 '+task.linked_task:'仅手动';
- return task.mode==='archive'?'仅手动':'实时监听 · 远程 '+(task.interval||30)+' 秒';
+ if(ref==='global')return '系统全局策略 · '+planSummary(cfg?.task_plan||defaultSystemPlan());
+ if(ref==='custom')return '手动设置时间 · '+planSummary(task.plan);
+ if(ref.startsWith('rule:'))return '系统共享规则 · '+ref.slice(5)+' · '+planSummary(cfg?.task_plans?.[ref.slice(5)]);
+ if(kind==='sync')return '系统基础策略 · 轮询 '+minuteValue(task.monitor?.interval??cfg?.monitor?.interval??60)+' 分钟';
+ if(kind==='dns')return '系统基础策略 · '+(task.linked_task?'跟随 '+task.linked_task:'仅手动');
+ return '系统基础策略 · '+(task.mode==='archive'?'仅手动':'实时监听 · 远程 '+(task.interval||30)+' 秒');
 }
 function taskRunIcon(kind){
  const paths={clock:'M12 7v5l3 2 M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18',output:'M4 6h16M4 12h16M4 18h16 M8 4v4m8 2v4m-6 2v4',conflict:'M7 4v5a3 3 0 0 0 3 3h4a3 3 0 0 1 3 3v5 M17 4v5a3 3 0 0 1-3 3 M7 20v-5a3 3 0 0 1 3-3 M5 6l2-2 2 2m6 12 2 2 2-2'};
@@ -469,7 +469,7 @@ function scheduleDialog(task,kind,commit){
  const draft=JSON.parse(JSON.stringify(task)),{d,body,footer}=editorModal('定时设置',task.name||'任务监控与执行策略',false,'taskOptionDialog scheduleOptionDialog');
  const source=planSourceEditor(draft),policy={...(draft.monitor||{})},global=cfg?.monitor||{},grid=el('div',undefined,'taskOptionGrid'),inputs=[];
  const card=(title,desc,node)=>{const x=el('section',undefined,'taskOptionCard');x.append(el('h3',title),el('p',desc,'muted'),node);return x;};
- body.append(card('执行方式','可使用原监控策略、系统全局、共享规则或独立定时。',source.wrap));
+ body.append(card('执行方式','选择系统基础策略、系统全局策略、系统共享规则或手动设置时间。',source.wrap));
  if(kind==='sync'){
   for(const [key,label,def,min] of [['interval','轮询间隔（分钟）',60,5],['retry_count','失败重试次数（含首次）',3,1],['retry_interval','重试间隔（分钟）',10,1]]){
    const minutes=key!=='retry_count',display=v=>minutes?minuteValue(v):v,x=editorField(label,'number',policy[key]==null?'':display(policy[key]));x.i.min=String(display(min));x.i.step=minutes?'any':'1';x.i.placeholder='继承 '+display(global[key]??def);x.w.append(el('small','全局：'+display(global[key]??def),'muted'));grid.append(x.w);inputs.push({key,input:x.i,minutes});
@@ -479,8 +479,8 @@ function scheduleDialog(task,kind,commit){
   draft.readMonitor=()=>{const result={};for(const x of inputs){if(x.input.value==='')continue;if(!x.input.checkValidity())throw Error('监控参数无效');result[x.key]=x.minutes?minuteSeconds(x.input.value):Number(x.input.value);}if(select.value!=='inherit')result.process_on_start=select.value==='true';return result;};
  }else if(kind==='unified'&&draft.mode!=='archive'){
   const x=editorField('远程增量检查间隔（秒）','number',draft.interval||30);x.i.min='2';x.i.max='86400';grid.append(x.w);body.append(card('实时监控','远程连接仍遵守最小检查间隔及异常退避保护。',grid));draft.readInterval=()=>{if(!x.i.checkValidity()||!x.i.value)throw Error('检查间隔无效');return Number(x.i.value);};
- }else if(kind==='dns')body.append(card('关联执行','使用原监控策略时，继续按关联任务及延迟设置执行。',el('span',draft.linked_task||'未关联任务','muted')));
- const save=button('保存设置',async()=>{save.disabled=true;try{const value=source.read();if(draft.readMonitor)value.monitor=draft.readMonitor();if(draft.readInterval)value.interval=draft.readInterval();await commit(value);d.close();}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);
+ }else if(kind==='dns')body.append(card('关联执行','使用系统基础策略时，继续按关联任务及延迟设置执行。',el('span',draft.linked_task||'未关联任务','muted')));
+ const save=button('保存设置',async()=>{save.disabled=true;try{const value=source.read();if(value.plan_source==='global'&&!cfg.task_plan){cfg.task_plan=defaultSystemPlan();changed(true);}if(draft.readMonitor)value.monitor=draft.readMonitor();if(draft.readInterval)value.interval=draft.readInterval();await commit(value);d.close();}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);
 }
 function taskMonitorPanel(task,kind='sync'){
  return taskSettingButton('定时设置',scheduleSummary(task,kind),()=>scheduleDialog(task,kind,async value=>{Object.assign(task,value);if(!value.plan)delete task.plan;if(value.monitor&&!Object.keys(value.monitor).length)delete task.monitor;changed(true);await ensureSaved();(kind==='dns'?renderDnsTasks:renderTasks)();}),'◷');
@@ -914,7 +914,7 @@ function save(){
       recalcDirty();if(previousError&&noticeNode?.querySelector('#noticeText').textContent===previousError)hideNotice();
     }catch(e){saveError=e.message||String(e);throw e;}
     finally{saving=false;saveFlight=null;saveIndicator();resumeAutoSave();}
-    refresh().catch(fail);
+    if(activeView==='settings'&&activeSetting==='monitor')monitorWorkspace?.draw();refresh().catch(fail);
   })();return saveFlight;
 }
 const taskBatchBusy={sync:false,dns:false};
@@ -2598,7 +2598,7 @@ const pageHelpContent={
  tasksView:['任务管理',[['输出规则','读取手动指定的 IP 列，按指定顺序拼接其他列，空字段自动跳过。'],['任务操作','拖动卡片排序；设置中可配置源文件、目标路径、监控策略与输出列。输入结束离开输入框即自动保存，开关及选项修改立即保存。']]],
  dnsView:['DNS 管理',[['先预览，再启用自动同步','DNS 任务仅管理选定域名、记录名称及类型。按日期优先、同日网速降序筛选。'],['上传策略','保守上传保留相同 IP，全量上传重建记录组。无符合条件的 IP 时保留原记录，数量不足时用符合保护规则的旧 IP 补足。'],['任务设置','拖动卡片排序；输入结束离开输入框即自动保存，开关及选项修改立即保存。历史记录可查看变更前后 IP。']]],
  filesView:['文件管理',[['多窗口工作区','选择已保存的 WebDAV 或 GitHub 连接，支持多窗口浏览、文件与文件夹上传、下载、复制及移动。'],['打开与预览','文本、表格使用内置或可选在线编辑器；点击音频、视频文件可在线播放，支持格式取决于浏览器。'],['传输保护','同名文件不会自动覆盖。跨存储移动先复制并校验，再安全删除源文件。']]],
- settings:['高级设置',[['连接与运行','管理 WebDAV、GitHub、Cloudflare 连接组、监控策略和编辑器服务。'],['保存与备份','完成当前输入或选择后自动保存配置；可在系统设置底部导入或导出配置。导出文件可能包含认证信息，请妥善保管。']]],
+ settings:['高级设置',[['连接与运行','管理 WebDAV、GitHub、Cloudflare 连接组、定时监控配置和编辑器服务。'],['保存与备份','完成当前输入或选择后自动保存配置；可在系统设置底部导入或导出配置。导出文件可能包含认证信息，请妥善保管。']]],
  logsView:['运行日志',[['日志查看','按同步任务、DNS 任务、系统分类查看最近运行日志，支持级别筛选、搜索、分页、暂停刷新和复制。'],['日志清理','清空日志仅影响运行日志，不会删除任务配置或远程文件。任务详细历史请在对应任务中查看。']]]
 };
 for(const b of document.querySelectorAll('[data-page-help]'))b.addEventListener('click',()=>{const help=pageHelpContent[b.dataset.pageHelp];if(!help)return;const {d,body,footer}=editorModal(help[0]+' · 使用说明','功能与操作指南');d.classList.add('pageGuideDialog');for(const [title,text] of help[1]){const section=el('section',undefined,'pageGuideItem');section.append(el('h3',title),el('p',text,'muted'));body.append(section);}footer.append(button('知道了',()=>d.close(),'primary'));});
@@ -2658,18 +2658,31 @@ function planEditor(initial={},onChange=()=>{}){
  function draw(){period.hidden=!['interval','both'].includes(mode.value);times.hidden=!['daily','both'].includes(mode.value);times.replaceChildren();slots.forEach((v,i)=>{const row=el('div',undefined,'planTimeRow'),x=el('input');x.type='time';x.value=v;x.onchange=()=>{if(x.value){slots[i]=x.value;notify();}};row.append(x,button('删除',()=>{slots.splice(i,1);draw();notify();}));times.append(row);});times.append(button('＋ 添加定时',()=>{if(slots.length>=48)throw Error('最多48个定时');slots.push('08:00');draw();notify();}));}
  mode.onchange=()=>{draw();notify();};wrap.append(el('label','执行方式','muted'),mode,period,times,el('small','按后端服务器本地时间执行；0天0时30分 = 每30分钟。','muted'));draw();return {wrap,read};
 }
+function defaultSystemPlan(){return {mode:'interval',interval:1800,times:[]};}
+function systemPlanRef(task){return task?.plan_source||'legacy';}
+function systemPlanName(ref){if(ref==='legacy')return '系统基础策略';if(ref==='global')return '系统全局策略';if(ref==='custom')return '手动设置时间';if(typeof ref==='string'&&ref.startsWith('rule:'))return '系统共享规则 · '+ref.slice(5);return '未知策略';}
+function systemPlanGroups(items,rules){
+ const groups=new Map([['legacy',[]],['global',[]],...Object.keys(rules).map(k=>['rule:'+k,[]])]);
+ for(const item of items){const ref=systemPlanRef(item.t);if(groups.has(ref))groups.get(ref).push(item);}
+ return groups;
+}
 function planSourceEditor(task,onChange=()=>{}){
- const wrap=el('div',undefined,'planSourceEditor'),s=el('select'),label=el('label',undefined,'field');label.append(el('span','计划来源'),s);
- const rules=cfg?.task_plans||{};for(const [v,t] of [['legacy','原监控策略 / 实时监听'],['global','继承系统全局计划'],...Object.keys(rules).map(k=>['rule:'+k,k]),['custom','任务独立计划']]){const o=el('option',t);o.value=v;s.append(o);}s.value=task.plan_source||'legacy';if(!s.value)s.value='legacy';
- let custom=task.plan||{mode:'interval',interval:1800,times:[]};const ed=planEditor(custom,p=>{custom=p;notify();});
- function read(){return {plan_source:s.value,...(s.value==='custom'?{plan:ed.read()}: {})};}
+ const wrap=el('div',undefined,'planSourceEditor'),s=el('select'),label=el('label',undefined,'field'),sharedLabel=el('label',undefined,'field'),shared=el('select'),hint=el('small','','muted');
+ label.append(el('span','计划来源'),s);sharedLabel.append(el('span','共享规则'),shared);
+ const rules=cfg?.task_plans||{},ref=systemPlanRef(task);
+ for(const [v,t] of [['legacy','系统基础策略'],['global','系统全局策略'],['shared','系统共享规则'],['custom','手动设置时间']]){const o=el('option',t);o.value=v;s.append(o);}
+ for(const k of Object.keys(rules)){const o=el('option',k);o.value=k;shared.append(o);}
+ s.value=ref.startsWith('rule:')?'shared':ref;if(!s.value)s.value='legacy';
+ if(ref.startsWith('rule:')&&Object.hasOwn(rules,ref.slice(5)))shared.value=ref.slice(5);
+ const ed=planEditor(task.plan||defaultSystemPlan(),()=>notify());
+ function read(){if(s.value==='shared'){if(!Object.hasOwn(rules,shared.value))throw Error('请先在定时监控配置中创建共享规则');return {plan_source:'rule:'+shared.value};}return {plan_source:s.value,...(s.value==='custom'?{plan:ed.read()}: {})};}
  function notify(){try{onChange(read());}catch(e){}}
- function draw(){ed.wrap.hidden=s.value!=='custom';}
- s.onchange=()=>{draw();notify();};wrap.append(label,ed.wrap);draw();return {wrap,read};
+ function draw(){ed.wrap.hidden=s.value!=='custom';sharedLabel.hidden=s.value!=='shared';hint.textContent=s.value==='legacy'?'使用基础监控；DNS 保留关联执行，万物同源保留原有监听方式。':s.value==='global'?'使用全局执行计划：'+planSummary(cfg?.task_plan||defaultSystemPlan()):s.value==='shared'?(Object.hasOwn(rules,shared.value)?'使用共享规则：'+planSummary(rules[shared.value]):'暂无共享规则，请先在定时监控配置中创建。'):'独立设置执行时间，不计入系统策略任务分配。';}
+ s.onchange=()=>{draw();notify();};shared.onchange=()=>{draw();notify();};wrap.append(label,sharedLabel,hint,ed.wrap);draw();return {wrap,read};
 }
 
 function planSummary(p){
- if(!p)return '原监控策略 / 实时监听';
+ if(!p)return '系统基础策略';
  const n=p.interval||1800,parts=[[Math.floor(n/86400),'天'],[Math.floor(n%86400/3600),'小时'],[Math.floor(n%3600/60),'分钟']].filter(x=>x[0]).map(x=>x.join(''));
  return p.mode==='manual'?'仅手动':(p.mode==='daily'?'': '每 '+(parts.join(' ')||'1分钟'))+(p.mode==='both'?' · ':'')+(['daily','both'].includes(p.mode)?'每日 '+(p.times||[]).join('、'):'');
 }
@@ -2677,13 +2690,13 @@ let monitorWorkspace=null,monitorLoadGeneration=0;
 function renderMonitorSettings(){
  const root=$('monitorTool');if(!root)return;
  const monitoring=group('基础监控','默认轮询与失败重试。',minuteField('监控间隔（分钟）',cfg.monitor,'interval',60,5),field('失败重试次数',cfg.monitor,'retry_count','number',3),minuteField('重试间隔（分钟）',cfg.monitor,'retry_interval',10,1),check('首次运行立即同步',cfg.monitor,'process_on_start',true));monitoring.classList.add('monitorSettingsCard');
- const globalPlan=planEditor(cfg.task_plan||{mode:'interval',interval:1800,times:[]},p=>{cfg.task_plan=p;changed(true);monitorWorkspace?.draw();}),planCard=group('全局执行计划','继承全局计划的任务自动使用此设置。');planCard.classList.add('monitorSettingsCard','monitorPlanCard');planCard.querySelector('.formgrid').replaceWith(globalPlan.wrap);
- const overview=el('div',undefined,'monitorDashboardHead'),intro=el('div');intro.append(el('h2','监控策略'),el('p','统一管理任务执行规则。','muted'));const metrics=el('div',undefined,'monitorMetrics');overview.append(intro,metrics);
+ const globalPlan=planEditor(cfg.task_plan||{mode:'interval',interval:1800,times:[]},p=>{cfg.task_plan=p;changed(true);monitorWorkspace?.draw();}),planCard=group('全局执行计划','选择系统全局策略的任务自动使用此设置。');planCard.classList.add('monitorSettingsCard','monitorPlanCard');planCard.querySelector('.formgrid').replaceWith(globalPlan.wrap);
+ const overview=el('div',undefined,'monitorDashboardHead'),intro=el('div');intro.append(el('h2','定时监控配置'),el('p','统一管理任务执行规则。','muted'));const metrics=el('div',undefined,'monitorMetrics');overview.append(intro,metrics);
  const top=el('div',undefined,'monitorTopGrid');top.append(monitoring,planCard);
  const shell=el('div',undefined,'monitorManagementGrid'),rulesCard=el('section',undefined,'monitorSettingsCard panel monitorRulesCard'),assignCard=el('section',undefined,'monitorSettingsCard panel monitorAssignmentsCard');
  let jobs=[],loading=true,loadFailed=false;const rules=()=>cfg.task_plans||{};
  const tasks=()=>[...(cfg.tasks||[]).map((t,i)=>({t,key:'sync:'+i,kind:'普通同步'})),...(cfg.dns_tasks||[]).map((t,i)=>({t,key:'dns:'+i,kind:'DNS同步'})),...jobs.map(t=>({t,key:'unified:'+t.id,kind:({archive:'压缩上传',oneway:'单向同步',twoway:'双向同步'})[t.mode]||'万物同源',unified:true}))];
- const ruleName=ref=>ref==='global'?'系统全局计划':ref==='legacy'?'原监控策略 / 实时监听':ref==='custom'?'任务独立计划':ref.slice(5);
+ const ruleName=systemPlanName;
  function metric(label,value){const x=el('div',undefined,'monitorMetric');x.append(el('small',label),el('strong',String(value)));return x;}
  function tableView(card,headers,searchLabel,createLabel,create){
   const head=el('div',undefined,'planSectionHead'),title=el('h3',card===rulesCard?'共享规则':'任务分配'),createBtn=button(createLabel,create,'primary');head.append(title,createBtn);
@@ -2711,26 +2724,27 @@ function renderMonitorSettings(){
   await ensureSaved();await loadMonitorAssignments();if(loadFailed)throw Error('任务列表读取失败');
   const items=tasks(),{d,body,footer}=editorModal(existing?'编辑应用':'新建应用','选择规则及需要应用的任务。',false,'taskOptionDialog monitorApplyDialog');
   const pick=el('select'),search=el('input'),kind=el('select'),groupFilter=el('select'),list=el('div',undefined,'planAssignmentList'),count=el('span','','muted'),summary=el('small','','planSummary'),selected=new Set(),original=new Set(),rows=[];
-  for(const [v,t] of [['global','系统全局计划'],['legacy','原监控策略 / 实时监听'],...Object.keys(rules()).map(k=>['rule:'+k,k])]){const o=el('option',t);o.value=v;pick.append(o);}pick.value=existing||'global';if(!pick.value)pick.value='global';if(existing)pick.disabled=true;
-  if(existing)for(const x of items)if(x.t.plan_source===existing){selected.add(x.key);original.add(x.key);}
+  for(const [v,t] of [['legacy','系统基础策略'],['global','系统全局策略'],...Object.keys(rules()).map(k=>['rule:'+k,'系统共享规则 · '+k])]){const o=el('option',t);o.value=v;pick.append(o);}pick.value=existing||'global';if(!pick.value)pick.value='global';if(existing&&existing!=='legacy')pick.disabled=true;
+  if(existing)for(const x of items)if(systemPlanRef(x.t)===existing){selected.add(x.key);original.add(x.key);}
   search.type='search';search.placeholder='搜索任务名称';for(const k of ['全部类型','普通同步','DNS同步','压缩上传','单向同步','双向同步']){const o=el('option',k);o.value=k;kind.append(o);}groupFilter.setAttribute('aria-label','按任务分组筛选');const groupName=item=>item.unified?(item.t.group||''):(item.t.ui_group||item.t.group||'');const groupNames=[...new Set(items.map(groupName).filter(Boolean))].sort((a,b)=>a.localeCompare(b));for(const [v,label] of [['','全部分组'],['__ungrouped__','未分组'],...groupNames.map(x=>['g:'+x,x])]){const o=el('option',label);o.value=v;groupFilter.append(o);}
-  function update(){count.textContent='已选择 '+selected.size+' / '+items.length+' 项任务';summary.textContent=pick.value==='legacy'?'恢复原监控策略':planSummary(pick.value==='global'?(cfg.task_plan||{mode:'interval',interval:1800,times:[]}):rules()[pick.value.slice(5)]);}
+  function update(){count.textContent='已选择 '+selected.size+' / '+items.length+' 项任务';summary.textContent=pick.value==='legacy'?'使用系统基础策略':planSummary(pick.value==='global'?(cfg.task_plan||{mode:'interval',interval:1800,times:[]}):rules()[pick.value.slice(5)]);}
   function filter(){for(const r of rows){const g=groupName(r.item),groupOk=!groupFilter.value||(groupFilter.value==='__ungrouped__'?!g:groupFilter.value==='g:'+g);r.row.hidden=!(kind.value==='全部类型'||r.item.kind===kind.value)||!groupOk||!r.item.t.name.toLowerCase().includes(search.value.trim().toLowerCase());}update();}
   for(const item of items){const r=el('label',undefined,'planAssignmentRow'),cb=el('input'),info=el('div');cb.type='checkbox';cb.checked=selected.has(item.key);cb.onchange=()=>{if(cb.checked)selected.add(item.key);else selected.delete(item.key);update();};info.append(el('strong',item.t.name),el('small',item.kind+' · '+ruleName(item.t.plan_source||'legacy')+' · '+(groupName(item)||'未分组'),'muted'));r.append(cb,info);list.append(r);rows.push({row:r,cb,item});}
   const target=el('section',undefined,'taskOptionCard'),label=el('label',undefined,'field');label.append(el('span','应用规则'),pick);target.append(label,summary);pick.onchange=update;
   const tools=el('div',undefined,'planAssignmentTools');tools.append(search,kind,groupFilter,button('全选',()=>{for(const r of rows)if(!r.row.hidden){selected.add(r.item.key);r.cb.checked=true;}update();}),button('全不选',()=>{selected.clear();for(const r of rows)r.cb.checked=false;update();}));search.oninput=filter;kind.onchange=filter;groupFilter.onchange=filter;body.append(target,tools,list);
-  if(existing)body.append(el('small','取消原有任务的勾选，将恢复该任务原监控策略。','muted'));
-  const save=button('保存应用',async()=>{const changes=items.filter(x=>selected.has(x.key)||original.has(x.key)).map(item=>({item,ref:selected.has(item.key)?pick.value:'legacy'})).filter(x=>(x.item.t.plan_source||'legacy')!==x.ref);if(!changes.length){d.close();return;}save.disabled=true;try{await applyChanges(changes);d.close();await loadMonitorAssignments();notice('应用已保存');}catch(e){await loadMonitorAssignments().catch(()=>{});throw e;}finally{save.disabled=false;}},'primary');footer.append(count,button('取消',()=>d.close()),save);filter();
+  if(existing)body.append(el('small',existing==='legacy'?'基础策略是默认分组；如需迁出，请为任务应用全局策略、共享规则或手动设置时间。':'取消原有任务的勾选，将恢复系统基础策略。','muted'));
+  const save=button('保存应用',async()=>{const changes=items.filter(x=>selected.has(x.key)||(existing!=='legacy'&&original.has(x.key))).map(item=>({item,ref:selected.has(item.key)?pick.value:'legacy'})).filter(x=>systemPlanRef(x.item.t)!==x.ref);if(!changes.length){d.close();return;}save.disabled=true;try{await applyChanges(changes);d.close();await loadMonitorAssignments();notice('应用已保存');}catch(e){await loadMonitorAssignments().catch(()=>{});throw e;}finally{save.disabled=false;}},'primary');footer.append(count,button('取消',()=>d.close()),save);filter();
  }
- async function removeApplication(ref){await ensureSaved();await loadMonitorAssignments();const members=tasks().filter(x=>x.t.plan_source===ref);if(!members.length)return;if(!await uiConfirm('解除「'+ruleName(ref)+'」的 '+members.length+' 项任务应用？任务恢复原监控策略，不删除任务。',{title:'解除应用',confirmText:'解除',tone:'warning'}))return;await applyChanges(members.map(item=>({item,ref:'legacy'})));await loadMonitorAssignments();notice('已解除应用');}
+ async function removeApplication(ref){await ensureSaved();await loadMonitorAssignments();const members=tasks().filter(x=>systemPlanRef(x.t)===ref);if(!members.length)return;if(!await uiConfirm('解除「'+ruleName(ref)+'」的 '+members.length+' 项任务应用？任务恢复系统基础策略，不删除任务。',{title:'解除应用',confirmText:'解除',tone:'warning'}))return;await applyChanges(members.map(item=>({item,ref:'legacy'})));await loadMonitorAssignments();notice('已解除应用');}
  const ruleTable=tableView(rulesCard,['规则名称','规则数','操作'],'筛选规则名称','＋ 新建规则',()=>editRule());
- const assignTable=tableView(assignCard,['应用名称','任务数','操作'],'筛选应用名称','＋ 新建应用',()=>assignmentDialog());
+ const assignTable=tableView(assignCard,['策略分组','任务数','操作'],'筛选策略分组','＋ 分配任务',()=>assignmentDialog());
+ assignCard.querySelector('.planSectionHead').after(el('p','自动识别所有任务已采用的系统策略；手动设置时间的任务不计入分组或统计。','muted monitorAssignmentHint'));
  assignTable.tools.append(button('刷新',()=>loadMonitorAssignments()));
  function draw(){
-  const items=tasks(),entries=Object.entries(rules()),groups=new Map();for(const x of items){const ref=x.t.plan_source;if(ref&&(ref==='global'||ref.startsWith('rule:'))){if(!groups.has(ref))groups.set(ref,[]);groups.get(ref).push(x);}}
-  metrics.replaceChildren(metric('共享规则',entries.length),metric('任务总数',loading||loadFailed?'…':items.length),metric('已分配任务',loading||loadFailed?'…':[...groups.values()].reduce((n,members)=>n+members.length,0)));
+  const items=tasks(),entries=Object.entries(rules()),groups=systemPlanGroups(items,rules()),assigned=[...groups.values()].reduce((n,members)=>n+members.length,0);
+  metrics.replaceChildren(metric('共享规则',entries.length),metric('系统策略任务',loading||loadFailed?'…':assigned),metric('已分配任务',loading||loadFailed?'…':assigned));
   ruleTable.set(entries.map(([k,v])=>({k,v,search:k+' '+planSummary(v)})),x=>{const n=(['interval','both'].includes(x.v.mode)?1:0)+(['daily','both'].includes(x.v.mode)?(x.v.times||[]).length:0);const title=el('span',x.k,'monitorTableName');title.title=planSummary(x.v);return row([title,String(n),actions(button('编辑',()=>editRule(x.k)),button('删除',()=>deleteRule(x.k),'danger'))]);});
-  assignTable.set([...groups].map(([ref,members])=>({ref,members,search:ruleName(ref)})),x=>row([el('span',ruleName(x.ref),'monitorTableName'),String(x.members.length),actions(button('编辑',()=>assignmentDialog(x.ref)),button('解除',()=>removeApplication(x.ref),'danger'))]));
+  assignTable.set([...groups].map(([ref,members])=>({ref,members,search:ruleName(ref)+(ref==='legacy'?' 默认分组':'')})),x=>{const name=el('span',ruleName(x.ref)+(x.ref==='legacy'?'（默认分组）':''),'monitorTableName'),edit=button('编辑',()=>assignmentDialog(x.ref)),remove=button('解除',()=>removeApplication(x.ref),'danger');edit.disabled=loading||loadFailed;remove.disabled=loading||loadFailed||!x.members.length;return row([name,loading||loadFailed?'…':String(x.members.length),x.ref==='legacy'?actions(edit):actions(edit,remove)]);});
   assignTable.createBtn.disabled=loading||loadFailed;assignTable.createBtn.title=loadFailed?'读取失败，请刷新':'';
  }
  shell.append(rulesCard,assignCard);root.replaceChildren(overview,top,shell);
