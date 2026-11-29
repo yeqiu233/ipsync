@@ -38,6 +38,8 @@ def size_of(stream):
     return size
 
 def stream_source(storage,p,write):
+    if storage.kind=='multi':
+        primary,path=storage.routes(p)[0];return stream_source(primary,path,write)
     if storage.kind=='local':
         path=storage.locate(p); before=path.stat()
         if not stat.S_ISREG(before.st_mode):fail('源不是普通文件')
@@ -156,6 +158,7 @@ def make_archive(storage,items,out,report,options=None):
                 report('流式压缩 · '+str(count)+' 项',total,None)
 
 def existing(storage,p):
+    if storage.kind=='multi':return all(existing(dest,path) for dest,path in storage.routes(p))
     import unified_sync as u
     if storage.kind=='github':return storage.read(p,True)[1] is not None
     if storage.kind=='server' and storage.remote.occupied(p):
@@ -165,6 +168,9 @@ def existing(storage,p):
     return bool(e)
 
 def target_digest(storage,p,native=False):
+    if storage.kind=='multi':
+        values=[target_digest(dest,path) for dest,path in storage.routes(p)]
+        return values[0] if len(set(values))==1 else None
     if native and storage.kind=='server' and getattr(storage.remote,'sftp',False) and getattr(storage.remote,'ssh',None):
         remote=storage.remote;remote.verify(p)
         result=bytearray()
@@ -225,7 +231,10 @@ class CheckedSpool:
         return self.stream.write(data)
 
 def reconnect(storage):
-    if storage.kind=='server':
+    if storage.kind=='multi':
+        for dest,_ in storage.targets:
+            with contextlib.suppress(Exception):reconnect(dest)
+    elif storage.kind=='server':
         storage.__exit__(None,None,None);storage.__enter__()
     elif storage.kind in ('webdav','github'):
         storage.client.session.close()
@@ -256,7 +265,18 @@ class ProgressReader:
             if wait>0:time.sleep(wait)
         self.report('正在上传',self.stream.tell(),self.size);return data
 
-def upload(storage,p,stream,digest,policy,report,rate=0):
+def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
+    if storage.kind=='multi':
+        results=[]
+        for i,(dest,path) in enumerate(storage.routes(p),1):
+            def progress(stage,done=0,total=None,force=False):
+                report('目标 '+str(i)+'/'+str(len(storage.targets))+' · '+stage,done,total,force)
+            stream.seek(0)
+            result=upload(dest,path,stream,digest,policy,progress,rate,resume_key)
+            if result=='skipped':fail('多目标备份存在不同内容的同名文件，源文件保留：'+path)
+            results.append(result)
+        if target_digest(storage,p)!=digest:fail('多目标备份未全部通过校验')
+        return 'uploaded' if 'uploaded' in results else 'identical'
     import unified_sync as u
     u.ensure_directory(storage,p.rpartition('/')[0])
     found=existing(storage,p)
@@ -282,17 +302,21 @@ def upload(storage,p,stream,digest,policy,report,rate=0):
     elif storage.kind=='server':
         remote=storage.remote
         if found and not remote.sftp:fail('FTP/FTPS 不支持安全覆盖，请使用时间戳或跳过')
-        tmp=u.join(p.rpartition('/')[0],'.ipsync-archive-'+secrets.token_hex(16))
+        stable=bool(resume_key and remote.sftp)
+        token=hashlib.sha256(json.dumps([resume_key,p,digest]).encode()).hexdigest()[:40] if stable else secrets.token_hex(16)
+        tmp=u.join(p.rpartition('/')[0],'.ipsync-archive-'+token+('.part' if stable else ''))
         try:
-            remote.stream_create(tmp,reader)
+            if stable:resume_sftp(remote,tmp,stream,reader,size,report)
+            else:remote.stream_create(tmp,reader)
             if target_digest(storage,tmp)!=digest:fail('服务器临时压缩包校验失败')
             if found:
                 if target_digest(storage,p)!=actual:fail('目标在上传期间变化')
                 remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(p))
             else:remote.rename_entry(tmp,p)
         finally:
-            with contextlib.suppress(Exception):
-                if remote.occupied(tmp):remote.remove_entry(tmp)
+            if not stable:
+                with contextlib.suppress(Exception):
+                    if remote.occupied(tmp):remote.remove_entry(tmp)
     elif storage.kind=='webdav':
         c=storage.cfg
         tag=dav_version(storage,p) if found else None
@@ -314,6 +338,10 @@ def upload(storage,p,stream,digest,policy,report,rate=0):
     return 'uploaded'
 
 def delete_owned(storage,p,digest):
+    if storage.kind=='multi':
+        routes=storage.routes(p)
+        if any(existing(dest,path) and target_digest(dest,path)!=digest for dest,path in routes):return False
+        return all(delete_owned(dest,path,digest) for dest,path in routes)
     if not existing(storage,p):return True
     if storage.kind=='webdav':
         tag=dav_version(storage,p)
@@ -384,11 +412,53 @@ def cleanup_source(storage,sources,spool,report,direct=False,patterns=()):
     return removed,retained
 
 def storage_scope(storage):
-    if storage.kind=='local':identity=[str(storage.root)]
+    if storage.kind=='multi':identity=[[storage_scope(dest),base] for dest,base in storage.targets]
+    elif storage.kind=='local':identity=[str(storage.root)]
     elif storage.kind=='server':identity=[storage.cfg.get(k) for k in ('protocol','host','port','username','root','fingerprint')]
     elif storage.kind=='github':identity=[storage.cfg.get(k) for k in ('owner','repo','branch')]
     else:identity=[storage.cfg.get('url'),sm.dav_account(storage)]
     return hashlib.sha256(json.dumps([storage.kind,identity],ensure_ascii=False).encode()).hexdigest()
+
+class MultiTarget:
+    """One logical backup path, independently mapped to each configured target."""
+    kind='multi'
+    def __init__(self,targets,separate,suffix):
+        self.targets=targets;self.separate=separate;self.suffix=suffix
+    def routes(self,p):
+        primary=self.targets[0][1]
+        if self.separate:
+            if not p.startswith(primary+'/'):fail('多目标路径超出范围')
+            tail=p[len(primary):]
+            return [(dest,base+tail) for dest,base in self.targets]
+        stem=primary[:-len(self.suffix)]
+        if not p.startswith(stem) or not p.endswith(self.suffix):fail('多目标压缩包路径无效')
+        tail=p[len(stem):]
+        return [(dest,base[:-len(self.suffix)]+tail) for dest,base in self.targets]
+
+def resume_sftp(remote,tmp,stream,reader,size,report):
+    """Resume only after byte-for-byte verification of the existing partial prefix."""
+    remote.verify(tmp.rpartition('/')[0],directory=True)
+    path=remote.absolute(tmp)
+    if not remote.occupied(tmp):
+        remote.stream_create(tmp,reader);return
+    remote.verify(tmp)
+    offset=remote.conn.lstat(path).st_size
+    if offset<0 or offset>size:fail('SFTP 断点文件长度异常，保留源文件')
+    stream.seek(0)
+    with remote.conn.open(path,'rb') as part:
+        left=offset
+        while left:
+            data=part.read(min(CHUNK,left))
+            if not data or data!=stream.read(len(data)):fail('SFTP 断点内容不匹配，请检查目标临时文件')
+            left-=len(data)
+    if remote.conn.lstat(path).st_size!=offset:fail('SFTP 断点文件在校验时变化')
+    report('断点续传',offset,size,True)
+    if offset==size:return
+    stream.seek(offset)
+    with remote.conn.open(path,'r+b') as part:
+        part.seek(offset)
+        while chunk:=reader.read(CHUNK):part.write(chunk)
+        part.flush()
 
 def execute(manager,j,a,b):
     import unified_sync as u
@@ -398,7 +468,7 @@ def execute(manager,j,a,b):
     if clean_source and a.kind!='server':fail('上传后清理目前仅支持 VPS 服务器源端')
     scope=storage_scope(b);source_scope=storage_scope(a)
     history=j.setdefault('archive_history',[])
-    config_key=hashlib.sha256(json.dumps([j.get('archive_mode'),j.get('a'),j.get('b'),j.get('selections'),j.get('directory'),options],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    config_key=hashlib.sha256(json.dumps([j.get('archive_mode'),j.get('a'),j.get('b'),j.get('extra_targets',[]),j.get('selections'),j.get('directory'),options],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     # Resume a partially completed run on the same source/destination and policy.
     pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp') and (x.get('config_key')==config_key or ('config_key' not in x and options.get('file_mode','compress')=='compress' and not options.get('exclude')))),None)
     stamp=pending['stamp'] if pending else datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -438,7 +508,8 @@ def execute(manager,j,a,b):
             direct=direct_file(sources,options,separate)
             if direct and excluded(sources[0]['path'],options.get('exclude',[])):skipped+=1;continue
             for item in sources:
-                if manager.same(a,b,{**j['a'],'path':item['path']},{**j['b'],'path':target}):fail('压缩源与目标重叠')
+                routes=b.routes(target) if b.kind=='multi' else [(b,target)]
+                if any(manager.same(a,dest,{**j['a'],'path':item['path']},{**j['b'],'path':path}) for dest,path in routes):fail('压缩源与目标重叠')
             report('准备压缩',force=True)
             completed=next((f for f in run['files'] if f.get('slot')==index),None)
             if completed:
@@ -498,7 +569,7 @@ def execute(manager,j,a,b):
                 for attempt in range(options.get('retries',2)+1):
                     try:
                         spool.seek(0)
-                        outcome=upload(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024) if options.get('upload_kib') else upload(b,target,spool,digest,policy,report)
+                        outcome=upload(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024,j['id']) if options.get('resume_upload',True) else upload(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024)
                         break
                     except Exception:
                         if attempt>=options.get('retries',2):raise
@@ -510,7 +581,7 @@ def execute(manager,j,a,b):
                 # Identical pre-existing files are not claimed unless this task already owns them.
                 record=None
                 if outcome=='uploaded' or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
-                    record={'path':target,'digest':digest,'size':size,'slot':index,'signature':signature,'direct':direct,'source_bytes':source_bytes,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);checkpoint()
+                    record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'digest':digest,'size':size,'slot':index,'signature':signature,'direct':direct,'source_bytes':source_bytes,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);checkpoint()
                 if outcome=='uploaded':uploaded+=1
                 else:skipped+=1
                 # A same-name skip or unrelated identical file is never a deletion authorization.
@@ -552,7 +623,7 @@ def execute(manager,j,a,b):
             checkpoint()
         return {},[],uploaded,'压缩上传完成：上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
     except Exception as exc:
-        if not run['files'] and run in history:history.remove(run)
+        if not run['files'] and run in history and not options.get('resume_upload',True):history.remove(run)
         checkpoint()
         try:run_hook(a,options,'failure_command')
         except Exception as hook_exc:core.LOG.warning('VPS 失败后命令未完成：%s',core.safe_error(hook_exc))
