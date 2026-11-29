@@ -236,55 +236,66 @@ const taskSamples = new WeakMap();
 let sampleInvalidators = [];
 function sourceSignature(task){return JSON.stringify([profileSettings('webdav',task.webdav_profile),profileEdits('webdav',task.webdav_profile),task.source,task.sheet??0,task.start_row??2,task.csv_encoding??'utf-8-sig',task.csv_delimiter??',']);}
 function colLetter(n){let s='';for(n++;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
-function samplePanel(task){
-  const result=el('div',undefined,'fileTestResult');result.hidden=true;result.setAttribute('aria-live','polite');
-  const preview=el('div',undefined,'example realExample'),label=el('b',['webdav_table','local_table'].includes(task.sync_type)?'表格格式预览（日期 + 真实数据）':'格式预览（真实数据）'),code=el('div','请先点击「测试文件」，读取真实表格后即可实时预览。','sampleLines');
+const samplePanels=new WeakMap();
+function samplePanel(task,ephemeral=false,cacheTask=null){
+  if(!ephemeral&&samplePanels.has(task))return samplePanels.get(task);
+  const result=el('div',undefined,'fileTestResult outputSourceResult');result.hidden=true;result.setAttribute('aria-live','polite');
+  const preview=el('div',undefined,'example realExample outputActualPreview'),label=el('b','输出结果预览（真实数据）'),code=el('div','测试文件后，这里显示实际输出内容。','sampleLines');
   preview.append(label,code);
-  let requestId=0,testId=0,timer;
+  let requestId=0,testId=0,timer,dataListener=()=>{};
   const test=button('测试文件',async()=>{
-    const sig=sourceSignature(task);const id=++testId;requestId++;
-    taskSamples.delete(task);clearTimeout(timer);test.disabled=true;test.textContent='读取中…';
-    result.hidden=false;result.replaceChildren(el('p','正在读取并解析 WebDAV 文件…','muted'));code.textContent='正在读取真实数据…';
+    const sig=sourceSignature(task),id=++testId;requestId++;taskSamples.delete(task);clearTimeout(timer);test.disabled=true;test.textContent='读取中…';
+    result.hidden=false;result.replaceChildren(el('p','正在读取文件并解析表格…','muted'));code.textContent='正在生成真实输出预览…';
     try{
       const r=await api('/api/task/test-file',{webdav:profileSettings('webdav',task.webdav_profile),profile_id:task.webdav_profile||'default',credentials:profileEdits('webdav',task.webdav_profile),task});
       if(!result.isConnected||id!==testId||sig!==sourceSignature(task))return;
-      taskSamples.set(task,{sig,data:r});draw();
-    }catch(e){if(result.isConnected&&id===testId){result.replaceChildren(el('p','读取失败：'+e.message,'errorText'));code.textContent='读取失败，请修正配置后重新测试。';}}
-    finally{if(result.isConnected&&id===testId){test.disabled=false;test.textContent='测试文件';}}
+      const sample={sig,data:r};taskSamples.set(task,sample);
+      if(cacheTask)taskSamples.set(cacheTask,{sig:sourceSignature(cacheTask),data:r});
+      draw();
+    }catch(e){if(result.isConnected&&id===testId){result.replaceChildren(el('p','读取失败：'+e.message,'errorText'));code.textContent='读取失败，请修正数据来源后重新测试。';dataListener(null);}}
+    finally{if(result.isConnected&&id===testId){test.disabled=false;test.textContent='重新测试';}}
   },'primary testFileButton');
   function getSample(){const v=taskSamples.get(task);return v&&v.sig===sourceSignature(task)?v.data:null;}
   function draw(){
     const data=getSample();if(!data)return;
     result.hidden=false;result.replaceChildren();
     const head=el('div',undefined,'fileTestHead');head.append(el('span','读取成功','tag good'),el('strong',data.source));result.append(head);
-    const meta=el('div',undefined,'fileTestMeta');
-    for(const [key,val] of [['文件大小',data.bytes>=1024?(data.bytes/1024).toFixed(1)+' KB':data.bytes+' B'],['表格列数',data.width],['A 列非空',data.count+' 条'],['有效 IP',data.valid_ips+' 条']]){const item=el('div');item.append(el('small',key,'muted'),el('strong',String(val)));meta.append(item);}result.append(meta);
-    if(data.count!==data.valid_ips)result.append(el('p','存在非标准 IP；同步时按原规则保留，只有合法 IP 参与去重。','muted'));
-    if(!data.samples.length){result.append(el('p','读取成功，但起始行之后 A 列没有内容。','muted'));}
-    else{
-      const width=Math.min(data.width,64),scroll=el('div',undefined,'sampleTableScroll'),table=el('table',undefined,'sampleTable'),thead=el('thead'),tr=el('tr');tr.append(el('th','行号'));
-      for(let i=0;i<width;i++){const th=el('th');th.append(el('strong',colLetter(i)),el('small',data.header[i]||'—','muted'));tr.append(th);}thead.append(tr);table.append(thead);
-      const tbody=el('tbody');for(const item of data.samples){const row=el('tr');row.append(el('td',String(item.row)));for(let i=0;i<width;i++)row.append(el('td',item.cells[i]||'—'));tbody.append(row);}table.append(tbody);scroll.append(table);
-      result.append(el('p','真实表格数据 · 前 '+data.samples.length+' 条 A 列非空记录'+(data.width>64?'（表格仅展示前 64 列，输出组合仍可使用其他列）':'')+'；横向滚动查看。','muted sampleCaption'),scroll);
-    }
-    update();
+    const rows=(data.samples||[]).slice(0,3),width=Math.min(data.width||0,12);
+    result.append(el('small','标题行 + '+rows.length+' 行真实数据 · 共 '+data.count+' 条记录 · '+data.width+' 列','muted outputSourceMeta'));
+    if(!rows.length){result.append(el('p','读取成功，但起始行之后 A 列没有内容。','muted'));dataListener(data);update();return;}
+    const scroll=el('div',undefined,'sampleTableScroll outputSourceTableScroll'),table=el('table',undefined,'sampleTable outputSourceTable'),thead=el('thead'),tr=el('tr');tr.append(el('th','标题行'));
+    for(let i=0;i<width;i++){const th=el('th'),letter=el('strong',colLetter(i)),title=el('small',data.header?.[i]||'—','muted');th.append(letter,title);tr.append(th);}thead.append(tr);table.append(thead);
+    const tbody=el('tbody');for(const item of rows){const row=el('tr');row.append(el('td',String(item.row)));for(let i=0;i<width;i++)row.append(el('td',item.cells[i]||'—'));tbody.append(row);}table.append(tbody);scroll.append(table);result.append(scroll);
+    if((data.width||0)>width)result.append(el('small','预览显示前 '+width+' 列；其他列仍可在自定义字段中填写。','muted'));
+    dataListener(data);update();
   }
   function update(){
     clearTimeout(timer);const data=getSample();const id=++requestId;
-    if(!data){code.textContent='请先点击「测试文件」，读取真实表格后即可实时预览。';return;}
-    if(!data.samples.length){code.textContent='没有可预览的数据。';return;}
-    // Server uses the exact same formatter as automatic sync, including decimal rounding.
-    code.textContent='正在更新预览…';
+    if(!data){code.textContent='测试文件后，这里显示实际输出内容。';return;}
+    if(!data.samples?.length){code.textContent='没有可预览的数据。';return;}
+    code.textContent='正在更新输出预览…';
     timer=setTimeout(async()=>{
-      try{const r=await api('/api/task/format-sample',{task,samples:data.samples,width:data.data_width??data.width});if(!preview.isConnected||id!==requestId||data!==getSample())return;code.replaceChildren();for(const line of r.rows){const row=el('div',undefined,'sampleLine');row.append(el('small','第 '+line.row+' 行','muted'));if(Array.isArray(line.cells)&&!line.error){const cells=el('div',undefined,'tablePreviewCells');for(const value of line.cells)cells.append(el('code',value===''?'—':String(value),'tablePreviewCell'));row.append(cells);}else row.append(el('code',line.error||line.text,line.error?'errorText':''));code.append(row);}if(r.rows.some(x=>x.error))code.append(el('p','格式设置存在错误；请修正，否则实际同步可能失败。','errorText'));}
-      catch(e){if(preview.isConnected&&id===requestId)code.textContent='预览失败：'+e.message;}
-    },180);
+      try{
+        const r=await api('/api/task/format-sample',{task,samples:data.samples.slice(0,3),width:data.data_width??data.width});
+        if(!preview.isConnected||id!==requestId||data!==getSample())return;
+        code.replaceChildren();
+        for(const line of (r.rows||[]).slice(0,3)){
+          const row=el('div',undefined,'sampleLine');row.append(el('small','第 '+line.row+' 行','muted'));
+          if(Array.isArray(line.cells)&&!line.error){const cells=el('div',undefined,'tablePreviewCells');for(const value of line.cells)cells.append(el('code',value===''?'—':String(value),'tablePreviewCell'));row.append(cells);}
+          else row.append(el('code',line.error||line.text,line.error?'errorText':''));code.append(row);
+        }
+        if((r.rows||[]).some(x=>x.error))code.append(el('p','格式设置存在错误；请修正后再保存。','errorText'));
+      }catch(e){if(preview.isConnected&&id===requestId)code.textContent='预览失败：'+e.message;}
+    },140);
   }
-  // Invalidates on any relevant source edit, even when edited in system settings.
-  let lastSignature=sourceSignature(task);
-  sampleInvalidators.push(()=>{const sig=sourceSignature(task);if(sig===lastSignature)return;lastSignature=sig;requestId++;testId++;clearTimeout(timer);taskSamples.delete(task);test.disabled=false;test.textContent='测试文件';result.hidden=false;result.replaceChildren(el('p','文件读取配置已修改，请重新测试。','muted'));code.textContent='请重新测试文件后预览。';});
-  if(getSample())draw();
-  return {test,result,preview,update};
+  if(!ephemeral){
+    let lastSignature=sourceSignature(task);
+    sampleInvalidators.push(()=>{const sig=sourceSignature(task);if(sig===lastSignature)return;lastSignature=sig;requestId++;testId++;clearTimeout(timer);taskSamples.delete(task);test.disabled=false;test.textContent='测试文件';result.hidden=false;result.replaceChildren(el('p','数据来源配置已修改，请重新测试。','muted'));code.textContent='请重新测试文件后查看输出预览。';dataListener(null);});
+  }
+  const panel={test,result,preview,update,getSample,onData(fn){dataListener=typeof fn==='function'?fn:()=>{};const data=getSample();if(data)dataListener(data);}};
+  if(!ephemeral){samplePanels.set(task,panel);if(getSample())draw();}
+  else if(getSample())draw();
+  return panel;
 }
 function githubPanel(profileId='default'){
   const gh=profileSettings('github',profileId),key=profileKey('github',profileId);
