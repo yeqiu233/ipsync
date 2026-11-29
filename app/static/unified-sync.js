@@ -4,17 +4,20 @@
  const labels={archive:'压缩上传',oneway:'单向同步',twoway:'双向同步'};
  const kinds={local:'本地文件',server:'服务器',github:'GitHub',webdav:'WebDAV'};
  const states={waiting:'等待执行',running:'运行中',success:'已完成',conflict:'存在冲突',error:'执行失败'};
- let tab='archive',jobs=[],loading=false,connections=null,expanded=true,groupCatalog={};
- try{const saved=sessionStorage.getItem('ipsync.unifiedTab');if(Object.hasOwn(labels,saved))tab=saved;}catch(_){}
+ let tab=unifiedViewRoutes[activeView]||'archive',jobs=[],loading=false,connections=null,groupCatalog={};
+ const groupFilters={};
+ try{const saved=sessionRead('unifiedTab');if(!unifiedViewRoutes[activeView]&&Object.hasOwn(labels,saved))tab=saved;}catch(_){}
  function endpointText(e){const c=connections?.[e.service]?.find(x=>x.id===e.profile_id);return kinds[e.service]+' · '+(c?.label||e.profile_id)+(e.service==='github'?' · '+e.owner+'/'+e.repo+' @ '+e.branch:'')+' / '+e.path;}
  function render(){
-  for(const b of document.querySelectorAll('[data-unified]')){b.classList.toggle('active',b.dataset.unified===tab);b.setAttribute('aria-expanded',String(b.dataset.unified===tab&&expanded));b.querySelector('span').textContent=b.dataset.unified===tab&&expanded?'▴':'▾';}
-  $('unifiedActionsBar').hidden=!expanded;
+  $('unifiedPageTitle').textContent=labels[tab];
+  $('unifiedAdd').textContent='＋ 添加'+labels[tab]+'任务';
+  $('unifiedActionsBar').hidden=false;
   $('unifiedParallel').hidden=tab!=='archive';
   $('unifiedRestores').hidden=tab!=='archive';
   $('unifiedHint').textContent=tab==='archive'?'SFTP/SSH 源端原地 TAR.GZ 压缩；FTP 流式 TAR.GZ；其他源端流式 ZIP。支持上传策略、保留规则及重试。':tab==='oneway'?'智能监听与按需检查；开启增量同步时保留目标端已删除的源文件。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
-  const allJobs=jobs.filter(j=>j.mode===tab),groupFilter=taskGroupFilter('unified',allJobs,render),rows=allJobs.filter(j=>taskGroupMatches(j,groupFilter)),mount=$('unifiedContent');mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
-  if(!rows.length){mount.append(el('p','暂无任务，点击「添加同步任务」开始。','muted'));return;}
+  const allJobs=jobs.filter(j=>j.mode===tab),groupFilter=taskGroupFilter('unified',allJobs,render),rows=allJobs.filter(j=>taskGroupMatches(j,groupFilter)),mount=$('unifiedContent');
+  groupFilters[tab]=groupFilter;mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
+  if(!rows.length){mount.append(el('p','暂无任务，点击「添加'+labels[tab]+'任务」开始。','muted'));return;}
   for(const j of rows){
    const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),badge=el('span',!j.enabled&&j.state!=='running'?'已暂停':states[j.state]||j.state,'tag '+({success:'good',error:'bad',conflict:'warn',running:'busy'}[j.state]||''));head.append(title,badge);
    const route=el('div',undefined,'unifiedRoute'),a=el('div',undefined,'unifiedEndpoint'),b=el('div',undefined,'unifiedEndpoint');
@@ -107,8 +110,9 @@
   for(const [v,t] of options){const o=el('option',t);o.value=v;i.append(o);}if(value!=null)i.value=value;return {w,i};
  }
  async function openEditor(existing=null){
+  const requestedMode=tab;
   connections=await call('connections');const listing=await call('list');groupCatalog=listing.groups||groupCatalog;jobs=listing.jobs||jobs;
-  const mode=existing?.mode||tab,{d,body,footer}=editorModal(existing?'编辑'+labels[mode]:'新建'+labels[mode],'配置数据来源、目标位置与运行方式。',false,mode==='twoway'?'unifiedDialog modernUnifiedDialog unifiedTwoWayDialog':'unifiedDialog modernUnifiedDialog');
+  const mode=existing?.mode||requestedMode,{d,body,footer}=editorModal(existing?'编辑'+labels[mode]:'新建'+labels[mode],'配置数据来源、目标位置与运行方式。',false,mode==='twoway'?'unifiedDialog modernUnifiedDialog unifiedTwoWayDialog':'unifiedDialog modernUnifiedDialog');
   const name=editorField('任务名称','text',existing?.name||''),type=selectField('对象类型',[['file','文件'],['directory','文件夹']],existing?(existing.directory?'directory':'file'):'directory');
   const groupNames=[...new Set([...(Array.isArray(groupCatalog[mode])?groupCatalog[mode]:[]),existing?.group||''].filter(Boolean))].sort((a,b)=>a.localeCompare(b));const group=selectField('任务分组',[['','未分组'],...groupNames.map(x=>[x,x])],existing?.group||'');
   const archiveMode=selectField('压缩方式',[['merge','合并压缩上传'],['separate','分别压缩上传']],existing?(existing.archive_mode||'merge'):'separate');const top=el('div',undefined,'unifiedFormGrid unifiedBasicsGrid');top.append(name.w,type.w,group.w);if(mode==='archive'){top.append(archiveMode.w);top.classList.add('unifiedArchiveBasics');}body.append(taskConfigCard('基础配置',top));
@@ -169,12 +173,12 @@
   body.append(taskRunProtectionCard(timing,{checks:behavior}));
   const save=button('保存任务',async()=>{save.disabled=true;try{const job={...planValue,name:name.i.value,mode,group:group.i.value,archive_mode:archiveMode.i.value,a:a.read(),b:b.read(),directory:type.i.value==='directory',interval:Number(interval.i.value),initial:initial.i.value,mirror:mode==='oneway'?!mirror.checked:mirror.checked,...(mode==='oneway'?{incremental:mirror.checked}:{}),enabled:enabled.checked,...(mode==='archive'?{extra_targets:extras.map(x=>x.read()),archive_options:{policy:policy.i.value,keep_count:Number(keepCount.i.value),keep_days:Number(keepDays.i.value),retries:Number(retries.i.value),skip_unchanged:unchanged.checked,cleanup_source:cleanupSource.checked,resume_upload:resume.i.checked,file_mode:fileMode.i.value,compression_level:Number(level.i.value),stable_seconds:Number(stable.i.value),reserve_mib:Number(reserve.i.value),upload_kib:Number(rate.i.value),fast_check:fast.i.checked,reconnect:reconnect.i.checked,clean_empty_dirs:empty.i.checked,exclude:excludes.i.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),before_command:before.i.value,after_compress_command:afterCompress.i.value,after_command:after.i.value,failure_command:failure.i.value,hook_timeout:Number(hookTimeout.i.value)}}:{})};if(mode==='archive'){const next=job.archive_options,commands=['before_command','after_compress_command','after_command','failure_command'];if(commands.some(k=>next[k].trim())&&job.a.service!=='server')throw Error('执行命令仅支持 VPS 源端');if(commands.some(k=>next[k].trim()&&next[k]!==options[k])&&!await uiConfirm('命令将以已配置的 SSH 用户权限在源 VPS 执行，可能改变系统或数据。请确认命令内容及权限。',{title:'确认 VPS 执行命令',confirmText:'确认保存',tone:'warning'}))return;}if(mode==='archive'&&job.archive_options.cleanup_source){if(job.a.service!=='server')throw Error('上传后自动清理仅支持 VPS 服务器源端');if(!options.cleanup_source&&!await uiConfirm('开启后，压缩包上传且完整性校验成功时，将永久删除 VPS 上对应且内容一致的源文件，保留文件夹。请仅对已生成的备份文件目录启用，不要用于正在运行的应用或数据库。确认开启？',{title:'确认上传后清理源文件',confirmText:'开启自动清理',tone:'danger'}))return;}if(mode==='archive'&&(job.archive_options.policy==='overwrite'||job.archive_options.keep_count||job.archive_options.keep_days)&&JSON.stringify(job.archive_options)!==JSON.stringify(options)&&!await uiConfirm('覆盖会替换目标文件；保留规则会删除超过限制且归本任务所有的历史备份。确认启用？',{title:'确认备份清理与覆盖策略',confirmText:'确认',tone:'warning'}))return;if(mode==='oneway'&&!mirror.checked&&(!existing||!existing.mirror)&&!await uiConfirm('关闭增量同步后，源端已同步文件的删除将传递到目标端。目标端独有文件及冲突文件不会直接删除。',{title:'确认删除同步',confirmText:'确认',tone:'warning'}))return;await ensureSaved();const choices=a.selections();if(mode==='archive'&&choices.length>1){job.selections=choices;await call('save',{id:existing?.id,job});}else if(!existing&&choices.length>1){const base=job.b.path.replace(/\/+$/,'');const drafts=choices.map(x=>({...job,name:job.name+' · '+x.path.split('/').pop(),a:{...job.a,path:x.path},b:{...job.b,path:(base?base+'/':'')+x.path.split('/').pop()},directory:x.directory}));await call('save_batch',{jobs:drafts});}else{job.selections=[];await call('save',{id:existing?.id,job});}d.close();await refresh();notice('任务已保存');}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);
  }
- for(const b of document.querySelectorAll('[data-unified]'))b.addEventListener('click',()=>{expanded=tab!==b.dataset.unified||!expanded;tab=b.dataset.unified;try{sessionStorage.setItem('ipsync.unifiedTab',tab);}catch(_){}render();refresh().catch(fail);});
+
  on('unifiedAdd',()=>openEditor());
  on('unifiedRestores',()=>showRestores());
  on('unifiedParallel',async()=>{const current=await call('archive_parallel'),{d,body,footer}=editorModal('压缩任务并行设置','默认2个，同时最多4个；可能冲突的任务自动串行。');const limit=selectField('最大并行任务数',[['1','1（串行）'],['2','2'],['3','3'],['4','4']],String(current.limit));body.append(limit.w,el('p','目前并行仅适用于不同源 VPS 且源端和目标路径互不冲突的任务；含本地端点的任务继续串行。','muted'));footer.append(button('取消',()=>d.close()),button('保存',async()=>{await call('archive_parallel',{limit:Number(limit.i.value)});d.close();notice('并行设置已保存');},'primary'));});
  async function unifiedBatch(action){
-   await refresh();const mode=tab,items=jobs.filter(j=>j.mode===mode).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||''}));
+   const mode=tab;await refresh();const items=jobs.filter(j=>j.mode===mode).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||''}));
    const apply=async(operation,changes,groups)=>{await call('batch',{mode,operation,changes,groups});await refresh();notice(operation==='run'?'已加入执行队列':'任务设置已保存');};
    if(action==='Group'||action==='Selective')return taskBatchDialog(action==='Group'?'任务分组':'按需启停',items,action==='Group'?'group':'enabled',(changes,groups)=>apply(action==='Group'?'group':'enabled',changes,groups),groupCatalog[mode]||[]);
    if(!items.length){notice('暂无任务');return;}
@@ -183,7 +187,7 @@
    if(await uiConfirm(label+' '+targets.length+' 项任务？'+(!run&&!enable?'当前执行中的操作不会强制中断。':''),{title:label,confirmText:label,tone:'warning'}))await apply(run?'run':'enabled',targets.map(x=>({id:x.id,enabled:enable})));
  }
  for(const action of ['Group','Selective','EnableAll','StopAll','RunAll'])on('unified'+action,()=>unifiedBatch(action));
- window.ipUnified={show:async()=>{try{connections=await call('connections');await refresh();}catch(e){fail(e);}}};
- function scheduleUnifiedRefresh(){setTimeout(()=>{if(activeView==='unifiedView')refresh().catch(()=>{});scheduleUnifiedRefresh();},readSystemPreferences().unifiedRefreshSeconds*1000);}scheduleUnifiedRefresh();
+ window.ipUnified={show:async(mode=tab)=>{if(!Object.hasOwn(labels,mode))return;if(tab!==mode){const filter=$('unifiedGroupFilter');if(filter)groupFilters[tab]=filter.value;tab=mode;if(filter){filter.replaceChildren(new Option('全部分组',''),new Option(groupFilters[tab]||'',groupFilters[tab]||''));filter.value=groupFilters[tab]||'';}}render();try{connections=await call('connections');await refresh();}catch(e){fail(e);}}};
+ function scheduleUnifiedRefresh(){setTimeout(()=>{if(Object.hasOwn(unifiedViewRoutes,activeView))refresh().catch(()=>{});scheduleUnifiedRefresh();},readSystemPreferences().unifiedRefreshSeconds*1000);}scheduleUnifiedRefresh();
  render();
 })();
