@@ -104,9 +104,16 @@ function secretField(label,service,key,type='password',after){
   }
   wrap.append(caption,control,hint);wrap.input=input;wrap.updateHint=updateHint;wrap.syncSaved=()=>{if(document.activeElement!==input&&credentialEdits[service]?.[key]===undefined)input.value=credentialValues[service]?.[key]??'';updateHint();};return wrap;
 }
-function connectionPanel(service,panel,profileId='default'){
-  const footer=el('div',undefined,'connectionFooter'),actions=el('div',undefined,'actions'),results=el('div',undefined,'connectionResults');results.hidden=true;results.setAttribute('aria-live','polite');
-  const status=el('span','未检测','tag connectionStatus'),test=button('检测连接',async()=>{
+function connectionPanel(service,panel,profileId='default',inlineActions=null){
+  const footer=el('div',undefined,'connectionFooter'),actions=el('div',undefined,'actions'),pageResults=el('div',undefined,'connectionResults');pageResults.hidden=true;pageResults.setAttribute('aria-live','polite');
+  const pageStatus=el('span','未检测','tag connectionStatus'),test=button('检测连接',async()=>{
+    let status=pageStatus,results=pageResults;
+    if(inlineActions){
+      const {d,body,footer:dialogFooter}=editorModal('GitHub 连接检测','使用当前配置执行只读检测，不修改仓库。');
+      status=el('span','未检测','tag connectionStatus');status.setAttribute('role','status');
+      results=el('div',undefined,'connectionDialogResults');results.setAttribute('aria-live','polite');
+      body.append(status,results);dialogFooter.append(button('关闭',()=>d.close(),'primary'));
+    }
     test.disabled=true;status.className='tag connectionStatus busy';status.textContent='检测中';results.hidden=false;results.replaceChildren(el('p','正在使用当前填写的信息检查连接…','muted'));
     try{
       const snapshot=JSON.stringify([cfg,credentialEdits]);const r=await api('/api/test-connection',{service,profile_id:profileId,config:{[service]:profileSettings(service,profileId),tasks:cfg.tasks},credentials:{[service]:profileEdits(service,profileId)}});
@@ -115,8 +122,9 @@ function connectionPanel(service,panel,profileId='default'){
       for(const item of r.checks){const row=el('div',undefined,'connectionRow'),txt=el('div');txt.append(el('strong',item.label),el('p',item.detail,'muted'));row.append(el('span',item.state==='ok'?'通过':item.state==='warn'?'提示':'失败','tag '+({ok:'good',warn:'warn',error:'bad'}[item.state]||'')),txt);results.append(row);}
     }catch(e){status.className='tag connectionStatus bad';status.textContent='检测失败';results.replaceChildren(el('p',e.message,'errorText'));}finally{test.disabled=false;}
   },'primary');
+  if(inlineActions){inlineActions.append(test);return panel;}
   actions.append(test);
-  footer.append(status,actions);panel.append(footer,results);return panel;
+  footer.append(pageStatus,actions);panel.append(footer,pageResults);return panel;
 }
 // Application-owned, asynchronous confirmation and input dialogs. A second request
 // is cancelled rather than sharing the first decision with an unrelated operation.
@@ -302,7 +310,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
 }
 function githubPanel(profileId='default'){
   const gh=profileSettings('github',profileId),key=profileKey('github',profileId);
-  let repos=[], branches=[], serial=0, branchSerial=0, manual=false;
+  let repos=[], branches=[], serial=0, branchSerial=0;
   const status=el('p','保存 Token 后，手动点击「读取仓库」。','muted githubHint');
   const ownerInfo=el('p',gh.owner?'仓库所属账号：'+gh.owner:'选择仓库后自动识别所属账号','muted githubHint');
   const repoSelect=el('select'),branchSelect=el('select');
@@ -386,9 +394,6 @@ function githubPanel(profileId='default'){
   const controls=el('div',undefined,'githubControls');const controlActions=el('div',undefined,'actions');controlActions.append(saveTokenButton,loadButton);controls.append(controlActions,status);
   const repoWrap=labeled('GitHub 仓库（所属账号 / 仓库）',repoSelect);repoWrap.append(ownerInfo);
   const branchWrap=labeled('GitHub 分支',branchSelect);
-  const manualGrid=el('div',undefined,'formgrid githubManual');manualGrid.hidden=true;
-  function renderManual(){manualGrid.replaceChildren(field('GitHub 所属账号',gh,'owner'),field('GitHub 仓库',gh,'repo'),field('GitHub 分支',gh,'branch','text','main'));}
-  const manualButton=button('手动填写',()=>{manual=!manual;manualGrid.hidden=!manual;repoWrap.hidden=manual;branchWrap.hidden=manual;manualButton.textContent=manual?'返回下拉选择':'手动填写';if(manual){++branchSerial;branchSelect.disabled=false;renderManual();}else{drawRepos();drawBranches();}});
   repoSelect.addEventListener('change',()=>{
     const chosen=repos.find(r=>r.owner+'/'+r.name===repoSelect.value);
     if(!chosen){drawRepos();return;}
@@ -400,9 +405,9 @@ function githubPanel(profileId='default'){
   function proxyText(){return gh.proxy_mode==='relay'?'中转代理将接收 GitHub Token，且可能不支持 PUT 写入。仅使用可信代理。':gh.proxy_mode==='forward'?'填写容器可访问的 HTTP(S) 代理地址，例如 http://192.168.1.10:7890。':'当前直连。默认中转地址已预填，需手动开启。';}
   const proxyHint=el('small',proxyText(),'muted');proxyURL.append(proxyHint);
   const panel=group('GitHub 仓库','保存 Token 后手动读取仓库，再选择分支。连接检测仅执行只读请求。',token,controls,repoWrap,branchWrap,proxyMode,proxyURL,field('GitHub 请求超时（秒）',gh,'timeout','number',30));
-  panel.classList.add('githubPanel');panel.append(manualButton,manualGrid);
+  panel.classList.add('githubPanel');
   drawRepos();drawBranches();
-  return connectionPanel('github',panel,profileId);
+  return connectionPanel('github',panel,profileId,controlActions);
 }
 // System settings use the same saved-config folding convention as tasks.
 function settingsPanel(panel,key){
