@@ -1876,3 +1876,5 @@ dialog.modernUnifiedDialog[open]>.externalEditorBody{display:flex;flex-direction
 .unifiedBehaviorGrid .check{display:flex;align-items:center;min-width:0;min-height:58px;margin:0;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
 .unifiedBehaviorGrid .check span{line-height:1.45}
 @media(max-width:680px){.unifiedPolicyGrid,.unifiedBehaviorGrid{grid-template-columns:1fr}.unifiedSyncPolicy .unifiedBehaviorCard{grid-column:auto}.unifiedPolicyCard{padding:12px}.unifiedBasicsGrid>.field:first-child{grid-column:auto}}
+
+@media(min-width:901px){.unifiedArchiveBasics{grid-template-columns:repeat(3,minmax(0,1fr))}.unifiedArchiveBasics>.field:first-child{grid-column:1/-1}}
