@@ -525,6 +525,8 @@ class Manager:
     def queue_restore(self,obj):
         if obj.get('confirm') is not True:err('请确认恢复操作')
         target=self.endpoint(obj.get('target'))
+        strip_root=obj.get('strip_root',False)
+        if type(strip_root) is not bool:err('恢复目录选项无效')
         if target['service']!='server' or not target['path']:err('请选择 VPS 上尚不存在的恢复目录')
         if sm.saved(self.console,target,'server').get('protocol')!='sftp':err('一键恢复仅支持 SFTP/SSH VPS')
         with self.lock:
@@ -546,12 +548,12 @@ class Manager:
             for key in list(self.restores)[:-50]:
                 if self.restores[key].get('state') not in ('waiting','running'):self.restores.pop(key)
             self.persist_restores()
-            self.restore_queue.append((ident,copy.deepcopy(job),copy.deepcopy(run),copy.deepcopy(record),copy_index,target))
+            self.restore_queue.append((ident,copy.deepcopy(job),copy.deepcopy(run),copy.deepcopy(record),copy_index,target,strip_root))
             self.wake.set()
             return {'restore':copy.deepcopy(self.restores[ident])}
 
     def run_restore(self,item):
-        ident,job,run,record,copy_index,target=item
+        ident,job,run,record,copy_index,target,strip_root=item
         last=0
         def report(message,done=0,total=0):
             nonlocal last
@@ -567,7 +569,7 @@ class Manager:
                 with self.lock:
                     if any(other.get('enabled') and any(self.endpoint_conflict(target,ep) for ep in self.job_endpoints(other)) for other in self.jobs.values()):
                         err('恢复目录与已启用任务重叠，请先暂停相关任务')
-                result=archive_restore.execute(self,job,run,record,copy_index,target,report)
+                result=archive_restore.execute(self,job,run,record,copy_index,target,report,strip_root)
             final=dict(state='success',message='恢复完成，已校验文件内容',result=result)
         except Exception as exc:
             final=dict(state='error',message=core.safe_error(exc))
