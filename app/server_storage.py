@@ -293,16 +293,16 @@ class Remote:
         a=self.absolute(p);rows=[]
         if self.sftp:
             for v in self.conn.listdir_attr(a):
-                if stat.S_ISDIR(v.st_mode) or stat.S_ISREG(v.st_mode):rows.append((v.filename,stat.S_ISDIR(v.st_mode),v.st_size))
+                if stat.S_ISDIR(v.st_mode) or stat.S_ISREG(v.st_mode):rows.append((v.filename,stat.S_ISDIR(v.st_mode),v.st_size,v.st_mtime))
         else:
             for name,f in self.conn.mlsd(a):
                 kind=f.get('type','').lower()
-                if kind in ('file','dir') and 'symlink' not in str(f).lower():rows.append((name,kind=='dir',int(f['size']) if f.get('size','').isdigit() else None))
+                if kind in ('file','dir') and 'symlink' not in str(f).lower():rows.append((name,kind=='dir',int(f['size']) if f.get('size','').isdigit() else None,f.get('modify')))
         out=[]
-        for name,directory,size in rows:
+        for name,directory,size,modified in rows:
             if name in ('.','..') or '/' in name or '\\' in name or any(ord(ch)<32 or ord(ch)==127 for ch in name):continue
             q=(p+'/' if p else '')+name
-            out.append(browse.entry(q,directory)|{'size':None if directory else size})
+            out.append(browse.entry(q,directory)|{'size':None if directory else size,'modified':modified})
         if len(out)>10000:raise core.SyncError('目录条目超过10000项，请缩小范围')
         return out
     def verify(self,p,missing=False,directory=False):

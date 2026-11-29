@@ -39,7 +39,7 @@ def webdav(cfg, folder, metadata=False, strict=False):
         url=core.source_url(root,folder) if folder else root
         url=url.rstrip('/')+'/'
         with client.session.request('PROPFIND',url,headers={'Depth':'1','Content-Type':'application/xml; charset=utf-8'},
-                data=(b'<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/></D:prop></D:propfind>' if metadata else b'<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>'),
+                data=(b'<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getlastmodified/><D:getetag/></D:prop></D:propfind>' if metadata else b'<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>'),
                 timeout=cfg['timeout'],verify=cfg['verify_ssl'],allow_redirects=False,stream=True) as r:
             if r.status_code!=207:
                 raise core.SyncError(f'WebDAV 目录读取失败 HTTP {r.status_code}，请检查 PROPFIND 权限或手动填写路径')
@@ -93,6 +93,8 @@ def webdav(cfg, folder, metadata=False, strict=False):
                     if size and size.isdigit() and len(size)<20 and not is_dir: items[relative]['size']=int(size)
                     modified=prop.findtext(DAV+'getlastmodified')
                     if modified: items[relative]['modified']=modified[:100]
+                    etag=prop.findtext(DAV+'getetag')
+                    if etag:items[relative]['etag']=etag[:512]
         return list(items.values())
     finally: client.session.close()
 
@@ -120,6 +122,7 @@ def github(cfg,folder,metadata=False,strict=False):
             if path.rpartition('/')[0]==folder:
                 e=entry(path,obj['type']=='dir')
                 if metadata and not e['directory'] and type(obj.get('size')) is int: e['size']=obj['size']
+                if metadata and obj.get('sha'):e['sha']=obj['sha']
                 items.append(e)
         return items
     finally: client.session.close()

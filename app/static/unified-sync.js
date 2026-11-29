@@ -10,14 +10,14 @@
  function render(){
   for(const b of document.querySelectorAll('[data-unified]')){b.classList.toggle('active',b.dataset.unified===tab);b.setAttribute('aria-expanded',String(b.dataset.unified===tab&&expanded));b.querySelector('span').textContent=b.dataset.unified===tab&&expanded?'▴':'▾';}
   $('unifiedActionsBar').hidden=!expanded;
-  $('unifiedHint').textContent=tab==='archive'?'选择源文件或文件夹和目标压缩包，服务器使用 TAR.GZ，其余使用 ZIP；执行时不覆盖已有压缩包。':tab==='oneway'?'后台轮询源端变化并同步到目标端，默认不传递删除。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
+  $('unifiedHint').textContent=tab==='archive'?'选择源文件或文件夹和目标压缩包，服务器使用 TAR.GZ，其余使用 ZIP；执行时不覆盖已有压缩包。':tab==='oneway'?'智能监听与增量检查，默认不传递删除。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
   const allJobs=jobs.filter(j=>j.mode===tab),groupFilter=taskGroupFilter('unified',allJobs,render),rows=allJobs.filter(j=>taskGroupMatches(j,groupFilter)),mount=$('unifiedContent');mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
   if(!rows.length){mount.append(el('p','暂无任务，点击「添加同步任务」开始。','muted'));return;}
   for(const j of rows){
    const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),badge=el('span',!j.enabled&&j.state!=='running'?'已暂停':states[j.state]||j.state,'tag '+({success:'good',error:'bad',conflict:'warn',running:'busy'}[j.state]||''));head.append(title,badge);
    const route=el('div',undefined,'unifiedRoute'),a=el('div',undefined,'unifiedEndpoint'),b=el('div',undefined,'unifiedEndpoint');
    a.append(el('small',tab==='twoway'?'端 A':'源端','muted'),el('span',endpointText(j.a)+(j.selections?.length>1?' 等 '+j.selections.length+' 项':'')));b.append(el('small',tab==='twoway'?'端 B':'目标端','muted'),el('span',endpointText(j.b)));route.append(a,el('strong',tab==='twoway'?'⇄':'→','unifiedArrow'),b);
-   const meta=el('p',(j.last?new Date(j.last*1000).toLocaleString()+' · ':'')+(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩')+' · 手动执行':j.interval+' 秒轮询')+' · '+(j.message||'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
+   const meta=el('p',(j.last?new Date(j.last*1000).toLocaleString()+' · ':'')+(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩')+' · 手动执行':(j.monitor_mode||'智能增量')+' · 远程间隔 '+j.interval+' 秒')+' · '+(j.message||'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
    const actions=el('div',undefined,'actions unifiedActions'),run=button('立即执行',async()=>{await call('run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
    for(const x of [run,edit,del])x.disabled=j.state==='running';actions.append(run,edit);
    actions.append(button(j.enabled?'暂停':'启用',async()=>{await call('toggle',{id:j.id,enabled:!j.enabled});await refresh();}));
@@ -62,11 +62,11 @@
    return {card,read,selections:()=>selected};
   }
   const a=endpoint(mode==='twoway'?'同步端 A':'源端',existing?.a,'a'),b=endpoint(mode==='twoway'?'同步端 B':'目标端',existing?.b,'b'),ends=el('div',undefined,'unifiedEndpointGrid');ends.append(a.card,b.card);body.append(ends);
-  const interval=editorField('扫描间隔（秒）','number',existing?.interval||5);interval.i.min='2';interval.i.max='86400';
+  const interval=editorField('远程增量检查间隔（秒）','number',existing?.interval||30);interval.i.min='2';interval.i.max='86400';
   const initial=selectField('首次发现同名不同内容',[['safe','保留双方，提示冲突'],['a','采用 A / 源端'],...(mode==='twoway'?[['b','采用 B 端']]:[])],existing?.initial||'safe');
   const mirror=el('input'),enabled=el('input');mirror.type=enabled.type='checkbox';mirror.checked=!!existing?.mirror;enabled.checked=existing?.enabled??true;
   const checks=el('div',undefined,'unifiedFormGrid'),l1=el('label',undefined,'check'),l2=el('label',undefined,'check');l1.append(mirror,el('span','同步文件删除（慎用）'));l2.append(enabled,el('span','保存后启用后台监控'));checks.append(l1,l2);
-  if(mode!=='archive'){const opts=el('div',undefined,'unifiedFormGrid');opts.append(interval.w,initial.w);body.append(opts,checks,el('p','GitHub 最短60秒，其余最短2秒；默认不删除文件。双向同时修改时不会自动覆盖。','muted'));}else body.append(el('p','压缩包使用新文件名；已存在的目标不会被覆盖。','muted'));
+  if(mode!=='archive'){const opts=el('div',undefined,'unifiedFormGrid');opts.append(interval.w,initial.w);body.append(opts,checks,el('p','本地双端优先事件监听；远程增量检查最短30秒，GitHub 最短120秒；每小时完整校验，失败自动退避。默认不删除文件。','muted'));}else body.append(el('p','压缩包使用新文件名；已存在的目标不会被覆盖。','muted'));
   const save=button('保存任务',async()=>{save.disabled=true;try{const job={name:name.i.value,mode,archive_mode:archiveMode.i.value,a:a.read(),b:b.read(),directory:type.i.value==='directory',interval:Number(interval.i.value),initial:initial.i.value,mirror:mirror.checked,enabled:enabled.checked};await ensureSaved();const choices=a.selections();if(mode==='archive'&&choices.length>1){job.selections=choices;await call('save',{id:existing?.id,job});}else if(!existing&&choices.length>1){const base=job.b.path.replace(/\/+$/,'');const drafts=choices.map(x=>({...job,name:job.name+' · '+x.path.split('/').pop(),a:{...job.a,path:x.path},b:{...job.b,path:(base?base+'/':'')+x.path.split('/').pop()},directory:x.directory}));await call('save_batch',{jobs:drafts});}else{job.selections=[];await call('save',{id:existing?.id,job});}d.close();await refresh();notice('任务已保存');}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);
  }
  for(const b of document.querySelectorAll('[data-unified]'))b.addEventListener('click',()=>{expanded=tab!==b.dataset.unified||!expanded;tab=b.dataset.unified;try{sessionStorage.setItem('ipsync.unifiedTab',tab);}catch(_){}render();refresh().catch(fail);});
