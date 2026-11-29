@@ -768,10 +768,8 @@ class Console:
         else:
             service='github' if role=='target' and kind=='github' else 'webdav'
             cfg=self.file_settings(obj,service)
-            items=file_browser.github(cfg,folder) if service=='github' else file_browser.webdav(cfg,folder)
+            items=file_browser.github(cfg,folder,metadata=True) if service=='github' else file_browser.webdav(cfg,folder,metadata=True)
         if manage:
-            if not (role=='target' and kind=='github'):
-                items=[e for e in items if e['directory'] or Path(e['path']).suffix.lower() in file_manage.EXT]
             return file_browser.finish(items,folder,'target','github')
         return file_browser.finish(items,folder,role,kind)
 
@@ -781,8 +779,11 @@ class Console:
             raise core.SyncError('文件浏览类型无效')
         service='local' if role=='target' and kind=='local_table' else 'github' if role=='target' and kind=='github' else 'webdav'
         cfg={} if service=='local' else self.file_settings(obj,service)
-        with self.file_write_lock, file_manage.Storage(service,cfg,self.data) as storage:
-            return file_manage.operate(storage,obj)
+        if service=='local':
+            adapter=unified_sync.Local(self.data,'local-tables')
+        else:adapter=storage_manager.ManagedStorage(service,cfg,self.data,max_bytes=unified_sync.LIMIT)
+        with self.file_write_lock, adapter as storage:
+            return unified_sync.picker_operation(storage,storage_manager.path(obj.get('path','')),obj)
 
     def clear_history(self,obj):
         if obj.get('confirm') is not True: raise core.SyncError('请确认清空任务历史记录')
@@ -1298,7 +1299,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.12.1'
+        server_version = 'SyncConsole/1.12.2'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):

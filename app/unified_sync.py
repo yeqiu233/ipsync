@@ -14,6 +14,7 @@ from contextlib import ExitStack
 
 import main as core
 import storage_manager as sm
+import file_manage as fm
 
 LIMIT = 128 * 1024 * 1024
 MAX_ENTRIES = 1000
@@ -221,6 +222,33 @@ def choose(mode, a, b, old, initial='safe', mirror=False, resolution=None):
     return 'keep'
 
 
+def picker_operation(storage,path,obj):
+    action=obj.get('action')
+    if action=='mkdir':
+        if obj.get('confirm') is not True:err('请确认新建目录')
+        if storage.kind=='local':
+            storage.mkdir(path);return {'ok':True}
+        return sm.operate(storage,obj)
+    if action=='delete' and obj.get('directory') is True:
+        if obj.get('confirm') is not True:err('请确认删除目录')
+        # Only empty folders in the picker; recursive deletion stays in the file workspace.
+        if children(storage,path):err('选择器只允许删除空目录；非空目录请使用文件管理')
+        if storage.kind=='local':storage.locate(path).rmdir()
+        elif storage.kind=='server':storage.remote.remove_entry(path,True)
+        elif storage.kind=='github':err('GitHub 不支持空目录')
+        else:err('WebDAV 空目录删除请使用文件管理')
+        return {'ok':True}
+    if action=='create':
+        if obj.get('confirm') is not True:err('请确认新建文件')
+        raw=fm.new_file(path,obj) if Path(path).suffix.lower() in fm.EXT else b''
+        put(storage,path,(core.digest(raw),raw,None),None)
+        return {'ok':True}
+    if action in ('read','save','stat','delete'):
+        if action=='read' and Path(path).suffix.lower() not in fm.EXT:err('此格式请使用文件管理预览')
+        return fm.operate(storage,obj)
+    err('不支持此文件操作')
+
+
 class Manager:
     def __init__(self,console):
         self.console=console
@@ -312,6 +340,14 @@ class Manager:
             ep=self.endpoint(obj.get('endpoint'))
             with self.open(ep) as storage:
                 return {'entries':storage.list(ep['path']) if storage.kind=='local' else children(storage,ep['path'])}
+        if action=='file':
+            ep=self.endpoint(obj.get('endpoint'))
+            operation=obj.get('operation')
+            if not isinstance(operation,dict):err('文件操作无效')
+            path=sm.path(operation.get('path',''))
+            kind=operation.get('action')
+            with self.console.file_write_lock,self.open(ep) as storage:
+                return picker_operation(storage,path,operation)
         if action=='list':
             with self.lock:return {'jobs':[self.public(j) for j in self.jobs.values()]}
         if action=='save_batch':
