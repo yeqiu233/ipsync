@@ -11,6 +11,7 @@
   for(const b of document.querySelectorAll('[data-unified]')){b.classList.toggle('active',b.dataset.unified===tab);b.setAttribute('aria-expanded',String(b.dataset.unified===tab&&expanded));b.querySelector('span').textContent=b.dataset.unified===tab&&expanded?'▴':'▾';}
   $('unifiedActionsBar').hidden=!expanded;
   $('unifiedParallel').hidden=tab!=='archive';
+  $('unifiedRestores').hidden=tab!=='archive';
   $('unifiedHint').textContent=tab==='archive'?'SFTP/SSH 源端原地 TAR.GZ 压缩；FTP 流式 TAR.GZ；其他源端流式 ZIP。支持上传策略、保留规则及重试。':tab==='oneway'?'智能监听与按需检查；开启增量同步时保留目标端已删除的源文件。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
   const allJobs=jobs.filter(j=>j.mode===tab),groupFilter=taskGroupFilter('unified',allJobs,render),rows=allJobs.filter(j=>taskGroupMatches(j,groupFilter)),mount=$('unifiedContent');mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
   if(!rows.length){mount.append(el('p','暂无任务，点击「添加同步任务」开始。','muted'));return;}
@@ -39,10 +40,61 @@
   for(const item of history){
    const panel=el('section',undefined,'taskConfigCard'),head=el('h3',new Date(item.time*1000).toLocaleString()+' · '+(item.complete?'已完成':'未完成，可续跑'));
    panel.append(head,el('p','耗时 '+(item.elapsed_seconds??'—')+' 秒 · 清理源文件 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个','muted'));
-   for(const f of item.files||[])panel.append(el('p',(f.targets||[f.path]).join('、')+' · '+(f.size/1048576).toFixed(2)+' MiB · '+(f.direct?'直接上传':'压缩')+' · SHA-256 '+f.digest.slice(0,16)+'…'));
+   for(const f of item.files||[]){
+    const row=el('div',undefined,'actions');
+    row.append(el('p',(f.targets||[f.path]).join('、')+' · '+(f.size/1048576).toFixed(2)+' MiB · '+(f.direct?'直接上传':'压缩')+' · SHA-256 '+f.digest.slice(0,16)+'…'));
+    const restore=button('一键恢复',()=>{d.close();return openRestore(j,item,f);},'primary');restore.disabled=j.state==='running';row.append(restore);panel.append(row);
+   }
    body.append(panel);
   }
-  footer.append(button('关闭',()=>d.close()));
+  footer.append(button('恢复记录',()=>{d.close();return showRestores();}),button('关闭',()=>d.close()));
+ }
+ async function openRestore(j,run,f){
+  connections=await call('connections');
+  const servers=(connections.server||[]).filter(x=>x.protocol==='sftp');
+  if(!servers.length){notice('请先在服务器管理中配置 SFTP/SSH 连接');return;}
+  const {d,body,footer}=editorModal('一键恢复','先校验备份，再恢复到 VPS 的新目录。不会覆盖原文件或自动启动服务。',false,'unifiedDialog modernUnifiedDialog');
+  const targets=[j.b,...(j.extra_targets||[])],paths=f.targets||[f.path];
+  const copy=selectField('备份来源',targets.map((ep,i)=>[String(i),endpointText({...ep,path:paths[i]||f.path})]),'0');
+  const preferred=servers.find(x=>x.id===j.a.profile_id)||servers[0];
+  const target=selectField('恢复到 VPS',servers.map(x=>[x.id,x.label]),preferred.id);
+  const path=editorField('恢复目录（必须不存在）','text','restore-'+String(run.stamp).replace(/[^0-9-]/g,'')+'-'+f.slot);
+  const hint=el('p','','muted');
+  function showRoot(){const server=servers.find(x=>x.id===target.i.value);hint.textContent='路径相对于服务器连接根目录：'+(server?.root||'/')+'。请选择已有父目录下的新目录名。';}
+  target.i.addEventListener('change',showRoot);showRoot();
+  const grid=el('div',undefined,'unifiedFormGrid');grid.append(copy.w,target.w,path.w);body.append(grid,hint);
+  body.append(el('p','恢复将保留普通权限和修改时间，不自动恢复文件所有者、特权权限或数据库运行状态。请先暂停与恢复目录重叠的同步任务。','muted'));
+  const submit=button('开始恢复',async()=>{
+   const dest=path.i.value.trim();
+   if(!dest){notice('请输入恢复目录');return;}
+   if(!await uiConfirm('将备份恢复到 '+(servers.find(x=>x.id===target.i.value)?.label||target.i.value)+' / '+dest+'。目标目录必须不存在，不会覆盖现有数据。确认恢复？',{title:'确认一键恢复',confirmText:'开始恢复',tone:'warning'}))return;
+   submit.disabled=true;
+   try{const result=await call('restore_start',{id:j.id,stamp:run.stamp,slot:f.slot,digest:f.digest,copy_index:Number(copy.i.value),target:{service:'server',profile_id:target.i.value,path:dest},confirm:true});d.close();await showRestores(result.restore.id);}
+   finally{submit.disabled=false;}
+  },'primary');
+  footer.append(button('取消',()=>d.close()),submit);
+ }
+ async function showRestores(focus){
+  const {d,body,footer}=editorModal('备份恢复记录','恢复任务独占执行；关闭窗口不会中断恢复。',false,'unifiedDialog modernUnifiedDialog');
+  let closed=false,timer=null;
+  d.addEventListener('close',()=>{closed=true;clearTimeout(timer);},{once:true});
+  async function load(){
+   const result=await call('restore_status');
+   if(closed)return;
+   body.replaceChildren();
+   const rows=result.restores||[];
+   if(!rows.length)body.append(el('p','暂无恢复记录','muted'));
+   for(const r of rows){
+    const card=el('section',undefined,'taskConfigCard');
+    card.append(el('h3',r.name+' · '+(states[r.state]||r.state)),el('p',r.path+' · '+new Date(r.time*1000).toLocaleString(),'muted'),el('p',r.message||''));
+    if(r.total>0&&r.state==='running'){const progress=el('progress');progress.max=r.total;progress.value=Math.min(r.bytes||0,r.total);progress.style.width='100%';card.append(progress,el('small',((r.bytes||0)/1048576).toFixed(2)+' / '+(r.total/1048576).toFixed(2)+' MiB','muted'));}
+    if(r.result)card.append(el('p','已校验 '+r.result.files+' 个文件、'+r.result.directories+' 个目录、'+r.result.links+' 个链接'));
+    body.append(card);
+   }
+   if(rows.some(r=>r.state==='waiting'||r.state==='running'))timer=setTimeout(()=>load().catch(fail),1500);
+  }
+  footer.append(button('刷新',()=>{clearTimeout(timer);return load();}),button('关闭',()=>d.close()));
+  await load();
  }
  async function refresh(){
   if(loading)return;loading=true;
@@ -117,6 +169,7 @@
  }
  for(const b of document.querySelectorAll('[data-unified]'))b.addEventListener('click',()=>{expanded=tab!==b.dataset.unified||!expanded;tab=b.dataset.unified;try{sessionStorage.setItem('ipsync.unifiedTab',tab);}catch(_){}render();refresh().catch(fail);});
  on('unifiedAdd',()=>openEditor());
+ on('unifiedRestores',()=>showRestores());
  on('unifiedParallel',async()=>{const current=await call('archive_parallel'),{d,body,footer}=editorModal('压缩任务并行设置','默认2个，同时最多4个；可能冲突的任务自动串行。');const limit=selectField('最大并行任务数',[['1','1（串行）'],['2','2'],['3','3'],['4','4']],String(current.limit));body.append(limit.w,el('p','目前并行仅适用于不同源 VPS 且源端和目标路径互不冲突的任务；含本地端点的任务继续串行。','muted'));footer.append(button('取消',()=>d.close()),button('保存',async()=>{await call('archive_parallel',{limit:Number(limit.i.value)});d.close();notice('并行设置已保存');},'primary'));});
  async function unifiedBatch(action){
    await refresh();const mode=tab,items=jobs.filter(j=>j.mode===mode).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||''}));
