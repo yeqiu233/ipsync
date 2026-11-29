@@ -743,7 +743,7 @@ function renderTasks(){
     const subtitle=el('small',subText());title.append(name,subtitle);identity.append(taskDragHandle(root,cfg.tasks,task,card,renderTasks),el('span',table?'▦':'▤','taskIcon'),title);
     const actions=el('div',undefined,'actions taskCardHeadActions'),body=el('div',undefined,'taskBody');
     actions.append(check('启用任务',task,'enabled',true,()=>{subtitle.textContent=subText();refreshTaskCards();}),button('复制',()=>{let n=1;while(cfg.tasks.some(x=>x.name===task.name+' 副本 '+n))n++;cfg.tasks.splice(i+1,0,{...JSON.parse(JSON.stringify(task)),name:task.name+' 副本 '+n,enabled:false});renderTasks();changed();}),button('删除',async ()=>{if((await uiConfirm('删除该任务配置？不会删除远程目标文件。',{"title":"删除同步任务","confirmText":"删除任务","tone":"danger"}))){cfg.tasks.splice(i,1);renderTasks();changed();}},'danger'));head.append(identity,actions);
-    const sample=samplePanel(task),updateExample=sample.update;
+    samplePanel(task);
     const nameField=field('任务名称',task,'name','text','',[],()=>name.textContent=task.name||'未命名任务');
     const typeField=field('同步类型',task,'sync_type','select','github',[['github','同步到 GitHub TXT'],['webdav_table','同步到 WebDAV 表格'],['local_table','同步到本地表格']],()=>{if(['webdav_table','local_table'].includes(task.sync_type)){task.table_mode??='all';task.target_sheet??=0;task.keep='last';}renderTasks();changed();});
     const webdavField=field('WebDAV 连接组',task,'webdav_profile','select','default',profileOptions('webdav'),()=>renderTasks());
@@ -756,13 +756,13 @@ function renderTasks(){
     if(table){dataGrid.append(sheetField('目标工作表',task,'target_sheet'));const fixed=el('label',undefined,'field');const input=el('input');input.value='保留最后一条';input.readOnly=true;fixed.append(el('span','IP 去重规则'),input);dataGrid.append(fixed);}
     else dataGrid.append(field('去重规则',task,'keep','select','last',[['last','保留最后一条'],['first','保留第一条']]));
     dataGrid.append(field('CSV 编码',task,'csv_encoding','text','utf-8-sig'),separatorField('CSV 分隔符',task,'csv_delimiter'));
-    if(!table)dataGrid.append(separatorField('字段分隔符',task,'field_separator',updateExample));
+    if(!table)dataGrid.append(separatorField('字段分隔符',task,'field_separator'));
     const configGrid=el('div',undefined,'syncEditorGrid');
     configGrid.append(taskConfigCard('任务与连接',identityGrid),taskConfigCard('数据来源与目标',pathsGrid),taskConfigCard('表格与数据处理',dataGrid));
-    const checks=el('div',undefined,'taskChecks');checks.append(check('允许创建目标文件',task,'create_if_missing',false),check('删除空行',task,'remove_empty_lines',true));if(task.sync_type==='webdav_table'){const unsafe=check('WebDAV 兼容上传（仅单写入者）',task,'allow_unsafe_put',false);unsafe.title='无强 ETag 或 HTTP 412 且目标内容未变化时使用；仅本程序写入，无法保证并发修改不被覆盖';checks.append(unsafe);}checks.append(sample.test);
+    const checks=el('div',undefined,'taskChecks');checks.append(check('允许创建目标文件',task,'create_if_missing',false),check('删除空行',task,'remove_empty_lines',true));if(task.sync_type==='webdav_table'){const unsafe=check('WebDAV 兼容上传（仅单写入者）',task,'allow_unsafe_put',false);unsafe.title='无强 ETag 或 HTTP 412 且目标内容未变化时使用；仅本程序写入，无法保证并发修改不被覆盖';checks.append(unsafe);}
     const settings=el('div',undefined,'taskSettingTiles');settings.append(taskMonitorPanel(task),taskSettingButton('输出组合',all?'复制全部数据':fieldsFor(task).length+' 个自定义字段',()=>outputDialog(task),'≡'));
-    const options=taskConfigCard('同步选项与测试',checks);options.append(sample.result);
-    body.append(configGrid,settings,options,taskConfigCard('真实数据预览',sample.preview));
+    const options=taskConfigCard('同步选项',checks);
+    body.append(configGrid,settings,options);
     card.append(head,taskCardDetails('sync',task,typeName),taskCardFooter('sync',task));root.append(card);attachTaskBody('sync',task,body);
   });refreshTaskCards();
 }
