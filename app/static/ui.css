@@ -1705,3 +1705,31 @@ input.switchControl[type=checkbox]::before{content:'';position:absolute;top:2px;
 input.switchControl[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}input.switchControl[type=checkbox]:checked::before{transform:translateX(16px);background:#fff}
 input.switchControl:focus-visible{outline:2px solid var(--accent);outline-offset:3px}input.switchControl:disabled{opacity:.5;cursor:not-allowed}
 .planEditor,.planSourceEditor{display:grid;gap:9px;min-width:0}.planPeriod{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.planTimes{display:grid;gap:6px}.planTimeRow{display:flex;gap:8px}.planTimeRow input{flex:1}.planPeriod[hidden],.planTimes[hidden],.planEditor[hidden]{display:none!important}
+
+/* Compact, self-contained monitor cards and tabbed schedule manager. */
+#settings #monitorTool{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:var(--card-gap,14px)}
+#settings #monitorTool>.monitorSettingsCard{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius,12px);box-shadow:var(--shadow);padding:20px;margin:0}
+#settings #monitorTool>.monitorSettingsCard>.heading{background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0 0 14px;margin:0 0 16px;box-shadow:none}
+#settings #monitorTool>.monitorSettingsCard>.formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#settings #monitorTool>.monitorSettingsCard>.formgrid>label{background:none;border:0;border-radius:0;padding:0;box-shadow:none}
+#settings #monitorTool>.monitorSettingsCard>.formgrid>label.check{align-self:center;min-height:44px}
+#settings #monitorTool>.monitorPlanCard>.planEditor{padding:0;gap:12px}
+.planEditor .planPeriod{gap:10px}.planEditor .planTimes{grid-template-columns:repeat(auto-fit,minmax(155px,1fr));align-items:center}.planEditor .planTimeRow{min-width:0}.planEditor .planTimeRow input{min-width:0}.planEditor .planTimes>button{justify-self:start}
+dialog.planManagerDialog[open]{width:min(980px,calc(100vw - 32px));height:min(680px,calc(100dvh - 32px));max-height:calc(100dvh - 24px);display:flex;flex-direction:column}
+dialog.planManagerDialog[open]>.externalEditorHead,dialog.planManagerDialog[open]>.externalEditorFoot{flex:none}
+dialog.planManagerDialog[open]>.externalEditorBody,dialog.planManagerDialog.dialogSized[open]>.externalEditorBody{display:flex;flex-direction:column;flex:1 1 0;min-height:0;overflow:hidden;padding:0;gap:0}
+.planManagerShell{display:grid;grid-template-columns:190px minmax(0,1fr);flex:1;min-height:0}
+.planManagerNav{display:flex;flex-direction:column;gap:6px;padding:14px 10px;background:var(--surface2);border-right:1px solid var(--line)}
+.planNavButton{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;padding:12px;border:1px solid transparent;background:transparent;border-radius:9px;color:var(--text)}
+.planNavButton small{font-size:12px;color:var(--muted);font-weight:400}.planNavButton.active{background:var(--soft);border-color:var(--accent);color:var(--accent)}
+.planManagerContent{min-width:0;min-height:0;overflow:auto;padding:18px 20px}
+.planManagerPage{display:flex;flex-direction:column;gap:14px;min-width:0}.planManagerPage[hidden],.planEditCard[hidden],.planAssignmentRow[hidden]{display:none!important}
+.planSectionHead{display:flex;align-items:center;justify-content:space-between;gap:12px}.planSectionHead h3,.planEditCard h3{margin:0;font-size:16px}.planSectionHead p{margin:5px 0 0;font-size:12px}
+.planRuleList{display:grid;gap:8px}.planRuleCard,.planEditCard,.planTargetCard{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+.planRuleCard{display:flex;align-items:center;gap:8px}.planRuleCard>div{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}.planRuleCard button{flex:none}
+.planEditCard{display:grid;gap:12px}.planInlineActions{display:flex;justify-content:flex-end;gap:8px}.planEmpty{padding:30px 15px;border:1px dashed var(--line);border-radius:10px;text-align:center}.planEmpty p{margin:6px 0 0}
+.planTargetCard{display:grid;gap:8px}.planSummary{font-size:12px;color:var(--accent);overflow-wrap:anywhere}
+.planAssignmentTools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.planAssignmentTools input{flex:1;min-width:120px}.planAssignmentTools select{width:auto;max-width:160px}
+.planAssignmentList{border:1px solid var(--line);border-radius:10px;padding:4px 10px;min-height:80px}.planAssignmentRow{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}.planAssignmentRow:last-child{border:0}.planAssignmentRow input{width:auto;flex:none}.planAssignmentRow>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+@media(max-width:1000px){#settings #monitorTool{grid-template-columns:1fr}}
+@media(max-width:680px){#settings #monitorTool>.monitorSettingsCard{padding:14px}#settings #monitorTool>.monitorSettingsCard>.formgrid{grid-template-columns:1fr}.planManagerShell{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.planManagerNav{flex-direction:row;border-right:0;border-bottom:1px solid var(--line);padding:8px;gap:4px}.planNavButton{flex:1;min-width:0;padding:8px;align-items:center;white-space:nowrap}.planNavButton small{display:none}.planManagerContent{padding:12px}.planSectionHead{flex-wrap:wrap}.planRuleCard{flex-wrap:wrap}.planRuleCard>div{flex-basis:100%}}

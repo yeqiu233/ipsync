@@ -427,8 +427,9 @@ function settingsPanel(panel,key){
 function render(){cfg.monitor??={};cfg.webdav??={};cfg.github??={};cfg.tasks??=[];cfg.cloudflare??={};cfg.dns_tasks??=[];
   $('globals').replaceChildren(
     ...['webdav','github','cloudflare'].map(connectionGroupPanel));
-  $('monitorTool').replaceChildren(group('监控策略','轮询时间、失败重试与首次启动行为。',minuteField('监控间隔（分钟）',cfg.monitor,'interval',60,5),field('失败重试次数',cfg.monitor,'retry_count','number',3),minuteField('重试间隔（分钟）',cfg.monitor,'retry_interval',10,1),check('首次运行立即同步',cfg.monitor,'process_on_start',true)));
-  $('monitorTool').append(group('全局执行计划','任务选择继承全局计划时生效。',planEditor(cfg.task_plan||{mode:'interval',interval:1800,times:[]},p=>{cfg.task_plan=p;changed(true);}).wrap));
+  const monitoring=group('基础监控','适用于沿用原监控策略的任务；失败重试设置继续用于普通同步。',minuteField('监控间隔（分钟）',cfg.monitor,'interval',60,5),field('失败重试次数',cfg.monitor,'retry_count','number',3),minuteField('重试间隔（分钟）',cfg.monitor,'retry_interval',10,1),check('首次运行立即同步',cfg.monitor,'process_on_start',true));monitoring.classList.add('monitorSettingsCard');
+  const globalPlan=planEditor(cfg.task_plan||{mode:'interval',interval:1800,times:[]},p=>{cfg.task_plan=p;changed(true);}),planCard=group('全局执行计划','任务选择继承全局计划时生效。');planCard.classList.add('monitorSettingsCard','monitorPlanCard');planCard.querySelector('.formgrid').replaceWith(globalPlan.wrap);
+  $('monitorTool').replaceChildren(monitoring,planCard);
   renderTasks();renderDnsTasks();$('advanced').value=JSON.stringify(cfg,null,2);saveIndicator();
 }
 function taskMonitorPanel(task){
@@ -2463,15 +2464,39 @@ function planSourceEditor(task,onChange=()=>{}){
  s.onchange=()=>{draw();notify();};wrap.append(label,ed.wrap);draw();return {wrap,read};
 }
 function taskPlanPanel(task){const box=el('section',undefined,'columns');box.append(el('h3','执行计划'),planSourceEditor(task,value=>{Object.assign(task,value);if(!value.plan)delete task.plan;changed(true);}).wrap);return box;}
+function planSummary(p){
+ if(!p)return '原监控策略 / 实时监听';
+ const n=p.interval||1800,parts=[[Math.floor(n/86400),'天'],[Math.floor(n%86400/3600),'小时'],[Math.floor(n%3600/60),'分钟']].filter(x=>x[0]).map(x=>x.join(''));
+ return p.mode==='manual'?'仅手动':(p.mode==='daily'?'': '每 '+(parts.join(' ')||'1分钟'))+(p.mode==='both'?' · ':'')+(['daily','both'].includes(p.mode)?'每日 '+(p.times||[]).join('、'):'');
+}
 async function openTaskPlans(){
- await ensureSaved();const {d,body,footer}=editorModal('计划任务','统一管理可复用执行规则，支持全部或部分任务应用。');d.classList.add('taskGroupsDialog');
- const rules=JSON.parse(JSON.stringify(cfg.task_plans||{})),global=planEditor(cfg.task_plan||{mode:'interval',interval:1800,times:[]}),list=el('div',undefined,'taskBatchList'),name=editorField('规则名称','text'),editor=el('div'),pick=el('select');let active=null,ruleEditor=null;
- function draw(){list.replaceChildren();pick.replaceChildren();for(const [k,v] of Object.entries(rules)){const row=el('div',undefined,'taskBatchRow');row.append(el('span',k),button('编辑',()=>edit(k)),button('删除',()=>{delete rules[k];if(active===k)edit(null);draw();}));list.append(row);const o=el('option',k);o.value='rule:'+k;pick.append(o);}if(!list.children.length)list.append(el('p','暂无规则','empty'));const o=el('option','系统全局计划');o.value='global';pick.prepend(o);}
- function edit(k){active=k;name.i.value=k||'';editor.replaceChildren();ruleEditor=planEditor(k?rules[k]:{mode:'interval',interval:1800,times:[]});editor.append(ruleEditor.wrap);}
- const applyRule=button('保存此规则',()=>{const k=name.i.value.trim();if(!k||k.length>80)throw Error('请输入规则名称');if(active&&active!==k)throw Error('规则名称不可直接更改，请新建规则后重新分配');rules[k]=ruleEditor.read();active=k;draw();},'primary');
- const all=el('div',undefined,'taskBatchList'),search=el('input');search.placeholder='搜索任务名称';search.type='search';const unified=await api('/api/unified-sync',{action:'list'});const tasks=[...(cfg.tasks||[]).map(t=>({t,kind:'普通同步'})),...(cfg.dns_tasks||[]).map(t=>({t,kind:'DNS'})),...(unified.jobs||[]).map(t=>({t,kind:'万物同源',unified:true}))],rows=[];
- for(const item of tasks){const row=el('label',undefined,'taskBatchRow'),cb=el('input');cb.type='checkbox';row.append(cb,el('span',item.t.name),el('small',item.kind,'muted'));all.append(row);rows.push({row,cb,...item});}
- search.oninput=()=>{for(const r of rows)r.row.hidden=!r.t.name.toLowerCase().includes(search.value.toLowerCase());};
- body.append(el('h3','系统全局计划'),global.wrap,el('h3','共享规则'),list,name.w,editor,applyRule,button('＋ 新建规则',()=>edit(null)),el('h3','应用规则'),pick,search,button('全选',()=>rows.forEach(r=>{if(!r.row.hidden)r.cb.checked=true;})),button('全不选',()=>rows.forEach(r=>r.cb.checked=false)),all);
- const save=button('保存并应用',async()=>{save.disabled=true;try{const chosen=rows.filter(r=>r.cb.checked),ref=pick.value;for(const r of rows){if(r.t.plan_source?.startsWith('rule:')&&!rules[r.t.plan_source.slice(5)]&&!chosen.includes(r))throw Error('规则仍被任务引用，请先重新分配：'+r.t.name);}cfg.task_plan=global.read();cfg.task_plans=rules;for(const r of chosen.filter(r=>!r.unified)){r.t.plan_source=ref;delete r.t.plan;}changed(true);await ensureSaved();if(chosen.some(r=>r.unified))await api('/api/unified-sync',{action:'plan_batch',changes:chosen.filter(r=>r.unified).map(r=>({id:r.t.id,plan_source:ref}))});render();d.close();notice('计划已保存');}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);edit(null);draw();
+ await ensureSaved();const unified=await api('/api/unified-sync',{action:'list'}),{d,body,footer}=editorModal('计划任务','创建可复用的执行规则，并分配给需要的任务。',false,'planManagerDialog');
+ const rules=JSON.parse(JSON.stringify(cfg.task_plans||{})),global=planEditor(cfg.task_plan||{mode:'interval',interval:1800,times:[]}),list=el('div',undefined,'planRuleList'),name=editorField('规则名称','text'),editor=el('div'),pick=el('select');let active=null,ruleEditor=null,editing=false,ref='global';
+ const shell=el('div',undefined,'planManagerShell'),nav=el('div',undefined,'planManagerNav'),content=el('div',undefined,'planManagerContent'),pages={},tabs={};
+ const tasks=[...(cfg.tasks||[]).map(t=>({t,kind:'普通同步'})),...(cfg.dns_tasks||[]).map(t=>({t,kind:'DNS'})),...(unified.jobs||[]).map(t=>({t,kind:'万物同源',unified:true}))],rows=[];
+ const count=el('span','','muted'),all=el('div',undefined,'planAssignmentList'),search=el('input'),kind=el('select'),summary=el('span','','planSummary');
+ search.placeholder='搜索任务名称';search.type='search';for(const k of ['全部类型','普通同步','DNS','万物同源']){const o=el('option',k);o.value=k;kind.append(o);}
+ function counts(){count.textContent='已选择 '+rows.filter(r=>r.cb.checked).length+' / '+rows.length+' 项任务';}
+ function filter(){for(const r of rows)r.row.hidden=!(kind.value==='全部类型'||kind.value===r.kind)||!r.t.name.toLowerCase().includes(search.value.trim().toLowerCase());counts();}
+ function selectTab(key){for(const k of Object.keys(pages)){pages[k].hidden=k!==key;tabs[k].classList.toggle('active',k===key);tabs[k].setAttribute('aria-selected',String(k===key));}}
+ for(const [k,label,hint] of [['rules','共享规则','创建与编辑'],['assign','任务分配','全部或指定任务'],['global','全局计划','系统默认设置']]){const p=el('section',undefined,'planManagerPage');pages[k]=p;content.append(p);const b=button('',()=>selectTab(k),'planNavButton');b.append(el('strong',label),el('small',hint));tabs[k]=b;nav.append(b);}
+ function draw(){
+  list.replaceChildren();pick.replaceChildren();const o=el('option','系统全局计划');o.value='global';pick.append(o);
+  for(const [k,v] of Object.entries(rules)){const row=el('div',undefined,'planRuleCard'),info=el('div');info.append(el('strong',k),el('small',planSummary(v),'muted'));const used=tasks.filter(r=>r.t.plan_source==='rule:'+k).length;info.append(el('small',used+' 项任务引用','muted'));const editBtn=button('编辑',()=>edit(k)),del=button('删除',async()=>{if(!await uiConfirm('删除规则「'+k+'」？引用任务需要重新分配。',{title:'删除规则',confirmText:'删除',tone:'danger'}))return;delete rules[k];if(active===k)closeEditor();draw();},'danger');row.append(info,editBtn,del);list.append(row);const opt=el('option',k);opt.value='rule:'+k;pick.append(opt);}
+  if(!list.children.length){const empty=el('div',undefined,'planEmpty');empty.append(el('strong','暂无共享规则'),el('p','创建一个规则，即可供多个任务重复使用。','muted'));list.append(empty);}
+  pick.value=[...pick.options].some(o=>o.value===ref)?ref:'global';ref=pick.value;updateSummary();
+ }
+ function updateSummary(){summary.textContent=planSummary(ref==='global'?global.read():rules[ref.slice(5)]);}
+ const editCard=el('div',undefined,'planEditCard'),editTitle=el('h3','新建规则');
+ function edit(k){active=k;editing=true;editCard.hidden=false;editTitle.textContent=k?'编辑规则':'新建规则';name.i.value=k||'';editor.replaceChildren();ruleEditor=planEditor(k?rules[k]:{mode:'interval',interval:1800,times:[]});editor.append(ruleEditor.wrap);name.i.focus();}
+ function closeEditor(){editing=false;active=null;editCard.hidden=true;}
+ const applyRule=button('确认规则',()=>{const k=name.i.value.trim();if(!k||k.length>80)throw Error('请输入规则名称');if(active&&active!==k)throw Error('规则名称不可直接更改，请新建规则后重新分配');if(!active&&Object.hasOwn(rules,k))throw Error('规则已存在');rules[k]=ruleEditor.read();ref='rule:'+k;closeEditor();draw();},'primary');
+ const editActions=el('div',undefined,'planInlineActions');editActions.append(button('取消编辑',closeEditor),applyRule);editCard.append(editTitle,name.w,editor,editActions);editCard.hidden=true;
+ const ruleHead=el('div',undefined,'planSectionHead'),ruleText=el('div');ruleText.append(el('h3','共享规则'),el('p','修改规则后，引用该规则的任务自动使用新设置。','muted'));ruleHead.append(ruleText,button('＋ 新建规则',()=>edit(null),'primary'));pages.rules.append(ruleHead,editCard,list);
+ for(const item of tasks){const row=el('label',undefined,'planAssignmentRow'),cb=el('input');cb.type='checkbox';cb.onchange=counts;const info=el('div');info.append(el('strong',item.t.name),el('small',item.kind+' · '+(item.t.plan_source?.startsWith('rule:')?item.t.plan_source.slice(5):item.t.plan_source==='global'?'全局计划':item.t.plan_source==='custom'?'独立计划':'原监控策略'),'muted'));row.append(cb,info);all.append(row);rows.push({row,cb,...item});}
+ const assignHead=el('div',undefined,'planSectionHead');assignHead.append(el('h3','任务分配'),count);const target=el('div',undefined,'planTargetCard');const label=el('label',undefined,'field');label.append(el('span','应用规则'),pick);target.append(label,summary);pick.onchange=()=>{ref=pick.value;updateSummary();};const tools=el('div',undefined,'planAssignmentTools');tools.append(search,kind,button('全选',()=>{rows.forEach(r=>{if(!r.row.hidden)r.cb.checked=true;});counts();}),button('全不选',()=>{rows.forEach(r=>r.cb.checked=false);counts();}));search.oninput=filter;kind.onchange=filter;if(!rows.length)all.append(el('p','暂无任务','muted'));pages.assign.append(assignHead,target,tools,all);
+ const globalHead=el('div',undefined,'planSectionHead'),globalText=el('div');globalText.append(el('h3','系统全局计划'),el('p','仅对选择继承全局计划的任务生效。','muted'));globalHead.append(globalText);const globalCard=el('div',undefined,'planEditCard');globalCard.append(global.wrap);pages.global.append(globalHead,globalCard);
+ shell.append(nav,content);body.append(shell);
+ const save=button('保存并应用',async()=>{save.disabled=true;try{if(editing)throw Error('请先确认或取消正在编辑的规则');const chosen=rows.filter(r=>r.cb.checked);for(const r of rows){if(r.t.plan_source?.startsWith('rule:')&&!Object.hasOwn(rules,r.t.plan_source.slice(5))&&!chosen.includes(r))throw Error('规则仍被任务引用，请先重新分配：'+r.t.name);}cfg.task_plan=global.read();cfg.task_plans=rules;for(const r of chosen.filter(r=>!r.unified)){r.t.plan_source=ref;delete r.t.plan;}changed(true);await ensureSaved();if(chosen.some(r=>r.unified))await api('/api/unified-sync',{action:'plan_batch',changes:chosen.filter(r=>r.unified).map(r=>({id:r.t.id,plan_source:ref}))});render();d.close();notice('计划已保存');}finally{save.disabled=false;}},'primary');
+ footer.append(button('取消',()=>d.close()),save);draw();counts();selectTab('rules');
 }
