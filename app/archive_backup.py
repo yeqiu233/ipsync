@@ -398,7 +398,7 @@ def cleanup_source(storage,sources,spool,report,direct=False,patterns=()):
     # Do not follow symlinks/hardlinks; their source paths are left intact.
     retained+=len(unsupported)
     for p,digest in files.items():
-        if excluded(p,patterns):retained+=1;continue
+        if any(excluded('/'.join(p.split('/')[:i]),patterns) for i in range(1,len(p.split('/'))+1)):retained+=1;continue
         report('正在清理已备份源文件（已删除 '+str(removed)+'，保留 '+str(retained)+'）',0,None)
         try:
             if not remote.occupied(p):continue
@@ -563,14 +563,14 @@ def execute(manager,j,a,b):
                 # Do not overwrite a previously successful output that was externally changed.
                 if existing(b,completed['path']):fail('已完成备份在续跑前被修改：'+completed['path'])
                 run['files'].remove(completed);checkpoint()
-            if clean_source:
+            cached=run['spools'].get(str(index))
+            if clean_source and not cached:
                 # A scheduled cleanup job may have consumed all selected files on its previous run.
                 sources=[item for item in sources if a.remote.occupied(item['path'])]
                 if not sources:skipped+=1;continue
                 if not any(not e['directory'] for _,_,e in walk(a,sources,options.get('exclude',[]))):
                     skipped+=1;continue
             signature=None;source_bytes=None
-            cached=run['spools'].get(str(index))
             if not cached and a.kind=='server' and (options.get('fast_check') or options.get('stable_seconds') or direct):
                 report('检查源文件变化及稳定性',force=True)
                 try:signature,source_bytes=scan_source(a,sources,options)
@@ -583,6 +583,7 @@ def execute(manager,j,a,b):
             spool_path=None
             with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
                 valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool)==cached['digest'])
+                if cached and not valid_cache:fail('断点缓存缺失或校验失败，已保留源文件和已有目标备份；请检查中转缓存')
                 check_space(reserve,(source_bytes or 0) if direct and not valid_cache else 0,spool_path.parent if spool_path else None)
                 if valid_cache:
                     signature=cached.get('signature');source_bytes=cached.get('source_bytes');report('复用断点压缩包',cached['size'],cached['size'],True)
@@ -605,7 +606,7 @@ def execute(manager,j,a,b):
                     spool.flush();os.fsync(spool.fileno())
                     run['spools'][str(index)]={'digest':digest,'size':size,'signature':signature,'source_bytes':source_bytes};checkpoint()
                 if not valid_cache:run_hook(a,options,'after_compress_command')
-                if options.get('skip_unchanged'):
+                if options.get('skip_unchanged') and not run.get('deliveries'):
                     prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
                     if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==digest:
                         record=dict(prior);record['source_cleanup_done']=False;run['files'].append(record);checkpoint()
