@@ -222,6 +222,23 @@ def choose(mode, a, b, old, initial='safe', mirror=False, resolution=None):
     return 'keep'
 
 
+def archive_bytes(kind,base,files,dirs):
+    out=io.BytesIO()
+    if kind=='server':
+        with tarfile.open(fileobj=out,mode='w:gz') as z:
+            for d in sorted(dirs):
+                info=tarfile.TarInfo(join(base,d));info.type=tarfile.DIRTYPE;info.mode=0o755;z.addfile(info)
+            for rel,v in files.items():
+                info=tarfile.TarInfo(join(base,rel));info.size=len(v[1]);info.mode=0o644;z.addfile(info,io.BytesIO(v[1]))
+    else:
+        with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+            for d in sorted(dirs):z.writestr(join(base,d)+'/',b'')
+            for rel,v in files.items():z.writestr(join(base,rel),v[1])
+    raw=out.getvalue()
+    if len(raw)>LIMIT:err('压缩包超过128 MiB')
+    return raw
+
+
 def picker_operation(storage,path,obj):
     action=obj.get('action')
     if action=='mkdir':
@@ -308,9 +325,11 @@ class Manager:
         a,b=self.endpoint(obj.get('a')),self.endpoint(obj.get('b'))
         directory=obj.get('directory') is True
         if not a['path'] or not b['path']:err('请选择具体文件或文件夹，不允许同步整个存储根目录')
+        archive_mode=obj.get('archive_mode','merge')
+        if archive_mode not in ('merge','separate'):err('压缩方式无效')
         if mode=='archive':
             ext='.tar.gz' if a['service']=='server' else '.zip'
-            if not b['path'].lower().endswith(ext):err('目标文件须以 '+ext+' 结尾')
+            if archive_mode=='merge' and not b['path'].lower().endswith(ext):err('目标文件须以 '+ext+' 结尾')
         interval=obj.get('interval',5)
         if type(interval) is not int or not 2<=interval<=86400:err('扫描间隔须为2至86400秒')
         if 'github' in (a['service'],b['service']):interval=max(60,interval)
@@ -327,7 +346,7 @@ class Manager:
                 path=sm.path(item.get('path',''));base=path.rsplit('/',1)[-1].casefold()
                 if base in seen:err('压缩对象名称重复，请分别创建任务')
                 seen.add(base);selections.append({'path':path,'directory':item.get('directory') is True})
-        return dict(name=name.strip(),mode=mode,a=a,b=b,selections=selections,directory=directory,interval=interval,
+        return dict(name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
                     initial=initial,mirror=obj.get('mirror',False),enabled=obj.get('enabled',True) and mode!='archive')
 
     def public(self,j):
@@ -411,6 +430,28 @@ class Manager:
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
             mode=j['mode'];directory=j['directory']
+            if mode=='archive' and j.get('archive_mode')=='separate':
+                items=j.get('selections') or [{'path':ap,'directory':directory}]
+                suffix='.tar.gz' if a.kind=='server' else '.zip'
+                targets=[];seen=set()
+                for item in items:
+                    q=item['path'];target=join(bp,q.rsplit('/',1)[-1]+suffix)
+                    if target.casefold() in seen:err('压缩包名称重复')
+                    seen.add(target.casefold())
+                    if self.same(a,b,{**j['a'],'path':q},{**j['b'],'path':target}):err('压缩源和目标重叠')
+                    targets.append((item,target))
+                ensure_directory(b,bp)
+                for item,target in targets:
+                    if b.read(target,True)[0] is not None:err('目标压缩包已存在：'+target)
+                count=0
+                for item,target in targets:
+                    try:
+                        files,dirs,_=snapshot(a,item['path'],item['directory'])
+                        raw=archive_bytes(a.kind,item['path'].rsplit('/',1)[-1],files,dirs)
+                        put(b,target,(core.digest(raw),raw,None),None)
+                        count+=1
+                    except Exception as exc:err('已完成 '+str(count)+' 个压缩包；'+core.safe_error(exc))
+                return {},[],count,'分别压缩上传完成，共 '+str(count)+' 个压缩包'
             if mode=='archive' and j.get('selections'):
                 af,ad,ae={},set(),True
                 for item in j['selections']:
@@ -422,19 +463,7 @@ class Manager:
             else:af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway')
             if mode=='archive':
                 if not ae:err('压缩源不存在')
-                out=io.BytesIO();base='' if j.get('selections') else ap.rsplit('/',1)[-1]
-                if a.kind=='server':
-                    with tarfile.open(fileobj=out,mode='w:gz') as z:
-                        for d in sorted(ad):
-                            info=tarfile.TarInfo(join(base,d));info.type=tarfile.DIRTYPE;info.mode=0o755;z.addfile(info)
-                        for rel,v in af.items():
-                            info=tarfile.TarInfo(join(base,rel));info.size=len(v[1]);info.mode=0o644;z.addfile(info,io.BytesIO(v[1]))
-                else:
-                    with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
-                        for d in sorted(ad):z.writestr(join(base,d)+'/',b'')
-                        for rel,v in af.items():z.writestr(join(base,rel),v[1])
-                raw=out.getvalue()
-                if len(raw)>LIMIT:err('压缩包超过128 MiB')
+                raw=archive_bytes(a.kind,'' if j.get('selections') else ap.rsplit('/',1)[-1],af,ad)
                 ensure_directory(b,bp.rpartition('/')[0])
                 if b.read(bp,True)[0] is not None:err('压缩目标已存在，请指定新文件名')
                 put(b,bp,(core.digest(raw),raw,None),None)

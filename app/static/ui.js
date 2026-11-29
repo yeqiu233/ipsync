@@ -545,12 +545,26 @@ function pathField(label,task,key,browseKind=null,browseRole=null,onChange=chang
   input.type='text';input.value=task[key]??'';input.setAttribute('aria-label',label);
   input.addEventListener('input',()=>{task[key]=input.value;onChange();});
   const autoRead=()=>{if(task.source_kind&&key==='source'&&task[key]&&dnsColumnCache.get(task)?.sig!==dnsSourceSignature(task))loadDnsColumns(task).catch(fail);};input.addEventListener('change',autoRead);
-  const browse=button('浏览',()=>{
+  const browse=button('浏览',async()=>{
     const kind=browseKind??task.sync_type??'github',role=browseRole??(key==='source'?'source':'target');
     if(key==='source'&&task.source_kind==='server'){return pickServerSource(value=>{if(!wrap.isConnected)return;task[key]=value;input.value=value;onChange();autoRead();},task[key]);}
     const local=role==='target'&&kind==='local_table',service=role==='target'&&kind==='github'?'github':'webdav',id=task[service+'_profile']||'default';
     const sig=()=>JSON.stringify([task.webdav_profile,task.github_profile,task.source_kind,task.sync_type,profileSettings(service,id),profileEdits(service,id)]),initial=sig();
     const settings=profileSettings(service,id),sourceName=local?'本地表格':service==='github'?'GitHub · '+(settings.owner||'')+'/'+(settings.repo||'')+' · '+(settings.branch||'main'):'WebDAV · '+(profileOptions('webdav').find(x=>x[0]===id)?.[1]||id);
+    if(local){
+      const result=await api('/api/unified-sync',{action:'connections'}),roots=result.local||[];
+      const extra=el('div',undefined,'pickerConnection'),disk=el('select');
+      for(const c of roots){const o=el('option',c.label+' · '+c.root);o.value=c.id;disk.append(o);}
+      const old=String(task[key]||'').replace(/\\/g,'/'),drive=old.match(/^([A-Za-z]):\//);
+      const wanted=drive?'drive-'+drive[1].toUpperCase():old.startsWith('/')?'filesystem':'local-tables';
+      if(roots.some(x=>x.id===wanted))disk.value=wanted;
+      extra.append(el('span','本地存储','muted'),disk);
+      const ep=()=>({service:'local',profile_id:disk.value,path:''});
+      const relative=drive?old.slice(3):old.replace(/^\/+/,'');
+      const picker=openSharedFilePicker({title:'选择本地 XLSX 文件',subtitle:'可浏览后端系统磁盘及挂载目录',extra,start:relative.split('/').slice(0,-1).join('/'),allowed:x=>!x.directory&&/\.xlsx$/i.test(x.name),list:path=>api('/api/unified-sync',{action:'browse',endpoint:{...ep(),path}}),operate:operation=>api('/api/unified-sync',{action:'file',endpoint:ep(),operation}),onChoose:values=>{guard();const root=roots.find(x=>x.id===disk.value);if(!root)throw Error('请选择本地存储');task[key]=disk.value==='local-tables'?values[0].path:root.root.replace(/\\/g,'/').replace(/\/+$/,'')+'/'+values[0].path;input.value=task[key];onChange();autoRead();}});
+      disk.onchange=()=>picker.reset().catch(fail);
+      return;
+    }
     const fileRequest=()=>({role,kind,profile_id:id,webdav:profileSettings('webdav',task.webdav_profile),github:profileSettings('github',task.github_profile),credentials:{[service]:profileEdits(service,id)}});
     const guard=()=>{if(initial!==sig()||!wrap.isConnected)throw Error('配置已变化，请重新打开文件浏览器');};
     const old=String(task[key]||'').replace(/^\/+|\/+$/g,'');
@@ -658,7 +672,7 @@ function renderTasks(){
       field('同步类型',task,'sync_type','select','github',[['github','同步到 GitHub TXT'],['webdav_table','同步到 WebDAV 表格'],['local_table','同步到本地表格']],()=>{if(['webdav_table','local_table'].includes(task.sync_type)){task.table_mode??='all';task.target_sheet??=0;task.keep='last';}renderTasks();changed();}),
       field('WebDAV 连接组',task,'webdav_profile','select','default',profileOptions('webdav'),()=>renderTasks()),
       ...(!table?[field('GitHub 仓库组',task,'github_profile','select','default',profileOptions('github'),()=>renderTasks())]:[]),
-      pathField('源文件路径',task,'source'),pathField(task.sync_type==='local_table'?'本地汇总路径（data/local-tables 下 .xlsx）':table?'WebDAV 汇总表格路径（.xlsx）':'GitHub 目标路径',task,'target'),
+      pathField('源文件路径',task,'source'),pathField(task.sync_type==='local_table'?'本地汇总路径（.xlsx，支持系统绝对路径）':table?'WebDAV 汇总表格路径（.xlsx）':'GitHub 目标路径',task,'target'),
       sheetField('源工作表',task,'sheet'),field('起始行',task,'start_row','number',2));
     if(table){grid.append(sheetField('目标工作表',task,'target_sheet'));const fixed=el('label',undefined,'field');const input=el('input');input.value='保留最后一条';input.readOnly=true;fixed.append(el('span','IP 去重规则'),input);grid.append(fixed);}
     else grid.append(field('去重规则',task,'keep','select','last',[['last','保留最后一条'],['first','保留第一条']]));

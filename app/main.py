@@ -287,7 +287,7 @@ def load_config(path, allow_no_tasks=False):
         if kind in ('webdav_table', 'local_table'):
             from table_sync import validate
             validate(task, dav)
-            destination = (kind, dav['url'].rstrip('/') if kind=='webdav_table' else '', target.strip('/'))
+            destination = (kind, dav['url'].rstrip('/') if kind=='webdav_table' else '', os.path.normcase(target.replace('\\','/')) if kind=='local_table' else target.strip('/'))
         else:
             if not gh.get('owner') or not gh.get('repo'):
                 raise SyncError('必须设置 github.owner、github.repo')

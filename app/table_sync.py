@@ -1,5 +1,6 @@
 """WebDAV XLSX aggregation. No new runtime dependencies."""
 import csv
+import os
 import json
 import io
 import re
@@ -472,23 +473,39 @@ def write(dav,task,labels,rows,day):
 
 
 def validate_local_name(target):
-    if (not isinstance(target,str) or not target or target.startswith('/') or '\\' in target
-            or any(c in target for c in '\r\n\x00:') or any(part in ('','.','..') for part in target.split('/'))
-            or Path(target).suffix.lower() != '.xlsx'):
-        raise core.SyncError('本地汇总目标必须是 data/local-tables 下的相对 .xlsx 路径，例如 历史IP.xlsx')
+    if not isinstance(target,str) or not target or any(c in target for c in '\r\n\x00'):
+        raise core.SyncError('本地表格路径无效')
+    # Relative paths retain the original local-tables semantics.
+    value=target.replace('\\','/')
+    drive=bool(re.match(r'^[A-Za-z]:/',value))
+    rest=value[3:] if drive else value.lstrip('/') if value.startswith('/') else value
+    if value.startswith('//') or ':' in rest or any(part in ('','.','..') for part in rest.split('/')) or Path(rest).suffix.lower()!='.xlsx':
+        raise core.SyncError('请选择有效的 XLSX 文件路径，可使用系统绝对路径或原本地汇总相对路径')
+    if drive and os.name!='nt' or value.startswith('/') and os.name=='nt':
+        raise core.SyncError('本地路径与当前后端操作系统不匹配')
 
 
 def local_path(data_dir,task):
-    name=task['target']; validate_local_name(name)
+    name=task['target'];validate_local_name(name)
+    name=name.replace('\\','/')
     root=Path(data_dir).resolve()/'local-tables'
-    path=root/name
-    # Reject symlinks, including symlinked directories, to keep local output confined.
-    current=root
-    if current.is_symlink(): raise core.SyncError('本地汇总目录不能是符号链接')
-    for part in name.split('/'):
+    candidate=Path(name)
+    if candidate.is_absolute():
+        path=candidate
+        current=Path(candidate.anchor)
+        parts=candidate.parts[1:]
+    else:
+        path=root/candidate
+        current=root
+        parts=candidate.parts
+    def link(p):
+        return p.is_symlink() or getattr(p,'is_junction',lambda:False)()
+    if link(current):raise core.SyncError('本地目录不能是符号链接或联接点')
+    for part in parts:
         current=current/part
-        if current.is_symlink(): raise core.SyncError('本地汇总路径不能包含符号链接')
-    if not path.resolve().is_relative_to(root.resolve()): raise core.SyncError('本地汇总路径无效')
+        if link(current):raise core.SyncError('本地路径不能包含符号链接或联接点')
+    if not candidate.is_absolute() and not path.resolve().is_relative_to(root.resolve()):
+        raise core.SyncError('本地汇总路径无效')
     return path
 
 
