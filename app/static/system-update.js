@@ -15,7 +15,7 @@ function showUpdateState(s){
   $('updateMessage').textContent=message;
   $('updateLastCheck').textContent=s.last_check?new Date(s.last_check*1000).toLocaleString():'—';
   $('updateService').textContent=s.check_mode==='manual'&&!['offline','unconfigured'].includes(s.phase)?'就绪 · 手动模式':label;
-  $('updateDetailMessage').textContent=s.message||'—';
+  $('updateDetailMessage').textContent=[s.message,...(Array.isArray(s.steps)?s.steps:[])].filter(Boolean).join(' · ')||'—';if(['rolled_back','error'].includes(s.phase)){$('updateDetails').open=true;$('updateMessage').textContent=s.failure||s.message||message;}
   $('updateRepair').hidden=s.check_mode==='manual'&&!['offline','unconfigured'].includes(s.phase);
   $('updateLatest').classList.toggle('updateSameVersion',!!s.latest&&s.latest===s.current);
   $('updateInstall').hidden=s.phase!=='available';

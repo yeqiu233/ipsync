@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import traceback
 import subprocess
 import sys
 import tempfile
@@ -28,6 +30,28 @@ API = 'https://api.github.com/repos/yeqiu233/ipsync'
 BACKUP = ROOT / 'app.previous'
 JOURNAL = DATA / 'desktop-update-journal.json'
 
+def retry_fs(fn, label):
+    for attempt in range(12):
+        try:return fn()
+        except OSError as exc:
+            if attempt==11:raise RuntimeError(f'{label}失败：{exc}') from exc
+            time.sleep(min(0.25*(attempt+1),2))
+
+def diagnostic(message):
+    LOG.write(time.strftime('%Y-%m-%d %H:%M:%S')+' [更新] '+message+'\n')
+    LOG.flush()
+
+def wait_port(port):
+    if not port:return
+    for _ in range(40):
+        with socket.socket() as sock:
+            try:
+                sock.bind(('127.0.0.1',port))
+                return
+            except OSError:pass
+        time.sleep(.25)
+    raise RuntimeError('原后端端口未释放：'+str(port))
+
 def atomic(path, obj):
     fd, name = tempfile.mkstemp(dir=path.parent)
     try:
@@ -35,7 +59,7 @@ def atomic(path, obj):
             json.dump(obj, f, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(name, path)
+        retry_fs(lambda:os.replace(name,path),'状态文件替换')
     finally:
         Path(name).unlink(missing_ok=True)
 
@@ -62,11 +86,13 @@ def launch(port=0):
     CHILD_READY.unlink(missing_ok=True)
     env=environment();env['IPSYNC_WINDOWS_PORT']=str(port)
     proc=subprocess.Popen([sys.executable,str(ROOT/'app'/'webui.py')],cwd=ROOT,env=env,stdin=subprocess.PIPE,stdout=LOG,stderr=LOG,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    last='等待后端就绪文件'
     try:
         for _ in range(120):
-            if proc.poll() is not None: raise RuntimeError('后端进程退出')
+            if proc.poll() is not None: raise RuntimeError('后端进程退出，退出码 '+str(proc.returncode))
             if CHILD_READY.exists():
-                info=json.loads(CHILD_READY.read_text(encoding='utf-8'))
+                try:info=json.loads(CHILD_READY.read_text(encoding='utf-8'))
+                except (OSError,ValueError):time.sleep(.5);continue
                 if info['pid']==proc.pid:
                     p=int(info['port'])
                     try:
@@ -75,10 +101,12 @@ def launch(port=0):
                             resp=local.get(f'http://127.0.0.1:{p}/login',timeout=2)
                         if resp.status_code==200 and 'SyncConsole/'+version() in resp.headers.get('Server',''):
                             atomic(READY,{'port':p});return proc,p
-                    except requests.RequestException: pass
+                        last=f'HTTP {resp.status_code}，版本标识 {resp.headers.get("Server", "无")}'
+                    except requests.RequestException as exc:last=type(exc).__name__
             time.sleep(.5)
-        raise RuntimeError('后端健康检查超时')
+        raise RuntimeError('后端健康检查超时：'+last)
     except BaseException:
+        diagnostic(traceback.format_exc())
         stop(proc);raise
 
 def stop(proc):
@@ -90,8 +118,8 @@ def stop(proc):
 def recover():
     if not JOURNAL.exists():return
     if BACKUP.is_dir():
-        if (ROOT/'app').is_dir():shutil.rmtree(ROOT/'app')
-        BACKUP.rename(ROOT/'app')
+        if (ROOT/'app').is_dir():retry_fs(lambda:shutil.rmtree(ROOT/'app'),'清理失败版本')
+        retry_fs(lambda:BACKUP.rename(ROOT/'app'),'恢复旧版目录')
     JOURNAL.unlink()
 
 state={}
@@ -181,26 +209,48 @@ def extract_app(z,dest):
     if not (dest/'webui.py').is_file():raise RuntimeError('源码不完整')
 
 def install(proc,port,sha,latest):
+    steps=[]
+    def step(message):
+        steps.append(message)
+        diagnostic(message)
+        report('installing',message=message,steps=steps[:],failure='')
     with tempfile.TemporaryDirectory(dir=ROOT,prefix='.update-') as tmp:
         stage=Path(tmp)/'app';stage.mkdir()
+        step('下载并解压更新源码')
         with archive(sha) as z:extract_app(z,stage)
         if version(stage)!=latest:raise RuntimeError('源码版本不一致')
+        step('检查 Python 源码语法')
+        for source in stage.rglob('*.py'):
+            compile(source.read_bytes(),str(source.relative_to(stage)),'exec')
         if STOP.is_set():return proc,port
-        report('installing',message='正在等待后台任务停止')
-        if BACKUP.exists():shutil.rmtree(BACKUP)
+        step('清理旧备份并准备恢复日志')
+        if BACKUP.exists():retry_fs(lambda:shutil.rmtree(BACKUP),'清理旧备份')
         atomic(JOURNAL,{'previous':version()})
-        stop(proc)
+        phase='停止旧后端'
         try:
-            (ROOT/'app').rename(BACKUP)
-            stage.rename(ROOT/'app')
+            step(phase);stop(proc)
+            phase='等待端口释放';step(phase);wait_port(port)
+            phase='备份旧版目录';step(phase);retry_fs(lambda:(ROOT/'app').rename(BACKUP),'备份旧版目录')
+            phase='替换新版目录'
+            diagnostic(phase);steps.append(phase)
+            retry_fs(lambda:stage.rename(ROOT/'app'),'替换新版目录')
+            phase='启动新版并检查健康状态';step(phase)
             proc,port=launch(port)
-        except Exception:
-            recover();proc,port=launch(port);report('rolled_back',message='升级失败，已恢复上一版')
+        except Exception as exc:
+            reason=phase+'：'+str(exc)
+            diagnostic(reason+'\n'+traceback.format_exc())
+            recover()
+            if proc.poll() is not None:
+                wait_port(port)
+                proc,port=launch(port)
+            steps.append('已恢复旧版')
+            report('rolled_back',message='升级失败，已恢复上一版：'+reason,failure=reason,steps=steps)
         else:
-            JOURNAL.unlink();report('success',message='升级成功，请刷新页面')
+            JOURNAL.unlink();steps.append('更新完成')
+            report('success',message='升级成功，请刷新页面',failure='',steps=steps)
             try:
                 atomic(ROOT/'version.json',{'version':latest,'channel':'stable','updater_protocol':1})
-            except OSError:LOG.write('根目录版本文件同步失败\n');LOG.flush()
+            except OSError:diagnostic('根目录版本文件同步失败')
     return proc,port
 
 def main():
@@ -225,14 +275,14 @@ def main():
                     obj=json.loads(REQUEST.read_text(encoding='utf-8'));REQUEST.unlink()
                     if not isinstance(obj,dict):continue
                     if obj.get('action')=='check':
-                        report('checking',message='检查 GitHub 版本')
+                        report('checking',message='检查 GitHub 版本',steps=[],failure='')
                         sha,latest=check()
                         report('available' if vt(latest)>vt(version()) else 'ready',sha=sha,latest=latest,last_check=int(time.time()),message='检查完成')
                     elif obj.get('action')=='install' and state.get('phase')=='available' and obj.get('sha')==state.get('sha'):
                         proc,port=install(proc,port,state['sha'],state['latest'])
                 except Exception as exc:
-                    LOG.write('更新失败：'+type(exc).__name__+' '+(str(exc) if isinstance(exc,RuntimeError) else '')+'\n');LOG.flush()
-                    report('error',message=str(exc) if isinstance(exc,RuntimeError) else '更新失败；请检查网络、GitHub 限流或可选只读令牌',last_check=int(time.time()))
+                    diagnostic(traceback.format_exc())
+                    report('error',message=str(exc) if isinstance(exc,(RuntimeError,SyntaxError,OSError)) else '更新失败：'+type(exc).__name__,last_check=int(time.time()))
             elif int(time.time())-state.get('heartbeat',0)>=15:
                 report(state['phase'])
     finally:
