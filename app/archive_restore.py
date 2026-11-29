@@ -105,7 +105,7 @@ def apply_metadata(remote,path,row):
     # Do not restore privileged setuid/setgid bits or change ownership.
     remote.conn.chmod(absolute,row['mode']&0o777)
 
-def restore_archive(remote,spool,record,destination,report,stop):
+def restore_archive(remote,spool,record,destination,report,stop,strip_root=False):
     parent=destination.rpartition('/')[0]
     remote.verify(parent,directory=True)
     if remote.occupied(destination):fail('恢复目录已存在，不允许覆盖，请指定新目录')
@@ -127,6 +127,22 @@ def restore_archive(remote,spool,record,destination,report,stop):
         elif record['path'].lower().endswith('.zip'):
             kind='zip';archive=stack.enter_context(zipfile.ZipFile(spool,'r'));rows=manifest(archive,kind)
         else:fail('备份格式不支持恢复')
+        root_meta=None
+        if strip_root:
+            tops=[name for name in rows if '/' not in name]
+            if kind=='raw' or len(tops)!=1 or rows[tops[0]]['type']!='dir':
+                fail('去掉顶层目录仅适用于包含单一顶层文件夹的压缩包')
+            root=tops[0];root_meta=rows[root];prefix=root+'/'
+            flattened={}
+            for name,row in rows.items():
+                if name==root:continue
+                if not name.startswith(prefix):fail('归档顶层目录不一致')
+                row=dict(row,name=name[len(prefix):])
+                if row['type']=='hard':
+                    if not row['link'].startswith(prefix):fail('硬链接超出顶层目录')
+                    row['link']=row['link'][len(prefix):]
+                flattened[row['name']]=row
+            rows=flattened
         total=sum(row['size'] for row in rows.values() if row['type'] in ('file','hard'))
         report('归档路径检查完成',0,total)
         check()
@@ -155,6 +171,7 @@ def restore_archive(remote,spool,record,destination,report,stop):
                 if not stat.S_ISLNK(remote.conn.lstat(path).st_mode) or remote.conn.readlink(path)!=row['link']:
                     fail('符号链接恢复校验失败')
             for row in reversed(dirs):apply_metadata(remote,stage+'/'+row['name'],row)
+            if root_meta:apply_metadata(remote,stage,root_meta)
             check();report('发布恢复目录',done,total)
             remote.rename_entry(stage,destination,directory=True)
         except Exception as exc:
@@ -163,7 +180,7 @@ def restore_archive(remote,spool,record,destination,report,stop):
             fail(core.safe_error(exc)+'；未发布恢复目录，暂存位置：'+stage)
     return {'files':sum(r['type'] in ('file','hard') for r in rows.values()),'directories':len(dirs),'links':sum(r['type']=='link' for r in rows.values()),'bytes':total}
 
-def execute(manager,job,run,record,copy_index,target,report):
+def execute(manager,job,run,record,copy_index,target,report,strip_root=False):
     endpoints=[job['b'],*job.get('extra_targets',[])]
     with ExitStack() as stack:
         adapters=[manager.open(ep,archive=True) for ep in endpoints]
@@ -193,5 +210,5 @@ def execute(manager,job,run,record,copy_index,target,report):
             backup.stream_source(source,path,add)
             if count!=record['size'] or backup.digest_stream(spool)!=record['digest']:
                 fail('历史备份 SHA-256 或大小校验失败，未恢复任何文件')
-            result=restore_archive(dest.remote,spool,record,target['path'],report,manager.console.stop.is_set)
+            result=restore_archive(dest.remote,spool,record,target['path'],report,manager.console.stop.is_set,strip_root)
         return result
