@@ -59,6 +59,13 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual((self.root/'new/app/data.txt').stat().st_mode&0o777,0o640)
         self.assertEqual(os.readlink(self.root/'new/app/link'),'data.txt')
 
+    def test_restore_single_root_without_extra_nesting(self):
+        spool=tar_bytes()
+        result=restore.restore_archive(self.remote,spool,{'path':'backup.tar.gz','size':len(spool.getvalue())},'new',lambda *args:None,lambda:False,True)
+        self.assertEqual(result['files'],1)
+        self.assertEqual((self.root/'new/data.txt').read_bytes(),b'backup')
+        self.assertFalse((self.root/'new/app').exists())
+
     def test_no_overwrite(self):
         (self.root/'new').mkdir();(self.root/'new/keep').write_bytes(b'keep')
         with self.assertRaises(Exception):self.restore(tar_bytes())
