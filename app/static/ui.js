@@ -37,7 +37,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const x = document.createElement(tag); if (text !== undefined) x.textContent = text; if (cls) x.className = cls; return x; };
 let cfg, revision, dirty = false, managed = false, paused = false, activeView = 'overview', logText = '', refreshBusy = false, logBusy = false, lastStatus;
 let logGeneration = 0, clearingLogs = false;
-let logRecords=[],logCategory='all',logUnifiedMode='all',logUnifiedExpanded=null,logLevel='all',logQuery='';
+let logRecords=[],logCategory='all',logUnifiedMode='all',logLevel='all',logQuery='';
 const titles = {overview:'系统状态', tasksView:'任务管理', dnsView:'DNS 管理', filesView:'文件管理', terminalView:'在线终端', unifiedView:'万物同源', settings:'系统设置', logsView:'运行日志'};
 const labels = {waiting:'等待',running:'运行中',retrying:'等待重试',unchanged:'无变化',empty:'空表跳过',no_records:'无记录',baseline:'已建立基线',synced:'处理完成',recovered:'重试恢复',error:'失败'};
 let credentialEdits = {}, credentialStatus = {}, credentialValues = {}, savedConfig = null, saving = false;
@@ -239,11 +239,11 @@ function colLetter(n){let s='';for(n++;n>0;n=Math.floor((n-1)/26))s=String.fromC
 const samplePanels=new WeakMap();
 function samplePanel(task,ephemeral=false,cacheTask=null){
   if(!ephemeral&&samplePanels.has(task))return samplePanels.get(task);
-  const result=el('div',undefined,'fileTestResult outputSourceResult');result.hidden=!ephemeral;result.setAttribute('aria-live','polite');if(ephemeral)result.append(el('p','暂无数据，请先点击「读取数据」获取真实数据。','muted outputEmpty'));
-  const preview=el('div',undefined,'example realExample outputActualPreview'),label=el('b','输出结果预览（真实数据）'),code=el('div','读取数据后，这里显示实际输出内容。','sampleLines');
+  const result=el('div',undefined,'fileTestResult outputSourceResult');result.hidden=true;result.setAttribute('aria-live','polite');
+  const preview=el('div',undefined,'example realExample outputActualPreview'),label=el('b','输出结果预览（真实数据）'),code=el('div','测试文件后，这里显示实际输出内容。','sampleLines');
   preview.append(label,code);
   let requestId=0,testId=0,timer,dataListener=()=>{};
-  const test=button('读取数据',async()=>{
+  const test=button('测试文件',async()=>{
     const sig=sourceSignature(task),id=++testId;requestId++;taskSamples.delete(task);clearTimeout(timer);test.disabled=true;test.textContent='读取中…';
     result.hidden=false;result.replaceChildren(el('p','正在读取文件并解析表格…','muted'));code.textContent='正在生成真实输出预览…';
     try{
@@ -253,7 +253,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
       if(cacheTask)taskSamples.set(cacheTask,{sig:sourceSignature(cacheTask),data:r});
       draw();
     }catch(e){if(result.isConnected&&id===testId){result.replaceChildren(el('p','读取失败：'+e.message,'errorText'));code.textContent='读取失败，请修正数据来源后重新测试。';dataListener(null);}}
-    finally{if(result.isConnected&&id===testId){test.disabled=false;test.textContent='重新读取';}}
+    finally{if(result.isConnected&&id===testId){test.disabled=false;test.textContent='重新测试';}}
   },'primary testFileButton');
   function getSample(){const v=taskSamples.get(task);return v&&v.sig===sourceSignature(task)?v.data:null;}
   function draw(){
@@ -262,7 +262,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
     const head=el('div',undefined,'fileTestHead');head.append(el('span','读取成功','tag good'),el('strong',data.source));result.append(head);
     const rows=(data.samples||[]).slice(0,3),width=Math.min(data.width||0,12);
     result.append(el('small','标题行 + '+rows.length+' 行真实数据 · 共 '+data.count+' 条记录 · '+data.width+' 列','muted outputSourceMeta'));
-    if(!rows.length){result.append(el('p','读取成功，但没有找到可预览的数据行。请检查起始行和手动指定的 IP 列。','muted'));dataListener(data);update();return;}
+    if(!rows.length){result.append(el('p','读取成功，但起始行之后 A 列没有内容。','muted'));dataListener(data);update();return;}
     const scroll=el('div',undefined,'sampleTableScroll outputSourceTableScroll'),table=el('table',undefined,'sampleTable outputSourceTable'),thead=el('thead'),tr=el('tr');tr.append(el('th','标题行'));
     for(let i=0;i<width;i++){const th=el('th'),letter=el('strong',colLetter(i)),title=el('small',data.header?.[i]||'—','muted');th.append(letter,title);tr.append(th);}thead.append(tr);table.append(thead);
     const tbody=el('tbody');for(const item of rows){const row=el('tr');row.append(el('td',String(item.row)));for(let i=0;i<width;i++)row.append(el('td',item.cells[i]||'—'));tbody.append(row);}table.append(tbody);scroll.append(table);result.append(scroll);
@@ -279,7 +279,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
         const r=await api('/api/task/format-sample',{task,samples:data.samples.slice(0,3),width:data.data_width??data.width});
         if(!preview.isConnected||id!==requestId||data!==getSample())return;
         code.replaceChildren();
-        for(const line of (r.rows||[])){
+        for(const line of (r.rows||[]).slice(0,3)){
           const row=el('div',undefined,'sampleLine');row.append(el('small','第 '+line.row+' 行','muted'));
           if(Array.isArray(line.cells)&&!line.error){const cells=el('div',undefined,'tablePreviewCells');for(const value of line.cells)cells.append(el('code',value===''?'—':String(value),'tablePreviewCell'));row.append(cells);}
           else row.append(el('code',line.error||line.text,line.error?'errorText':''));code.append(row);
@@ -290,7 +290,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
   }
   if(!ephemeral){
     let lastSignature=sourceSignature(task);
-    sampleInvalidators.push(()=>{const sig=sourceSignature(task);if(sig===lastSignature)return;lastSignature=sig;requestId++;testId++;clearTimeout(timer);taskSamples.delete(task);test.disabled=false;test.textContent='读取数据';result.hidden=false;result.replaceChildren(el('p','暂无数据，数据来源配置已修改，请点击「读取数据」重新获取。','muted outputEmpty'));code.textContent='请重新读取数据后查看输出预览。';dataListener(null);});
+    sampleInvalidators.push(()=>{const sig=sourceSignature(task);if(sig===lastSignature)return;lastSignature=sig;requestId++;testId++;clearTimeout(timer);taskSamples.delete(task);test.disabled=false;test.textContent='测试文件';result.hidden=false;result.replaceChildren(el('p','数据来源配置已修改，请重新测试。','muted'));code.textContent='请重新测试文件后查看输出预览。';dataListener(null);});
   }
   const panel={test,result,preview,update,getSample,onData(fn){dataListener=typeof fn==='function'?fn:()=>{};const data=getSample();if(data)dataListener(data);}};
   if(!ephemeral){samplePanels.set(task,panel);if(getSample())draw();}
@@ -385,7 +385,7 @@ function githubPanel(profileId='default'){
   const branchWrap=labeled('GitHub 分支',branchSelect);
   const manualGrid=el('div',undefined,'formgrid githubManual');manualGrid.hidden=true;
   function renderManual(){manualGrid.replaceChildren(field('GitHub 所属账号',gh,'owner'),field('GitHub 仓库',gh,'repo'),field('GitHub 分支',gh,'branch','text','main'));}
-  const manualButton=button('手动填写',()=>{manual=!manual;manualGrid.hidden=!manual;repoWrap.hidden=manual;branchWrap.hidden=manual;manualButton.textContent=manual?'返回下拉选择':'手动填写';if(manual){++branchSerial;branchSelect.disabled=false;renderManual();}else{drawRepos();drawBranches();}},'secondary githubManualButton');const manualBar=el('div',undefined,'githubManualBar');manualBar.append(manualButton);
+  const manualButton=button('手动填写',()=>{manual=!manual;manualGrid.hidden=!manual;repoWrap.hidden=manual;branchWrap.hidden=manual;manualButton.textContent=manual?'返回下拉选择':'手动填写';if(manual){++branchSerial;branchSelect.disabled=false;renderManual();}else{drawRepos();drawBranches();}});
   repoSelect.addEventListener('change',()=>{
     const chosen=repos.find(r=>r.owner+'/'+r.name===repoSelect.value);
     if(!chosen){drawRepos();return;}
@@ -397,12 +397,9 @@ function githubPanel(profileId='default'){
   function proxyText(){return gh.proxy_mode==='relay'?'中转代理将接收 GitHub Token，且可能不支持 PUT 写入。仅使用可信代理。':gh.proxy_mode==='forward'?'填写容器可访问的 HTTP(S) 代理地址，例如 http://192.168.1.10:7890。':'当前直连。默认中转地址已预填，需手动开启。';}
   const proxyHint=el('small',proxyText(),'muted');proxyURL.append(proxyHint);
   const panel=group('GitHub 仓库','保存 Token 后手动读取仓库，再选择分支。连接检测仅执行只读请求。',token,controls,repoWrap,branchWrap,proxyMode,proxyURL,field('GitHub 请求超时（秒）',gh,'timeout','number',30));
-  panel.classList.add('githubPanel');panel.append(manualGrid);
+  panel.classList.add('githubPanel');panel.append(manualButton,manualGrid);
   drawRepos();drawBranches();
-  const connected=connectionPanel('github',panel,profileId);
-  const footer=connected.querySelector('.connectionFooter');
-  if(footer){footer.classList.add('githubConnectionFooter');footer.prepend(manualBar);}
-  return connected;
+  return connectionPanel('github',panel,profileId);
 }
 // System settings use the same saved-config folding convention as tasks.
 function settingsPanel(panel,key){
@@ -478,7 +475,7 @@ function taskMonitorPanel(task,kind='sync'){
 }
 function taskPlanPanel(task){return taskMonitorPanel(task,'dns');}
 function outputDialog(task){
- const draft=JSON.parse(JSON.stringify(task)),table=['webdav_table','local_table'].includes(draft.sync_type),fields=fieldsFor(draft),{d,body,footer}=editorModal('输出组合',task.name||'测试来源数据并设置输出字段',false,'taskOptionDialog outputOptionDialog','outputComposition.v3');
+ const draft=JSON.parse(JSON.stringify(task)),table=['webdav_table','local_table'].includes(draft.sync_type),fields=fieldsFor(draft),{d,body,footer}=editorModal('输出组合',task.name||'测试来源数据并设置输出字段',false,'taskOptionDialog outputOptionDialog');
  const source=taskSamples.get(task);if(source&&source.sig===sourceSignature(task))taskSamples.set(draft,source);
  const sample=samplePanel(draft,true,task),mode=el('select'),rows=el('div',undefined,'outputRows'),summary=el('div',undefined,'outputFixed'),structure=el('div',undefined,'outputPreview'),columnList=el('datalist');
  columnList.id='outputColumns'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -494,22 +491,20 @@ function outputDialog(task){
  sample.onData(refreshColumnOptions);
  const config=el('div',undefined,'outputFieldConfig');
  if(table){for(const [v,t] of [['all','复制全部数据（整行）'],['custom','自定义输出组合']]){const o=el('option',t);o.value=v;mode.append(o);}mode.value=draft.table_mode||'all';mode.onchange=()=>{draft.table_mode=mode.value;draw();sample.update();};config.append(el('label',undefined,'field'));const modeLabel=config.firstElementChild;modeLabel.append(el('span','输出方式'),mode);}
- summary.textContent=table?'IP 列手动指定用于识别与去重；不自动添加日期。':'IP 列手动指定并作为首项输出；不自动添加日期。';
- const ipField=editorField('IP 列（手动指定，用于识别 / 去重）','text',draft.ip_column??'');ipField.i.placeholder='例如 A 或 B';ipField.i.setAttribute('list',columnList.id);ipField.i.oninput=()=>{draft.ip_column=ipField.i.value.trim().toUpperCase();drawPreview();sample.update();};ipField.w.append(el('small','按源表中 IP 实际所在列填写；未指定前不能执行同步。','muted'));config.append(ipField.w);
+ summary.textContent=table?'日期和 IP 固定在前两列':'A 列 IP 固定为首项';
  if(!table){const x=editorField('字段分隔符','text',draft.field_separator??' ');x.i.oninput=()=>{draft.field_separator=x.i.value;sample.update();};config.append(x.w);}
  config.append(summary);fieldCard.append(config,rows,columnList);
  function drawPreview(){
-  structure.replaceChildren();
-  if(table&&mode.value==='all'){structure.append(el('span','源表全部列（原顺序）','outputChip'),el('span','IP 识别列 ['+(draft.ip_column||'?')+']','outputChip ipIdentifyChip'));}
-  else{structure.append(el('span','IP ['+(draft.ip_column||'?')+']','outputChip ipIdentifyChip'));for(const f of fields)structure.append(el('span',(f.prefix||'')+'['+(f.column||'?')+']'+(f.suffix||''),'outputChip'));}
+  structure.replaceChildren();structure.append(el('span',table?'日期':'IP','outputChip fixed'));
+  if(table)structure.append(el('span','IP','outputChip fixed'));
+  if(table&&mode.value==='all')structure.append(el('span','源表其他列（原顺序）','outputChip'));
+  else for(const f of fields)structure.append(el('span',(f.prefix||'')+'['+(f.column||'?')+']'+(f.suffix||''),'outputChip'));
  }
  function draw(){
   const all=table&&mode.value==='all';rows.replaceChildren();fieldCard.classList.toggle('outputAllMode',all);
-  fieldHead.querySelector('button').hidden=all;summary.textContent=all?'IP 列仅用于识别与去重；整行按源表原顺序复制，不添加日期。':'IP 列手动指定并作为首项输出；其余字段按下方顺序排列，不添加日期。';
+  fieldHead.querySelector('button').hidden=all;summary.textContent=table?'日期和 IP 固定在前两列':'A 列 IP 固定为首项';
   if(!all){
-   for(let j=0;j<Math.max(5,fields.length);j++){
-    const f=fields[j];
-    if(!f){const empty=el('div',undefined,'outputFieldPlaceholder');empty.setAttribute('aria-hidden','true');rows.append(empty);continue;}
+   fields.forEach((f,j)=>{
     const row=el('div',undefined,'outputFieldRow'),n=el('span',String(j+1).padStart(2,'0'),'outputOrdinal');row.append(n);
     for(const [k,label,type] of [['column','列名','text'],['prefix','前缀','text'],['suffix','后缀','text'],['decimals','小数位','number']]){
      const x=editorField(label,type,f[k]??'');if(k==='decimals'){x.i.min='0';x.i.max='15';}
@@ -519,18 +514,16 @@ function outputDialog(task){
     }
     const actions=el('div',undefined,'outputFieldActions'),up=button('↑',()=>{[fields[j-1],fields[j]]=[fields[j],fields[j-1]];draw();sample.update();}),down=button('↓',()=>{[fields[j+1],fields[j]]=[fields[j],fields[j+1]];draw();sample.update();});
     up.disabled=j===0;down.disabled=j===fields.length-1;actions.append(up,down,button('删除',()=>{fields.splice(j,1);draw();sample.update();},'danger'));row.append(actions);rows.append(row);
-   }
-
+   });
+   if(!fields.length)rows.append(el('p','暂无自定义字段，点击「添加字段」开始设置。','muted'));
   }
   drawPreview();
  }
  body.append(sourceCard,fieldCard,previewCard);draw();
  const save=button('保存组合',async()=>{
   save.disabled=true;try{
-   const ipColumn=String(draft.ip_column||'').trim().toUpperCase();if(!/^[A-Z]{1,3}$/.test(ipColumn))throw Error('请手动指定有效的 IP 列，例如 A 或 B');
    for(const f of fields){if(!String(f.column||'').trim())throw Error('请输入列名');if(f.decimals!=null&&(!Number.isInteger(f.decimals)||f.decimals<0||f.decimals>15))throw Error('小数位无效');}
-   if(!(table&&mode.value==='all')&&fields.some(f=>String(f.column||'').trim().toUpperCase()===ipColumn))throw Error(ipColumn+' 列已作为 IP 列自动输出，请从自定义字段中移除。');
-   task.ip_column=ipColumn;task.output_fields=fields;if(table)task.table_mode=mode.value;else task.field_separator=draft.field_separator??' ';
+   task.output_fields=fields;if(table)task.table_mode=mode.value;else task.field_separator=draft.field_separator??' ';
    changed();await ensureSaved();renderTasks();d.close();
   }finally{save.disabled=false;}
  },'primary');
@@ -703,7 +696,7 @@ function openTaskEditor(kind,task){
   const d=el('dialog',undefined,'recordDialog taskSettingsDialog'),shell=el('div',undefined,'taskSettingsShell'),head=el('header',undefined,'taskSettingsHeader'),heading=el('div'),title=el('h2',task.name||'任务设置'),subtitle=el('p',kind==='dns'?'DNS 任务设置 · 筛选及上传策略':'同步任务设置 · 来源、目标及监控策略','muted'),content=el('div',undefined,'taskSettingsContent'),foot=el('footer',undefined,'taskSettingsFooter'),indicator=el('span','','muted');
   heading.append(title,subtitle);const close=button('×',finish,'secondary dialogClose');close.setAttribute('aria-label','关闭任务设置');head.append(heading,close);
   const done=button('完成',finish,'primary');foot.append(indicator,done);shell.append(head,content,foot);d.append(shell);
-  d.classList.add('modernTaskDialog',kind==='dns'?'dnsTaskDialog':'syncTaskDialog');d.dataset.dialogKind='taskSettings.'+kind+'.v3';taskEditor={kind,task,d,content,title,indicator,closing:false};
+  d.classList.add('modernTaskDialog',kind==='dns'?'dnsTaskDialog':'syncTaskDialog');taskEditor={kind,task,d,content,title,indicator,closing:false};
   async function finish(){const ed=taskEditor;if(!ed||ed.d!==d||ed.closing)return;ed.closing=true;done.disabled=close.disabled=true;try{await ensureSaved();taskEditor=null;d.close();kind==='dns'?renderDnsTasks():renderTasks();}catch(e){indicator.textContent='保存失败：'+(e.message||e);indicator.classList.add('errorText');}finally{ed.closing=false;done.disabled=close.disabled=false;}}
   d.addEventListener('cancel',e=>{e.preventDefault();finish();});
   d.addEventListener('close',()=>{if(taskEditor?.d===d){taskEditor=null;kind==='dns'?renderDnsTasks():renderTasks();}});
@@ -739,7 +732,6 @@ function selectOverviewPage(name,persist=true){
   if(persist)sessionWrite('overviewGroup',quality?'quality':'overview');if(quality)requestAnimationFrame(()=>scheduleQualityRank());
 }
 function setupOverviewCollapse(){for(const id of ['syncStatusGroup','dnsStatusGroup']){const group=$(id),head=group.previousElementSibling,actions=el('div',undefined,'moduleHeadingActions');let hidden=false;try{hidden=localStorage.getItem('ipsync.collapse.'+id)==='true';}catch(_){}const b=button('',()=>{group.hidden=!group.hidden;draw();try{localStorage.setItem('ipsync.collapse.'+id,String(group.hidden));}catch(_){}});function draw(){b.textContent=group.hidden?'展开 ▾':'收起 ▴';b.setAttribute('aria-expanded',String(!group.hidden));}group.hidden=hidden;b.setAttribute('aria-controls',id);for(const child of [...head.children])if(child.matches('button'))actions.append(child);actions.append(b);head.append(actions);draw();}}
-function taskTargetPathLabel(task){return ['webdav_table','local_table'].includes(task.sync_type)?'目标表格路径':'文本目标路径';}
 function renderTasks(){
   sampleInvalidators=[];const root=$('tasks');root.replaceChildren();const groupFilter=taskGroupFilter('sync',cfg.tasks,renderTasks);
   if(!cfg.tasks.length){const p=el('section',undefined,'panel');p.append(el('p','尚未添加任务。点击右上角「添加任务」开始配置。','empty'));root.append(p);return;}
@@ -750,14 +742,14 @@ function renderTasks(){
     const subText=()=>typeName;
     const subtitle=el('small',subText());title.append(name,subtitle);identity.append(taskDragHandle(root,cfg.tasks,task,card,renderTasks),el('span',table?'▦':'▤','taskIcon'),title);
     const actions=el('div',undefined,'actions taskCardHeadActions'),body=el('div',undefined,'taskBody');
-    const enable=check('启用任务',task,'enabled',true,()=>{subtitle.textContent=subText();refreshTaskCards();});enable.classList.add('taskEnableControl');actions.append(enable,button('复制',()=>{let n=1;while(cfg.tasks.some(x=>x.name===task.name+' 副本 '+n))n++;cfg.tasks.splice(i+1,0,{...JSON.parse(JSON.stringify(task)),name:task.name+' 副本 '+n,enabled:false});renderTasks();changed();}),button('删除',async ()=>{if((await uiConfirm('删除该任务配置？不会删除远程目标文件。',{"title":"删除同步任务","confirmText":"删除任务","tone":"danger"}))){cfg.tasks.splice(i,1);renderTasks();changed();}},'danger'));head.append(identity,actions);
+    actions.append(check('启用任务',task,'enabled',true,()=>{subtitle.textContent=subText();refreshTaskCards();}),button('复制',()=>{let n=1;while(cfg.tasks.some(x=>x.name===task.name+' 副本 '+n))n++;cfg.tasks.splice(i+1,0,{...JSON.parse(JSON.stringify(task)),name:task.name+' 副本 '+n,enabled:false});renderTasks();changed();}),button('删除',async ()=>{if((await uiConfirm('删除该任务配置？不会删除远程目标文件。',{"title":"删除同步任务","confirmText":"删除任务","tone":"danger"}))){cfg.tasks.splice(i,1);renderTasks();changed();}},'danger'));head.append(identity,actions);
     samplePanel(task);
     const nameField=field('任务名称',task,'name','text','',[],()=>name.textContent=task.name||'未命名任务');
     const typeField=field('同步类型',task,'sync_type','select','github',[['github','同步到 GitHub TXT'],['webdav_table','同步到 WebDAV 表格'],['local_table','同步到本地表格']],()=>{if(['webdav_table','local_table'].includes(task.sync_type)){task.table_mode??='all';task.target_sheet??=0;task.keep='last';}renderTasks();changed();});
     const webdavField=field('WebDAV 连接组',task,'webdav_profile','select','default',profileOptions('webdav'),()=>renderTasks());
     const githubField=!table?field('GitHub 仓库组',task,'github_profile','select','default',profileOptions('github'),()=>renderTasks()):null;
     const sourcePath=pathField('源文件路径',task,'source');
-    const targetPath=pathField(taskTargetPathLabel(task),task,'target');
+    const targetPath=pathField(task.sync_type==='local_table'?'本地汇总路径（.xlsx，支持系统绝对路径）':table?'WebDAV 汇总表格路径（.xlsx）':'GitHub 目标路径',task,'target');
     const identityGrid=el('div',undefined,'formgrid syncIdentityGrid');identityGrid.append(nameField,typeField,webdavField);if(githubField)identityGrid.append(githubField);
     const pathsGrid=el('div',undefined,'formgrid syncPathGrid');pathsGrid.append(sourcePath,targetPath);
     const dataGrid=el('div',undefined,'formgrid syncDataGrid');dataGrid.append(sheetField('源工作表',task,'sheet'),field('起始行',task,'start_row','number',2));
@@ -839,7 +831,7 @@ async function downloadTable(name){
   const href=URL.createObjectURL(await r.blob()),a=el('a');a.href=href;a.download=match?decodeURIComponent(match[1]):'汇总.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),1000);
 }
 function fmt(value,kind='full'){if(!value)return '—';const d=new Date(value);if(Number.isNaN(d.getTime()))return String(value);if(kind==='time')return d.toLocaleTimeString('zh-CN',{hour12:false});if(kind==='date')return d.toLocaleDateString('zh-CN');return d.toLocaleString('zh-CN',{hour12:false});}
-function ipMetric(label,value){const box=el('div',undefined,'ipMetric');box.append(el('small',label,'muted ipMetricLabel'),el('strong',Number.isInteger(value)?value.toLocaleString('zh-CN'):'—'));box.title=({'筛选 IP 数':'最近一次成功筛选后实际选中的唯一 IP 数（已限制保留个数）','原有记录':'最近一次成功核验前的 DNS 记录数','删除记录':'最近一次成功执行实际删除的 DNS 记录数（全量上传为旧记录数）','新增记录':'最近一次成功执行实际创建的 DNS 记录数（全量上传为重建数）','最终记录':'最近一次成功核验的 DNS 记录总数','本地提取':'最近一次成功同步提取的手动指定 IP 列非空记录数（含重复）','去重':'最近一次成功同步合并时删除的重复合法 IP 行数','新增 IP 数':'最近一次成功同步新加入的唯一 IP 数量','总 IP 数':'最近一次核对的目标文件去重后有效 IP 总数'})[label];return box;}
+function ipMetric(label,value){const box=el('div',undefined,'ipMetric');box.append(el('small',label,'muted ipMetricLabel'),el('strong',Number.isInteger(value)?value.toLocaleString('zh-CN'):'—'));box.title=({'筛选 IP 数':'最近一次成功筛选后实际选中的唯一 IP 数（已限制保留个数）','原有记录':'最近一次成功核验前的 DNS 记录数','删除记录':'最近一次成功执行实际删除的 DNS 记录数（全量上传为旧记录数）','新增记录':'最近一次成功执行实际创建的 DNS 记录数（全量上传为重建数）','最终记录':'最近一次成功核验的 DNS 记录总数','本地提取':'最近一次成功同步提取的非空 A 列记录数（含重复）','去重':'最近一次成功同步合并时删除的重复合法 IP 行数','新增 IP 数':'最近一次成功同步新加入的唯一 IP 数量','总 IP 数':'最近一次核对的目标文件去重后有效 IP 总数'})[label];return box;}
 let lastDnsOverview='';
 let qualityData=null, qualitySource='', qualityBusy=false, qualityLoadSerial=0;
 let qualityRankPage=1,qualityRankKey='',qualityRankLayout=null,qualityRankFrame=0,qualityRankObserver=null;
@@ -1161,8 +1153,7 @@ function parseLogRecords(raw){
     const [,time,rawLevel,msg]=match,level=rawLevel==='WARN'?'WARNING':rawLevel,bracket=/^\[([^\]]+)\]\s*(.*)$/.exec(msg);
     let category='system',source='系统',message=msg,unifiedMode=null;
     const unified=/^\[万物同源\]\[(压缩上传|单向同步|双向同步)\]\s*(.*)$/.exec(msg);
-    if(unified){category='unified';unifiedMode=unifiedModes[unified[1]];const task=/^\[([^\]]+)\]\s*(.*)$/.exec(unified[2]);source=unified[1]+(task?' · '+task[1]:'');message=(task?task[2]:unified[2]).replace(/^[：:\s]+/,'');}
-    else if(bracket&&/^万物同源$/i.test(bracket[1])){category='unified';const legacy=/^(.+?)[：:]\s*(.*)$/.exec(bracket[2]);source='万物同源'+(legacy?' · '+legacy[1]:'');message=legacy?legacy[2]:bracket[2];}
+    if(unified){category='unified';unifiedMode=unifiedModes[unified[1]];source=unified[1];message=unified[2];}
     else if(bracket&&/^DNS(?:\s|$)/i.test(bracket[1])){category='dns';source=bracket[1].replace(/^DNS\s*/i,'')||'DNS';message=bracket[2];}
     else if(bracket){category='sync';source=bracket[1].replace(/^同步\s*/,'')||'同步任务';message=bracket[2];}
     else if(/^DNS(?:\s|状态)/i.test(msg)){category='dns';source='DNS';}
@@ -1175,7 +1166,6 @@ function currentVisibleLogs(){
 }
 const logTableSort=uiTableSortState('runtimeLogs',['category','source','message','level','time'],'time',false);
 function drawLogs(){
-  if(logUnifiedExpanded===null)logUnifiedExpanded=uiPreference('logs.unifiedExpanded',true)!==false;
   const state=getSharedPageState('runtimeLogs'),tbody=$('logs'),categories={sync:'同步任务',dns:'DNS 任务',unified:'万物同源',system:'系统'},levels={DEBUG:'调试',INFO:'信息',WARNING:'警告',ERROR:'错误',CRITICAL:'严重',UNKNOWN:'未知'};
   const filtered=currentVisibleLogs();
   const columns=[['分类','category'],['任务 / 来源','source'],['日志内容','message'],['级别','level'],['时间','time']];
@@ -1191,7 +1181,7 @@ function drawLogs(){
   $('logCount').textContent=filtered.length+' 条';
   $('logPager').replaceChildren(listPager(filtered.length,state,drawLogs));
   for(const tab of document.querySelectorAll('[data-log-category]')){const active=tab.dataset.logCategory===logCategory;tab.classList.toggle('active',active);tab.setAttribute('aria-pressed',String(active));}
-  const showUnified=logCategory==='unified',wrap=$('unifiedLogControl'),subnav=$('unifiedLogModes'),toggle=$('toggleUnifiedLogModes');if(wrap)wrap.hidden=!showUnified;if(subnav)subnav.hidden=!showUnified||!logUnifiedExpanded;if(toggle){toggle.textContent=logUnifiedExpanded?'收起类型 ▴':'展开类型 ▾';toggle.setAttribute('aria-expanded',String(!!logUnifiedExpanded));}
+  const subnav=$('unifiedLogModes');if(subnav)subnav.hidden=logCategory!=='unified';
   for(const tab of document.querySelectorAll('[data-log-unified-mode]')){const active=logCategory==='unified'&&tab.dataset.logUnifiedMode===logUnifiedMode;tab.classList.toggle('active',active);tab.setAttribute('aria-pressed',String(active));}
 }
 async function logs(){if(logBusy||clearingLogs)return;logBusy=true;const generation=logGeneration;try{const p=await api('/api/logs');if(generation!==logGeneration)return;const next=p.text||'';if(next===logText&&$('logs').dataset.ready)return;logText=next;logRecords=parseLogRecords(next);$('logs').dataset.ready='1';drawLogs();}finally{logBusy=false;}}
@@ -1232,10 +1222,10 @@ function theme(dark){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.5 0 0 1 9.7 3
 let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark');let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);initNavigation();setupOverviewCollapse();selectOverviewPage(sessionRead('overviewGroup'),false);for(const id of ['tasks','dnsTasks','statusList','dnsStatusList']){const node=$(id);new MutationObserver(()=>paginateRendered(node)).observe(node,{childList:true});}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go)));
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
-on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{logCategory=tab.dataset.logCategory;if(logCategory==='unified')logUnifiedMode='all';getSharedPageState('runtimeLogs').page=1;drawLogs();});for(const tab of document.querySelectorAll('[data-log-unified-mode]'))tab.addEventListener('click',()=>{logCategory='unified';logUnifiedMode=tab.dataset.logUnifiedMode;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('toggleUnifiedLogModes').addEventListener('click',()=>{logUnifiedExpanded=!logUnifiedExpanded;uiRemember('logs.unifiedExpanded',logUnifiedExpanded);drawLogs();});$('logLevel').addEventListener('change',()=>{logLevel=$('logLevel').value;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logSearch').addEventListener('input',()=>{logQuery=$('logSearch').value.trim().toLowerCase();getSharedPageState('runtimeLogs').page=1;drawLogs();});
+on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{logCategory=tab.dataset.logCategory;if(logCategory==='unified')logUnifiedMode='all';getSharedPageState('runtimeLogs').page=1;drawLogs();});for(const tab of document.querySelectorAll('[data-log-unified-mode]'))tab.addEventListener('click',()=>{logCategory='unified';logUnifiedMode=tab.dataset.logUnifiedMode;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logLevel').addEventListener('change',()=>{logLevel=$('logLevel').value;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logSearch').addEventListener('input',()=>{logQuery=$('logSearch').value.trim().toLowerCase();getSharedPageState('runtimeLogs').page=1;drawLogs();});
 on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('themePalette',themePaletteDialog);on('dismissNotice',hideNotice);on('refreshLogs',logs);on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy([...currentVisibleLogs()].reverse().map(r=>[r.time,({DEBUG:'调试',INFO:'信息',WARNING:'警告',ERROR:'错误',CRITICAL:'严重',UNKNOWN:'未知'})[r.level],r.category==='system'?'': '['+(r.category==='dns'?'DNS ':r.category==='unified'?'万物同源 ':'')+r.source+']',r.message].filter(Boolean).join(' ')).join('\n')));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
 on('saveDns',save);on('autoSaveStatus',ensureSaved);on('addDnsTask',addDnsTask);
-on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',ip_column:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
+on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
 
 const migrationGroups=[
  ['在线终端',[['hosts','主机管理与分组'],['terminalPrefs','终端配置（字体、主题、光标等）'],['terminalFunctions','终端功能（默认主机、布局、快捷入口）'],['terminalCommands','快速命令与分组']]],
@@ -1441,7 +1431,7 @@ function dnsDataDialog(t){
 function renderDnsTasks(){const root=$('dnsTasks');if(!root||!cfg)return;root.replaceChildren();const groupFilter=taskGroupFilter('dns',cfg.dns_tasks||[],renderDnsTasks);if(!cfg.dns_tasks?.length){root.append(el('p','暂无 DNS 任务。请先在系统设置中配置 Cloudflare 托管域名，再添加任务。','empty panel'));return;}
   for(const [i,t] of cfg.dns_tasks.entries()){if(!taskGroupMatches(t,groupFilter))continue;
     const card=el('article',undefined,'task'),head=el('div',undefined,'taskHead'),identity=el('div',undefined,'taskIdentity'),title=el('div'),summary=dnsTaskTitle(t),name=summary.querySelector('.dnsSummaryName'),status=el('small','等待执行');status.dataset.dnsStatus=t.name;title.append(summary,status);summary.classList.add('dnsCardTitle');identity.append(taskDragHandle(root,cfg.dns_tasks,t,card,renderDnsTasks),el('span','◎','taskIcon'),title);const acts=el('div',undefined,'actions taskCardHeadActions'),body=el('div',undefined,'taskBody');
-    const enable=check('启用任务',t,'enabled',false,refreshTaskCards);enable.classList.add('taskEnableControl');acts.append(enable,button('复制',()=>{let n=1;while(cfg.dns_tasks.some(x=>x.name===t.name+' 副本 '+n))n++;cfg.dns_tasks.splice(i+1,0,{...JSON.parse(JSON.stringify(t)),name:t.name+' 副本 '+n,enabled:false});changed();renderDnsTasks();}),button('删除',async ()=>{if((await uiConfirm('删除 DNS 任务配置？不会删除 Cloudflare 记录。',{"title":"删除 DNS 任务","confirmText":"删除任务","tone":"danger"}))){cfg.dns_tasks.splice(i,1);renderDnsTasks();changed();}},'danger'));head.append(identity,acts);card.append(head);
+    acts.append(check('启用任务',t,'enabled',false,refreshTaskCards),button('复制',()=>{let n=1;while(cfg.dns_tasks.some(x=>x.name===t.name+' 副本 '+n))n++;cfg.dns_tasks.splice(i+1,0,{...JSON.parse(JSON.stringify(t)),name:t.name+' 副本 '+n,enabled:false});changed();renderDnsTasks();}),button('删除',async ()=>{if((await uiConfirm('删除 DNS 任务配置？不会删除 Cloudflare 记录。',{"title":"删除 DNS 任务","confirmText":"删除任务","tone":"danger"}))){cfg.dns_tasks.splice(i,1);renderDnsTasks();changed();}},'danger'));head.append(identity,acts);card.append(head);
     const base=el('div',undefined,'formgrid'),zones=[['','请选择域名'],...(profileSettings('cloudflare',t.cloudflare_profile).zones||[]).map(z=>[z.id,z.name])];if(t.zone_id&&!zones.some(z=>z[0]===t.zone_id))zones.push([t.zone_id,'未选择的旧域名（请重新选择）']);
     const profileId=t.cloudflare_profile||'default', sig=cfSignature(profileId), direct=dnsTaskRecordCache.get(profileId), settingsCache=cfCache.get(profileId);
     const cache=direct?.signature===sig?direct:settingsCache?.signature===sig?settingsCache:null;
@@ -1959,7 +1949,7 @@ const extPreview=p=>/\.(pdf|png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(p);
 const editorsCall=(action,extra={},signal)=>api('/api/editors',{action,...extra},signal);
 // Shared group manager. Creating a group is independent of selection.
 function groupManager(title,model){const {d,body,footer}=editorModal(title,'');d.classList.add('groupManagerDialog');let busy=false,editing=null;const toolbar=el('div',undefined,'groupManagerToolbar'),table=el('div',undefined,'groupManagerList'),form=el('div',undefined,'groupManagerForm'),name=el('input'),label=el('label',undefined,'field'),message=el('p','','errorText');name.placeholder='请输入分组名称';name.maxLength=64;label.append(el('span','分组名称'),name);const formActions=el('div',undefined,'actions'),save=button('保存',submit,'primary'),cancel=button('取消',()=>{form.hidden=true;});formActions.append(cancel,save);form.append(label,formActions,message);form.hidden=true;body.append(toolbar,form,table);const create=button('＋ 创建分组',()=>openForm(null),'primary');toolbar.append(create);if(model.assign&&model.selected?.()){const move=button('移动已选项目',async()=>{const {d:pick,body:pb,footer:pf}=editorModal('移动到分组','');const sel=el('select');for(const g of ['',...model.groups()]){const o=el('option',g||'默认');o.value=g;sel.append(o);}pb.append(sel);pf.append(button('取消',()=>pick.close()),button('确定',async()=>{await model.assign(sel.value);pick.close();render();},'primary'));},'secondary');toolbar.append(move);}footer.append(button('关闭',()=>d.close()));function openForm(group){editing=group;name.value=group||'';message.textContent='';form.hidden=false;name.focus();}async function submit(){if(busy)return;const value=name.value.trim();if(!value||value.length>64||/^[Dd]efault$/.test(value)||value==='默认'){message.textContent='请输入有效的分组名称（默认分组保留）';return;}if(value!==editing&&model.groups().includes(value)){message.textContent='分组已存在';return;}busy=true;save.disabled=true;try{await model.change(editing===null?'create':'rename',value,editing);form.hidden=true;render();}catch(e){message.textContent=e.message;}finally{busy=false;save.disabled=false;}}name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();submit();}});function render(){table.replaceChildren();const header=el('div',undefined,'groupManagerRow groupManagerHead');header.append(el('span','名称'),el('span','数量'),el('span','操作'));table.append(header);for(const g of ['',...model.groups()]){const row=el('div',undefined,'groupManagerRow'),title=el('div',undefined,'groupManagerName');title.append(el('strong',g||'默认'));if(!g)title.append(el('span','默认','groupDefaultBadge'));const acts=el('div',undefined,'actions');const edit=button('编辑',()=>openForm(g)),del=button('删除',async()=>{if(busy)return;if(!await uiConfirm('删除分组「'+g+'」？其中项目将移至默认分组，不会删除项目。',{title:'删除分组',confirmText:'删除',tone:'danger'}))return;busy=true;try{await model.change('delete',g,null);render();}finally{busy=false;}},'danger');edit.disabled=del.disabled=!g;acts.append(edit,del);row.append(title,el('span',String(model.count(g)),'muted'),acts);table.append(row);}}render();return d;}
-function editorModal(title,subtitle,keepOnMinimize=false,extraClass='',layoutKind=null){const d=el('dialog',undefined,'externalEditorDialog');const classes=String(extraClass||'').trim().split(/\s+/).filter(Boolean);if(classes.length)d.classList.add(...classes);d.dataset.dialogKind=layoutKind||(extraClass==='sharedFilePicker'?'sharedFilePicker.v2':'editor.'+uiLayoutHash(title));const head=el('header',undefined,'externalEditorHead'),h=el('div');h.append(el('h2',title),el('p',subtitle,'muted'));head.append(h,button('×',()=>d.close(),'secondary'));const body=el('div',undefined,'externalEditorBody'),footer=el('footer',undefined,'externalEditorFoot');d.append(head,body,footer);d.addEventListener('close',()=>{if(!keepOnMinimize||d.dataset.mediaMinimized!=='true')d.remove();});document.body.append(d);d.showModal();return {d,body,footer};}
+function editorModal(title,subtitle,keepOnMinimize=false,extraClass=''){const d=el('dialog',undefined,'externalEditorDialog');const classes=String(extraClass||'').trim().split(/\s+/).filter(Boolean);if(classes.length)d.classList.add(...classes);d.dataset.dialogKind=extraClass==='sharedFilePicker'?'sharedFilePicker.v2':'editor.'+uiLayoutHash(title);const head=el('header',undefined,'externalEditorHead'),h=el('div');h.append(el('h2',title),el('p',subtitle,'muted'));head.append(h,button('×',()=>d.close(),'secondary'));const body=el('div',undefined,'externalEditorBody'),footer=el('footer',undefined,'externalEditorFoot');d.append(head,body,footer);d.addEventListener('close',()=>{if(!keepOnMinimize||d.dataset.mediaMinimized!=='true')d.remove();});document.body.append(d);d.showModal();return {d,body,footer};}
 function editorField(label,type,value=''){const w=el('label',undefined,'field'),i=el('input');i.type=type;i.value=value;i.autocomplete='off';w.append(el('span',label),i);if(type==='password')serverSecret(i,'请输入'+label);return {w,i};}
 let editorPageLoading=false,editorPageReady=false;
 async function editorSettings(){
@@ -2491,7 +2481,7 @@ on('fmOpenWith',()=>fmOpenWith(fmChosen()[0]));on('fmQueueAudio',fmAddSelectedAu
 // V1.9.8: contextual help, without occupying a toolbar slot.
 const pageHelpContent={
  overview:['运行总览',[['任务状态','查看普通同步、DNS 任务的最近执行结果、下次执行时间与统计；可手动执行、预览或查看历史。'],['优选统计','切换顶部「优选统计」页面，选择数据来源和周期后读取统计；可查看国家明细、复制或删除记录。'],['自动同步流程','从 WebDAV 表格提取数据，自定义组合并去重，写入 GitHub 文本、WebDAV 或本地汇总表格。']]],
- tasksView:['任务管理',[['输出规则','手动指定 IP 所在列，按指定顺序拼接其他列，空字段自动跳过。'],['任务操作','拖动卡片排序；设置中可配置源文件、目标路径、监控策略与输出列。输入结束离开输入框即自动保存，开关及选项修改立即保存。']]],
+ tasksView:['任务管理',[['输出规则','固定读取 A 列 IP，按指定顺序拼接其他列，空字段自动跳过。'],['任务操作','拖动卡片排序；设置中可配置源文件、目标路径、监控策略与输出列。输入结束离开输入框即自动保存，开关及选项修改立即保存。']]],
  dnsView:['DNS 管理',[['先预览，再启用自动同步','DNS 任务仅管理选定域名、记录名称及类型。按日期优先、同日网速降序筛选。'],['上传策略','保守上传保留相同 IP，全量上传重建记录组。无符合条件的 IP 时保留原记录，数量不足时用符合保护规则的旧 IP 补足。'],['任务设置','拖动卡片排序；输入结束离开输入框即自动保存，开关及选项修改立即保存。历史记录可查看变更前后 IP。']]],
  filesView:['文件管理',[['多窗口工作区','选择已保存的 WebDAV 或 GitHub 连接，支持多窗口浏览、文件与文件夹上传、下载、复制及移动。'],['打开与预览','文本、表格使用内置或可选在线编辑器；点击音频、视频文件可在线播放，支持格式取决于浏览器。'],['传输保护','同名文件不会自动覆盖。跨存储移动先复制并校验，再安全删除源文件。']]],
  settings:['系统设置',[['连接与运行','管理 WebDAV、GitHub、Cloudflare 连接组、监控策略和编辑器服务。'],['保存与备份','完成当前输入或选择后自动保存配置；可在高级设置导入或导出配置。导出文件可能包含认证信息，请妥善保管。']]],
