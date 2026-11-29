@@ -23,6 +23,7 @@ from unified_watch import Watch
 LIMIT = 128 * 1024 * 1024
 MAX_ENTRIES = 1000
 MODES = ('archive', 'oneway', 'twoway')
+MODE_LABELS = {'archive':'压缩上传', 'oneway':'单向同步', 'twoway':'双向同步'}
 SERVICES = ('local', 'server', 'github', 'webdav')
 
 
@@ -743,12 +744,18 @@ class Manager:
                         break
             if picked is None:
                 self.wake.wait(1);self.wake.clear();continue
+            mode_label=MODE_LABELS.get(draft.get('mode'), '万物同源')
+            core.LOG.info('[万物同源][%s] %s：开始执行%s',mode_label,draft['name'],'（手动）' if draft.get('_force_full') else '（计划/监控）')
             try:
                 baseline,conflicts,changed,message=self.execute(draft,resolution)
                 result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0))
+                if conflicts:
+                    core.LOG.warning('[万物同源][%s] %s：检测到 %s 项冲突：%s',mode_label,draft['name'],len(conflicts),'、'.join(conflicts[:5]))
+                else:
+                    core.LOG.info('[万物同源][%s] %s：执行完成，%s，变更 %s 项',mode_label,draft['name'],message,changed)
             except Exception as exc:
                 result=dict(state='error',message=core.safe_error(exc))
-                core.LOG.warning('[万物同源] %s: %s',draft['name'],result['message'])
+                core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
             with self.lock:
                 j=self.jobs[picked];j.update(result,last=int(time.time()))
                 if draft.get('plan_source','legacy')!='legacy':
