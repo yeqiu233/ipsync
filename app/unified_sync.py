@@ -792,45 +792,68 @@ class Manager:
         return 3600 if len(ws)==(1 if j['mode']=='oneway' else 2) and all(w.ready for w in ws) else max(15,j['interval'])
 
     def loop(self):
-        while not self.console.stop.is_set():
-            batch=[]
-            try:config=self.read_plans()
-            except Exception:config=self.plan_config
-            with self.lock:
-                now=time.monotonic()
-                for ident,j in self.jobs.items():
-                    if ident in self.busy:continue
-                    try:plan=task_plan.resolve(j,config)
-                    except ValueError:plan={'mode':'manual','interval':1800,'times':[]}
-                    if plan and j['enabled']:
-                        prior=self.plan_deadlines.get(ident)
-                        if not prior or prior[0]!=plan:
-                            self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
-                        planned_due=self.plan_deadlines[ident][1]
-                        j['next_plan']=None if planned_due==float('inf') else time.time()+max(0,planned_due-now)
-                    else:
-                        self.plan_deadlines.pop(ident,None);planned_due=float('inf');j['next_plan']=None
-                    if plan:self.drop_watch(ident)
-                    else:self.monitor(ident,j)
-                    remote=any(j[x]['service']!='local' for x in ('a','b'))
-                    gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 30 if remote else 2
-                    due=self.events.get(ident,float('inf'))<=now and not self.failures.get(ident) and now>=self.last_run.get(ident,-1e9)+gap
-                    if ident in self.queued or (j['enabled'] and ((plan is not None and now>=planned_due and now>=self.next.get(ident,0)) or (plan is None and j['mode']!='archive' and (now>=self.next.get(ident,0) or due)))):
-                        if batch and (len(batch)>=self.parallel_limit or not all(self.parallel_safe(j,item[1]) for item in batch)):continue
-                        if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
-                        picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy.add(ident);self.last_run[ident]=now
-                        j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if due and not manual and now<self.next.get(ident,0) else []
-                        batch.append((picked,draft,resolution))
-                        if j['mode']!='archive' or len(batch)>=self.parallel_limit:break
-            if not batch:
-                self.wake.wait(1);self.wake.clear();continue
-            if len(batch)==1:self.run_one(*batch[0])
-            else:
-                # Hold the shared writer gate for the entire parallel batch. Workers only operate on disjoint endpoints.
-                with self.console.file_write_lock,ThreadPoolExecutor(max_workers=len(batch)) as pool:
-                    for _,draft,_ in batch:draft['_archive_parallel']=True
-                    futures=[pool.submit(self.run_one,*item) for item in batch]
-                    for future in futures:future.result()
+        # Only the scheduler owns the shared writer gate. Archive workers may
+        # run concurrently while it is held; regular file writes and sync remain exclusive.
+        active={};gate=False
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            try:
+                while not self.console.stop.is_set():
+                    for ident,(future,_) in list(active.items()):
+                        if not future.done():continue
+                        try:future.result()
+                        except Exception as exc:
+                            core.LOG.error('压缩任务工作线程异常：%s',core.safe_error(exc))
+                            with self.lock:
+                                self.busy.discard(ident)
+                                if ident in self.jobs:self.jobs[ident].update(state='error',message=core.safe_error(exc))
+                        active.pop(ident,None)
+                    if gate and not active:
+                        self.console.file_write_lock.release();gate=False
+                    batch=[]
+                    try:config=self.read_plans()
+                    except Exception:config=self.plan_config
+                    with self.lock:
+                        now=time.monotonic()
+                        for ident,j in self.jobs.items():
+                            if ident in self.busy or ident in active:continue
+                            try:plan=task_plan.resolve(j,config)
+                            except ValueError:plan={'mode':'manual','interval':1800,'times':[]}
+                            if plan and j['enabled']:
+                                prior=self.plan_deadlines.get(ident)
+                                if not prior or prior[0]!=plan:
+                                    self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
+                                planned_due=self.plan_deadlines[ident][1]
+                                j['next_plan']=None if planned_due==float('inf') else time.time()+max(0,planned_due-now)
+                            else:
+                                self.plan_deadlines.pop(ident,None);planned_due=float('inf');j['next_plan']=None
+                            if plan:self.drop_watch(ident)
+                            else:self.monitor(ident,j)
+                            remote=any(j[x]['service']!='local' for x in ('a','b'))
+                            gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 30 if remote else 2
+                            due=self.events.get(ident,float('inf'))<=now and not self.failures.get(ident) and now>=self.last_run.get(ident,-1e9)+gap
+                            if ident in self.queued or (j['enabled'] and ((plan is not None and now>=planned_due and now>=self.next.get(ident,0)) or (plan is None and j['mode']!='archive' and (now>=self.next.get(ident,0) or due)))):
+                                peers=[entry[1] for entry in active.values()]+[item[1] for item in batch]
+                                if peers and (len(peers)>=self.parallel_limit or not all(self.parallel_safe(j,peer) for peer in peers)):continue
+                                if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
+                                picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy.add(ident);self.last_run[ident]=now
+                                j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if due and not manual and now<self.next.get(ident,0) else []
+                                batch.append((picked,draft,resolution))
+                                if j['mode']!='archive' or len(active)+len(batch)>=self.parallel_limit:break
+                    if not batch:
+                        self.wake.wait(1);self.wake.clear();continue
+                    if batch[0][1]['mode']!='archive':
+                        self.run_one(*batch[0]);continue
+                    if not gate:
+                        self.console.file_write_lock.acquire();gate=True
+                    for item in batch:
+                        ident,draft,_=item;draft['_archive_parallel']=True
+                        active[ident]=(pool.submit(self.run_one,*item),draft)
+            finally:
+                # Wait for archive workers before releasing exclusivity on shutdown.
+                for future,_ in active.values():
+                    try:future.result()
+                    except Exception as exc:core.LOG.error('压缩任务退出异常：%s',core.safe_error(exc))
+                if gate:self.console.file_write_lock.release()
 
     def run_one(self,picked,draft,resolution):
         mode_label=MODE_LABELS.get(draft.get('mode'), '万物同源')
