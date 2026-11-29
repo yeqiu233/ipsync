@@ -19,6 +19,7 @@ import storage_manager as sm
 import file_manage as fm
 import task_plan
 import archive_backup
+import archive_restore
 import yaml
 from datetime import datetime
 from unified_watch import Watch
@@ -323,6 +324,13 @@ class Manager:
         try:self.parallel_limit=max(1,min(4,int(json.loads(self.parallel_path.read_text(encoding='utf-8')).get('limit',2))))
         except (OSError,ValueError,TypeError,AttributeError):self.parallel_limit=2
         self.queued={}
+        self.restore_path=console.data/'archive-restores.json'
+        try:self.restores=json.loads(self.restore_path.read_text(encoding='utf-8'))
+        except (OSError,ValueError):self.restores={}
+        if not isinstance(self.restores,dict):self.restores={}
+        for record in self.restores.values():
+            if record.get('state') in ('waiting','running'):record.update(state='error',message='服务重启，恢复已中断；请检查暂存目录后重新恢复')
+        self.restore_queue=[]
         if self.path.exists():
             raw=json.loads(self.path.read_text(encoding='utf-8'))
             if not isinstance(raw,dict):err('万物同源任务文件格式无效')
@@ -511,6 +519,63 @@ class Manager:
     def public(self,j):
         return {k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','archive_history')}
 
+    def persist_restores(self):
+        core.atomic_write(self.restore_path,json.dumps(self.restores,ensure_ascii=False).encode())
+
+    def queue_restore(self,obj):
+        if obj.get('confirm') is not True:err('请确认恢复操作')
+        target=self.endpoint(obj.get('target'))
+        if target['service']!='server' or not target['path']:err('请选择 VPS 上尚不存在的恢复目录')
+        if sm.saved(self.console,target,'server').get('protocol')!='sftp':err('一键恢复仅支持 SFTP/SSH VPS')
+        with self.lock:
+            job=self.jobs.get(obj.get('id'))
+            if not job or job.get('mode')!='archive':err('找不到压缩任务')
+            if job['id'] in self.busy:err('备份任务正在执行，请完成后再恢复')
+            stamp=obj.get('stamp');slot=obj.get('slot');digest=obj.get('digest');copy_index=obj.get('copy_index',0)
+            if not isinstance(stamp,str) or type(slot) is not int or not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest):err('备份记录无效')
+            if type(copy_index) is not int or not 0<=copy_index<1+len(job.get('extra_targets',[])):err('请选择备份来源')
+            run=next((x for x in job.get('archive_history',[]) if x.get('stamp')==stamp),None)
+            record=next((x for x in (run or {}).get('files',[]) if x.get('slot')==slot and x.get('digest')==digest),None)
+            if not record:err('备份记录已清理或发生变化，请刷新')
+            for other in self.jobs.values():
+                if other.get('enabled') and any(self.endpoint_conflict(target,ep) for ep in self.job_endpoints(other)):
+                    err('恢复目录与已启用任务路径重叠，请先暂停相关任务')
+            if any(x.get('state') in ('waiting','running') for x in self.restores.values()):err('已有恢复任务正在排队或运行')
+            ident=secrets.token_hex(10)
+            self.restores[ident]={'id':ident,'job_id':job['id'],'name':job['name'],'path':target['path'],'profile_id':target['profile_id'],'state':'waiting','message':'等待独占恢复','time':int(time.time()),'bytes':0,'total':0}
+            for key in list(self.restores)[:-50]:
+                if self.restores[key].get('state') not in ('waiting','running'):self.restores.pop(key)
+            self.persist_restores()
+            self.restore_queue.append((ident,copy.deepcopy(job),copy.deepcopy(run),copy.deepcopy(record),copy_index,target))
+            self.wake.set()
+            return {'restore':copy.deepcopy(self.restores[ident])}
+
+    def run_restore(self,item):
+        ident,job,run,record,copy_index,target=item
+        last=0
+        def report(message,done=0,total=0):
+            nonlocal last
+            now=time.monotonic()
+            with self.lock:
+                status=self.restores[ident]
+                if status.get('message')==message and now-last<.5:return
+                last=now;status.update(message=message,bytes=done,total=total)
+        with self.lock:
+            self.restores[ident].update(state='running',message='正在检查恢复条件');self.persist_restores()
+        try:
+            with self.console.file_write_lock:
+                with self.lock:
+                    if any(other.get('enabled') and any(self.endpoint_conflict(target,ep) for ep in self.job_endpoints(other)) for other in self.jobs.values()):
+                        err('恢复目录与已启用任务重叠，请先暂停相关任务')
+                result=archive_restore.execute(self,job,run,record,copy_index,target,report)
+            final=dict(state='success',message='恢复完成，已校验文件内容',result=result)
+        except Exception as exc:
+            final=dict(state='error',message=core.safe_error(exc))
+        with self.lock:
+            self.restores[ident].update(final,finished=int(time.time()))
+            self.persist_restores()
+        core.LOG.info('[备份恢复] %s：%s',job['name'],final['message'])
+
     def handle(self,obj):
         action=obj.get('action')
         if action=='connections':return self.connections()
@@ -522,6 +587,14 @@ class Manager:
                     core.atomic_write(self.parallel_path,json.dumps({'limit':limit}).encode())
                     self.parallel_limit=limit;self.wake.set()
                 return {'limit':self.parallel_limit}
+        if action=='restore_start':return self.queue_restore(obj)
+        if action=='restore_status':
+            with self.lock:
+                if obj.get('restore_id'):
+                    result=self.restores.get(obj['restore_id'])
+                    if not result:err('找不到恢复记录')
+                    return {'restore':copy.deepcopy(result)}
+                return {'restores':copy.deepcopy(list(self.restores.values())[::-1])}
         if action=='archive_history':
             with self.lock:
                 job=self.jobs.get(obj.get('id'))
@@ -809,6 +882,14 @@ class Manager:
                         active.pop(ident,None)
                     if gate and not active:
                         self.console.file_write_lock.release();gate=False
+                    restore=None
+                    with self.lock:
+                        if self.restore_queue and not active:restore=self.restore_queue.pop(0)
+                        waiting_restore=bool(self.restore_queue)
+                    if restore:
+                        self.run_restore(restore);continue
+                    if waiting_restore:
+                        self.wake.wait(1);self.wake.clear();continue
                     batch=[]
                     try:config=self.read_plans()
                     except Exception:config=self.plan_config
