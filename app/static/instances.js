@@ -1,7 +1,7 @@
 'use strict';
 /* Server-persisted instance directory; each origin retains its own login and API. */
 (()=>{
-const KEY='ipsync.instances.v1', PREFIX='#ipsync-instances=', MAX=20;
+const KEY='ipsync.instances.v1', RECEIPTS=KEY+'.receipts', PREFIX='#ipsync-instances=', MAX=20;
 const current=location.origin;
 const node=id=>document.getElementById(id);
 const create=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;};
@@ -48,14 +48,21 @@ async function persist(next){
  catch(e){registryBusy=false;await loadRegistry(false).catch(()=>{});throw e;}finally{registryBusy=false;}
 }
 window.ipInstances={exportList:async()=>{await loadRegistry(false);return instances.map(x=>({...x}));},importList:async(list)=>{await loadRegistry(false);await persist(list);}};
-function encode(list){return PREFIX+encodeURIComponent(JSON.stringify({v:1,instances:list}));}
+function encode(list,source=current,returning=false){return PREFIX+encodeURIComponent(JSON.stringify({v:1,instances:list,source,returning}));}
+// Remember the actual list received from a peer, not the locally reordered list.
+function readReceipts(){try{return JSON.parse(localStorage.getItem(RECEIPTS)||'{}')||{};}catch{return {};}}
+function rememberReceipt(source,list){if(!source||source===current)return;try{const all=readReceipts();all[source]=list;for(const key of Object.keys(all))if(!instances.some(x=>x.origin===key))delete all[key];localStorage.setItem(RECEIPTS,JSON.stringify(all));}catch{}}
+function outbound(target){let known;try{known=cleanList(readReceipts()[target]);}catch{}if(known&&known.some(x=>x.origin===target)&&known.some(x=>x.origin===current)&&same(instances,known)&&same(known,instances))return encode(known,current,true);return encode(instances);}
 function decode(hash){
  if(!hash.startsWith(PREFIX)||hash.length>16000)return null;
  const x=JSON.parse(decodeURIComponent(hash.slice(PREFIX.length)));
  if(x.v!==1)throw Error('实例列表版本无效');
  const list=cleanList(x.instances);
  if(!list.some(y=>y.origin===current))throw Error('传入列表不包含当前实例');
- return list;
+ let source=null;
+ if(typeof x.source==='string'){source=normalizeOrigin(x.source);if(source===current||!list.some(y=>y.origin===source))throw Error('传入来源无效');}
+ else if(list.length===2)source=list.find(y=>y.origin!==current)?.origin||null;
+ return {list,source,returning:x.returning===true};
 }
 function same(a,b){const known=new Set(b.map(x=>x.origin));return a.every(x=>known.has(x.origin));}
 function closePopover(){node('instancePopover').hidden=true;node('instanceToggle').setAttribute('aria-expanded','false');}
@@ -85,7 +92,7 @@ async function switchTo(origin,dialog){
   // The address was already explicitly trusted when added or imported.
   await ensureSaved();
   if(hasBusyFiles())throw Error('有文件操作正在执行，请完成后再切换');
-  const fragment=encode(instances);if(fragment.length>16000)throw Error('实例列表过长，请缩短名称或地址');
+  const fragment=outbound(origin);if(fragment.length>16000)throw Error('实例列表过长，请缩短名称或地址');
   const destination=item.origin+'/'+fragment;
   if(window.ipSyncDesktopNavigation===true&&window.chrome?.webview){window.chrome.webview.postMessage({type:'ipsync-backend-switch',destination});}else location.assign(destination);
  }finally{switching=false;render();}
@@ -119,11 +126,15 @@ async function reviewIncoming(){
  // Remove the fragment before any further navigation; never trust incoming names/URLs silently.
  history.replaceState(history.state,'',location.pathname+location.search);
  try{
-  const incoming=decode(hash);if(!incoming||same(incoming,instances))return;
+  const transfer=decode(hash);if(!transfer)return;
+  const {list:incoming,source,returning}=transfer;
+  // A return trip carries no new directory data; never import or confirm it again.
+  if(returning&&source&&instances.some(x=>x.origin===source)){if(same(incoming,instances))rememberReceipt(source,incoming);return;}
+  if(same(incoming,instances)){rememberReceipt(source,incoming);return;}
   const {d,body,footer}=editorModal('确认接收实例列表','发现尚未接受的新后端地址，首次确认后保存至当前后端');d.classList.add('instanceManagerDialog');
   body.append(create('p','仅首次接收新的后端地址时确认。已知地址不再重复提示；不会导入账号、密码、Token 或任务数据。','muted'));
   const list=create('div',undefined,'instanceImportList');for(const item of incoming){const row=create('div');row.append(create('strong',item.name+(item.origin===current?' · 当前实例':'')),create('small',item.origin,'muted'));list.append(row);}
-  body.append(list);footer.append(button('保留当前后端列表',()=>d.close()),button('接受并保存',async()=>{const existing=new Set(instances.map(x=>x.origin)),merged=[...instances,...incoming.filter(x=>!existing.has(x.origin))];if(merged.length>MAX)throw Error('合并后超过20个后端，请先移除不再使用的地址');await persist(merged);d.close();notice('已同步新的后端地址');},'primary'));
+  body.append(list);footer.append(button('保留当前后端列表',()=>d.close()),button('接受并保存',async()=>{const existing=new Set(instances.map(x=>x.origin)),merged=[...instances,...incoming.filter(x=>!existing.has(x.origin))];if(merged.length>MAX)throw Error('合并后超过20个后端，请先移除不再使用的地址');await persist(merged);rememberReceipt(source,incoming);d.close();notice('已同步新的后端地址');},'primary'));
  }catch{notice('传入的实例列表无效，已忽略',true);}
 }
 node('instanceToggle').addEventListener('click',()=>{const p=node('instancePopover'),open=p.hidden;p.hidden=!open;node('instanceToggle').setAttribute('aria-expanded',String(open));});
