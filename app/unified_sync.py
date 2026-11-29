@@ -97,8 +97,11 @@ class Local:
         path = self.locate(p)
         if missing and not path.exists(): return None,None
         if not path.is_file(): err('本地文件不存在或类型错误')
-        if path.stat().st_size > LIMIT: err('文件超过同步大小上限')
+        before=path.stat()
+        if before.st_size > LIMIT: err('文件超过同步大小上限')
         with path.open('rb') as handle: raw = handle.read(LIMIT+1)
+        after=path.stat()
+        if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):err('文件仍在写入，等待下一轮同步')
         if len(raw)>LIMIT: err('文件超过同步大小上限')
         return raw,core.digest(raw)
 
@@ -320,6 +323,10 @@ class Manager:
         self.next={}
         self.watchers={}
         self.events={}
+        self.event_paths={}
+        self.watch_retry={}
+        self.last_run={}
+        self.idle_rounds={}
         self.failures={}
         self.group_path=console.data/'unified-groups.json'
         try:self.groups=json.loads(self.group_path.read_text(encoding='utf-8'))
@@ -380,6 +387,7 @@ class Manager:
         initial=obj.get('initial','safe')
         if initial not in ('safe','a','b') or (mode=='oneway' and initial=='b'):err('首次同步策略无效')
         if type(obj.get('mirror',False)) is not bool or type(obj.get('enabled',True)) is not bool:err('任务开关无效')
+        if mode=='oneway' and 'incremental' in obj and type(obj['incremental']) is not bool:err('增量同步开关无效')
         selections=[]
         if mode=='archive' and obj.get('selections'):
             raw=obj['selections']
@@ -391,7 +399,7 @@ class Manager:
                 if base in seen:err('压缩对象名称重复，请分别创建任务')
                 seen.add(base);selections.append({'path':path,'directory':item.get('directory') is True})
         return dict(name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
-                    initial=initial,mirror=obj.get('mirror',False),enabled=obj.get('enabled',True))
+                    initial=initial,mirror=(not obj['incremental'] if mode=='oneway' and 'incremental' in obj else obj.get('mirror',False)),enabled=obj.get('enabled',True))
 
     def public(self,j):
         return {k:v for k,v in j.items() if k not in ('baseline','index_a','index_b')}
@@ -496,12 +504,54 @@ class Manager:
             else:err('未知操作')
         return {'ok':True}
 
+    def targeted(self,j,a,b):
+        if not j.get('_events') or not j.get('last_full') or time.time()-j['last_full']>=3600:return None
+        old=j.get('baseline',{});paths=set()
+        for side,rel in j['_events']:
+            if rel is None:return None
+            if j['directory']:
+                rel=sm.path(rel)
+                if any(k.startswith(rel+'/') for k in old):return None
+            paths.add(rel)
+        baseline=copy.deepcopy(old);ia=copy.deepcopy(j.get('index_a',{}));ib=copy.deepcopy(j.get('index_b',{}))
+        conflicts=set(j.get('conflicts',[]));changed=0
+        checked=[]
+        for rel in sorted(paths):
+            pa,pb=join(j['a']['path'],rel),join(j['b']['path'],rel)
+            ea,eb=entry(a,pa),entry(b,pb)
+            if (ea and ea['directory']) or (eb and eb['directory']):return None
+            if j['directory'] and (not entry(a,j['a']['path']) or not entry(b,j['b']['path'])):return None
+            checked.append((rel,pa,pb,ea,eb))
+        for rel,pa,pb,ea,eb in checked:
+            def fetch(s,p,e):
+                if not e:return None
+                raw,ver=s.read(p)
+                return core.digest(raw),raw,ver
+            av,bv=fetch(a,pa,ea),fetch(b,pb,eb)
+            ah,bh=av[0] if av else None,bv[0] if bv else None
+            direction=choose(j['mode'],ah,bh,old.get(rel),j['initial'],j['mirror'])
+            # Never use an incomplete event scan to delete an unknown target.
+            if direction=='a':put(b,pb,av,bv);bh=ah;changed+=1
+            elif direction=='b':put(a,pa,bv,av);ah=bh;changed+=1
+            elif direction=='delete-a':remove(a,pa,av);ah=None;changed+=1
+            elif direction=='delete-b':remove(b,pb,bv);bh=None;changed+=1
+            elif direction=='conflict':conflicts.add(rel or j['a']['path']);continue
+            conflicts.discard(rel or j['a']['path'])
+            if ah is not None or bh is not None:baseline[rel]=[ah,bh]
+            else:baseline.pop(rel,None)
+            ia.pop(rel,None);ib.pop(rel,None)
+        j['index_a']=ia;j['index_b']=ib
+        return baseline,sorted(conflicts),changed,'文件事件同步完成'
+
     def execute(self,j,resolution):
         with self.console.file_write_lock, ExitStack() as stack:
             a=stack.enter_context(self.open(j['a']));b=stack.enter_context(self.open(j['b']))
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
             mode=j['mode'];directory=j['directory']
+            if mode!='archive' and resolution is None:
+                result=self.targeted(j,a,b)
+                if result is not None:return result
             if mode=='archive' and j.get('archive_mode')=='separate':
                 items=j.get('selections') or [{'path':ap,'directory':directory}]
                 suffix='.tar.gz' if a.kind=='server' else '.zip'
@@ -536,7 +586,7 @@ class Manager:
             else:
                 ia,ib={},{}
                 full=time.time()-j.get('last_full',0)>=3600 or j.get('_force_full',False)
-                af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway',cache=j.get('index_a'),index=ia,full=full)
+                af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway' or bool(j.get('baseline')) and not directory,cache=j.get('index_a'),index=ia,full=full)
             if mode=='archive':
                 if not ae:err('压缩源不存在')
                 raw=archive_bytes(a.kind,'' if j.get('selections') else ap.rsplit('/',1)[-1],af,ad)
@@ -546,12 +596,12 @@ class Manager:
                 return {},[],len(af),'压缩上传完成'
             bf,bd,be=snapshot(b,bp,directory,allow_missing=True,cache=j.get('index_b'),index=ib,full=full)
             old=j.get('baseline',{})
-            if not ae and not be:err('两端均不存在，未执行任何修改')
+            if not ae and not be and not old:err('两端均不存在，未执行任何修改')
             if old and directory and (not ae or not be):err('同步根目录消失，已停止以避免批量误删；请恢复目录或修改任务')
             if directory:
-                for d in sorted(ad,key=lambda x:(x.count('/'),x)):ensure_directory(b,join(bp,d))
+                for d in sorted(ad-bd,key=lambda x:(x.count('/'),x)):ensure_directory(b,join(bp,d))
                 if mode=='twoway':
-                    for d in sorted(bd,key=lambda x:(x.count('/'),x)):ensure_directory(a,join(ap,d))
+                    for d in sorted(bd-ad,key=lambda x:(x.count('/'),x)):ensure_directory(a,join(ap,d))
             baseline={};conflicts=[];changed=0
             for rel in sorted(set(af)|set(bf)|set(old)):
                 if self.console.stop.is_set():err('服务正在停止')
@@ -575,24 +625,42 @@ class Manager:
     def drop_watch(self,ident):
         for w in self.watchers.pop(ident,[]):w.close()
         self.events.pop(ident,None)
-    def event(self,ident):
+        self.event_paths.pop(ident,None)
+    def event(self,ident,side,path):
         with self.lock:
             if ident in self.jobs and self.jobs[ident]['enabled']:
-                self.events[ident]=time.monotonic()+1
+                now=time.monotonic()
+                self.events[ident]=min(now+2,self.events.get(ident,now+2)+1)
+                pending=self.event_paths.setdefault(ident,set())
+                pending.add((side,path))
+                if len(pending)>1000:pending.clear();pending.add((side,None))
                 self.wake.set()
     def monitor(self,ident,j):
         if not j['enabled'] or j['mode']=='archive':
             self.drop_watch(ident);return
-        if ident in self.watchers:return
-        self.drop_watch(ident)
+        now=time.monotonic()
+        existing=self.watchers.get(ident)
+        if existing and all(w.thread.is_alive() for w in existing):return
+        if now<self.watch_retry.get(ident,0):return
+        self.watch_retry[ident]=now+30
+        for w in self.watchers.pop(ident,[]):w.close()
         ws=[]
-        for ep in (j['a'],j['b']):
+        for side in ('a','b'):
+            if side=='b' and j['mode']=='oneway':continue
+            ep=j[side]
             if ep['service']!='local':continue
             try:
                 with self.open(ep) as s:
                     p=s.locate(ep['path'])
                     folder=p if j['directory'] and p.is_dir() else p.parent
-                    if folder.is_dir():ws.append(Watch(folder,j['directory'],lambda ident=ident:self.event(ident)))
+                    if folder.is_dir():
+                        def notify(path,ident=ident,side=side,p=p,directory=j['directory']):
+                            if path is None:self.event(ident,side,None);return
+                            try:
+                                if directory:rel=path.relative_to(p).as_posix();self.event(ident,side,None if rel=='.' else rel)
+                                elif path==p:self.event(ident,side,'')
+                            except ValueError:pass
+                        ws.append(Watch(folder,j['directory'],notify))
             except Exception:pass
         self.watchers[ident]=ws
     def delay(self,ident,j):
@@ -600,7 +668,7 @@ class Manager:
         if 'github' in services:return max(120,j['interval'])
         if any(s!='local' for s in services):return max(30,j['interval'])
         ws=self.watchers.get(ident,[])
-        return 3600 if len(ws)==2 and all(w.ready for w in ws) else max(15,j['interval'])
+        return 3600 if len(ws)==(1 if j['mode']=='oneway' else 2) and all(w.ready for w in ws) else max(15,j['interval'])
 
     def loop(self):
         while not self.console.stop.is_set():
@@ -609,10 +677,12 @@ class Manager:
                 now=time.monotonic()
                 for ident,j in self.jobs.items():
                     self.monitor(ident,j)
-                    due=self.events.get(ident,float('inf'))<=now and not self.failures.get(ident) and all(j[x]['service']=='local' for x in ('a','b'))
+                    remote=any(j[x]['service']!='local' for x in ('a','b'))
+                    gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 30 if remote else 2
+                    due=self.events.get(ident,float('inf'))<=now and not self.failures.get(ident) and now>=self.last_run.get(ident,-1e9)+gap
                     if ident in self.queued or (j['mode']!='archive' and j['enabled'] and (now>=self.next.get(ident,0) or due)):
-                        picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);self.busy=ident
-                        j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual
+                        picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy=ident;self.last_run[ident]=now
+                        j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_events']=list(pending) if due and not manual and now<self.next.get(ident,0) else []
                         break
             if picked is None:
                 self.wake.wait(1);self.wake.clear();continue
@@ -629,7 +699,11 @@ class Manager:
                     delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])
                 else:
                     self.failures.pop(picked,None);delay=self.delay(picked,j)
+                    if any(j[x]['service']!='local' for x in ('a','b')):
+                        idle=0 if changed else min(4,self.idle_rounds.get(picked,0)+1)
+                        self.idle_rounds[picked]=idle;delay=max(delay,min(600,delay*2**idle))
                 j['monitor_mode']='本地事件 + 定期校验' if self.watchers.get(picked) and all(w.ready for w in self.watchers[picked]) else '增量轮询'
-                self.next[picked]=time.monotonic()+delay
+                deadline=time.monotonic()+delay
+                self.next[picked]=min(self.next.get(picked,deadline),deadline) if draft.get('_events') and result['state']!='error' else deadline
                 self.busy=None
                 self.persist()

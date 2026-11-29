@@ -25,6 +25,7 @@ class Watch:
         fd=lib.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
         if fd<0:return
         mask=0x00000002|0x00000004|0x00000008|0x00000040|0x00000080|0x00000100|0x00000200|0x00000400|0x00000800
+        watched={}
         def register():
             paths=[self.path]
             if self.recursive:
@@ -33,36 +34,63 @@ class Watch:
                     paths.extend(Path(root,d) for d in dirs)
                     if len(paths)>1000:raise RuntimeError('watch limit')
             for p in paths:
-                if lib.inotify_add_watch(fd,os.fsencode(p),mask)<0:raise OSError(ctypes.get_errno(),'inotify')
+                wd=lib.inotify_add_watch(fd,os.fsencode(p),mask)
+                if wd<0:raise OSError(ctypes.get_errno(),'inotify')
+                watched[wd]=p
         try:
             register();self.ready=True
             while not self.stop.is_set():
                 if not select.select([fd],[],[],1)[0]:continue
                 try:raw=os.read(fd,65536)
                 except BlockingIOError:continue
-                self.callback()
                 offset=0;refresh=False
                 while offset+16<=len(raw):
-                    _,flags,_,n=struct.unpack_from('iIII',raw,offset);offset+=16+n
-                    if flags & (0x40000000|0x00004000|0x00008000):refresh=True
+                    wd,flags,_,n=struct.unpack_from('iIII',raw,offset)
+                    name=os.fsdecode(raw[offset+16:offset+16+n].split(b'\0',1)[0]);offset+=16+n
+                    if flags & (0x40000000|0x00004000|0x00008000|0x00000400|0x00000800):
+                        refresh=True;self.callback(None)
+                    elif wd in watched:self.callback(watched[wd]/name if name else watched[wd])
                 if refresh:register()
         finally:os.close(fd)
     def windows(self):
-        from ctypes import wintypes as w
+        from ctypes import wintypes as t
         k=ctypes.WinDLL('kernel32',use_last_error=True)
-        k.FindFirstChangeNotificationW.argtypes=[w.LPCWSTR,w.BOOL,w.DWORD]
-        k.FindFirstChangeNotificationW.restype=w.HANDLE
-        k.WaitForSingleObject.argtypes=[w.HANDLE,w.DWORD];k.WaitForSingleObject.restype=w.DWORD
-        k.FindNextChangeNotification.argtypes=[w.HANDLE];k.FindNextChangeNotification.restype=w.BOOL
-        k.FindCloseChangeNotification.argtypes=[w.HANDLE];k.FindCloseChangeNotification.restype=w.BOOL
-        handle=k.FindFirstChangeNotificationW(str(self.path),self.recursive,0x1|0x2|0x4|0x8|0x10|0x40)
-        if not handle or handle==ctypes.c_void_p(-1).value:return
+        class Overlapped(ctypes.Structure):
+            _fields_=[('Internal',ctypes.c_size_t),('InternalHigh',ctypes.c_size_t),('Offset',t.DWORD),('OffsetHigh',t.DWORD),('hEvent',t.HANDLE)]
+        k.CreateFileW.argtypes=[t.LPCWSTR,t.DWORD,t.DWORD,ctypes.c_void_p,t.DWORD,t.DWORD,t.HANDLE];k.CreateFileW.restype=t.HANDLE
+        k.CreateEventW.argtypes=[ctypes.c_void_p,t.BOOL,t.BOOL,t.LPCWSTR];k.CreateEventW.restype=t.HANDLE
+        k.ReadDirectoryChangesW.argtypes=[t.HANDLE,ctypes.c_void_p,t.DWORD,t.BOOL,t.DWORD,ctypes.c_void_p,ctypes.POINTER(Overlapped),ctypes.c_void_p]
+        k.GetOverlappedResult.argtypes=[t.HANDLE,ctypes.POINTER(Overlapped),ctypes.POINTER(t.DWORD),t.BOOL]
+        k.WaitForSingleObject.argtypes=[t.HANDLE,t.DWORD];k.WaitForSingleObject.restype=t.DWORD
+        k.CancelIoEx.argtypes=[t.HANDLE,ctypes.POINTER(Overlapped)]
+        k.CloseHandle.argtypes=[t.HANDLE];k.ResetEvent.argtypes=[t.HANDLE]
+        h=k.CreateFileW(str(self.path),1,7,None,3,0x42000000,None)
+        if not h or h==ctypes.c_void_p(-1).value:return
+        event=k.CreateEventW(None,True,False,None)
+        if not event:k.CloseHandle(h);return
+        buf=ctypes.create_string_buffer(65536);ov=Overlapped();ov.hEvent=event
         try:
-            self.ready=True
             while not self.stop.is_set():
-                status=k.WaitForSingleObject(handle,1000)
-                if status==258:continue
-                if status!=0:return
-                self.callback()
-                if not k.FindNextChangeNotification(handle):return
-        finally:k.FindCloseChangeNotification(handle)
+                k.ResetEvent(event)
+                if not k.ReadDirectoryChangesW(h,buf,len(buf),self.recursive,0x1|0x2|0x4|0x8|0x10|0x40,None,ctypes.byref(ov),None):return
+                self.ready=True
+                while not self.stop.is_set():
+                    status=k.WaitForSingleObject(event,500)
+                    if status==0:break
+                    if status!=258:return
+                if self.stop.is_set():break
+                count=t.DWORD()
+                if not k.GetOverlappedResult(h,ctypes.byref(ov),ctypes.byref(count),False) or not count.value:
+                    self.callback(None);continue
+                raw=buf.raw[:count.value];offset=0
+                while offset+12<=len(raw):
+                    nxt,action,n=struct.unpack_from('<III',raw,offset)
+                    if offset+12+n>len(raw):self.callback(None);break
+                    name=raw[offset+12:offset+12+n].decode('utf-16-le',errors='replace')
+                    self.callback(self.path/name)
+                    if not nxt:break
+                    offset+=n
+        finally:
+            k.CancelIoEx(h,ctypes.byref(ov))
+            count=t.DWORD();k.GetOverlappedResult(h,ctypes.byref(ov),ctypes.byref(count),True)
+            k.CloseHandle(event);k.CloseHandle(h)
