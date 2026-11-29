@@ -491,18 +491,18 @@ function outputDialog(task){
  sample.onData(refreshColumnOptions);
  const config=el('div',undefined,'outputFieldConfig');
  if(table){for(const [v,t] of [['all','复制全部数据（整行）'],['custom','自定义输出组合']]){const o=el('option',t);o.value=v;mode.append(o);}mode.value=draft.table_mode||'all';mode.onchange=()=>{draft.table_mode=mode.value;draw();sample.update();};config.append(el('label',undefined,'field'));const modeLabel=config.firstElementChild;modeLabel.append(el('span','输出方式'),mode);}
- summary.textContent=table?'日期和 IP 固定在前两列':'A 列 IP 固定为首项';
+ summary.textContent=table?'IP 列手动指定用于识别与去重；不自动添加日期。':'IP 列手动指定并作为首项输出；不自动添加日期。';
+ const ipField=editorField('IP 列（手动指定，用于识别 / 去重）','text',draft.ip_column??'');ipField.i.placeholder='例如 A 或 B';ipField.i.setAttribute('list',columnList.id);ipField.i.oninput=()=>{draft.ip_column=ipField.i.value.trim().toUpperCase();drawPreview();sample.update();};config.append(ipField.w);
  if(!table){const x=editorField('字段分隔符','text',draft.field_separator??' ');x.i.oninput=()=>{draft.field_separator=x.i.value;sample.update();};config.append(x.w);}
  config.append(summary);fieldCard.append(config,rows,columnList);
  function drawPreview(){
-  structure.replaceChildren();structure.append(el('span',table?'日期':'IP','outputChip fixed'));
-  if(table)structure.append(el('span','IP','outputChip fixed'));
-  if(table&&mode.value==='all')structure.append(el('span','源表其他列（原顺序）','outputChip'));
-  else for(const f of fields)structure.append(el('span',(f.prefix||'')+'['+(f.column||'?')+']'+(f.suffix||''),'outputChip'));
+  structure.replaceChildren();
+  if(table&&mode.value==='all'){structure.append(el('span','源表全部列（原顺序）','outputChip'),el('span','IP 识别列 ['+(draft.ip_column||'?')+']','outputChip ipIdentifyChip'));}
+  else{structure.append(el('span','IP ['+(draft.ip_column||'?')+']','outputChip ipIdentifyChip'));for(const f of fields)structure.append(el('span',(f.prefix||'')+'['+(f.column||'?')+']'+(f.suffix||''),'outputChip'));}
  }
  function draw(){
   const all=table&&mode.value==='all';rows.replaceChildren();fieldCard.classList.toggle('outputAllMode',all);
-  fieldHead.querySelector('button').hidden=all;summary.textContent=table?'日期和 IP 固定在前两列':'A 列 IP 固定为首项';
+  fieldHead.querySelector('button').hidden=all;summary.textContent=all?'IP 列仅用于识别与去重；整行按源表原顺序复制，不添加日期。':'IP 列手动指定并作为首项输出；其余字段按下方顺序排列，不添加日期。';
   if(!all){
    for(let j=0;j<Math.max(5,fields.length);j++){
     const f=fields[j];
@@ -524,8 +524,9 @@ function outputDialog(task){
  body.append(sourceCard,fieldCard,previewCard);draw();
  const save=button('保存组合',async()=>{
   save.disabled=true;try{
+   const ipColumn=String(draft.ip_column||'').trim().toUpperCase();if(!/^[A-Z]{1,3}$/.test(ipColumn))throw Error('请手动指定有效的 IP 列，例如 A 或 B');
    for(const f of fields){if(!String(f.column||'').trim())throw Error('请输入列名');if(f.decimals!=null&&(!Number.isInteger(f.decimals)||f.decimals<0||f.decimals>15))throw Error('小数位无效');}
-   task.output_fields=fields;if(table)task.table_mode=mode.value;else task.field_separator=draft.field_separator??' ';
+   task.ip_column=ipColumn;task.output_fields=fields;if(table)task.table_mode=mode.value;else task.field_separator=draft.field_separator??' ';
    changed();await ensureSaved();renderTasks();d.close();
   }finally{save.disabled=false;}
  },'primary');
@@ -1229,7 +1230,7 @@ on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(
 on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{logCategory=tab.dataset.logCategory;if(logCategory==='unified')logUnifiedMode='all';getSharedPageState('runtimeLogs').page=1;drawLogs();});for(const tab of document.querySelectorAll('[data-log-unified-mode]'))tab.addEventListener('click',()=>{logCategory='unified';logUnifiedMode=tab.dataset.logUnifiedMode;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('toggleUnifiedLogModes').addEventListener('click',()=>{logUnifiedExpanded=!logUnifiedExpanded;uiRemember('logs.unifiedExpanded',logUnifiedExpanded);drawLogs();});$('logLevel').addEventListener('change',()=>{logLevel=$('logLevel').value;getSharedPageState('runtimeLogs').page=1;drawLogs();});$('logSearch').addEventListener('input',()=>{logQuery=$('logSearch').value.trim().toLowerCase();getSharedPageState('runtimeLogs').page=1;drawLogs();});
 on('theme',()=>theme(document.documentElement.dataset.theme!=='dark'));on('themePalette',themePaletteDialog);on('dismissNotice',hideNotice);on('refreshLogs',logs);on('save',save);on('saveTasks',save);on('closePreview',()=>closeResultDialog('previewPanel'));on('closeHistory',()=>closeResultDialog('historyPanel'));on('refreshHistory',()=>showHistory(historyName,historyPage));on('historyPrev',()=>showHistory(historyName,Math.max(1,historyPage-1)));on('historyNext',()=>showHistory(historyName,historyPage+1));on('copyPreview',()=>copy($('preview').textContent));on('copyLogs',()=>copy([...currentVisibleLogs()].reverse().map(r=>[r.time,({DEBUG:'调试',INFO:'信息',WARNING:'警告',ERROR:'错误',CRITICAL:'严重',UNKNOWN:'未知'})[r.level],r.category==='system'?'': '['+(r.category==='dns'?'DNS ':r.category==='unified'?'万物同源 ':'')+r.source+']',r.message].filter(Boolean).join(' ')).join('\n')));on('clearLogs',clearLogs);on('pauseLogs',()=>{paused=!paused;$('pauseLogs').textContent=paused?'恢复刷新':'暂停刷新';$('pauseLogs').setAttribute('aria-pressed',String(paused));$('logMode').textContent=paused?'已暂停':'自动刷新';if(!paused)return logs();});
 on('saveDns',save);on('autoSaveStatus',ensureSaved);on('addDnsTask',addDnsTask);
-on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
+on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.length+1;while(cfg.tasks.some(t=>t.name==='新任务 '+n))n++;cfg.tasks.push({name:'新任务 '+n,enabled:false,sync_type:'github',source:'',target:'',ip_column:'',sheet:0,start_row:2,field_separator:' ',output_fields:[{column:'H'},{column:'F',suffix:'MB/S',decimals:2}],keep:'last'});renderTasks();changed();openTaskEditor('sync',cfg.tasks.at(-1));});
 
 const migrationGroups=[
  ['在线终端',[['hosts','主机管理与分组'],['terminalPrefs','终端配置（字体、主题、光标等）'],['terminalFunctions','终端功能（默认主机、布局、快捷入口）'],['terminalCommands','快速命令与分组']]],
