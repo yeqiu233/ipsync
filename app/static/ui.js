@@ -593,7 +593,7 @@ function moveTask(list, task, index){
 function taskDragHandle(root,list,task,card,renderList){
   const handle=el('button',undefined,'taskDragHandle');handle.type='button';handle.title='拖动排序，也可聚焦后按上下方向键移动';handle.setAttribute('aria-label','排序：'+(task.name||'未命名任务'));handle.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown');
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');for(const x of [9,15])for(const y of [5,12,19]){const dot=document.createElementNS(svg.namespaceURI,'circle');dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r','1.7');svg.append(dot);}handle.append(svg);
-  handle.disabled=list.length<2;
+  handle.disabled=list.length<2||!!(root.id==='tasks'?$('syncGroupFilter')?.value:root.id==='dnsTasks'?$('dnsGroupFilter')?.value:'');
   function commit(index,focus=false){if(!moveTask(list,task,index))return;renderList();changed(true);if(focus){const next=root.children[index]?.querySelector('.taskDragHandle');next?.focus({preventScroll:true});next?.scrollIntoView({block:'nearest'});}}
   handle.addEventListener('keydown',e=>{if(!['ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();commit(list.indexOf(task)+(e.key==='ArrowUp'?-1:1),true);});
   let drag=null, frame=0;
@@ -657,9 +657,9 @@ function selectOverviewPage(name,persist=true){
 }
 function setupOverviewCollapse(){for(const id of ['syncStatusGroup','dnsStatusGroup']){const group=$(id),head=group.previousElementSibling,actions=el('div',undefined,'moduleHeadingActions');let hidden=false;try{hidden=localStorage.getItem('ipsync.collapse.'+id)==='true';}catch(_){}const b=button('',()=>{group.hidden=!group.hidden;draw();try{localStorage.setItem('ipsync.collapse.'+id,String(group.hidden));}catch(_){}});function draw(){b.textContent=group.hidden?'展开 ▾':'收起 ▴';b.setAttribute('aria-expanded',String(!group.hidden));}group.hidden=hidden;b.setAttribute('aria-controls',id);for(const child of [...head.children])if(child.matches('button'))actions.append(child);actions.append(b);head.append(actions);draw();}}
 function renderTasks(){
-  sampleInvalidators=[];const root=$('tasks');root.replaceChildren();
+  sampleInvalidators=[];const root=$('tasks');root.replaceChildren();const groupFilter=taskGroupFilter('sync',cfg.tasks,renderTasks);
   if(!cfg.tasks.length){const p=el('section',undefined,'panel');p.append(el('p','尚未添加任务。点击右上角「添加任务」开始配置。','empty'));root.append(p);return;}
-  cfg.tasks.forEach((task,i)=>{
+  cfg.tasks.forEach((task,i)=>{if(!taskGroupMatches(task,groupFilter))return;
     const table=['webdav_table','local_table'].includes(task.sync_type), all=table&&(task.table_mode??'all')==='all';
     const typeName=task.sync_type==='local_table'?'本地表格汇总':table?'WebDAV 表格汇总':'GitHub 文本同步';
     const card=el('article',undefined,'task'),head=el('div',undefined,'taskHead'),identity=el('div',undefined,'taskIdentity'),title=el('div'),name=el('strong',task.name||'未命名任务');
@@ -746,7 +746,7 @@ function save(){
 const taskBatchBusy={sync:false,dns:false};
 function enabledTaskNames(kind){return (kind==='dns'?cfg?.dns_tasks:cfg?.tasks||[])?.filter(t=>t.enabled===true).map(t=>t.name)||[];}
 async function runAllTasks(kind){if(taskBatchBusy[kind])return;const b=$(kind+'RunAll');taskBatchBusy[kind]=true;b.disabled=true;try{if(!cfg)throw Error('请先加载配置');await ensureSaved();const names=enabledTaskNames(kind);if(!names.length){notice('没有启用的'+(kind==='dns'?' DNS ':'')+'任务。');return;}if(!(await uiConfirm('立即执行全部 '+names.length+' 个已启用的'+(kind==='dns'?' DNS ':'同步')+'任务？'+(kind==='dns'?'这可能更新远程 DNS 记录。':'这可能更新远程目标文件。'),{title:'全部执行',confirmText:'确认执行',tone:'warning'})))return;await ensureSaved();if(JSON.stringify(names)!==JSON.stringify(enabledTaskNames(kind)))throw Error('启用任务已变化，请重新确认');const r=kind==='dns'?await api('/api/dns/run',{all:true,confirm:true}):await api('/api/run',{name:null});notice((kind==='dns'?'DNS':'同步')+'执行请求已加入队列'+(Number.isInteger(r.queued)?'（'+r.queued+' 个）':'')+'，由后台串行处理。');await refresh();}finally{taskBatchBusy[kind]=false;b.disabled=false;}}
-for(const kind of ['sync','dns']){on(kind+'TaskOverview',async()=>{const b=$(kind+'TaskOverview');b.disabled=true;try{await ensureSaved();await load();await refresh();notice('任务概览已刷新。');}finally{b.disabled=false;}});const taskPanel=(expanded)=>{setModuleExpanded(kind+'TaskManage',kind+'TaskActions',expanded);uiRemember('panel.tasks.'+kind,expanded);};taskPanel(uiPreference('panel.tasks.'+kind,false)===true);on(kind+'TaskManage',()=>taskPanel($(kind+'TaskActions').hidden));on(kind+'RunAll',()=>runAllTasks(kind));}
+for(const kind of ['sync','dns']){on(kind+'TaskOverview',async()=>{const b=$(kind+'TaskOverview');b.disabled=true;try{await ensureSaved();await load();await refresh();notice('任务概览已刷新。');}finally{b.disabled=false;}});const taskPanel=(expanded)=>{setModuleExpanded(kind+'TaskManage',kind+'TaskActions',expanded);uiRemember('panel.tasks.'+kind,expanded);};taskPanel(uiPreference('panel.tasks.'+kind,false)===true);on(kind+'TaskManage',()=>taskPanel($(kind+'TaskActions').hidden));on(kind+'RunAll',()=>runAllTasks(kind));for(const action of ['Group','Selective','EnableAll','StopAll'])on(kind+action,()=>configTaskBatch(kind,action));}
 async function run(name){await ensureSaved();if(!(await uiConfirm('立即强制同步'+(name||'全部启用任务')+'？这可能更新远程目标文件。',{"title":"立即同步任务","confirmText":"立即同步","tone":"warning"})))return;await api('/api/run',{name});notice('同步请求已加入队列，任务串行执行。');await refresh();}
 async function downloadTable(name){
   const r=await fetch('/api/local-table/download',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify({name})});
@@ -1335,8 +1335,8 @@ function updateDnsStatus(status){dnsStatuses=status;for(const node of document.q
 const dnsTaskRecordCache=new Map();
 function dnsDefaults(){return {name:'',enabled:false,zone_id:'',record_name:'',record_type:'A',filter_mode:'blacklist',countries:'',count:5,linked_task:'',upload_mode:'conservative',proxy_mode:'inherit',source_kind:'local',source:'',all_countries:true,delay_seconds:0,window_days:3,ip_column:'B',country_column:'J',date_column:'A',speed_column:'G',sheet:0,start_row:2};}
 function addDnsTask(){if(!cfg)throw new Error('请先加载配置');let n=1;while(cfg.dns_tasks.some(t=>t.name==='DNS 任务 '+n))n++;cfg.dns_tasks.push({...dnsDefaults(),name:'DNS 任务 '+n,zone_id:cfg.cloudflare.zones?.[0]?.id||''});renderDnsTasks();changed();openTaskEditor('dns',cfg.dns_tasks.at(-1));}
-function renderDnsTasks(){const root=$('dnsTasks');if(!root||!cfg)return;root.replaceChildren();if(!cfg.dns_tasks?.length){root.append(el('p','暂无 DNS 任务。请先在系统设置中配置 Cloudflare 托管域名，再添加任务。','empty panel'));return;}
-  for(const [i,t] of cfg.dns_tasks.entries()){
+function renderDnsTasks(){const root=$('dnsTasks');if(!root||!cfg)return;root.replaceChildren();const groupFilter=taskGroupFilter('dns',cfg.dns_tasks||[],renderDnsTasks);if(!cfg.dns_tasks?.length){root.append(el('p','暂无 DNS 任务。请先在系统设置中配置 Cloudflare 托管域名，再添加任务。','empty panel'));return;}
+  for(const [i,t] of cfg.dns_tasks.entries()){if(!taskGroupMatches(t,groupFilter))continue;
     const card=el('article',undefined,'task'),head=el('div',undefined,'taskHead'),identity=el('div',undefined,'taskIdentity'),title=el('div'),summary=dnsTaskTitle(t),name=summary.querySelector('.dnsSummaryName'),status=el('small','等待执行');status.dataset.dnsStatus=t.name;title.append(summary,status);summary.classList.add('dnsCardTitle');identity.append(taskDragHandle(root,cfg.dns_tasks,t,card,renderDnsTasks),el('span','◎','taskIcon'),title);const acts=el('div',undefined,'actions taskCardHeadActions'),body=el('div',undefined,'taskBody');
     acts.append(check('启用任务',t,'enabled',false,refreshTaskCards),button('复制',()=>{let n=1;while(cfg.dns_tasks.some(x=>x.name===t.name+' 副本 '+n))n++;cfg.dns_tasks.splice(i+1,0,{...JSON.parse(JSON.stringify(t)),name:t.name+' 副本 '+n,enabled:false});changed();renderDnsTasks();}),button('删除',async ()=>{if((await uiConfirm('删除 DNS 任务配置？不会删除 Cloudflare 记录。',{"title":"删除 DNS 任务","confirmText":"删除任务","tone":"danger"}))){cfg.dns_tasks.splice(i,1);renderDnsTasks();changed();}},'danger'));head.append(identity,acts);card.append(head);
     const base=el('div',undefined,'formgrid'),zones=[['','请选择域名'],...(profileSettings('cloudflare',t.cloudflare_profile).zones||[]).map(z=>[z.id,z.name])];if(t.zone_id&&!zones.some(z=>z[0]===t.zone_id))zones.push([t.zone_id,'未选择的旧域名（请重新选择）']);
@@ -2396,3 +2396,29 @@ const pageHelpContent={
  logsView:['运行日志',[['日志查看','按同步任务、DNS 任务、系统分类查看最近运行日志，支持级别筛选、搜索、分页、暂停刷新和复制。'],['日志清理','清空日志仅影响运行日志，不会删除任务配置或远程文件。任务详细历史请在对应任务中查看。']]]
 };
 for(const b of document.querySelectorAll('[data-page-help]'))b.addEventListener('click',()=>{const help=pageHelpContent[b.dataset.pageHelp];if(!help)return;const {d,body,footer}=editorModal(help[0]+' · 使用说明','功能与操作指南');d.classList.add('pageGuideDialog');for(const [title,text] of help[1]){const section=el('section',undefined,'pageGuideItem');section.append(el('h3',title),el('p',text,'muted'));body.append(section);}footer.append(button('知道了',()=>d.close(),'primary'));});
+
+function taskBatchDialog(title,items,mode,commit){
+ const {d,body,footer}=editorModal(title,mode==='group'?'设置任务所属分组，留空为未分组。':'勾选需要启用的任务，未勾选的任务停止后续自动执行。');d.classList.add('taskBatchDialog');
+ const top=el('div',undefined,'taskBatchTools'),list=el('div',undefined,'taskBatchList'),search=el('input'),count=el('span','','muted'),rows=[],dl=el('datalist');dl.id='taskGroups-'+Math.random().toString(36).slice(2);
+ for(const g of [...new Set(items.map(x=>x.group).filter(Boolean))]){const o=el('option');o.value=g;dl.append(o);}
+ search.type='search';search.placeholder='搜索任务名称';
+ function stats(){count.textContent=mode==='group'?items.length+' 项任务':rows.filter(x=>x.input.checked).length+' / '+items.length+' 项已启用';}
+ for(const item of items){const node=el('label',undefined,'taskBatchRow'),name=el('span',item.name),input=el('input');if(mode==='group'){input.type='text';input.maxLength=60;input.placeholder='未分组';input.value=item.group||'';input.setAttribute('list',dl.id);node.append(name,input);}else{input.type='checkbox';input.checked=!!item.enabled;node.append(input,name);}input.setAttribute('aria-label',item.name);input.oninput=stats;list.append(node);rows.push({node,input,item});}
+ if(mode==='group'){const g=el('input');g.placeholder='分组名称';g.maxLength=60;g.setAttribute('list',dl.id);top.append(g,button('应用到当前列表',()=>{for(const r of rows)if(!r.node.hidden)r.input.value=g.value.trim();}));}else for(const [label,fn] of [['全选',()=>true],['全不选',()=>false],['反选',v=>!v]])top.append(button(label,()=>{for(const r of rows)if(!r.node.hidden)r.input.checked=fn(r.input.checked);stats();}));
+ top.append(search);search.oninput=()=>{for(const r of rows)r.node.hidden=!r.item.name.toLowerCase().includes(search.value.trim().toLowerCase());};if(!items.length)list.append(el('p','暂无任务','empty'));body.append(top,dl,list,count);
+ const save=button('保存设置',async()=>{save.disabled=true;try{await commit(rows.map(r=>({id:r.item.id,...(mode==='group'?{group:r.input.value.trim()}:{enabled:r.input.checked})})));d.close();}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);stats();
+}
+function taskGroupFilter(kind,items,render){
+ const id=kind+'GroupFilter',bar=$(kind==='unified'?'unifiedActionsBar':kind+'TaskActions');if(!bar)return '';
+ let s=$(id);const old=s?.value||'',names=[...new Set(items.map(x=>x.group||x.ui_group||'').filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+ if(!s){s=el('select',undefined,'taskGroupFilter');s.id=id;s.setAttribute('aria-label','按分组筛选任务');s.onchange=render;bar.append(s);}
+ s.replaceChildren();for(const [v,n] of [['','全部分组'],['__ungrouped__','未分组'],...names.map(n=>['g:'+n,n])]){const o=el('option',n);o.value=v;s.append(o);}s.value=[...s.options].some(o=>o.value===old)?old:'';s.hidden=!names.length;return s.value;
+}
+function taskGroupMatches(t,f){const g=t.group||t.ui_group||'';return !f||(f==='__ungrouped__'?!g:f==='g:'+g);}
+async function configTaskBatch(kind,action){
+ if(!cfg)throw Error('请先加载配置');await ensureSaved();const list=kind==='dns'?cfg.dns_tasks:cfg.tasks,render=kind==='dns'?renderDnsTasks:renderTasks,items=list.map((t,i)=>({id:i,name:t.name||'未命名任务',enabled:t.enabled??(kind==='sync'),group:t.ui_group||''}));
+ const signature=()=>JSON.stringify((kind==='dns'?cfg.dns_tasks:cfg.tasks).map(t=>[t.name,t.enabled,t.ui_group])),before=signature();
+ async function apply(changes){if(before!==signature())throw Error('任务已变化，请重新打开设置');const backup=list.map(t=>({enabled:t.enabled,ui_group:t.ui_group}));for(const x of changes){const t=list[x.id];if('enabled'in x)t.enabled=x.enabled;if('group'in x)t.ui_group=x.group;}changed(true);try{await ensureSaved();render();notice('任务设置已保存');}catch(e){for(let i=0;i<list.length;i++)for(const k of ['enabled','ui_group']){if(backup[i][k]===undefined)delete list[i][k];else list[i][k]=backup[i][k];}changed(true);render();throw e;}}
+ if(action==='Group'||action==='Selective')return taskBatchDialog(action==='Group'?'任务分组':'按需启停',items,action==='Group'?'group':'enabled',apply);
+ if(!items.length){notice('暂无任务');return;}const enable=action==='EnableAll';if(await uiConfirm((enable?'启用':'停止')+'全部 '+items.length+' 项任务？'+(!enable?'正在执行的操作不会强制中断。':''),{title:enable?'全部启用':'全部停止',confirmText:enable?'启用':'停止',tone:'warning'}))await apply(items.map(x=>({id:x.id,enabled:enable})));
+}

@@ -11,16 +11,16 @@
   for(const b of document.querySelectorAll('[data-unified]')){b.classList.toggle('active',b.dataset.unified===tab);b.setAttribute('aria-expanded',String(b.dataset.unified===tab&&expanded));b.querySelector('span').textContent=b.dataset.unified===tab&&expanded?'▴':'▾';}
   $('unifiedActionsBar').hidden=!expanded;
   $('unifiedHint').textContent=tab==='archive'?'选择源文件或文件夹和目标压缩包，服务器使用 TAR.GZ，其余使用 ZIP；执行时不覆盖已有压缩包。':tab==='oneway'?'后台轮询源端变化并同步到目标端，默认不传递删除。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
-  const rows=jobs.filter(j=>j.mode===tab),mount=$('unifiedContent');mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
+  const allJobs=jobs.filter(j=>j.mode===tab),groupFilter=taskGroupFilter('unified',allJobs,render),rows=allJobs.filter(j=>taskGroupMatches(j,groupFilter)),mount=$('unifiedContent');mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
   if(!rows.length){mount.append(el('p','暂无任务，点击「添加同步任务」开始。','muted'));return;}
   for(const j of rows){
-   const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),badge=el('span',j.mode!=='archive'&&!j.enabled&&j.state!=='running'?'已暂停':states[j.state]||j.state,'tag '+({success:'good',error:'bad',conflict:'warn',running:'busy'}[j.state]||''));head.append(title,badge);
+   const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),badge=el('span',!j.enabled&&j.state!=='running'?'已暂停':states[j.state]||j.state,'tag '+({success:'good',error:'bad',conflict:'warn',running:'busy'}[j.state]||''));head.append(title,badge);
    const route=el('div',undefined,'unifiedRoute'),a=el('div',undefined,'unifiedEndpoint'),b=el('div',undefined,'unifiedEndpoint');
    a.append(el('small',tab==='twoway'?'端 A':'源端','muted'),el('span',endpointText(j.a)+(j.selections?.length>1?' 等 '+j.selections.length+' 项':'')));b.append(el('small',tab==='twoway'?'端 B':'目标端','muted'),el('span',endpointText(j.b)));route.append(a,el('strong',tab==='twoway'?'⇄':'→','unifiedArrow'),b);
    const meta=el('p',(j.last?new Date(j.last*1000).toLocaleString()+' · ':'')+(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩')+' · 手动执行':j.interval+' 秒轮询')+' · '+(j.message||'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
    const actions=el('div',undefined,'actions unifiedActions'),run=button('立即执行',async()=>{await call('run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
    for(const x of [run,edit,del])x.disabled=j.state==='running';actions.append(run,edit);
-   if(tab!=='archive')actions.append(button(j.enabled?'暂停':'启用',async()=>{await call('toggle',{id:j.id,enabled:!j.enabled});await refresh();}));
+   actions.append(button(j.enabled?'暂停':'启用',async()=>{await call('toggle',{id:j.id,enabled:!j.enabled});await refresh();}));
    if(j.conflicts?.length){
     const conflict=el('p','冲突：'+j.conflicts.slice(0,8).join('、')+(j.conflicts.length>8?' 等 '+j.conflicts.length+' 项':''),'errorText');card.append(head,route,meta,conflict);
     for(const prefer of tab==='twoway'?['a','b']:['a']){
@@ -71,6 +71,16 @@
  }
  for(const b of document.querySelectorAll('[data-unified]'))b.addEventListener('click',()=>{expanded=tab!==b.dataset.unified||!expanded;tab=b.dataset.unified;try{sessionStorage.setItem('ipsync.unifiedTab',tab);}catch(_){}render();refresh().catch(fail);});
  on('unifiedAdd',()=>openEditor());
+ async function unifiedBatch(action){
+   await refresh();const mode=tab,items=jobs.filter(j=>j.mode===mode).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||''}));
+   const apply=async(operation,changes)=>{await call('batch',{mode,operation,changes});await refresh();notice(operation==='run'?'已加入执行队列':'任务设置已保存');};
+   if(action==='Group'||action==='Selective')return taskBatchDialog(action==='Group'?'任务分组':'按需启停',items,action==='Group'?'group':'enabled',changes=>apply(action==='Group'?'group':'enabled',changes));
+   if(!items.length){notice('暂无任务');return;}
+   const run=action==='RunAll',enable=action==='EnableAll',label=run?'全部执行':enable?'全部启用':'全部停止',targets=run?items.filter(x=>x.enabled):items;
+   if(!targets.length){notice('没有启用的任务');return;}
+   if(await uiConfirm(label+' '+targets.length+' 项任务？'+(!run&&!enable?'当前执行中的操作不会强制中断。':''),{title:label,confirmText:label,tone:'warning'}))await apply(run?'run':'enabled',targets.map(x=>({id:x.id,enabled:enable})));
+ }
+ for(const action of ['Group','Selective','EnableAll','StopAll','RunAll'])on('unified'+action,()=>unifiedBatch(action));
  window.ipUnified={show:async()=>{try{connections=await call('connections');await refresh();}catch(e){fail(e);}}};
  setInterval(()=>{if(activeView==='unifiedView')refresh().catch(()=>{});},3000);
  render();

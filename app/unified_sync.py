@@ -280,6 +280,7 @@ class Manager:
             if not isinstance(raw,dict):err('万物同源任务文件格式无效')
             self.jobs=raw
         for j in self.jobs.values():
+            if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
             if j.get('state')=='running':j['state']='waiting'
         self.next={}
 
@@ -347,7 +348,7 @@ class Manager:
                 if base in seen:err('压缩对象名称重复，请分别创建任务')
                 seen.add(base);selections.append({'path':path,'directory':item.get('directory') is True})
         return dict(name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
-                    initial=initial,mirror=obj.get('mirror',False),enabled=obj.get('enabled',True) and mode!='archive')
+                    initial=initial,mirror=obj.get('mirror',False),enabled=obj.get('enabled',True))
 
     def public(self,j):
         return {k:v for k,v in j.items() if k!='baseline'}
@@ -369,6 +370,27 @@ class Manager:
                 return picker_operation(storage,path,operation)
         if action=='list':
             with self.lock:return {'jobs':[self.public(j) for j in self.jobs.values()]}
+        if action=='batch':
+            mode=obj.get('mode');changes=obj.get('changes');op=obj.get('operation')
+            if mode not in MODES or op not in ('group','enabled','run') or not isinstance(changes,list) or len(changes)>50:err('批量任务参数无效')
+            with self.lock:
+                seen=set()
+                for change in changes:
+                    if not isinstance(change,dict) or not isinstance(change.get('id'),str):err('任务标识无效')
+                    ident=change['id'];j=self.jobs.get(ident)
+                    if ident in seen or not j or j['mode']!=mode:err('任务已变化，请刷新')
+                    seen.add(ident)
+                    if op=='group' and (not isinstance(change.get('group'),str) or len(change['group'])>60 or any(ord(c)<32 for c in change['group'])):err('分组名称无效')
+                    if op=='enabled' and type(change.get('enabled')) is not bool:err('启停参数无效')
+                for change in changes:
+                    ident=change['id'];j=self.jobs[ident]
+                    if op=='group':j['group']=change['group'].strip()
+                    elif op=='enabled':
+                        j['enabled']=change['enabled'];self.next[ident]=0
+                        if not j['enabled']:self.queued.pop(ident,None)
+                    elif j.get('enabled',True) and self.busy!=ident:self.queued[ident]=None
+                self.persist();self.wake.set()
+            return {'ok':True}
         if action=='save_batch':
             drafts=obj.get('jobs')
             if not isinstance(drafts,list) or not 1<=len(drafts)<=50:err('请选择1至50个同步对象')
@@ -395,7 +417,7 @@ class Manager:
                             if e['service']==g['service'] and e['profile_id']==g['profile_id'] and (e['service']!='github' or all(e.get(k)==g.get(k) for k in ('owner','repo','branch'))) and overlaps(e['path'],g['path']):
                                 err('任务路径与其他万物同源任务重叠，请避免循环同步')
                 unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory'))
-                j.update(id=ident,state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
+                j.update(id=ident,group=old.get('group','') if old else '',state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
                 self.jobs[ident]=j
                 self.next[ident]=0
                 self.queued.pop(ident,None)
@@ -414,8 +436,9 @@ class Manager:
                 self.queued[ident]=resolution
                 self.wake.set()
             elif action=='toggle':
-                if type(obj.get('enabled')) is not bool or j['mode']=='archive':err('任务开关无效')
+                if type(obj.get('enabled')) is not bool:err('任务开关无效')
                 j['enabled']=obj['enabled'];self.next[ident]=0
+                if not j['enabled']:self.queued.pop(ident,None)
                 self.persist();self.wake.set()
             elif action=='delete':
                 if self.busy==ident:err('任务执行中，不能删除')
@@ -500,7 +523,7 @@ class Manager:
             with self.lock:
                 now=time.monotonic()
                 for ident,j in self.jobs.items():
-                    if ident in self.queued or (j['enabled'] and now>=self.next.get(ident,0)):
+                    if ident in self.queued or (j['mode']!='archive' and j['enabled'] and now>=self.next.get(ident,0)):
                         picked=ident;resolution=self.queued.pop(ident,None);self.busy=ident
                         j['state']='running';j['message']='正在扫描并同步';draft=copy.deepcopy(j)
                         break
