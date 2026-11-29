@@ -30,3 +30,27 @@ body.immersive #workbar,body.immersive #mdToolbar{display:none!important}body.im
 
 /* V1.10.16 */
 :root{--base:#f1f3f6;--panel:#fff;--ink:#182230;--line:#e2e6ec;--blue:#1769d2}#workbar button{border-radius:6px}#workbar #save{background:var(--blue);border-color:var(--blue)}#moreMenu,.editorDecision,.editorDiff{border-radius:10px}@media(prefers-color-scheme:dark){:root{--base:#11161d;--panel:#1a212b;--ink:#e7edf5;--line:#303b49;--blue:#75a9ff}#workbar #save{color:#101e32}}
+
+/* V1.12.25 — narrow editor workspace: keep controls reachable and split view readable. */
+@media(max-width:700px){
+ #workbar{flex-wrap:wrap;height:auto;min-height:44px;gap:4px;padding:5px 8px}
+ #workbar h1{flex:1 1 100px;min-width:0}
+ #workbar .actions{flex:0 1 auto;max-width:100%;flex-wrap:wrap}
+ #workbar .statusChip{max-width:90px}
+ #workbar button{min-height:32px}
+ #workspace.split{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}
+ #workspace.split #mdDivider{display:none}
+ #workspace.split #preview{border-top:1px solid var(--line);min-width:0;min-height:0}
+ #workspace.md-preview-only #preview{padding-inline:12px}
+ .editorDecision{max-height:calc(100dvh - 24px);overflow:auto;padding:15px}
+ .editorDecision div{flex-wrap:wrap}
+ .editorDiff{height:calc(100dvh - 24px);max-width:calc(100vw - 16px)}
+ .fallbackDiff{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr));min-height:0}
+ .fallbackDiff pre{min-width:0;min-height:0}
+}
+@media(max-width:420px){
+ #workbar h1{flex:1 1 calc(100% - 105px)}
+ #workbar .actions{flex:1 1 100%;justify-content:flex-end}
+ #mdToolbar{gap:4px}
+ #mdToolbar .mdTools,#mdToolbar .mdViews{min-width:0;max-width:100%}
+}

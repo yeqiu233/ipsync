@@ -2081,5 +2081,50 @@ dialog.outputLayoutV122[open]>.externalEditorBody{flex:1 1 0;min-height:0;displa
 .outputLayoutV122 .sampleLine .outputLineText{display:block;min-width:0;max-width:100%;white-space:pre;overflow:hidden;text-overflow:ellipsis;font:500 11px/1.4 ui-monospace,SFMono-Regular,Consolas,"Microsoft YaHei",monospace;font-variant-numeric:tabular-nums;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);tab-size:2}
 .outputLayoutV122 .sampleLine .errorText{color:var(--bad)}
 @media(max-height:800px) and (min-width:861px){dialog.outputLayoutV122[open]>.externalEditorBody{grid-template-rows:175px minmax(0,1fr);gap:8px;padding:8px 12px}.outputLayoutV122 .taskOptionCard{padding:8px;gap:7px}.outputLayoutV122 .outputFieldConfig{padding:7px;gap:8px}.outputLayoutV122 .outputFieldRow{min-height:38px;padding-block:3px}.outputLayoutV122 .outputSectionIcon{width:22px;height:22px}.outputLayoutV122 .outputActualPreview .sampleLine{min-height:25px}.outputLayoutV122 .sampleLine .outputLineText{padding-block:4px}}
-@media(max-width:860px){dialog.outputLayoutV122[open]>.externalEditorBody{grid-template-columns:minmax(0,1fr);grid-template-rows:210px auto minmax(240px,auto);grid-template-areas:"source" "fields" "preview";overflow:auto;padding:10px}.outputLayoutV122 .outputFieldGrid{flex:none;min-height:246px;max-height:380px}.outputLayoutV122 .outputActualPreview{min-height:180px}.outputLayoutV122 .outputActualPreview .sampleLines{max-height:340px}}
-@media(max-width:500px){.outputLayoutV122 .outputFieldConfig{grid-template-columns:1fr}.outputLayoutV122 .outputIpBox{border-left:0;border-top:1px solid var(--line);padding:8px 0 0}.outputLayoutV122 .outputFieldHeader{display:none}.outputLayoutV122 .outputFieldRow{grid-template-columns:20px repeat(2,minmax(0,1fr));gap:5px}.outputLayoutV122 .outputFieldRow .field>span{position:static;width:auto;height:auto;overflow:visible;clip-path:none}.outputLayoutV122 .outputFieldRow>.field:nth-of-type(3){grid-column:2}.outputLayoutV122 .outputFieldActions{grid-column:2/-1}.outputLayoutV122 .outputFieldGrid{max-height:420px}.outputLayoutV122 .outputActualPreview .sampleLine{grid-template-columns:52px minmax(0,1fr)}}
+/* V1.12.25 — mobile forms follow natural document flow; desktop keeps the approved layout. */
+@media(max-width:860px), (max-height:600px) and (pointer:coarse){
+ dialog.outputLayoutV122[open]>.externalEditorBody{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;flex:1 1 0;min-height:0;min-width:0;overflow:auto;overscroll-behavior-y:contain;padding:10px;gap:10px}
+ .outputLayoutV122 .taskOptionCard{flex:0 0 auto;min-height:auto;max-height:none;min-width:0}
+ .outputLayoutV122 .outputSourceCard{height:210px}
+ .outputLayoutV122 .outputFieldGrid{flex:none;min-height:0;max-height:none;overflow:visible}
+ .outputLayoutV122 .outputRows{flex:none;min-height:0;max-height:none;overflow:visible}
+ .outputLayoutV122 .outputActualPreview{flex:none;min-height:180px;overflow:hidden}
+ .outputLayoutV122 .outputActualPreview .sampleLines{flex:none;max-height:none;min-height:120px;overflow:visible}
+}
+@media(max-width:760px){
+ .outputLayoutV122 .outputFieldHeader{display:none}
+ .outputLayoutV122 .outputFieldRow{grid-template-columns:20px repeat(2,minmax(0,1fr));gap:7px;padding:9px 8px}
+ .outputLayoutV122 .outputOrdinal{align-self:start;padding-top:4px}
+ .outputLayoutV122 .outputFieldRow .field>span{position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:normal;font-size:12px}
+ .outputLayoutV122 .outputFieldRow>.field:nth-of-type(3){grid-column:2}
+ .outputLayoutV122 .outputFieldActions{grid-column:2/-1;justify-content:flex-end}
+ .outputLayoutV122 .outputFieldRow input{min-height:36px;font-size:16px}
+ .outputLayoutV122 .outputFieldActions button{min-width:36px;min-height:36px}
+ .outputLayoutV122 .outputActualPreview .sampleLine{grid-template-columns:52px minmax(0,1fr)}
+ .outputLayoutV122 .outputLineText{font-size:12px}
+}
+@media(max-width:500px){
+ .outputLayoutV122 .outputFieldConfig{grid-template-columns:minmax(0,1fr)}
+ .outputLayoutV122 .outputIpBox{border-left:0;border-top:1px solid var(--line);padding:8px 0 0}
+}
+@media(max-width:680px){
+ dialog.windowedDialog.outputLayoutV122[open]{height:calc(var(--dialog-vh,100dvh) - 16px)!important}
+ dialog.windowedDialog.outputLayoutV122[open]>.externalEditorHead,dialog.windowedDialog.outputLayoutV122[open]>.externalEditorFoot{flex:0 0 auto;padding:10px 12px}
+ dialog.windowedDialog.outputLayoutV122[open]>.externalEditorFoot{padding-bottom:max(10px,env(safe-area-inset-bottom))}
+ dialog.windowedDialog.outputLayoutV122[open]>.externalEditorBody{max-height:none;flex:1 1 0}
+ .outputLayoutV122 .outputFieldConfig input,.outputLayoutV122 .outputFieldConfig select{font-size:16px;min-height:38px}
+ /* Content-driven forms must not shrink their cards to the scroll viewport. */
+ dialog.windowedDialog[open]:is(.taskOptionDialog,.modernUnifiedDialog)>.externalEditorBody{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;flex:1 1 auto;min-height:0;max-height:none;overflow:auto;overscroll-behavior-y:contain}
+ dialog.windowedDialog[open]:is(.taskOptionDialog,.modernUnifiedDialog)>.externalEditorBody>*{flex:0 0 auto;min-width:0}
+ dialog.windowedDialog[open]:is(.taskOptionDialog,.modernUnifiedDialog)>.externalEditorBody>.taskOptionCard{min-height:auto}
+ .modernTaskDialog .taskSettingsContent>.taskBody>*{flex:0 0 auto;min-width:0}
+ .modernTaskDialog .taskSettingsContent{overscroll-behavior-y:contain}
+ .modernTaskDialog .dnsEditorGrid .formgrid,.modernTaskDialog .syncEditorGrid .formgrid{grid-template-columns:minmax(0,1fr)!important}
+ .modernUnifiedDialog .unifiedEndpointForm>.unifiedFormGrid,.modernUnifiedDialog .unifiedEndpointForm>.unifiedGitHub,.modernUnifiedDialog .unifiedBasicsGrid,.modernUnifiedDialog .unifiedArchiveBasics{grid-template-columns:minmax(0,1fr)}
+ .modernUnifiedDialog .unifiedEndpointForm,.modernUnifiedDialog .unifiedPolicyCard{min-width:0}
+ dialog.windowedDialog[open]:is(.taskGroupsDialog,.fmExchangeDialog)>.externalEditorBody{align-content:start;min-width:0;overscroll-behavior-y:contain}
+ .taskGroupsLayout,.fmExchangeGrid{grid-template-columns:minmax(0,1fr)}
+ .taskGroupsLayout>*,.fmExchangeGrid>*{min-width:0}
+ .planManagerNav{flex-wrap:wrap}
+ .planNavButton{white-space:normal;min-width:75px}
+}
