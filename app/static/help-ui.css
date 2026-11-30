@@ -32,3 +32,6 @@
 .ipHelpStepNumber{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--soft,#eef2ff);color:var(--accent,#2563eb);font-size:11px;font-weight:700;flex:none}
 .ipHelpStepText{min-width:0;flex:1}
 @media(max-width:680px){.ipHelpTrigger{width:20px;height:20px;min-width:20px;min-height:20px;font-size:12px!important}.ipHelpAfterAction{margin-inline-start:-2px;margin-inline-end:1px}#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:19px;height:19px;min-width:19px;min-height:19px;font-size:12px!important}.ipHelpPanel{border-radius:10px}.ipHelpBody{padding:10px 12px}}
+
+/* The help trigger uses !important for inline alignment; explicitly honor its hidden state. */
+.ipHelpTrigger[hidden],.ipHelpPanel[hidden]{display:none!important}
