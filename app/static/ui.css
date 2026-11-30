@@ -2532,3 +2532,27 @@ dialog.windowedDialog>.dialogWindowBar{min-height:36px;gap:9px;padding:4px 10px 
 .dialogWindowMax{width:34px;min-width:34px;height:30px;min-height:30px;font-size:18px;display:grid;place-items:center}
 .dialogWindowClose{width:36px;min-width:36px;font-size:23px}
 @media(max-width:680px){dialog.windowedDialog>.dialogWindowBar{min-height:34px;padding:4px 8px 4px 11px}.dialogWindowMax{width:32px;min-width:32px}.dialogWindowClose{width:34px;min-width:34px}}
+
+
+/* V1.12.72: neutral desktop window controls and independent scroll/footer regions. */
+dialog.windowedDialog[open]>.dialogWindowBar{min-height:32px;padding:0;gap:0;background:var(--surface2);border-bottom:1px solid var(--line);flex:0 0 auto}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowCaption{flex:1;min-width:0}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowMax{position:relative;display:grid;place-items:center;flex:0 0 44px;width:44px;min-width:44px;height:32px;min-height:32px;padding:0;border:0;border-radius:0;font-size:0!important;color:var(--muted);background:transparent;line-height:1;box-shadow:none}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowMax[hidden]{display:none!important}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowMax::before{content:'';display:block;width:10px;height:10px;border:1px solid currentColor;border-radius:1px;box-sizing:border-box}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowFit::before{width:11px;height:1px;border:0;border-radius:0;background:currentColor}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowClose::before{width:13px;height:13px;border:0;background:linear-gradient(45deg,transparent 46%,currentColor 47%,currentColor 53%,transparent 54%),linear-gradient(-45deg,transparent 46%,currentColor 47%,currentColor 53%,transparent 54%)}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowMax:hover{background:var(--line);color:var(--text)}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowClose:hover{background:#e81123;color:white}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowMax:not(.dialogWindowFit):not(.dialogWindowClose)[aria-pressed=true]::before{box-shadow:3px -3px 0 -1px var(--surface2),3px -3px 0 0 currentColor}
+.dialogChromeSource{display:none!important}
+dialog.windowedDialog.updateDialog{padding:0!important}
+dialog.windowedDialog.updateDialog>#systemUpdatePanel{margin:0!important;border:0;border-radius:0;overflow:auto;min-height:0}
+dialog.windowedDialog.dnsReadGroupDialog>.recordForm{flex:1 1 auto;min-height:0;overflow:auto;max-height:none;align-content:start}
+.dnsReadGroupDialog .dialogReadTitle{display:none}
+dialog.windowedDialog.dnsReadGroupDialog>.dnsReadGroupFooter{flex:0 0 auto;position:static;display:flex;justify-content:flex-end;padding:10px 20px;background:var(--surface);border-top:1px solid var(--line);z-index:7}
+dialog.windowedDialog.ipGroupDialog>.ipgShell{display:flex;flex:1 1 auto;min-height:0;max-height:none;height:auto;overflow:hidden}
+@media(min-width:681px){dialog.windowedDialog.ipGroupDialog .ipgLayout{flex:1 1 auto;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch;overflow:hidden}dialog.windowedDialog.ipGroupDialog .ipgSidebar{height:100%;max-height:none;align-self:stretch;box-sizing:border-box}dialog.windowedDialog.ipGroupDialog .ipgMain{min-height:0;overflow:auto}}
+@media(max-width:680px){dialog.windowedDialog>.dialogWindowBar>.dialogWindowMax:not(.dialogWindowClose){display:none}dialog.windowedDialog>.dialogWindowBar>.dialogWindowClose{height:34px}}
+
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowMax[title*="最小化"]::before{width:11px;height:1px;background:currentColor;border:0}

@@ -56,7 +56,7 @@ async function serverEdit(existing,refresh){
   }
   function connectionKey(config){const {label,group,description,public_links,...identity}=config;return JSON.stringify(identity);}
   function status(text,kind=''){testStatus.textContent=text;testStatus.className='serverTestStatus '+(kind?'tag '+kind:'muted');}
-  function setBusy(value){busy=value;for(const field of fields)field.disabled=value;saveBtn.disabled=testBtn.disabled=cancelBtn.disabled=value;const close=d.querySelector('.externalEditorHead button');if(close)close.disabled=value;}
+  function setBusy(value){busy=value;for(const field of fields)field.disabled=value;saveBtn.disabled=testBtn.disabled=cancelBtn.disabled=value;const close=d.querySelector('.dialogWindowClose');if(close)close.disabled=value;}
   function invalidate(){verified=null;status('配置已修改，可重新检测');error.hidden=true;}
   for(const field of fields)if(![name,group,description,publicCheck].includes(field)){field.addEventListener('input',invalidate);field.addEventListener('change',invalidate);}
   const args=existing?{id:existing.id}:{};

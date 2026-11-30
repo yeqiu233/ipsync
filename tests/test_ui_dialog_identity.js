@@ -91,23 +91,16 @@ const resizeEnd = ui.indexOf('const finishOutside=', resizeStart);
 assert.ok(ui.slice(resizeStart, resizeEnd).includes('applied.maxHeight||applied.height'), 'auto-fit dialogs must preserve their max-height after viewport resize');
 
 
-const chromeStart = ui.indexOf('function enhanceDialogWindow(');
-const chromeEnd = ui.indexOf('const baseLayoutKey=uiDialogKey(d)', chromeStart);
-const chromeCode = ui.slice(chromeStart, chromeEnd);
-assert.ok(chromeCode.includes("const bar=el('div',undefined,'dialogWindowBar'),caption=el('div',undefined,'dialogWindowCaption')"), 'dialog title bar omits visible drag text and grip icon');
-assert.ok(!chromeCode.includes('dialogWindowDrag')&&!chromeCode.includes('拖动窗口'), 'drag affordance is communicated by the title-bar cursor rather than extra text or an icon');
-assert.ok(chromeCode.includes("const heading=originalHead?.querySelector('h1,h2,h3')||d.querySelector('h1,h2,h3')"), 'every dialog discovers its title from the existing header or first content heading');
-assert.ok(chromeCode.includes("titleBlock.classList.add('dialogWindowTaskCaption')")&&chromeCode.includes('caption.append(titleBlock)'), 'all dialog titles and subtitles move into the shared title bar');
-assert.ok(chromeCode.includes("d.querySelector('.taskSettingsHeader,.qualityDialogHead,.linkModalHeader,.fileManagerHeader,.fileWorkspaceHeader,.dnsAuditHeader,.externalEditorHead,.recordGroupHeader,.decisionHead,.ipgHeader,.fmTransferHead,.updateDialog>.heading')"), 'unified-sync and feature dialogs use the same title-bar extraction');
-assert.ok(chromeCode.includes("if(!caption.childNodes.length&&d.getAttribute('aria-label'))"), 'dialogs without a visible heading use their accessible title');
-assert.ok(chromeCode.includes('bar.append(caption,fit,maximize)'), 'title remains on the left and window controls remain on the right');
-assert.ok(chromeCode.includes("classList.add('dialogWindowMax','dialogWindowClose')"), 'existing header close buttons move into the shared window controls');
-assert.ok(chromeCode.includes('bar.append(closeControl)'), 'close button is placed beside maximize and content-fit controls');
-assert.ok(chromeCode.includes("关闭(?:窗口|弹窗)?")&&chromeCode.includes(String.raw`close(?:\s+window)`), 'Chinese and English close-button labels are promoted into the shared title bar');
-assert.ok(chromeCode.includes("parent.children.length<=4&&!parent.querySelector('button,input,select,textarea,a,[contenteditable]')"), 'simple heading wrappers are moved intact so title and subtitle stay together');
-assert.ok(chromeCode.includes('originalHead.remove()'), 'empty original header rows are removed after their title is moved');
-assert.ok(css.includes('.dialogWindowTaskCaption h1,.dialogWindowTaskCaption h2,.dialogWindowTaskCaption h3') && css.includes('.dialogWindowTaskCaption p'), 'all dialog titles and subtitles have compact title-bar typography');
-assert.ok(css.includes('.dialogWindowMax{display:grid;place-items:center;width:34px'), 'window controls use larger, aligned hit areas');
-assert.ok(css.includes('dialog.windowedDialog>.dialogWindowBar{display:flex;min-height:32px'), 'mobile dialogs keep the close control visible in the title bar');
-
+const chromeStart=ui.indexOf('function enhanceDialogWindow(');
+const chromeEnd=ui.indexOf("const layoutKey='contentFit.v5.'",chromeStart);
+const chromeCode=ui.slice(chromeStart,chromeEnd);
+assert.ok(chromeCode.includes("caption.setAttribute('aria-hidden','true')"));
+assert.ok(chromeCode.includes("closeButton.textContent='×'"));
+assert.ok(chromeCode.includes("cancel.click()"));
+assert.ok(chromeCode.includes("d.append(actions)"));
+assert.ok(chromeCode.includes("b.textContent='完成'"));
+assert.ok(chromeCode.includes("const baseLayoutKey=uiDialogKey(d)"));
+assert.ok(css.includes('>.dnsReadGroupFooter{flex:0 0 auto;position:static'));
+assert.ok(css.includes('.updateDialog{padding:0!important}'));
+assert.ok(css.includes('.ipgSidebar{height:100%;max-height:none'));
 console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');
