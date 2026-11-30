@@ -18,6 +18,7 @@ import main as core
 import storage_manager as sm
 import file_manage as fm
 import task_plan
+import profiles
 import archive_backup
 import archive_restore
 import unified_stream
@@ -32,6 +33,8 @@ MAX_ENTRIES = 1000
 MODES = ('archive', 'oneway', 'twoway')
 MODE_LABELS = {'archive':'压缩上传', 'oneway':'单向同步', 'twoway':'双向同步'}
 SERVICES = ('local', 'server', 'github', 'webdav')
+MIGRATION_FIELDS = {'name','mode','a','b','selections','archive_mode','directory','interval','initial','mirror','enabled','group','plan_source','plan','archive_options','extra_targets','sync_options','extra_peers'}
+
 
 
 def err(message):
@@ -370,6 +373,90 @@ class Manager:
                        'root':str(v)} for k,v in local_roots(self.console.data).items()]
         return out
 
+    def saved_endpoint(self,ep,service):
+        return sm.saved(self.console,ep,service)
+
+    def migration_export(self):
+        # Config only: never copy baselines, indexes, queues, logs or restore history.
+        return {'jobs':{i:{k:copy.deepcopy(v) for k,v in j.items() if k in MIGRATION_FIELDS}
+                        for i,j in self.jobs.items()},
+                'groups':copy.deepcopy(self.groups),'parallel_limit':self.parallel_limit}
+
+    def migration_prepare(self,bundle,cfg,hosts):
+        """Validate against staged config/hosts without opening remote connections."""
+        if not isinstance(bundle,dict) or set(bundle)!={'jobs','groups','parallel_limit'}:
+            err('万物同源迁移格式无效')
+        imported=bundle['jobs'];groups=bundle['groups'];limit=bundle['parallel_limit']
+        if not isinstance(imported,dict) or len(imported)>50 or type(limit) is not int or not 1<=limit<=4:
+            err('万物同源任务数或并行数无效')
+        if not isinstance(groups,dict) or set(groups)-set(MODES):
+            err('万物同源分组无效')
+        merged_groups=copy.deepcopy(self.groups)
+        for mode,names in groups.items():
+            if not isinstance(names,list) or len(names)>200 or any(not isinstance(n,str) or not n.strip() or len(n)>60 or any(ord(c)<32 for c in n) for n in names):
+                err('万物同源分组无效')
+            merged_groups[mode]=list(dict.fromkeys([*merged_groups.get(mode,[]),*names]))
+            if len(merged_groups[mode])>200:err('万物同源分组超出上限')
+        def staged_saved(ep,service):
+            ident=ep.get('profile_id','default')
+            if service=='server':
+                if ident not in hosts:err('请先迁移万物同源引用的服务器连接')
+                return hosts[ident]
+            settings=dict(profiles.get(cfg,service,ident))
+            if service=='github':
+                for key in ('owner','repo'):
+                    value=ep.get(key,settings.get(key))
+                    if not isinstance(value,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',value) or value in ('.','..'):
+                        err('GitHub 仓库配置无效')
+                    settings[key]=value
+                branch=ep.get('branch',settings.get('branch','main'))
+                if not isinstance(branch,str) or not branch or len(branch)>255 or any(ord(c)<32 for c in branch):
+                    err('GitHub 分支配置无效')
+                settings['branch']=branch
+            return settings
+        validator=copy.copy(self)
+        validator.saved_endpoint=staged_saved
+        validator.read_plans=lambda:cfg
+        jobs=dict(self.jobs);affected=[]
+        for ident,raw in imported.items():
+            if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident) or not isinstance(raw,dict) or set(raw)-MIGRATION_FIELDS:
+                err('万物同源任务配置无效')
+            if ident in self.busy:err('万物同源任务正在执行，不能迁移')
+            draft=validator.draft(raw)
+            old=self.jobs.get(ident)
+            if old:
+                if any(old.get(k)!=draft.get(k) for k in ('mode','a','b','directory')) or old.get('extra_peers',[])!=draft.get('extra_peers',[]) or old.get('extra_targets',[])!=draft.get('extra_targets',[]) or old.get('selections',[])!=draft.get('selections',[]):
+                    err('万物同源任务 ID 冲突且同步范围不同，请先核对目标任务')
+                if {k:v for k,v in old.items() if k in MIGRATION_FIELDS}==draft:
+                    continue
+            # Imported/changed jobs remain paused until explicitly enabled by the user.
+            if old:
+                item={**old,**draft,'id':ident,'enabled':False,'state':'waiting','message':'配置已导入，等待手动启用'}
+                for k in MIGRATION_FIELDS:
+                    if k not in draft:item.pop(k,None)
+                for k in ('archive_progress','sync_progress','delete_guard','next_plan'):item.pop(k,None)
+            else:
+                item={**draft,'id':ident,'enabled':False,'group':draft.get('group',''),'state':'waiting','message':'配置已导入，等待手动启用','baseline':{},'last':None,'conflicts':[]}
+            jobs[ident]=item;affected.append(ident)
+        if len(jobs)>50:err('最多50个万物同源任务')
+        for ident in affected:
+            j=jobs[ident]
+            for other_id,other in jobs.items():
+                if other_id==ident:continue
+                if any(validator.endpoint_conflict(e,g) for e in validator.job_endpoints(j) for g in validator.job_endpoints(other)):
+                    err('迁移任务路径与其他万物同源任务重叠')
+        return jobs,merged_groups,limit,affected
+
+    def migration_apply(self,prepared):
+        self.jobs,self.groups,self.parallel_limit,affected=prepared
+        for ident in affected:
+            self.next[ident]=0
+            self.plan_deadlines.pop(ident,None)
+            self.queued.pop(ident,None)
+            self.delete_approvals.pop(ident,None)
+            self.drop_watch(ident)
+        self.wake.set()
+
     def endpoint(self,obj):
         if not isinstance(obj,dict) or obj.get('service') not in SERVICES:err('请选择存储类型')
         service=obj['service'];ident=obj.get('profile_id','default')
@@ -381,7 +468,7 @@ class Manager:
             if service=='github':
                 for k in ('owner','repo','branch'):
                     if obj.get(k):ep[k]=obj[k]
-            cfg=sm.saved(self.console,ep,service)
+            cfg=self.saved_endpoint(ep,service)
             if service=='github':
                 for k in ('owner','repo','branch'):ep[k]=cfg[k]
         return ep
@@ -405,7 +492,7 @@ class Manager:
         if service=='local':
             root=local_roots(self.console.data)[e['profile_id']]
             return ('local',),(root/p).resolve().as_posix()
-        c=sm.saved(self.console,e,service)
+        c=self.saved_endpoint(e,service)
         if service=='server':
             # Treat different logins on the same host as a shared filesystem.
             return ('server',str(c['host']).lower()),str(c.get('root','/')).rstrip('/')+'/'+p
@@ -539,8 +626,8 @@ class Manager:
                     if any(self.endpoint_conflict(e,g) for g in all_peers[:i]):err('多端同步目录重叠')
                 result['interval']=max(result['interval'],120 if any(e['service']=='github' for e in all_peers) else 30 if any(e['service']!='local' for e in all_peers) else 15)
             if any(result['sync_options'][k].strip() for k in ('before_command','after_command','failure_command')):
-                if a['service']!='server' or sm.saved(self.console,a,'server').get('protocol')!='sftp':err('同步执行命令仅支持 A 端 SFTP/SSH')
-            protocols=[sm.saved(self.console,e,'server').get('protocol') if e['service']=='server' else e['service'] for e in sync_group.endpoints(result)]
+                if a['service']!='server' or self.saved_endpoint(a,'server').get('protocol')!='sftp':err('同步执行命令仅支持 A 端 SFTP/SSH')
+            protocols=[self.saved_endpoint(e,'server').get('protocol') if e['service']=='server' else e['service'] for e in sync_group.endpoints(result)]
             cap=protection.capabilities(mode,protocols,directory,result['mirror'],resolved_plan is not None)
             result['sync_options']=protection.applicable_options(result['sync_options'],cap)
             for ep in (a,b):

@@ -1684,13 +1684,15 @@ on('addTask',()=>{if(!cfg)throw new Error('请先加载配置');let n=cfg.tasks.
 
 const migrationGroups=[
  ['在线终端',[['hosts','主机管理与分组'],['terminalPrefs','终端配置（字体、主题、光标等）'],['terminalFunctions','终端功能（默认主机、布局、快捷入口）'],['terminalCommands','快速命令与分组']]],
- ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['dns_filters','DNS 读取分组'],['ip_groups','IP 批量管理分组'],['link_rules','批量链接映射与命名']]],
+ ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['taskPlans','全局及共享任务计划'],['taskGroups','同步与 DNS 任务分组'],['dns_filters','DNS 读取分组'],['ip_groups','IP 批量管理分组'],['link_rules','批量链接映射与命名']]],
+ ['万物同源',[['unified','压缩上传、单向 / 双向同步任务及分组、并行设置']]],
  ['系统设置',[['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['office','Office 编辑器'],['instances','多后端列表']]],
- ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','界面、窗口尺寸、分页及帮助设置']]]
+ ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','通用界面、窗口尺寸、分页及帮助设置'],['uiLayout','界面布局（间距、模块尺寸、全局及页面方案）'],['layoutDevice','预览设备参数及布局模块折叠状态'],['configFolds','配置页面折叠状态']]]
 ];
-const migrationLocal={instances:['ipsync.instances.v1'],terminalPrefs:['ipsync.terminalPrefs'],terminalFunctions:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.themePalette','ipsync.uiLayout.v1',systemPrefsKey,'ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};
-const migrationServerUI=new Set(['uiPrefs','terminalPrefs','terminalFunctions']);
+const migrationLocal={layoutDevice:['ipsync.layoutPreview.v1','ipsync.layoutFolds.v1'],instances:['ipsync.instances.v1'],terminalPrefs:['ipsync.terminalPrefs'],terminalFunctions:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.themePalette','ipsync.uiLayout.v1',systemPrefsKey,'ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};
+const migrationServerUI=new Set(['uiPrefs','uiLayout','terminalPrefs','terminalFunctions']);
 function migrationServerUIData(k,value){
+ if(k==='uiLayout')return value;
  if(k==='uiPrefs'){
   if(value&&typeof value==='object'&&['display','windows','help'].some(n=>Object.hasOwn(value,n)))return value;
   migrationValidateLocal(k,value);
@@ -1717,9 +1719,25 @@ const terminalFunctionKeys=['ratio','defaultHost','autoConnect','shortcut'];
 function migrationTerminalPart(k,p){return Object.fromEntries(Object.entries(p).filter(([n])=>terminalFunctionKeys.includes(n)===(k==='terminalFunctions')));}
 function migrationReadLocal(k){const out={};for(const n of migrationLocal[k]){const v=localStorage.getItem(n);if(v!==null)out[n]=n==='ipsync.terminalPrefs'?JSON.stringify(migrationTerminalPart(k,JSON.parse(v))):v;}return out;}
 function migrationWriteLocal(k,n,v){if(n==='ipsync.terminalPrefs'){const old=JSON.parse(localStorage.getItem(n)||'{}');localStorage.setItem(n,JSON.stringify({...old,...migrationTerminalPart(k,JSON.parse(v))}));}else localStorage.setItem(n,v);}
+function migrationValidateLayoutDevice(key,raw){
+ const data=JSON.parse(raw);
+ if(!data||typeof data!=='object'||Array.isArray(data))throw Error('预览设备或折叠状态无效');
+ if(key==='ipsync.layoutFolds.v1'){
+  const allowed=new Set(['global','custom','workspace','preview','local','copy','reset','group.top','group.navGap','group.rowGap','group.menuGap','group.moduleWidth','group.moduleColumns','group.cardMinHeight','group.other']);
+  if(Object.entries(data).some(([k,v])=>!allowed.has(k)||typeof v!=='boolean'))throw Error('布局折叠状态无效');
+ }else{
+  if(Object.keys(data).some(k=>!['desktop','mobile'].includes(k)))throw Error('预览设备类型无效');
+  const fields=new Set(['size','width','height','systemScale','diagonal','diagonalMode','zoom']);
+  for(const [device,value] of Object.entries(data)){
+   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!fields.has(k)))throw Error('预览参数无效');
+   const normalized=layoutPreviewNormalize(device,value);
+   for(const [k,v] of Object.entries(value))if(normalized[k]!==v)throw Error('预览参数范围无效');
+  }
+ }
+}
 function migrationValidateLocal(k,v){
  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(n=>!migrationLocal[k].includes(n))||Object.values(v).some(x=>typeof x!=='string'||x.length>2*1024*1024))throw Error('浏览器配置格式无效');
- for(const [n,s] of Object.entries(v)){if(n==='ipsync.uiLayout.v1'){const p=JSON.parse(s);if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length>500)throw Error('界面布局配置无效');}if(n===systemPrefsKey){const p=JSON.parse(s);if(!p||typeof p!=='object'||Array.isArray(p))throw Error('系统界面设置无效');}if(n==='ipsync.terminalPrefs'){const p=JSON.parse(s);if(!p||typeof p!=='object'||Array.isArray(p))throw Error('终端配置无效');}if(n==='ipsync.terminalCommands'){const p=JSON.parse(s);if(!Array.isArray(p)||p.length>5000||p.some(x=>!x||typeof x.name!=='string'||typeof x.command!=='string'||(x.group!=null&&typeof x.group!=='string')))throw Error('快速命令无效');}if(n==='ipsync.commandGroups'){const p=JSON.parse(s);if(!Array.isArray(p)||p.length>200||p.some(x=>typeof x!=='string'))throw Error('命令分组无效');}}
+ for(const [n,s] of Object.entries(v)){if(k==='layoutDevice')migrationValidateLayoutDevice(n,s);if(n==='ipsync.uiLayout.v1'){const p=JSON.parse(s);if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length>500)throw Error('界面布局配置无效');}if(n===systemPrefsKey){const p=JSON.parse(s);if(!p||typeof p!=='object'||Array.isArray(p))throw Error('系统界面设置无效');}if(n==='ipsync.terminalPrefs'){const p=JSON.parse(s);if(!p||typeof p!=='object'||Array.isArray(p))throw Error('终端配置无效');}if(n==='ipsync.terminalCommands'){const p=JSON.parse(s);if(!Array.isArray(p)||p.length>5000||p.some(x=>!x||typeof x.name!=='string'||typeof x.command!=='string'||(x.group!=null&&typeof x.group!=='string')))throw Error('快速命令无效');}if(n==='ipsync.commandGroups'){const p=JSON.parse(s);if(!Array.isArray(p)||p.length>200||p.some(x=>typeof x!=='string'))throw Error('命令分组无效');}}
 }
 function migrationDownload(data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='ipsync-settings-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function migrationDialog(bundle=null){
@@ -1729,10 +1747,10 @@ function migrationDialog(bundle=null){
  function update(){for(const [p,children] of parents){p.checked=children.every(x=>x.checked);p.indeterminate=!p.checked&&children.some(x=>x.checked);}const n=[...checks.values()].filter(x=>x.checked).length;count.textContent='已选择 '+n+' 项';action.disabled=!n;}
  top.append(button('全选',()=>{for(const x of checks.values())x.checked=true;update();}),button('取消全选',()=>{for(const x of checks.values())x.checked=false;update();}),count);
  for(const [title,items] of migrationGroups){const valid=items.filter(([k])=>available.has(k));if(!valid.length)continue;const group=el('section',undefined,'migrationGroup'),header=el('label',undefined,'check migrationGroupHead'),parent=el('input'),children=[];parent.type='checkbox';header.append(parent,el('strong',title));group.append(header);for(const [k,name] of valid){const row=el('label',undefined,'check migrationItem'),input=el('input');input.type='checkbox';input.checked=importing;row.append(input,el('span',name));group.append(row);checks.set(k,input);children.push(input);input.onchange=update;}parent.onchange=()=>{for(const x of children)x.checked=parent.checked;update();};parents.push([parent,children]);grid.append(group);}
- body.append(top,grid,secretLabel,el('p',importing?'同步 / DNS 任务列表替换；连接、主机按 ID 合并，同 ID 更新。关联任务可能受连接变动影响。':'默认包含认证信息（可取消勾选），不含运行日志、文件内容及实时会话；新 SSH 主机需要重新验证指纹。','muted migrationTip'));footer.append(button('取消',()=>d.close()),action);update();
+ body.append(top,grid,secretLabel,el('p',importing?'同步 / DNS 任务列表替换；连接、主机按 ID 合并；新导入或变更的万物同源任务保持暂停。界面布局单独替换，不影响通用界面。':'默认包含认证信息（可取消勾选）；任务配置或命令本身可能含敏感内容。包含所选布局与方案，不含运行日志、文件内容、同步基线及实时会话。新 SSH 主机需重新验证指纹。','muted migrationTip'));footer.append(button('取消',()=>d.close()),action);update();
  async function run(){
   const selected=[...checks].filter(([,x])=>x.checked).map(([k])=>k);if(!selected.length)return;
-  if(importing&&!await uiConfirm('确认导入所选 '+selected.length+' 项？任务列表会替换，连接与主机按 ID 合并。',{title:'确认配置迁移',confirmText:'导入',tone:'warning'}))return;
+  if(importing&&!await uiConfirm('确认导入所选 '+selected.length+' 项？同步 / DNS 任务列表会替换，连接与主机按 ID 合并；新导入或变更的万物同源任务将保持暂停。',{title:'确认配置迁移',confirmText:'导入',tone:'warning'}))return;
   if(secret.checked&&!await uiConfirm(importing?'确认应用包内认证信息？':'认证信息将以明文保存，请妥善保管。确认继续？',{title:'敏感认证信息',confirmText:'确认',tone:'warning'}))return;
   action.disabled=true;try{await ensureSaved();const server=selected.filter(k=>!migrationLocal[k]||migrationServerUI.has(k)),local=selected.filter(k=>migrationLocal[k]&&!migrationServerUI.has(k));
    if(selected.some(k=>migrationServerUI.has(k)))await flushMigrationPreferences();

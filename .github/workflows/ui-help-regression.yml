@@ -7,6 +7,10 @@ on:
       - 'app/static/help-ui.js'
       - 'app/static/help-ui.css'
       - 'app/static/ui.css'
+      - 'app/static/layout-preferences.js'
+      - 'app/static/layout-preview.js'
+      - 'app/unified_sync.py'
+      - 'tests/test_spacing_preferences.js'
       - 'app/static/ui.js'
       - 'app/static/terminal.js'
       - 'app/static/server-settings.js'
@@ -33,6 +37,10 @@ on:
       - 'app/static/help-ui.js'
       - 'app/static/help-ui.css'
       - 'app/static/ui.css'
+      - 'app/static/layout-preferences.js'
+      - 'app/static/layout-preview.js'
+      - 'app/unified_sync.py'
+      - 'tests/test_spacing_preferences.js'
       - 'app/static/ui.js'
       - 'app/static/index.html'
       - 'app/static/external-editor.html'
@@ -81,3 +89,5 @@ jobs:
       - run: node --check app/static/server-settings.js
       - run: node --check app/static/instances.js
       - run: node --check app/static/unified-sync.js
+      - run: node --check app/static/layout-preferences.js
+      - run: node --check app/static/layout-preview.js

@@ -115,6 +115,74 @@ class WebTests(unittest.TestCase):
         self.assertEqual(bad.status_code, 400, bad.text)
         self.assertEqual(self.get("/api/ui-preferences").json()["settings"]["fontSize"], 17)
 
+    def test_layout_migration_independent_and_legacy_compatible(self):
+        layout = {"spacing.desktop.global.top": 12, "spacing.mobile.tasksView.cardColumns": 2,
+                  "spacing.globalPreset.1": {"spacing.desktop.global.top": 4},
+                  "spacing.pagePreset.desktop.overview.1": {"top": 8}}
+        prefs = {**layout, "theme": "dark", "terminalPrefs": {"fontSize": 18}}
+        saved = self.post("/api/ui-preferences", {"action": "save", "changes": prefs})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        response = self.post("/api/config/migrate", {"action":"export", "sections":["uiPrefs","uiLayout"]})
+        self.assertEqual(response.status_code, 200, response.text)
+        sections = response.json()["sections"]
+        self.assertEqual(sections["uiLayout"], layout)
+        self.assertNotIn("spacing.desktop.global.top", sections["uiPrefs"]["display"])
+        self.post("/api/ui-preferences", {"action":"save","changes":{"theme":"light","spacing.desktop.global.top":20,"spacing.desktop.global.bottom":10}})
+        revision = self.get("/api/config").json()["revision"]
+        payload = {"action":"import","sections":["uiLayout"],"data":{"uiLayout":layout},"revision":revision,"confirm":True}
+        response = self.post("/api/config/migrate", payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        actual = self.get("/api/ui-preferences").json()["settings"]
+        self.assertEqual(actual["theme"],"light")
+        self.assertEqual(actual["terminalPrefs"],{"fontSize":18})
+        self.assertNotIn("spacing.desktop.global.bottom", actual)
+        self.assertEqual({k:v for k,v in actual.items() if k.startswith("spacing.")},layout)
+        payload["sections"]=["uiPrefs"];payload["data"]={"uiPrefs":sections["uiPrefs"]}
+        self.assertEqual(self.post("/api/config/migrate",payload).status_code,200)
+        self.assertEqual(self.get("/api/ui-preferences").json()["settings"]["spacing.desktop.global.top"],12)
+        payload["data"]={"uiPrefs":{"display":{"theme":"light","spacing.desktop.global.top":7}}}
+        self.assertEqual(self.post("/api/config/migrate",payload).status_code,200)
+        self.assertEqual(self.get("/api/ui-preferences").json()["settings"]["spacing.desktop.global.top"],7)
+        payload["sections"]=["uiLayout"];payload["data"]={"uiLayout":{"theme":"dark"}}
+        self.assertEqual(self.post("/api/config/migrate",payload).status_code,400)
+        self.assertEqual(self.get("/api/ui-preferences").json()["settings"]["theme"],"light")
+
+    def test_new_migration_sections_and_read_only_preview(self):
+        plan={"mode":"manual","interval":1800,"times":[]}
+        ident="a"*20
+        job={"name":"迁移测试","mode":"oneway","a":{"service":"local","profile_id":"local-tables","path":"one.xlsx"},
+             "b":{"service":"local","profile_id":"unified-files","path":"two.xlsx"},"directory":False,
+             "interval":60,"initial":"safe","mirror":False,"enabled":True,"group":"测试","plan_source":"rule:手动"}
+        sections={"taskPlans":{"task_plan":plan,"task_plans":{"手动":plan}},"taskGroups":{"sync":["统计"],"dns":["优选"]},
+                  "configFolds":{"monitor":True},"unified":{"jobs":{ident:job},"groups":{"oneway":["测试"]},"parallel_limit":3}}
+        response=self.post("/api/config/migrate",{"action":"import","sections":list(sections),"data":sections,"revision":self.get("/api/config").json()["revision"],"confirm":True})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertFalse(self.console.unified.jobs[ident]["enabled"])
+        self.assertEqual(self.console.unified.jobs[ident]["baseline"],{})
+        self.assertEqual(self.console.unified.parallel_limit,3)
+        self.assertEqual(self.console.unified.queued,{})
+        exported=self.post("/api/config/migrate",{"action":"export","sections":list(sections)})
+        self.assertEqual(exported.status_code,200,exported.text)
+        result=exported.json()["sections"]
+        self.assertEqual(result["taskPlans"],sections["taskPlans"])
+        self.assertEqual(result["taskGroups"],sections["taskGroups"])
+        self.assertEqual(result["configFolds"],sections["configFolds"])
+        self.assertNotIn("baseline",result["unified"]["jobs"][ident])
+        self.assertNotIn("archive_history",result["unified"]["jobs"][ident])
+        before=self.console.unified.path.read_bytes()
+        snapshot=self.get("/api/layout-preview-data?view=unified")
+        self.assertEqual(snapshot.status_code,200,snapshot.text)
+        self.assertEqual(snapshot.json()["jobs"][0]["name"],"迁移测试")
+        self.assertEqual(self.get("/api/layout-preview-data?view=hosts").status_code,200)
+        self.assertEqual(self.get("/api/layout-preview-data?view=unknown").status_code,400)
+        self.assertEqual(before,self.console.unified.path.read_bytes())
+        self.assertEqual(requests.get(self.url+"/api/layout-preview-data?view=hosts",timeout=5).status_code,401)
+        # Broken migration must leave the existing config unchanged.
+        result["unified"]["jobs"][ident]["baseline"]={"invalid":True}
+        bad=self.post("/api/config/migrate",{"action":"import","sections":["unified"],"data":result,"revision":self.get("/api/config").json()["revision"],"confirm":True})
+        self.assertEqual(bad.status_code,400,bad.text)
+        self.assertEqual(before,self.console.unified.path.read_bytes())
+
     def test_save_revision_and_disabled_tasks(self):
         obj=self.get('/api/config').json(); self.assertFalse(obj['managed'])
         obj['config']['tasks'][0]['output_fields']=[{'column':'AA','suffix':'ms'}]

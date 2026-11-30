@@ -89,6 +89,11 @@ async function studioRegression(){
   assert.equal(nodes.filter(n=>n.className==='spacingProfileCard').length,3);renders++;
  }}
  studio.setScope('overview','desktop','spacing');studio.renderSpacingPreferences();
+ assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='统一管理主页面的间距、尺寸与排列。'));
+ const fold=studioWalk(studioMount).find(n=>n.className==='spacingFoldButton');
+ assert.equal(fold.attrs['aria-expanded'],'true');fold.click();assert.equal(fold.attrs['aria-expanded'],'false');
+ studio.renderSpacingPreferences();
+ const foldAgain=studioWalk(studioMount).find(n=>n.className==='spacingFoldButton');assert.equal(foldAgain.attrs['aria-expanded'],'false');foldAgain.click();
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');range.value='12';range.oninput();range.onchange();
  assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存整套布局').click();
@@ -110,7 +115,7 @@ studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
 
 // The iframe gets real CSS pixel dimensions; visual zoom never changes them.
 const previewSource=fs.readFileSync(path.join(__dirname,'../app/static/layout-preview.js'),'utf8');
-const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,lpQualityRows};')(f.spacingPages);
+const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,layoutPreviewDetected,lpRealRankRows,lpEscape};')(f.spacingPages);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{}),[2560,1440]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'fhd',zoom:'25'}),[1920,1080]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'uhd',zoom:'100'}),[3840,2160]);
@@ -127,8 +132,17 @@ assert.equal(previewFns.layoutPreviewTarget('terminalView'),'terminalMain');
 assert.equal(previewFns.layoutPreviewTarget('settings'),'settingWebdav');
 assert.equal(previewFns.layoutPreviewPages.length,21);
 for(const page of previewFns.layoutPreviewPages)assert.ok(f.spacingPages[page].root);
-assert.equal((previewFns.lpQualityRows({size:20,columns:2}).match(/class="qualityRankRow"/g)||[]).length,13);
-assert.equal((previewFns.lpQualityRows({size:10,columns:1}).match(/class="qualityRankRow"/g)||[]).length,10);
+const actualCountries=Array.from({length:13},(_,i)=>({name:'地区 '+i,count:100-i}));
+assert.equal((previewFns.lpRealRankRows({size:20,columns:2},actualCountries,1300).match(/class="qualityRankRow"/g)||[]).length,13);
+assert.equal((previewFns.lpRealRankRows({size:10,columns:1},actualCountries,1300).match(/class="qualityRankRow"/g)||[]).length,10);
+assert.ok(previewFns.lpRealRankRows({size:10,columns:1},[{name:'<script>',count:10}],100).includes('&lt;script&gt;'));
+assert.equal(previewFns.lpEscape('"&<'), '&quot;&amp;&lt;');
+assert.deepEqual(previewFns.layoutPreviewDetected('desktop',{width:2048,height:1152},1.25),{size:'custom',width:2560,height:1440,systemScale:125});
+assert.deepEqual(previewFns.layoutPreviewDetected('mobile',{width:390,height:844},3),{size:'custom',width:390,height:844,systemScale:100});
+assert.equal(previewFns.layoutPreviewDetected('desktop',{width:390,height:844},3),null);
+assert.ok(!previewSource.includes('示例任务'));
+assert.ok(previewSource.includes("api('/api/quality-summary')"));
+assert.ok(previewSource.includes("api('/api/layout-preview-data?view='"));
 assert.ok(previewSource.includes("setAttribute('sandbox','allow-same-origin')"));
 assert.ok(previewSource.includes("script-src 'none'"));
 assert.ok(previewSource.includes("connect-src 'none'"));

@@ -2987,3 +2987,52 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 /* Physical monitor simulation metadata. */
 .spacingStudio .layoutPreviewDimensions{white-space:pre-line;display:block}
 .spacingStudio .layoutPreviewCustom>span{flex:none;font-size:11px;color:var(--muted)}
+
+
+/* Compact layout editor: no redundant title or explanatory footer. */
+#layoutPreferences>.spacingCompactStudio{gap:8px}
+.spacingCompactStudio .spacingFoldBody{display:grid;gap:8px;min-width:0}
+.spacingCompactStudio .spacingFoldBody[hidden],.spacingCompactStudio .spacingFieldGroupBody[hidden]{display:none!important}
+.spacingCompactStudio .spacingSectionHead{align-items:center}
+.spacingCompactStudio .spacingSectionHead>div{flex:1}
+.spacingCompactStudio .spacingFoldButton{font-size:11px;min-height:26px;padding:3px 7px;white-space:nowrap;border-radius:6px;background:transparent;color:var(--muted);box-shadow:none;flex:none}
+.spacingCompactStudio .spacingSaveBadge{flex:none;padding:3px 7px}
+#layoutPreferences .spacingCompactStudio .spacingGlobalProfiles{padding:10px 12px;gap:8px}
+.spacingCompactStudio .spacingCustomProfiles{padding-top:8px}
+.spacingCompactStudio .spacingWorkspace>.spacingSectionHead{padding:10px 12px;border-bottom:1px solid var(--line)}
+.spacingCompactStudio .spacingScopeBar{padding:6px 12px 0}
+.spacingCompactStudio .spacingEditTabs{padding:0 12px 8px}
+.spacingCompactStudio .spacingEditorGrid{display:grid;grid-template-columns:minmax(0,1fr)!important;gap:8px;padding:0 12px 12px}
+.spacingCompactStudio .spacingPreview{position:static;grid-row:auto;grid-column:auto;padding:9px;gap:7px}
+.spacingCompactStudio .spacingEditorControls{grid-row:auto;gap:8px}
+.spacingCompactStudio .spacingFields{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px}
+.spacingCompactStudio .spacingFieldGroup>.spacingSectionHead{padding:6px 9px}
+.spacingCompactStudio .spacingField{padding:6px 9px;gap:6px;grid-template-columns:minmax(82px,1fr) minmax(36px,.65fr) 66px auto}
+.spacingCompactStudio .spacingFieldGroupBody{min-width:0}
+.spacingCompactStudio .spacingManagement{gap:8px}
+.spacingCompactStudio .spacingManagementCard{padding:9px 12px;gap:8px}
+.spacingCompactStudio .spacingResetAll{display:grid;gap:8px;padding:9px 12px}
+.spacingCompactStudio .spacingResetAll .spacingFoldBody{justify-items:end}
+.spacingCompactStudio .layoutPreviewStage{max-height:52dvh}
+.spacingCompactStudio .layoutPreviewDimensions{display:none!important}
+.spacingCompactStudio .layoutPreviewMessage:empty{display:none!important}
+@container spacing-editor (max-width:850px){
+ .spacingCompactStudio .spacingEditorGrid{grid-template-columns:1fr!important}
+ .spacingCompactStudio .spacingEditorControls{grid-row:auto}
+ .spacingCompactStudio .spacingPreview{grid-row:auto;grid-column:auto}
+ .spacingCompactStudio .spacingFields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .spacingCompactStudio .spacingField{grid-template-columns:minmax(0,1fr) 62px auto!important}
+ .spacingCompactStudio .spacingFieldMeta{grid-column:1/-1}
+}
+@container spacing-editor (max-width:540px){
+ .spacingCompactStudio .spacingFields{grid-template-columns:1fr}
+ .spacingCompactStudio .spacingSaveBadge{font-size:10px}
+ .spacingCompactStudio .spacingSectionHead{gap:5px}
+ .spacingCompactStudio .spacingSectionIcon{display:none}
+}
+
+.spacingCompactStudio .spacingFieldGroup:only-child{grid-column:1/-1}
+.spacingCompactStudio .spacingFieldGroup:only-child .spacingFieldGroupBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.spacingCompactStudio .spacingFieldGroup:only-child .spacingFieldGroupBody[hidden]{display:none!important}
+.spacingStudio .layoutPreviewDimensions[hidden]{display:none!important}
+@container spacing-editor (max-width:540px){.spacingCompactStudio .spacingFieldGroup:only-child .spacingFieldGroupBody{grid-template-columns:1fr}}

@@ -25,6 +25,7 @@ import file_browser
 import file_manage
 import storage_manager
 import unified_sync
+import task_plan
 import server_storage
 import terminal_service
 import media_preview
@@ -133,7 +134,7 @@ def now():
 
 
 # Selective configuration migration; never exports runtime sessions or histories.
-MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','terminalPrefs','terminalFunctions'}
+MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','uiLayout','terminalPrefs','terminalFunctions','taskPlans','taskGroups','configFolds','unified'}
 HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links'}
 HOST_SECRETS={'password','private_key','passphrase'}
 
@@ -144,7 +145,7 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
     keys=obj.get('sections')
     if not isinstance(keys,list) or not keys or any(not isinstance(k,str) or k not in MIGRATION_KEYS for k in keys) or len(set(keys))!=len(keys):raise core.SyncError('迁移模块无效')
     sensitive=obj.get('include_secrets') is True
-    with console.dns_write_lock,console.quality_lock,bridge.lock,console.lock,display_preferences.lock,window_layouts.lock,help_settings.lock:
+    with console.dns_write_lock,console.quality_lock,bridge.lock,console.unified.lock,console.lock,display_preferences.lock,window_layouts.lock,help_settings.lock:
         raw=console.path().read_bytes();stored=yaml.safe_load(raw);cfg=copy.deepcopy(stored)
         items=server_storage.profiles(console.data)
         def cf_entries():return [('default',cfg.get('cloudflare',{})),*cfg.get('profiles',{}).get('cloudflare',{}).items()]
@@ -164,6 +165,10 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
                 if k in CREDENTIALS:out[k]={'default':clean(k,cfg.get(k,{}),True),'groups':{i:clean(k,v) for i,v in cfg.get('profiles',{}).get(k,{}).items()}}
                 elif k in ('sync','dns'):out[k]=cfg.get('tasks' if k=='sync' else 'dns_tasks',[])
                 elif k=='monitor':out[k]={x:cfg.get(x,{}) for x in ('monitor','logging')}
+                elif k=='taskPlans':out[k]={x:copy.deepcopy(cfg[x]) for x in ('task_plan','task_plans') if x in cfg}
+                elif k=='taskGroups':out[k]=copy.deepcopy(cfg.get('ui_task_groups',{}))
+                elif k=='configFolds':out[k]=copy.deepcopy(cfg.get('ui_settings_collapsed',{}))
+                elif k=='unified':out[k]=console.unified.migration_export()
                 elif k in ('dns_filters','link_rules'):
                     field='record_filter' if k=='dns_filters' else 'link_naming';out[k]={i:v[field] for i,v in cf_entries() if field in v}
                 elif k=='hosts':
@@ -174,9 +179,11 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
                     old=bridge.settings();out[k]={x:old.get(x,'') for x in ('office_url','sync_url')+(('secret',) if sensitive else ())}
                 elif k=='uiPrefs':
                     display=display_preferences.read()['settings'] or {}
-                    out[k]={'display':{n:v for n,v in display.items() if n not in ('terminalPrefs','terminalFunctions')},
+                    out[k]={'display':{n:v for n,v in display.items() if n not in ('terminalPrefs','terminalFunctions') and not n.startswith('spacing.')},
                             'windows':window_layouts.read()['windows'],
                             'help':help_settings.read()['settings'] or ui_layout_store.default_help_settings()}
+                elif k=='uiLayout':
+                    out[k]={n:v for n,v in (display_preferences.read()['settings'] or {}).items() if n.startswith('spacing.')}
                 elif k in ('terminalPrefs','terminalFunctions'):
                     out[k]=(display_preferences.read()['settings'] or {}).get(k,{})
                 elif k=='quality':
@@ -185,19 +192,25 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
         data=obj.get('data')
         if obj.get('action')!='import' or obj.get('confirm') is not True or not isinstance(data,dict) or any(k not in data for k in keys):raise core.SyncError('请确认迁移操作')
         if obj.get('revision')!=core.digest(raw):raise core.SyncError('配置已变化，请重新加载')
-        writes={};messages=[]
-        if set(keys)&{'uiPrefs','terminalPrefs','terminalFunctions'}:
+        writes={};messages=[];unified_prepared=None
+        if set(keys)&{'uiPrefs','uiLayout','terminalPrefs','terminalFunctions'}:
             display=display_preferences.read()['settings'] or {}
             if 'uiPrefs' in keys:
                 bundle=ui_layout_store.validate_ui_bundle(data['uiPrefs'])
                 if 'display' in bundle:
-                    display={k:v for k,v in display.items() if k in ('terminalPrefs','terminalFunctions')}
+                    legacy_layout=any(k.startswith('spacing.') for k in bundle['display'])
+                    display={k:v for k,v in display.items() if k in ('terminalPrefs','terminalFunctions') or (k.startswith('spacing.') and not legacy_layout)}
                     display.update(bundle['display'])
                     display['extrasInitialized']=True
                 if 'windows' in bundle:
                     writes[window_layouts.path]=json.dumps({'windows':bundle['windows'],'authoritative':True},ensure_ascii=False).encode()
                 if 'help' in bundle:
                     writes[help_settings.path]=json.dumps(bundle['help'],ensure_ascii=False).encode()
+            if 'uiLayout' in keys:
+                imported=ui_layout_store.validate_display_preferences(data['uiLayout'])
+                if any(not k.startswith('spacing.') or v is None for k,v in imported.items()):raise core.SyncError('界面布局配置无效')
+                display={k:v for k,v in display.items() if not k.startswith('spacing.')}
+                display.update(imported)
             for k in ('terminalPrefs','terminalFunctions'):
                 if k in keys:
                     display[k]=ui_layout_store.validate_terminal_preferences(k,data[k])
@@ -246,7 +259,26 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
             b=data['monitor']
             if not isinstance(b,dict) or set(b)!={'monitor','logging'} or any(not isinstance(v,dict) for v in b.values()):raise core.SyncError('监控配置无效')
             cfg.update(b)
-        if set(keys)&{'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','monitor'}:
+        if 'taskPlans' in keys:
+            b=data['taskPlans']
+            if not isinstance(b,dict) or set(b)-{'task_plan','task_plans'}:raise core.SyncError('共享计划格式无效')
+            for key in ('task_plan','task_plans'):
+                if key in b:cfg[key]=copy.deepcopy(b[key])
+                else:cfg.pop(key,None)
+            task_plan.config_validate(cfg)
+        if 'taskGroups' in keys:
+            b=data['taskGroups']
+            if not isinstance(b,dict) or set(b)-{'sync','dns'}:raise core.SyncError('任务分组格式无效')
+            for names in b.values():
+                if not isinstance(names,list) or len(names)>200 or any(not isinstance(n,str) or not n.strip() or len(n)>60 or any(ord(ch)<32 for ch in n) for n in names):
+                    raise core.SyncError('任务分组名称无效')
+            cfg['ui_task_groups']=copy.deepcopy(b)
+        if 'configFolds' in keys:
+            b=data['configFolds']
+            if not isinstance(b,dict) or len(b)>1000 or any(not isinstance(k,str) or not 1<=len(k)<=180 or type(v) is not bool for k,v in b.items()):
+                raise core.SyncError('配置面板折叠状态无效')
+            cfg['ui_settings_collapsed']=copy.deepcopy(b)
+        if set(keys)&{'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','monitor','taskPlans','taskGroups','configFolds'}:
             # Validate credentials using the existing configuration contract.
             edits={}
             if sensitive:
@@ -257,6 +289,16 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
                         edits[section]={k:dest[k] for k in fields if k in dest}
             cfg=with_credentials(cfg,stored,edits)
             writes[console.managed]=console.validate_config(cfg,server_items=items)
+        if 'unified' in keys:
+            unified_prepared=console.unified.migration_prepare(data['unified'],cfg,items)
+            jobs,groups,limit,affected=unified_prepared
+            writes[console.unified.path]=json.dumps(jobs,ensure_ascii=False).encode()
+            writes[console.unified.group_path]=json.dumps(groups,ensure_ascii=False).encode()
+            writes[console.unified.parallel_path]=json.dumps({'limit':limit}).encode()
+            messages.append('新导入或已变更的万物同源任务保持暂停，请核对源端、目标端后手动启用')
+        if 'taskPlans' in keys or 'unified' in keys:
+            for job in (unified_prepared[0] if unified_prepared else console.unified.jobs).values():
+                task_plan.resolve(job,cfg)
         if 'quality' in keys:
             b=data['quality']
             if not isinstance(b,dict) or set(b)!={'manual_sources','layouts','table_layouts'} or not isinstance(b['manual_sources'],list):raise core.SyncError('优选统计配置无效')
@@ -312,8 +354,9 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
                 if previous[p] is None:p.unlink(missing_ok=True)
                 else:core.atomic_write(p,previous[p]);os.chmod(p,0o600)
             raise
+        if unified_prepared is not None:console.unified.migration_apply(unified_prepared)
         if 'office' in keys:bridge.sessions.clear()
-        if console.managed in writes:console.wake.set()
+        if console.managed in writes:console.wake.set();console.unified.wake.set()
         return {'ok':True,'messages':messages}
 
 
@@ -1403,7 +1446,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.13.18'
+        server_version = 'SyncConsole/1.13.19'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1667,6 +1710,19 @@ def make_handler(console, username, password):
                 elif path == '/api/ui-layout': self.send(200, window_layouts.read())
                 elif path == '/api/ui-help': self.send(200, help_settings.read())
                 elif path == '/api/ui-preferences': self.send(200, display_preferences.read())
+                elif path == '/api/layout-preview-data':
+                    view=parse_qs(urlsplit(self.path).query).get('view',[''])[0]
+                    if view=='unified':
+                        with console.unified.lock:
+                            fields=('name','mode','a','b','enabled','state')
+                            jobs=[{k:j.get(k) for k in fields} for j in console.unified.jobs.values()]
+                        self.send(200,{'jobs':jobs})
+                    elif view=='hosts':
+                        with console.lock:
+                            items=server_storage.profiles(console.data)
+                            hosts=[{k:c.get(k,'') for k in ('label','host','port','protocol')} for c in items.values()]
+                        self.send(200,{'hosts':hosts})
+                    else:raise core.SyncError('预览页面无效')
                 elif path == '/api/status': self.send(200, console.snapshot())
                 elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary())

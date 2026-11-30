@@ -114,9 +114,10 @@ assert.ok(ui.includes("response.settings===null&&Object.keys(legacy).length"), '
 assert.ok(ui.includes("applySharedDisplayPreferences({...response.settings,...displayPending})"), 'server preferences win over stale local caches');
 assert.ok(ui.includes("Promise.all([displayPreferencesReady,uiWindowLayoutsReady]).then(()=>load(true))"), 'preferences load before initial task rendering');
 assert.ok(ui.includes("await resetSharedDisplay('reset')")&&ui.includes("await resetSharedDisplay('clear_pages')"), 'reset actions update the server');
-assert.ok(ui.includes("migrationServerUI=new Set(['uiPrefs','terminalPrefs','terminalFunctions'])"));
+assert.ok(ui.includes("migrationServerUI=new Set(['uiPrefs','uiLayout','terminalPrefs','terminalFunctions'])"));
 assert.ok(ui.includes("await flushMigrationPreferences()"));
 assert.ok(ui.includes("migrationServerUIData(k,bundle.sections[k])"));
+for(const section of ['uiLayout','layoutDevice','taskPlans','taskGroups','configFolds','unified'])assert.ok(ui.includes("['"+section+"',"),'migration UI includes '+section);
 assert.ok(ui.includes("response.authoritative===true"));
 assert.ok(terminal.includes("queueDisplayPreferences(terminalPreferenceParts(prefs))"));
 
