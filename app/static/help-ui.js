@@ -1,6 +1,7 @@
 'use strict';
 /* Contextual help for static pages and dynamic dialogs. No task API calls. */
 (()=>{
+ if(window.ipHelp?.refresh)return;
  const catalog=window.ipHelpContent||{};
  const normalize=value=>String(value||'').replace(/^[＋+]\s*/,'').replace(/\s*[▾▴›→↑↓]\s*$/,'').replace(/^[↑↓←]\s*/,'').replace(/\s+/g,' ').trim();
  const actionParents='.navlist,.navChildren,.taskPageNav,.taskPageActions,.modulePageNav,.modulePageActions,.actions,.unifiedActions,.fmPageHead,.fmDesktopActions,.fmToolbar,.fileManagerToolbar,.fmExchangeActions,.taskCardHeadActions,.moduleHeadingActions,.unifiedToolbar,.overviewActions,.dnsActions,.dnsRowActions,.dnsReadActions,.dnsCreateActions,.dnsBulkActions,.qualityToolbar,.qualitySourceActions,.qualityDetailToolbar,.qualityRankActions,.qualityRuleButtons,.ipgGroupActions,.linkTableControls,.logToolbar,.topActions,.updateActions,.editorPageActions,.terminalSettingsActions,.instanceManagerActions,.instanceFormActions,.shareRowActions,.groupManagerToolbar,.planInlineActions,.outputFieldActions,.monitorRowActions,.systemPrefActions,.settingsBodyActions,.decisionActions,.termHostToolbar,.termTabBar,.terminalSettingsCard,.externalEditorFoot,.taskSettingTiles,.profileActions,.taskRunActions,.mdTools,.mdViews,#moreMenu,#statusPanel>div';
@@ -220,9 +221,11 @@
   if(old&&old.name===name&&old.trigger.isConnected&&!scopeChanged(old))return;
   if(old)unbind(old);
   if(!data)return;
+  const helpScope=anchor.closest('.field,.systemPrefField,.systemPrefToggle,.taskRunSwitchInfo,.taskSettingTile');
+  if(helpScope&&[...helpScope.querySelectorAll('.ipHelpTrigger')].some(existing=>existing.dataset.ipHelpName===name))return;
   // Use a sibling for controls rather than nesting an interactive element in a button.
   // The span role=button avoids polluting existing native-button collections.
-  const q=make('span','ipHelpTrigger');q.tabIndex=0;q.setAttribute('role','button');q.setAttribute('aria-label',name+'：功能说明');q.setAttribute('aria-controls',panel.id);q.setAttribute('aria-expanded','false');
+  const q=make('span','ipHelpTrigger');q.dataset.ipHelpName=name;q.tabIndex=0;q.setAttribute('role','button');q.setAttribute('aria-label',name+'：功能说明');q.setAttribute('aria-controls',panel.id);q.setAttribute('aria-expanded','false');
   const extra=contextDescription(anchor)?.summary||'';
   const supplement=extra&&extra!==data.summary&&extra!==data.detail?extra:'';
   const scope=classify(anchor),info={anchor,trigger:q,name,data,itemId:catalogIds.get(data)||name,...scope,wrapper:null,supplement,moved:null,shouldMoveInline:false};
