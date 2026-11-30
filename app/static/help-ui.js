@@ -217,7 +217,7 @@
   const name=nameOf(anchor);
   if(!name||name.length>130)return;
   const data=lookup(name,anchor),old=anchors.get(anchor);
-  if(old&&old.name===name&&old.trigger.isConnected)return;
+  if(old&&old.name===name&&old.trigger.isConnected&&!scopeChanged(old))return;
   if(old)unbind(old);
   if(!data)return;
   // Use a sibling for controls rather than nesting an interactive element in a button.
