@@ -2,7 +2,7 @@
 /* Contextual help for static pages and dynamic dialogs. No task API calls. */
 (()=>{
  const catalog=window.ipHelpContent||{};
- const normalize=value=>String(value||'').replace(/^[＋+]\s*/,'').replace(/\s*[▾▴›→]\s*$/,'').replace(/^[↑↓]\s*/,'').replace(/\s+/g,' ').trim();
+ const normalize=value=>String(value||'').replace(/^[＋+]\s*/,'').replace(/\s*[▾▴›→↑↓]\s*$/,'').replace(/^[↑↓←]\s*/,'').replace(/\s+/g,' ').trim();
  const actionParents='.navlist,.navChildren,.taskPageNav,.taskPageActions,.modulePageNav,.modulePageActions,.actions,.unifiedActions,.fmPageHead,.fmDesktopActions,.fmToolbar,.fileManagerToolbar,.fmExchangeActions,.taskCardHeadActions,.moduleHeadingActions,.unifiedToolbar,.overviewActions,.dnsActions,.qualityToolbar,.logToolbar,.topActions,.updateActions,.editorPageActions,.terminalSettingsActions,.instanceManagerActions,.instanceFormActions,.shareRowActions,.termHostToolbar,.termTabBar,.externalEditorFoot,.taskSettingTiles,.profileActions,.taskRunActions,.mdTools,.mdViews,#moreMenu,#statusPanel>div';
  const candidate='h1,h2,h3,h4,.field>span:first-child,.field>div:first-child>span:first-child,.check>span:not(.taskRunSwitchInfo),.taskRunSwitchInfo>strong,.systemPrefField>strong,.systemPrefToggle strong,.taskRunGroupLabel,.metricLabel,button,.taskSettingTile';
  const anchors=new WeakMap(),byTrigger=new WeakMap(),attached=new Set();
