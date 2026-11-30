@@ -172,3 +172,27 @@ assert.ok(css.includes('#dnsTasks>.task .taskCardInfo{padding-block:5.5px;row-ga
 assert.ok(css.includes('#dnsTasks>.task .taskCardDetails{padding-block:6.5px;row-gap:5.5px}'));
 assert.ok(css.includes('#dnsTasks>.task .taskCardMetrics>.ipMetric{padding-block:4.5px;gap:2.5px}'));
 assert.ok(css.includes('#dnsTasks>.task .taskCardFooter{padding-block:7.5px;row-gap:4.5px}'));
+
+
+const rankStart=ui.indexOf('function rankCapacity('),rankEnd=ui.indexOf('function scheduleQualityRank()',rankStart);
+assert.ok(rankStart>=0&&rankEnd>rankStart);
+const rankFns=new Function(ui.slice(rankStart,rankEnd)+'return {rankCapacity,rankSpacing,rankPageSize};')();
+const cap=rankFns.rankCapacity(1600,650,20,false);
+assert.equal(cap.columns,2);
+assert.equal(cap.size,24);
+assert.equal(rankFns.rankPageSize('20',cap),20);
+const filled=rankFns.rankSpacing(650,cap,10,false);
+assert.equal(filled.rowHeight,65);
+assert.equal(filled.gridHeight,650);
+const sparse=rankFns.rankSpacing(650,cap,2,false);
+assert.equal(sparse.rowHeight,76);
+assert.equal(sparse.gridHeight,152);
+const overflow=rankFns.rankSpacing(650,cap,20,false);
+assert.equal(overflow.rowHeight,54);
+assert.equal(overflow.gridHeight,650);
+const mobileCap=rankFns.rankCapacity(390,500,20,true);
+const mobileSpacing=rankFns.rankSpacing(500,mobileCap,10,true);
+assert.equal(mobileSpacing.rowHeight,46);
+assert.equal(mobileSpacing.gridHeight,460);
+assert.ok(ui.includes("x.rows.style.height=gridHeight+'px'"));
+assert.ok(css.includes('height:var(--rank-row-height,54px);min-height:var(--rank-row-height,54px)'));

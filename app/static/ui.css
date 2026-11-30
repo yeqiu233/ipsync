@@ -1126,7 +1126,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 #qualityStatusModule .qualityMetricModern.ip strong{color:var(--accent)}
 #qualityStatusModule .qualityMetricCaption{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted);line-height:1.4}
 #qualityStatusModule .qualityRankGrid{overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;gap:0 18px}
-#qualityStatusModule .qualityRankGrid>.qualityRankRow{min-width:0;height:54px;min-height:54px}
+#qualityStatusModule .qualityRankGrid>.qualityRankRow{min-width:0;height:var(--rank-row-height,54px);min-height:var(--rank-row-height,54px)}
 #qualityStatusModule .qualityRankName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #qualityStatusModule .qualityAutoPager select{width:auto;min-width:128px;max-width:160px;height:28px;min-height:28px;padding:3px 6px;margin:0;font-size:calc(11px * var(--system-font-scale,1))}
 @media(max-width:900px){#qualityStatusModule .qualityPeriod{border-left:0;padding-left:0;margin-left:0}#qualityStatusModule .qualitySourceField{flex-basis:100%}}

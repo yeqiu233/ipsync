@@ -1312,6 +1312,13 @@ function rankCapacity(width,height,total,mobile=false){
   return {columns,rows,size:columns*rows,rowHeight};
 }
 function rankPageSize(mode,capacity){return mode==='auto'?capacity.size:Number(mode);}
+function rankSpacing(height,capacity,usedRows,mobile=false){
+  const base=capacity.rowHeight;
+  if(mobile)return {rowHeight:base,gridHeight:capacity.rows*base};
+  // Fill the available desktop height without stretching sparse pages excessively.
+  const gridHeight=Math.max(base,Math.min(Math.floor(height),usedRows*76));
+  return {rowHeight:Math.max(base,gridHeight/usedRows),gridHeight};
+}
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
   const x=qualityRankLayout;if(!x||!x.listing.isConnected||!x.listing.clientWidth||$('overview').hidden||$('qualityStatusModule').hidden)return;
@@ -1322,12 +1329,13 @@ function drawQualityRank(){
   const top=box.top+Math.max(0,workspace.scrollTop)+Math.max(0,window.scrollY);
   const pagerHeight=mobile?44:48;
   const h=Math.max(mobile?46:54,Math.floor(Math.min(innerHeight,viewport.bottom)-top-x.listing.firstElementChild.offsetHeight-pagerHeight-notes-footHeight-10));
-  const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile),{columns,rows,rowHeight}=capacity,size=rankPageSize(qualityRankSize,capacity);
+  const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
-  const signature=[columns,rows,rowHeight,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
+  const {rowHeight,gridHeight}=rankSpacing(h,capacity,usedRows,mobile);
+  const signature=[columns,rows,rowHeight,gridHeight,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   x.rows.style.setProperty('--rank-cols',String(columns));
-  x.rows.style.setProperty('--rank-rows',String(usedRows));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=(rows*rowHeight)+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;
+  x.rows.style.setProperty('--rank-rows',String(usedRows));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;
   visible.forEach((item,index)=>{
     const rank=start+index+1,pct=x.total?item.count/x.total*100:0,country=item.unknown?'':item.name;
     const row=el('div',undefined,'qualityRankRow'),badge=el('span',String(rank).padStart(2,'0'),'qualityRankNumber'),detail=el('div',undefined,'qualityRankDetail'),line=el('div',undefined,'qualityRankLine'),name=el('strong',item.name,'qualityRankName'),stats=el('div',undefined,'qualityRankStats'),track=el('div',undefined,'qualityRankTrack'),fill=el('div',undefined,'qualityRankFill'),actions=el('div',undefined,'qualityRankActions');
