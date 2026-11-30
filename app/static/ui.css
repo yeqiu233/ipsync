@@ -2521,3 +2521,14 @@ dialog.windowedDialog>.dialogWindowBar{gap:8px;min-height:33px;padding:4px 10px 
 .dialogWindowTaskCaption h2{font-size:15px;line-height:1.25}
 .dialogWindowTaskCaption p{font-size:11px;line-height:1.35}
 @media(max-width:680px){dialog.windowedDialog>.dialogWindowBar{min-height:34px;padding:4px 8px 4px 11px}.dialogWindowClose{width:34px;min-width:34px;font-size:23px}}
+
+
+/* V1.12.71 · unify the title area for every native dialog, including unified-sync editors. */
+.dialogWindowTaskCaption{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0;max-width:100%;overflow:hidden;white-space:normal}
+.dialogWindowTaskCaption h1,.dialogWindowTaskCaption h2,.dialogWindowTaskCaption h3{margin:0;font-size:calc(14px * var(--system-font-scale,1));font-weight:700;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dialogWindowTaskCaption p{margin:0;font-size:calc(10px * var(--system-font-scale,1));line-height:1.3;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dialogWindowTaskCaption small{font-size:calc(9px * var(--system-font-scale,1));line-height:1.2;color:var(--muted)}
+dialog.windowedDialog>.dialogWindowBar{min-height:36px;gap:9px;padding:4px 10px 4px 14px}
+.dialogWindowMax{width:34px;min-width:34px;height:30px;min-height:30px;font-size:18px;display:grid;place-items:center}
+.dialogWindowClose{width:36px;min-width:36px;font-size:23px}
+@media(max-width:680px){dialog.windowedDialog>.dialogWindowBar{min-height:34px;padding:4px 8px 4px 11px}.dialogWindowMax{width:32px;min-width:32px}.dialogWindowClose{width:34px;min-width:34px}}

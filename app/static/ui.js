@@ -855,10 +855,25 @@ function enhanceDialogWindow(d){
   maximize.type='button';maximize.title='最大化 / 还原弹窗';maximize.setAttribute('aria-label','最大化或还原弹窗');resize.setAttribute('aria-hidden','true');fit.type='button';fit.title='恢复内容自适应尺寸';fit.setAttribute('aria-label','恢复内容自适应尺寸');fit.hidden=true;
   let originalHead=d.querySelector('.taskSettingsHeader,.qualityDialogHead,.linkModalHeader,.fileManagerHeader,.fileWorkspaceHeader,.dnsAuditHeader,.externalEditorHead,.recordGroupHeader,.decisionHead,.ipgHeader,.fmTransferHead,.updateDialog>.heading');
   if(!originalHead)originalHead=d.querySelector(':scope > header,:scope > * > header');
-  const closeControl=originalHead&&[...originalHead.querySelectorAll('button')].find(b=>{const text=String(b.textContent||'').trim().toLowerCase(),label=String(b.getAttribute('aria-label')||b.title||'').trim();return ['×','✕','✖','x'].includes(text)||['dialogClose','linkModalClose','ipgRecordClose'].some(c=>b.classList.contains(c))||/^(关闭|关闭窗口|关闭弹窗|close|close window)$/i.test(label);});
+  const closeControl=originalHead&&[...originalHead.querySelectorAll('button')].find(b=>{const text=String(b.textContent||'').trim().toLowerCase(),label=String(b.getAttribute('aria-label')||b.title||'').trim();return ['×','✕','✖','x'].includes(text)||['dialogClose','linkModalClose','ipgRecordClose'].some(c=>b.classList.contains(c))||/^(?:关闭(?:窗口|弹窗)?\\s*[×✕✖x]?|close(?:\\s+window)?)$/i.test(text)||/^(关闭|关闭窗口|关闭弹窗|close|close window)$/i.test(label);});
   if(closeControl){closeControl.type='button';closeControl.classList.remove('secondary','dialogClose','linkModalClose','ipgRecordClose');closeControl.classList.add('dialogWindowMax','dialogWindowClose');closeControl.title='关闭窗口';closeControl.setAttribute('aria-label','关闭窗口');}
-  if((d.classList.contains('modernTaskDialog')||d.classList.contains('updateDialog'))&&originalHead){const heading=d.classList.contains('modernTaskDialog')?originalHead.querySelector(':scope > div'):originalHead;if(heading){caption.classList.add('dialogWindowTaskCaption');while(heading.firstChild)caption.append(heading.firstChild);originalHead.remove();originalHead=null;}}
+  const heading=originalHead?.querySelector('h1,h2,h3')||d.querySelector('h1,h2,h3');
+  if(heading&&!heading.closest('.dialogWindowBar')){
+    const parent=heading.parentElement;let titleBlock;
+    if(parent&&parent!==originalHead&&parent!==d&&parent.children.length<=4&&!parent.querySelector('button,input,select,textarea,a,[contenteditable]'))titleBlock=parent;
+    else{
+      titleBlock=el('div',undefined,'dialogWindowTaskCaption');
+      if(parent===originalHead){let previous=heading.previousElementSibling;while(previous&&/^(P|SMALL)$/.test(previous.tagName)){const before=previous.previousElementSibling;titleBlock.prepend(previous);previous=before;}}
+      titleBlock.append(heading);
+      let next=heading.nextElementSibling;while(next&&/^(P|SMALL)$/.test(next.tagName)){const after=next.nextElementSibling;titleBlock.append(next);next=after;}
+    }
+    titleBlock.classList.add('dialogWindowTaskCaption');
+    const adornment=originalHead?.querySelector('.decisionIcon');if(adornment)caption.append(adornment);
+    caption.append(titleBlock);
+  }
+  if(!caption.childNodes.length&&d.getAttribute('aria-label'))caption.textContent=d.getAttribute('aria-label');
   bar.append(caption,fit,maximize);if(closeControl)bar.append(closeControl);d.prepend(bar);d.append(resize);d.classList.add('windowedDialog');
+  if(originalHead&&!originalHead.children.length&&!originalHead.textContent.trim())originalHead.remove();
   const baseLayoutKey=uiDialogKey(d),layoutKey='contentFit.v5.'+baseLayoutKey,legacyLayoutKey='contentFit.v4.'+uiPreviousDialogKey(d);d.dataset.uiLayoutKey=layoutKey;let restore=null,restoreAuto=false,drag=null,applied=null,autoRestored=false,changedLayout=false,saveTimer=0;
   const desktop=()=>window.innerWidth>680;
   const clamp=(v,min,max)=>Math.max(min,Math.min(v,Math.max(min,max)));
