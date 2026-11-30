@@ -56,7 +56,7 @@ console.log('module geometry regression passed');
 
 // Render every scope/device/tab and exercise the visual editor without a browser dependency.
 class StudioNode{
- constructor(tag,text,cls){this.tag=tag;this.textContent=text??'';this.className=cls||'';this.attrs={};this.children=[];this.dataset={};this.hidden=false;this.disabled=false;this.style={setProperty:(k,v)=>{this.style[k]=v;}};this.classList={add:n=>this.className+=' '+n,toggle:(n,b)=>{if(b)this.classList.add(n);}};}
+ constructor(tag,text,cls){this.tag=tag;this.textContent=text??'';this.className=cls||'';this.attrs={};this.children=[];this.dataset={};this.hidden=false;this.disabled=false;this.style={setProperty:(k,v)=>{this.style[k]=v;}};this.classList={add:n=>this.className+=' '+n,toggle:(n,b)=>{this.className=this.className.split(' ').filter(x=>x!==n).join(' ');if(b)this.classList.add(n);}};}
  append(...nodes){for(const n of nodes){this.children.push(n);n.parentElement=this;}}
  prepend(n){this.children.unshift(n);n.parentElement=this;}
  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
@@ -90,10 +90,21 @@ async function studioRegression(){
  }}
  studio.setScope('overview','desktop','spacing');studio.renderSpacingPreferences();
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='统一管理主页面的间距、尺寸与排列。'));
- const fold=studioWalk(studioMount).find(n=>n.className==='spacingFoldButton');
- assert.equal(fold.attrs['aria-expanded'],'true');fold.click();assert.equal(fold.attrs['aria-expanded'],'false');
+ const fold=studioWalk(studioMount).find(n=>n.className==='secondary systemPrefFold');
+ assert.equal(fold.attrs['aria-expanded'],'true');assert.equal(fold.textContent,'收起');
+ assert.equal(fold.attrs['aria-controls'],'spacing-fold-global');fold.click();assert.equal(fold.attrs['aria-expanded'],'false');assert.equal(fold.textContent,'展开');
+ assert.ok(fold.parentElement.parentElement.className.includes('systemPrefCollapsed'));
+ const foldBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-global');assert.equal(foldBody.hidden,true);
+ const badge=studioWalk(studioMount).find(n=>n.className==='spacingSaveBadge');assert.equal(badge.tag,'span');assert.equal(badge.children[1].textContent,'已保存');
  studio.renderSpacingPreferences();
- const foldAgain=studioWalk(studioMount).find(n=>n.className==='spacingFoldButton');assert.equal(foldAgain.attrs['aria-expanded'],'false');foldAgain.click();
+ const foldAgain=studioWalk(studioMount).find(n=>n.className==='secondary systemPrefFold');assert.equal(foldAgain.attrs['aria-expanded'],'false');foldAgain.click();assert.equal(foldAgain.textContent,'收起');assert.ok(!foldAgain.parentElement.parentElement.className.includes('systemPrefCollapsed'));
+ const groupBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-group.top');
+ assert.equal(groupBody.children.length,4);assert.ok(groupBody.children.every(n=>n.className==='spacingField'));
+ const groupFold=studioWalk(studioMount).find(n=>n.attrs['aria-controls']==='spacing-fold-group.top');groupFold.click();assert.equal(groupBody.hidden,true);groupFold.click();assert.equal(groupBody.hidden,false);
+ const style=fs.readFileSync(path.join(__dirname,'../app/static/ui.css'),'utf8');
+ assert.ok(style.includes('.spacingCompactStudio .spacingFields{grid-template-columns:minmax(0,1fr)'));
+ assert.ok(style.includes('.spacingCompactStudio .spacingFieldGroupBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))'));
+ assert.ok(!style.includes('.spacingCompactStudio .spacingFields{grid-template-columns:repeat(2'));
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');range.value='12';range.oninput();range.onchange();
  assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存整套布局').click();

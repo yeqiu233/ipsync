@@ -2994,9 +2994,11 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .spacingCompactStudio .spacingFoldBody{display:grid;gap:8px;min-width:0}
 .spacingCompactStudio .spacingFoldBody[hidden],.spacingCompactStudio .spacingFieldGroupBody[hidden]{display:none!important}
 .spacingCompactStudio .spacingSectionHead{align-items:center}
-.spacingCompactStudio .spacingSectionHead>div{flex:1}
-.spacingCompactStudio .spacingFoldButton{font-size:11px;min-height:26px;padding:3px 7px;white-space:nowrap;border-radius:6px;background:transparent;color:var(--muted);box-shadow:none;flex:none}
-.spacingCompactStudio .spacingSaveBadge{flex:none;padding:3px 7px}
+.spacingCompactStudio .spacingSectionHead>.systemPrefIntro{flex:1;min-width:0}
+.spacingCompactStudio .spacingSectionHead>.spacingSaveBadge{display:inline-flex;flex:0 0 auto;width:max-content;max-width:max-content;white-space:nowrap;margin:0;padding:3px 6px;gap:4px;align-self:center}
+.spacingCompactStudio .spacingSectionHead>.systemPrefFold{min-height:28px;padding:4px 9px;flex:none;white-space:nowrap;margin:0}
+.spacingCompactStudio .spacingSectionHead.systemPrefHeading{margin:0;padding-bottom:0;border:0;gap:8px}
+.spacingCompactStudio .spacingSectionHead.systemPrefHeading h3{margin:0}
 #layoutPreferences .spacingCompactStudio .spacingGlobalProfiles{padding:10px 12px;gap:8px}
 .spacingCompactStudio .spacingCustomProfiles{padding-top:8px}
 .spacingCompactStudio .spacingWorkspace>.spacingSectionHead{padding:10px 12px;border-bottom:1px solid var(--line)}
@@ -3005,11 +3007,19 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .spacingCompactStudio .spacingEditorGrid{display:grid;grid-template-columns:minmax(0,1fr)!important;gap:8px;padding:0 12px 12px}
 .spacingCompactStudio .spacingPreview{position:static;grid-row:auto;grid-column:auto;padding:9px;gap:7px}
 .spacingCompactStudio .spacingEditorControls{grid-row:auto;gap:8px}
-.spacingCompactStudio .spacingFields{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px}
+.spacingCompactStudio .spacingFields{grid-template-columns:minmax(0,1fr);align-items:start;gap:8px}
 .spacingCompactStudio .spacingFieldGroup>.spacingSectionHead{padding:6px 9px}
 .spacingCompactStudio .spacingField{padding:6px 9px;gap:6px;grid-template-columns:minmax(82px,1fr) minmax(36px,.65fr) 66px auto}
-.spacingCompactStudio .spacingFieldGroupBody{min-width:0}
-.spacingCompactStudio .spacingManagement{gap:8px}
+.spacingCompactStudio .spacingFieldGroupBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:6px;min-width:0}
+.spacingStudio.spacingCompactStudio .spacingFieldGroupBody>.spacingField{border:1px solid var(--line);border-radius:7px;min-width:0;background:var(--surface2);padding:6px 9px}
+.spacingCompactStudio .spacingFieldGroup>.systemPrefHeading{padding:6px 9px;border-bottom:1px solid var(--line)}
+.spacingCompactStudio .spacingFieldGroup.systemPrefCollapsed>.systemPrefHeading{border:0;padding:6px 9px;margin:0}
+.spacingCompactStudio .spacingWorkspace>.systemPrefHeading{padding:10px 12px;border-bottom:1px solid var(--line)}
+.spacingCompactStudio .spacingWorkspace.systemPrefCollapsed>.systemPrefHeading{padding:10px 12px;border:0;margin:0}
+.spacingCompactStudio .spacingResetAll>.systemPrefHeading .systemPrefFold{margin:0;min-height:28px;padding:4px 9px}
+.spacingStudio.spacingCompactStudio .spacingResetAll{align-items:stretch;justify-content:stretch}
+.spacingCompactStudio .spacingResetAll>.systemPrefHeading{width:100%}
+.spacingStudio.spacingCompactStudio .spacingManagement{grid-template-columns:minmax(0,1fr);gap:8px}
 .spacingCompactStudio .spacingManagementCard{padding:9px 12px;gap:8px}
 .spacingCompactStudio .spacingResetAll{display:grid;gap:8px;padding:9px 12px}
 .spacingCompactStudio .spacingResetAll .spacingFoldBody{justify-items:end}
@@ -3020,7 +3030,6 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
  .spacingCompactStudio .spacingEditorGrid{grid-template-columns:1fr!important}
  .spacingCompactStudio .spacingEditorControls{grid-row:auto}
  .spacingCompactStudio .spacingPreview{grid-row:auto;grid-column:auto}
- .spacingCompactStudio .spacingFields{grid-template-columns:repeat(2,minmax(0,1fr))}
  .spacingCompactStudio .spacingField{grid-template-columns:minmax(0,1fr) 62px auto!important}
  .spacingCompactStudio .spacingFieldMeta{grid-column:1/-1}
 }
@@ -3031,8 +3040,13 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
  .spacingCompactStudio .spacingSectionIcon{display:none}
 }
 
-.spacingCompactStudio .spacingFieldGroup:only-child{grid-column:1/-1}
-.spacingCompactStudio .spacingFieldGroup:only-child .spacingFieldGroupBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-.spacingCompactStudio .spacingFieldGroup:only-child .spacingFieldGroupBody[hidden]{display:none!important}
 .spacingStudio .layoutPreviewDimensions[hidden]{display:none!important}
-@container spacing-editor (max-width:540px){.spacingCompactStudio .spacingFieldGroup:only-child .spacingFieldGroupBody{grid-template-columns:1fr}}
+@container spacing-editor (max-width:540px){.spacingCompactStudio .spacingFieldGroupBody{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:540px){.spacingCompactStudio .spacingFieldGroupBody{grid-template-columns:minmax(0,1fr)}}
+
+/* Match help settings fold controls and keep narrow screens free of overflow. */
+.spacingStudio.spacingCompactStudio .spacingSectionHead>.systemPrefFold{min-height:28px;padding:4px 9px;white-space:nowrap;flex:0 0 auto;margin:0}
+.spacingStudio.spacingCompactStudio .spacingResetAll{display:grid;gap:8px}
+.spacingCompactStudio .spacingFieldGroupBody[hidden]{display:none!important}
+.spacingCompactStudio .spacingSectionHead>.spacingSaveBadge{min-width:0}
+@container spacing-editor (max-width:850px){.spacingStudio.spacingCompactStudio .spacingFieldGroupBody>.spacingField{grid-template-columns:minmax(0,1fr) 62px auto!important;gap:5px}.spacingCompactStudio .spacingFieldMeta{grid-row:1;grid-column:1/-1}}
