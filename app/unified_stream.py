@@ -155,7 +155,9 @@ def metadata(source,p,target,q,enabled):
     if not enabled or source.kind not in ('local','server') or target.kind not in ('local','server'):return
     if source.kind=='server' and not source.remote.sftp:return
     if target.kind=='server' and not target.remote.sftp:return
-    e=entry(source,p);mode=e.get('mode');mtime=e.get('modified')
+    e=entry(source,p)
+    if not e or e['directory']:return
+    mode=e.get('mode');mtime=e.get('modified')
     if source.kind=='local' and isinstance(mtime,int):mtime=mtime/1e9
     if target.kind=='local':
         loc=target.locate(q)
@@ -228,7 +230,8 @@ def put(source,p,target,q,h,previous,job,stop):
             if (core.digest(raw) if raw is not None else None)!=previous:fail('GitHub 目标已变化')
             target.apply(q,spool.read(),version,create=raw is None)
         expected(target,q,h,stop)
-        metadata(source,p,target,q,opts.get('permissions',False))
+        try:metadata(source,p,target,q,opts.get('permissions',False))
+        except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
 
 def remove(storage,p,previous,stop):
     if previous is None:return
@@ -330,7 +333,11 @@ def execute(manager,j,a,b,resolution):
     # Preserve verified progress even if a later unrelated transfer fails.
     partial=dict(old);j['_partial_baseline']=partial
     # Defer both sides of a file that is still being written.
-    for rel in sorted(set(af)|set(bf)|set(old)|deferred):
+    def order(rel):
+        direction=u.choose(mode,af.get(rel),bf.get(rel),old.get(rel),j['initial'],j['mirror'],resolution)
+        return (direction.startswith('delete-'),rel)
+    # Publish new/changed files before propagating removals (including renames).
+    for rel in sorted(set(af)|set(bf)|set(old)|deferred,key=order):
         if stop():fail('服务正在停止')
         if excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not directory and excluded(bp.rsplit('/',1)[-1],patterns)):
             partial.pop(rel,None);ia.pop(rel,None);ib.pop(rel,None);continue
