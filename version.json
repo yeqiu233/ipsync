@@ -1,5 +1,9 @@
 {
-  "version": "1.13.3",
+  "version": "1.13.8",
   "channel": "stable",
-  "updater_protocol": 1
+  "updater_protocol": 1,
+  "notes": [
+    "版本号提升至 1.13.8，以支持从较新版本在线回退部署。",
+    "界面、布局及功能代码保持 V1.13.3 稳定基线，不包含后续间距调整。"
+  ]
 }
