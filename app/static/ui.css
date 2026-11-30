@@ -2983,3 +2983,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .spacingStudio .layoutPreviewControls .layoutPreviewControl select{width:100%;min-width:0}
 .spacingStudio .layoutPreviewControls{align-items:end}
 .spacingStudio .layoutPreviewDimensions{line-height:1.6}
+
+/* Physical monitor simulation metadata. */
+.spacingStudio .layoutPreviewDimensions{white-space:pre-line;display:block}
+.spacingStudio .layoutPreviewCustom>span{flex:none;font-size:11px;color:var(--muted)}

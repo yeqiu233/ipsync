@@ -110,7 +110,7 @@ studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
 
 // The iframe gets real CSS pixel dimensions; visual zoom never changes them.
 const previewSource=fs.readFileSync(path.join(__dirname,'../app/static/layout-preview.js'),'utf8');
-const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewTarget,layoutPreviewPages,lpQualityRows};')(f.spacingPages);
+const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,lpQualityRows};')(f.spacingPages);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{}),[2560,1440]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'fhd',zoom:'25'}),[1920,1080]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'uhd',zoom:'100'}),[3840,2160]);
@@ -163,3 +163,35 @@ assert.equal(fit.displayHeight,144);
 assert.equal(fit.previewScale,.1);
 assert.equal(geo('desktop',{size:'qhd',systemScale:125,zoom:'100'},320).width,2048);
 console.log('system DPI and independent preview zoom regression passed');
+
+
+// Inches and PPI describe the panel, not the CSS viewport.
+const physical=previewFns.layoutPreviewPhysical;
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).diagonal,27);
+assert.equal(previewFns.layoutPreviewNormalize('mobile',{}).diagonal,6.1);
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{diagonal:23.8}).diagonalMode,'preset');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{diagonal:26.5}).diagonalMode,'custom');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{diagonal:0}).diagonal,27);
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{diagonal:27,diagonalMode:'custom'}).diagonalMode,'custom');
+assert.equal(previewFns.layoutPreviewNormalize('mobile',{diagonal:22}).diagonal,6.1);
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'physical'}).zoom,'physical');
+assert.deepEqual(vp('desktop',{size:'qhd',diagonal:24}),vp('desktop',{size:'qhd',diagonal:32}));
+assert.equal(Math.round(physical('desktop',{size:'qhd',diagonal:27}).ppi),109);
+assert.equal(Math.round(physical('desktop',{size:'qhd',diagonal:24}).ppi),122);
+assert.equal(Math.round(physical('desktop',{size:'uhd',diagonal:27}).ppi),163);
+assert.equal(physical('mobile',{size:'normal'}).ppi,null);
+assert.ok(Math.abs(Math.hypot(physical('desktop',{diagonal:27}).widthCm,physical('desktop',{diagonal:27}).heightCm)-27*2.54)<1e-9);
+const monitor24=geo('desktop',{size:'qhd',diagonal:24,zoom:'physical'},640);
+const monitor32=geo('desktop',{size:'qhd',diagonal:32,zoom:'physical'},640);
+assert.ok(Math.abs(monitor24.displayWidth-480)<=1);
+assert.ok(Math.abs(monitor32.displayWidth-640)<=1);
+assert.equal(monitor24.width,monitor32.width);
+assert.equal(geo('desktop',{size:'qhd',diagonal:24,zoom:'auto'},640).displayWidth,640);
+assert.equal(geo('desktop',{size:'qhd',diagonal:32,zoom:'auto'},640).displayWidth,640);
+const sameInchesFhd=geo('desktop',{size:'fhd',diagonal:24,zoom:'physical'},640);
+assert.ok(Math.abs(sameInchesFhd.displayWidth-monitor24.displayWidth)<=1);
+assert.ok(Math.abs(sameInchesFhd.displayHeight-monitor24.displayHeight)<=1);
+assert.ok(sameInchesFhd.transformX>monitor24.transformX);
+assert.equal(geo('desktop',{size:'qhd',diagonal:24,systemScale:150,zoom:'physical'},640).displayWidth,monitor24.displayWidth);
+assert.ok(Math.abs(geo('desktop',{size:'qhd',diagonal:32,zoom:'physical'},640,180).displayHeight-180)<=1);
+console.log('physical screen dimensions and relative inch preview regression passed');

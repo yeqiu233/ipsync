@@ -5,6 +5,9 @@ const layoutPreviewSizes={
  desktop:{fhd:[1920,1080,'1080P · 1920 × 1080'],qhd:[2560,1440,'2K · 2560 × 1440'],uhd:[3840,2160,'4K · 3840 × 2160']},
  mobile:{small:[360,800,'小屏 · 360 × 800'],normal:[390,844,'标准屏 · 390 × 844'],large:[430,932,'大屏 · 430 × 932']}
 };
+// Physical panel size does not change the CSS viewport.
+const layoutPreviewDiagonals={desktop:[13.3,14,15.6,16,17.3,21.5,23.8,24,25,27,28,31.5,32,34,38,42,43,49],mobile:[5.4,5.8,6.1,6.3,6.5,6.7,6.9,7.2]};
+const layoutPreviewReferenceInches={desktop:32,mobile:7.2};
 const layoutPreviewScales=[100,125,150,175,200,225,250,300];
 const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,systemScale:125,zoom:'auto'},mobile:{size:'normal',width:390,height:844,systemScale:100,zoom:'auto'}};
 const layoutPreviewStorage='ipsync.layoutPreview.v1';
@@ -15,7 +18,11 @@ function layoutPreviewNormalize(device,value={}){
  const width=integer(v.width,device==='mobile'?300:681,device==='mobile'?680:7680,base.width);
  const height=integer(v.height,480,4320,base.height);
  const systemScale=device==='mobile'?100:layoutPreviewScales.includes(Number(v.systemScale))?Number(v.systemScale):base.systemScale;
- return {size,width,height,systemScale,zoom:['auto','25','50','75','100'].includes(v.zoom)?v.zoom:'auto'};
+ const defaultDiagonal=device==='desktop'?27:6.1;
+ const minDiagonal=device==='desktop'?10:3,maxDiagonal=device==='desktop'?100:12;
+ const d=v.diagonal,diagonal=typeof d==='number'&&Number.isFinite(d)&&d>=minDiagonal&&d<=maxDiagonal?Math.round(d*10)/10:defaultDiagonal;
+ const diagonalMode=v.diagonalMode==='custom'||!layoutPreviewDiagonals[device].includes(diagonal)?'custom':'preset';
+ return {size,width,height,systemScale,diagonal,diagonalMode,zoom:['auto','physical','25','50','75','100'].includes(v.zoom)?v.zoom:'auto'};
 }
 function layoutPreviewResolution(device,state){
  const p=layoutPreviewNormalize(device,state);
@@ -27,11 +34,19 @@ function layoutPreviewViewport(device,state){
  const width=Math.max(1,Math.round(physicalWidth*100/p.systemScale)),height=Math.max(1,Math.round(physicalHeight*100/p.systemScale));
  return {physicalWidth,physicalHeight,width,height,systemScale:p.systemScale,layoutDevice:width<=680?'mobile':'desktop'};
 }
+function layoutPreviewPhysical(device,state){
+ const p=layoutPreviewNormalize(device,state),[w,h]=layoutPreviewResolution(device,p),pixels=Math.hypot(w,h);
+ return {diagonal:p.diagonal,widthCm:p.diagonal*2.54*w/pixels,heightCm:p.diagonal*2.54*h/pixels,ppi:device==='desktop'?pixels/p.diagonal:null};
+}
 function layoutPreviewGeometry(device,state,availableWidth,availableHeight=Infinity){
- const p=layoutPreviewNormalize(device,state),v=layoutPreviewViewport(device,p);
- const previewScale=p.zoom==='auto'?Math.min(1,availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):Number(p.zoom)/100;
+ const p=layoutPreviewNormalize(device,state),v=layoutPreviewViewport(device,p),physical=layoutPreviewPhysical(device,p);
+ // Fit one fixed reference panel (32-inch 16:9 desktop, 7.2-inch mobile).
+ // Relative physical dimensions remain comparable across different resolutions and aspect ratios.
+ const reference=layoutPreviewReferenceInches[device],[rw,rh]=device==='desktop'?[16,9]:[390,844],rd=Math.hypot(rw,rh);
+ const referencePixelsPerInch=Math.min(availableWidth*rd/rw/reference,availableHeight*rd/rh/reference);
+ const previewScale=p.zoom==='physical'?referencePixelsPerInch*physical.diagonal/Math.hypot(v.physicalWidth,v.physicalHeight):p.zoom==='auto'?Math.min(1,availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):Number(p.zoom)/100;
  // Keep the displayed monitor size constant when DPI changes, but reflow its contents.
- return {...v,previewScale,transformX:v.physicalWidth/v.width*previewScale,transformY:v.physicalHeight/v.height*previewScale,displayWidth:Math.ceil(v.physicalWidth*previewScale),displayHeight:Math.ceil(v.physicalHeight*previewScale)};
+ return {...v,...physical,previewScale,transformX:v.physicalWidth/v.width*previewScale,transformY:v.physicalHeight/v.height*previewScale,displayWidth:Math.ceil(v.physicalWidth*previewScale),displayHeight:Math.ceil(v.physicalHeight*previewScale)};
 }
 function layoutPreviewTarget(scope,chosen){
  if(scope==='global'||scope==='sidebar')return layoutPreviewPages.includes(chosen)?chosen:'overview';
@@ -182,7 +197,7 @@ function layoutPreviewRank(doc,win,values,device,height){
 function createLayoutRealPreview(container,scope,device){
  if(layoutPreviewDispose)layoutPreviewDispose();
  let state=layoutPreviewState(device),target=layoutPreviewTarget(scope,layoutPreviewLastPage),values=spacingRead(),loaded=false,revision=0,disposed=false,observer=null,raf=0;
- const box=el('div',undefined,'layoutRealPreview'),bar=el('div',undefined,'layoutPreviewControls'),size=el('select'),systemScale=el('select'),zoom=el('select'),stage=el('div',undefined,'layoutPreviewStage'),holder=el('div',undefined,'layoutPreviewScaled'),iframe=el('iframe'),status=el('p','正在加载页面模板…','muted layoutPreviewMessage'),dimension=el('small','','muted layoutPreviewDimensions');
+ const box=el('div',undefined,'layoutRealPreview'),bar=el('div',undefined,'layoutPreviewControls'),size=el('select'),diagonalSelect=el('select'),systemScale=el('select'),zoom=el('select'),stage=el('div',undefined,'layoutPreviewStage'),holder=el('div',undefined,'layoutPreviewScaled'),iframe=el('iframe'),status=el('p','正在加载页面模板…','muted layoutPreviewMessage'),dimension=el('small','','muted layoutPreviewDimensions');
  function option(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
  iframe.title='只读真实页面样式预览';iframe.setAttribute('sandbox','allow-same-origin');iframe.setAttribute('referrerpolicy','no-referrer');iframe.setAttribute('tabindex','-1');iframe.setAttribute('aria-hidden','true');
  iframe.hidden=true;holder.append(iframe);stage.append(holder);box.append(bar,dimension,stage,status);
@@ -193,11 +208,26 @@ function createLayoutRealPreview(container,scope,device){
  pageSelect.onchange=()=>{target=pageSelect.value;layoutPreviewLastPage=target;build();};
  if(!pageSelect.disabled)bar.append(pageSelect);
  for(const [k,v] of Object.entries(layoutPreviewSizes[device]))option(size,k,v[2]);option(size,'custom','自定义宽高');size.value=state.size;size.setAttribute('aria-label','显示器分辨率');
+ for(const inches of layoutPreviewDiagonals[device])option(diagonalSelect,String(inches),inches+' 英寸');
+ option(diagonalSelect,'custom','自定义英寸');diagonalSelect.value=state.diagonalMode==='custom'?'custom':String(state.diagonal);diagonalSelect.setAttribute('aria-label','屏幕尺寸');
  for(const value of layoutPreviewScales)option(systemScale,String(value),value+'%'+(value===100?' · 原始大小':value===125?' · 放大 25%':''));systemScale.value=String(state.systemScale);systemScale.setAttribute('aria-label','系统显示缩放');
- for(const [v,n] of [['auto','自适应'],['25','25%'],['50','50%'],['75','75%'],['100','100%']])option(zoom,v,n);zoom.value=state.zoom;zoom.setAttribute('aria-label','预览显示缩放');
+ for(const [v,n] of [['auto','自适应'],['physical','按屏幕尺寸对比'],['25','25%'],['50','50%'],['75','75%'],['100','100%']])option(zoom,v,n);zoom.value=state.zoom;zoom.setAttribute('aria-label','预览显示缩放');
  const custom=el('div',undefined,'layoutPreviewCustom'),width=el('input'),height=el('input');
  width.type=height.type='number';width.min=device==='mobile'?300:681;width.max=device==='mobile'?680:7680;height.min=480;height.max=4320;width.value=state.width;height.value=state.height;width.setAttribute('aria-label','自定义宽度');height.setAttribute('aria-label','自定义高度');custom.append(width,el('span','×'),height,el('span','px'));custom.hidden=state.size!=='custom';
+ const diagonalCustom=el('div',undefined,'layoutPreviewCustom'),diagonalInput=el('input');
+ diagonalInput.type='number';diagonalInput.min=device==='desktop'?10:3;diagonalInput.max=device==='desktop'?100:12;diagonalInput.step='0.1';diagonalInput.value=state.diagonal;diagonalInput.setAttribute('aria-label','自定义屏幕英寸');
+ diagonalCustom.append(el('span','屏幕对角线'),diagonalInput,el('span','英寸'));diagonalCustom.hidden=state.diagonalMode!=='custom';
  function remember(){layoutPreviewRemember(device,state);}
+ function usePhysicalComparison(){state.zoom='physical';zoom.value='physical';remember();resize();}
+ diagonalSelect.onchange=()=>{
+  if(diagonalSelect.value==='custom'){state.diagonalMode='custom';diagonalInput.value=state.diagonal;diagonalCustom.hidden=false;usePhysicalComparison();return;}
+  state={...state,diagonal:Number(diagonalSelect.value),diagonalMode:'preset'};diagonalCustom.hidden=true;diagonalInput.value=state.diagonal;usePhysicalComparison();
+ };
+ diagonalInput.onchange=()=>{
+  const n=Number(diagonalInput.value);
+  if(!Number.isFinite(n)||n<Number(diagonalInput.min)||n>Number(diagonalInput.max)){diagonalInput.value=state.diagonal;return;}
+  state={...state,diagonal:Math.round(n*10)/10,diagonalMode:'custom'};diagonalInput.value=state.diagonal;usePhysicalComparison();
+ };
  function syncCustom(){const w=Number(width.value),h=Number(height.value);if(!Number.isInteger(w)||!Number.isInteger(h)||w<Number(width.min)||w>Number(width.max)||h<480||h>4320){width.value=state.width;height.value=state.height;return;}state={...state,width:w,height:h};remember();resize();}
  width.onchange=height.onchange=syncCustom;
  size.onchange=()=>{state.size=size.value;custom.hidden=state.size!=='custom';remember();resize();};
@@ -215,14 +245,16 @@ function createLayoutRealPreview(container,scope,device){
  const esc=e=>{if(e.key==='Escape'&&portal)closeFull();};
  document.addEventListener('keydown',esc);
  function labeled(label,control){const wrap=el('label',undefined,'layoutPreviewControl');wrap.append(el('span',label,'layoutPreviewControlLabel'),control);return wrap;}
- bar.append(labeled(device==='desktop'?'显示器分辨率':'移动端逻辑尺寸',size));if(device==='desktop')bar.append(labeled('系统显示缩放（DPI）',systemScale));bar.append(labeled('预览显示缩放',zoom),full);box.insertBefore(custom,dimension);container.append(box);
+ bar.append(labeled('屏幕尺寸',diagonalSelect),labeled(device==='desktop'?'显示器分辨率':'移动端逻辑尺寸',size));if(device==='desktop')bar.append(labeled('系统显示缩放（DPI）',systemScale));bar.append(labeled('预览显示缩放',zoom),full);box.insertBefore(custom,dimension);box.insertBefore(diagonalCustom,dimension);container.append(box);
  function resize(){
   if(disposed)return;
   const g=layoutPreviewGeometry(device,state,stage.clientWidth||320,portal&&stage.clientHeight?stage.clientHeight:Infinity);
   iframe.style.width=g.width+'px';iframe.style.height=g.height+'px';iframe.style.transform='scale('+g.transformX+','+g.transformY+')';
   holder.style.width=g.displayWidth+'px';holder.style.height=g.displayHeight+'px';
-  dimension.textContent=(device==='desktop'?'物理分辨率 '+g.physicalWidth+' × '+g.physicalHeight+' · 系统 '+g.systemScale+'% · ':'')+'逻辑视口 '+g.width+' × '+g.height+' CSS px · 预览 '+Math.round(g.previewScale*1000)/10+'%'+(device!==g.layoutDevice?' · 已进入移动端断点':'');
-  dimension.title='按全屏网页可用区域估算，不扣除浏览器标题栏、工具栏或系统任务栏。';
+  const screenInfo=g.diagonal+' 英寸 · '+g.widthCm.toFixed(1)+' × '+g.heightCm.toFixed(1)+' cm'+(g.ppi===null?'':' · '+g.ppi.toFixed(1)+' PPI');
+  const viewInfo=(device==='desktop'?'物理分辨率 '+g.physicalWidth+' × '+g.physicalHeight+' · 系统 '+g.systemScale+'% · ':'')+'逻辑视口 '+g.width+' × '+g.height+' CSS px'+(device!==g.layoutDevice?' · 已进入移动端断点':'');
+  dimension.textContent=screenInfo+'\n'+viewInfo+'\n'+(state.zoom==='physical'?'按屏幕尺寸对比 · '+layoutPreviewReferenceInches[device]+' 英寸为适配基准（非实物等大）':'预览显示 '+Math.round(g.previewScale*1000)/10+'%');
+  dimension.title='英寸只影响物理尺寸和像素密度，不改变逻辑布局。移动端物理尺寸按逻辑宽高比例估算；未扣除浏览器工具栏和任务栏。';
   if(loaded)apply();
  }
  function apply(){
