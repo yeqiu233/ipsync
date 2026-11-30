@@ -28,6 +28,7 @@ import unified_sync
 import server_storage
 import terminal_service
 import media_preview
+import media_compat
 import share_links
 import command_library
 import editor_bridge
@@ -1394,6 +1395,7 @@ def make_handler(console, username, password):
     if getattr(console,'auto_editor_assets',False): threading.Thread(target=bridge.assets.loop,args=(console.stop,),daemon=True).start()
     shares = share_links.Shares(console)
     terminals = terminal_service.Terminals(console)
+    compatible_media = media_compat.Previews(console)
     media_links = {}
     media_lock = threading.Lock()
     def prune_media_links():
@@ -1401,7 +1403,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.12.84'
+        server_version = 'SyncConsole/1.12.85'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1507,6 +1509,31 @@ def make_handler(console, username, password):
             except Exception as exc:
                 if started: self.close_connection=True
                 else: self.send(400,{'error':core.safe_error(exc)})
+        def compatible_video(self,path,head=False):
+            if not self.authorized():return
+            if self.headers.get('Sec-Fetch-Site')=='cross-site':self.send(403,{'error':'请求来源校验失败'});return
+            ident=path.rsplit('/',1)[-1];started=False
+            try:
+                if not re.fullmatch(r'[A-Za-z0-9_-]{43}',ident) or urlsplit(self.path).query:raise core.SyncError('播放地址无效')
+                with compatible_media.open(ident,self.session_id() or 'basic-auth',self.headers.get('Range')) as (status,length,content_range,chunks,seekable):
+                    self.send_response(status)
+                    self.send_header('Content-Type','video/webm')
+                    self.send_header('Content-Length',str(length))
+                    self.send_header('Accept-Ranges','bytes')
+                    if content_range:self.send_header('Content-Range',content_range)
+                    self.send_header('Cache-Control','no-store')
+                    self.send_header('X-Content-Type-Options','nosniff')
+                    self.send_header('Cross-Origin-Resource-Policy','same-origin')
+                    self.send_header('X-Frame-Options','DENY')
+                    self.send_header('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'")
+                    self.send_header('X-Accel-Buffering','no')
+                    self.end_headers();started=True
+                    if not head:
+                        for chunk in chunks:self.wfile.write(chunk)
+            except (BrokenPipeError,ConnectionResetError):self.close_connection=True
+            except Exception as exc:
+                if started:self.close_connection=True
+                else:self.send(400,{'error':core.safe_error(exc)})
         def media_capability(self,path,head=False):
             token=path.rsplit('/',1)[-1]
             if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token) or urlsplit(self.path).query:
@@ -1520,12 +1547,15 @@ def make_handler(console, username, password):
             if os.name=='nt' and os.environ.get('IPSYNC_WINDOWS')=='1' and self.headers.get('Host')!='127.0.0.1:'+str(self.server.server_port):
                 self.send(403,{'error':'非法本地访问地址'});return
             path=urlsplit(self.path).path
+            if path.startswith('/api/storage/compatible/'):
+                self.compatible_video(path,head=True);return
             if path.startswith('/api/storage/play/'):
                 self.media_capability(path,head=True);return
-            if path=='/api/storage/media' and self.authorized():
+            if path=='/api/storage/media':
+                if not self.authorized():return
                 if self.headers.get('Sec-Fetch-Site')=='cross-site': self.send(403,{'error':'请求来源校验失败'});return
                 self.serve_media(urlsplit(self.path).query,head=True);return
-            if path!='/api/storage/media': self.send(404,{'error':'Not found'})
+            self.send(404,{'error':'Not found'})
         def media_link(self,obj):
             action=obj.get('action')
             if action=='revoke':
@@ -1584,6 +1614,8 @@ def make_handler(console, username, password):
                 except Exception:
                     self.send(400,{'error':'分享内容不可用或超过下载限制'})
                 return
+            if path.startswith('/api/storage/compatible/'):
+                self.compatible_video(path);return
             if path.startswith('/api/storage/play/'):
                 self.media_capability(path);return
             if path in ('/favicon.svg','/brand.svg'):
@@ -1731,6 +1763,7 @@ def make_handler(console, username, password):
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
+                elif path == '/api/storage/compatible': self.send(200,compatible_media.manage(obj,self.session_id() or 'basic-auth'))
                 elif path == '/api/unified-sync': self.send(200,console.unified.handle(obj))
                 elif path == '/api/storage/files':
                     result=storage_manager.handle(console,obj,stream_download=True)

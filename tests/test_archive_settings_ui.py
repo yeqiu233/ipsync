@@ -62,7 +62,9 @@ class SyncSettingsDialogTests(unittest.TestCase):
         self.assertIn("gate(fields.file_workers,cap.workers,1",SOURCE)
         self.assertIn("gate(protectRecycle,cap.deleteProtection,false",SOURCE)
         self.assertIn("ep.onChange(()=>refreshSyncOptions())",SOURCE)
-        self.assertIn("body.append(heading,status,tiles)",SOURCE)
+        self.assertIn("body.append(heading,tiles)",SOURCE)
+        self.assertNotIn("syncCapabilitySummary",SOURCE)
+        self.assertIn("min-height:48px;height:auto",STYLE)
 
     def test_frontend_capability_matrix(self):
         import subprocess

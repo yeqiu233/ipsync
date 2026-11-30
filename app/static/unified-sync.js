@@ -264,7 +264,6 @@
   if(mode!=='archive'){
    const fields=Object.fromEntries(protectionFields),pick=(...keys)=>keys.map(k=>fields[k].w);
    const panel=(title,description,...nodes)=>{const grid=el('div',undefined,'unifiedFormGrid');grid.append(...nodes);const box=taskConfigCard(title,grid);box.append(el('p',description,'muted'));return box;};
-   const status=el('p','','muted syncCapabilitySummary');
    const strategy=panel('同步规则','按内容基线判断变化方向；启用删除传播前请确认两端数据已有备份。多端组仅支持目录合并，不传播删除。',initial.w,l1,conflictPolicy.w,detectMoves.w);
    const history=panel('历史与恢复','保护副本保存在 IP Sync 服务端；空间不足时停止覆盖或删除。',protectHistory.w,protectRecycle.w,protectConflict.w,...pick('keep_versions','keep_days','history_mib'));
    const deletion=panel('批量删除保护','超过任一非零阈值时暂停任务并等待确认。仅同步删除开启时适用。',...pick('delete_count','delete_percent','delete_mib'));
@@ -272,9 +271,9 @@
    const monitoring=panel('监听与校验','SSH 监听需要 inotifywait；异常自动轮询。定时计划与事件监听互斥。检查间隔及执行方式在「定时设置」中调整。',remoteWatch.w,syncStable.w,...pick('full_seconds'));
    const exclusion=panel('文件排除规则','每行一条规则，所有同步端均生效：匹配项不参与同步或删除。',syncExclude.w);
    const commands=panel('SSH 执行命令','仅 A 端 SFTP/SSH、双端任务支持；仅手动或定时执行时运行。命令以连接用户权限执行，请使用幂等命令。',syncBefore.w,syncAfter.w,syncFailure.w,...pick('hook_timeout'));
-   const heading=el('div',undefined,'archiveSettingsSectionHead');heading.append(el('h3','同步设置'),el('p','按需打开设置卡片，点击完成后统一保存任务。','muted'));
+   const heading=el('div',undefined,'archiveSettingsSectionHead');heading.append(el('h3','同步设置'));
    const tiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles syncSettingsTiles');
-   body.append(heading,status,tiles);
+   body.append(heading,tiles);
    function protocol(ep){return ep.service==='server'?(connections.server?.find(x=>x.id===ep.profile_id)?.protocol||'unknown'):ep.service;}
    function capabilities(){
     const ref=planValue.plan_source||'legacy',scheduled=ref==='custom'||ref.startsWith('rule:')||(ref==='global'&&!!cfg?.task_plan);
@@ -325,7 +324,7 @@
     for(const k of ['delete_count','delete_percent','delete_mib'])gate(fields[k],cap.deleteProtection,undefined,'需开启同步删除');
     for(const k of ['keep_versions','keep_days','history_mib'])gate(fields[k],protectHistory.i.checked||protectRecycle.i.checked||protectConflict.i.checked,undefined,'需开启至少一项保护副本');
     for(const f of [syncBefore,syncAfter,syncFailure,fields.hook_timeout])gate(f,cap.hooks,undefined,cap.group?groupReason:'需 A 端为 SFTP/SSH');
-    status.textContent=(cap.group?'多端目录同步 · '+(2+extras.length)+' 端':mode==='oneway'?'单向同步':'双向同步')+' · '+[a.read(),b.read(),...extras.map(x=>x.read())].map(e=>protocol(e)==='sftp'?'SFTP':protocol(e)==='ftp'?'FTP':protocol(e)==='ftps'?'FTPS':kinds[e.service]).join(' / ');
+
     const entries=[
      ['同步规则',joined([mode==='oneway'?(mirror.checked?'仅新增及修改':'同步删除'):(mirror.checked?'同步删除':'不传播删除'),selectText(conflictPolicy),yes(detectMoves,'移动识别')]),strategy],
      ['监听与校验',joined([cap.group?'多端轮询':cap.remoteWatch&&remoteWatch.i.checked?'SSH 实时监听':'本地监听 / 轮询或计划',fields.full_seconds.i.value+' 秒完整校验']),monitoring],

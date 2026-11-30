@@ -30,7 +30,7 @@ def fail(msg):
 def excluded(rel,patterns):
     if not rel:return False
     parts=rel.split('/')
-    if any(p.startswith(('.ipsync-sync-','.ipsync-archive-','.ipsync-restore-')) for p in parts):return True
+    if any(p.startswith(('.ipsync-sync-','.ipsync-archive-','.ipsync-restore-','.ipsync-media-preview-')) for p in parts):return True
     for i in range(1,len(parts)+1):
         prefix='/'.join(parts[:i])
         if any(fnmatch.fnmatchcase(prefix,p.rstrip('/')) or fnmatch.fnmatchcase(parts[i-1],p.rstrip('/')) for p in patterns):return True

@@ -1,0 +1,83 @@
+import io
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import imageio_ffmpeg
+import media_preview as media
+import media_compat as compat
+
+class MediaTests(unittest.TestCase):
+    def test_sftp_range_is_random_access(self):
+        class Stream(io.BytesIO):
+            def stat(self):return SimpleNamespace(st_size=len(self.getvalue()))
+        remote=SimpleNamespace(sftp=True,verify=lambda p:True,absolute=lambda p:p,conn=SimpleNamespace(open=lambda *a:Stream(b'0123456789')))
+        class Storage:
+            def __enter__(self):return SimpleNamespace(remote=remote)
+            def __exit__(self,*a):pass
+        with patch.object(media.sm,'saved',return_value={}),patch.object(media.sm,'ManagedStorage',return_value=Storage()):
+            with media.open_media(SimpleNamespace(data='.'),{'service':'server'},'x.mp4','bytes=3-5') as (status,length,span,chunks,seek):
+                self.assertEqual((status,length,span,seek),(206,3,'bytes 3-5/10',True))
+                self.assertEqual(b''.join(chunks),b'345')
+            with media.open_media(SimpleNamespace(data='.'),{'service':'server'},'x.mp4','bytes=20-') as result:
+                self.assertEqual(result[:3],(416,0,'bytes */10'))
+
+    def test_webdav_ignoring_range_is_sliced(self):
+        class Response:
+            status_code=200
+            headers={'Content-Length':'10'}
+            def __enter__(self):return self
+            def __exit__(self,*a):pass
+            def iter_content(self,n):return iter([b'012',b'345',b'6789'])
+        class Storage:
+            def __enter__(self):return SimpleNamespace(client=SimpleNamespace(session=SimpleNamespace(get=lambda *a,**kw:Response())))
+            def __exit__(self,*a):pass
+        cfg={'url':'https://example.com','timeout':5,'verify_ssl':True}
+        with patch.object(media.sm,'saved',return_value=cfg),patch.object(media.sm,'ManagedStorage',return_value=Storage()):
+            with media.open_media(SimpleNamespace(data='.'),{'service':'webdav'},'x.mp4','bytes=4-7') as result:
+                self.assertEqual(result[:3],(206,4,'bytes 4-7/10'))
+                self.assertEqual(b''.join(result[3]),b'4567')
+
+    def test_actual_ffmpeg_and_seekable_cache(self):
+        binary=imageio_ffmpeg.get_ffmpeg_exe()
+        with tempfile.TemporaryDirectory() as root:
+            source=Path(root)/'original.mp4'
+            subprocess.run([binary,'-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=160x120:rate=10','-f','lavfi','-i','sine=frequency=440','-t','1','-c:v','mpeg4','-c:a','aac',str(source)],check=True,timeout=30)
+            console=SimpleNamespace(data=Path(root),stop=threading.Event())
+            previews=compat.Previews(console)
+            class Storage:
+                def __enter__(self):return self
+                def __exit__(self,*a):pass
+            try:
+                with patch.object(compat,'executable',return_value=binary),patch.object(compat.sm,'saved',return_value={}),patch.object(compat.sm,'ManagedStorage',return_value=Storage()),patch.object(compat.sm,'stream_file',side_effect=lambda s,p,w,l:w(source.read_bytes())):
+                    entry=previews.manage({'action':'prepare','service':'webdav','path':'test.mp4'},'session-one')
+                    ident=entry['id'];deadline=time.monotonic()+30
+                    while time.monotonic()<deadline:
+                        entry=previews.manage({'action':'status','id':ident},'session-one')
+                        if entry['state']!='preparing':break
+                        time.sleep(.1)
+                    self.assertEqual(entry['state'],'ready',entry)
+                    with self.assertRaises(Exception):previews.manage({'action':'status','id':ident},'session-two')
+                    with previews.open(ident,'session-one','bytes=0-3') as result:
+                        self.assertEqual(result[0],206)
+                        self.assertEqual(b''.join(result[3]),bytes.fromhex('1a45dfa3'))
+                    with previews.open(ident,'session-one',None) as result:
+                        self.assertEqual(result[0],200);self.assertGreater(result[1],4)
+                    output=Path(previews.jobs[ident]['temp'].name)/'video.webm'
+                    subprocess.run([binary,'-v','error','-i',str(output),'-f','null','-'],check=True,timeout=30)
+                    previews.manage({'action':'cancel','id':ident},'session-one')
+                    self.assertFalse(output.exists())
+                    self.assertTrue(source.exists())
+            finally:console.stop.set()
+
+    def test_invalid_media_type(self):
+        for ext in ('mkv','avi','rmvb','3gp','m2ts','vob'):
+            self.assertIn(ext,compat.FORMATS)
+            self.assertIn(ext,media.TYPES)
+        self.assertNotIn('m3u8',compat.FORMATS)
+
+if __name__=='__main__':unittest.main()

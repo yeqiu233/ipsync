@@ -89,3 +89,7 @@ IPSYNC
 - 单向 / 双向：后台独立于页面运行，内容哈希基线持久化；首次同名异内容及双端同时修改默认提示冲突。默认不传递删除；启用删除后仍不会递归删除整个目录。
 - 本地范围：data/local-tables、data/unified-files；可用宿主环境变量 IPSYNC_UNIFIED_LOCAL_ROOT 指定附加目录（Docker 需挂载目录）。
 - 轮询最短 2 秒，涉及 GitHub 最短 60 秒；每端每轮最多 1000 项、128 MiB。任务保存在 data/unified-sync.json，重启后继续。压缩在 IP Sync 后端执行，暂不调用远程服务器 tar 命令。
+
+## 视频兼容播放（V1.12.85）
+
+视频优先原画播放，浏览器无法解码时自动准备 WebM（VP8/Opus），也可手动点击「兼容播放」。FFmpeg 优先使用后端 PATH 中的可执行文件，否则按需从 PyPI 安装固定版本 imageio-ffmpeg 轮子到 data/python-packages，Windows 与 Docker 均适用，无需重新构建镜像或安装新版启动器。首次需后端能访问 PyPI 且平台有兼容 wheel；安装失败可在后端提供 FFmpeg 或使用外部播放器。兼容模式先读取并转码，再支持进度拖动，分辨率不超过1280×720，最多2 GiB源文件、两个兼容视频窗口，单次转换最多30分钟；不是实时转码。缓存位于 data/.ipsync-media-preview-cache，关闭或过期时清理，启动时清理残留；原文件不变。原画播放不受兼容模式的大小限制。

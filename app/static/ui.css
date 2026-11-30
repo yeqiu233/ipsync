@@ -2652,3 +2652,27 @@ dialog.updateConfirmDialog .decisionActions{padding:10px 20px}
 .syncOptionDialog .check>.syncUnavailableHint{grid-column:2}
 .syncOptionDialog textarea{min-height:72px}
 .syncOptionDialog .unifiedFormGrid>label:has(textarea){grid-column:1/-1}
+
+/* Compact Wanwu settings and a dedicated non-overlapping resize corner. */
+dialog.modernUnifiedDialog[open]>.externalEditorBody{gap:8px;padding:10px 12px}
+.modernUnifiedDialog .taskConfigCard{padding:8px 10px}
+.modernUnifiedDialog .taskConfigCard>h3{margin-bottom:6px;padding-bottom:5px}
+.modernUnifiedDialog .unifiedEndpointForm{padding:8px;gap:6px}
+.modernUnifiedDialog .unifiedEndpointHeading{margin-bottom:0}
+.modernUnifiedDialog .unifiedFormGrid,.modernUnifiedDialog .unifiedBasicsGrid{gap:7px}
+.modernUnifiedDialog .field{gap:4px}
+.modernUnifiedDialog .field>span{line-height:1.35}
+.modernUnifiedDialog input:not([type=checkbox]),.modernUnifiedDialog select{min-height:32px;padding-block:5px}
+.modernUnifiedDialog .unifiedPathRow button{min-height:32px;padding-block:5px}
+.modernUnifiedDialog .archiveSettingsSectionHead{margin:0;flex:0 0 auto}
+.modernUnifiedDialog .archiveSettingsTiles{margin:0;gap:7px;flex:0 0 auto;align-content:start;grid-auto-rows:auto}
+.modernUnifiedDialog .archiveSettingsTiles .taskSettingTile{min-height:48px;height:auto;padding:6px 9px;gap:8px;align-self:stretch}
+.modernUnifiedDialog .taskSettingIcon{width:30px;height:30px;min-width:30px}
+.modernUnifiedDialog .taskSettingInfo{gap:3px}
+.modernUnifiedDialog .taskSettingInfo small{line-height:1.35}
+.modernUnifiedDialog .taskConfigCard.taskRunProtectionCard :is(.taskSettingTile,.taskRunSelectTile,.taskRunSwitch){min-height:48px;padding:7px 9px}
+.modernUnifiedDialog .taskConfigCard.taskRunProtectionCard .taskRunUnifiedGrid{gap:7px}
+dialog.windowedDialog.updateDialog[open]{overflow:hidden!important;gap:0!important;padding:0 0 18px!important;box-sizing:border-box}
+dialog.windowedDialog.updateDialog[open]>#systemUpdatePanel{flex:1 1 0;min-height:0;min-width:0;max-height:none!important;width:100%;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+dialog.windowedDialog.updateDialog>.dialogWindowResize{right:4px;bottom:4px;width:12px;height:12px;z-index:7}
+@media(max-width:680px){dialog.windowedDialog.updateDialog[open]{padding-bottom:0!important}}
