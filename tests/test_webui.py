@@ -46,6 +46,23 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.post('/api/instances',{'revision':r.json()['revision'],'instances':[{'name':'bad','origin':'https://user:pwd@example.com'}]}).status_code,400)
         self.assertEqual(self.get('/api/instances').json()['instances'],entries)
         self.assertEqual(requests.post(self.url+'/api/instances',auth=self.auth,json={'revision':r.json()['revision'],'instances':[]},timeout=5).status_code,403)
+    def test_ui_window_layout_api_persists_in_data_directory(self):
+        initial = self.get('/api/ui-layout')
+        self.assertEqual(initial.status_code, 200, initial.text)
+        self.assertEqual(initial.json(), {'windows': {}})
+        value = {'rect': {'x': 30, 'y': 40, 'width': 760, 'height': 580},
+                 'maximized': False, 'restoreAuto': False}
+        saved = self.post('/api/ui-layout', {
+            'action': 'save', 'key': 'contentFit.v4.dialog.kind.test', 'value': value
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(self.get('/api/ui-layout').json()['windows']['contentFit.v4.dialog.kind.test'], value)
+        self.assertTrue((self.data / 'ui-window-layouts.json').is_file())
+        bad = self.post('/api/ui-layout', {
+            'action': 'save', 'key': '../outside', 'value': value
+        })
+        self.assertEqual(bad.status_code, 400)
+
     def test_save_revision_and_disabled_tasks(self):
         obj=self.get('/api/config').json(); self.assertFalse(obj['managed'])
         obj['config']['tasks'][0]['output_fields']=[{'column':'AA','suffix':'ms'}]
