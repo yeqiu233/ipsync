@@ -1316,7 +1316,7 @@ function renderQuality(){
 }
 
 function rankCapacity(width,height,total,mobile=false){
-  const columns=width>=680&&!mobile?2:1,rowHeight=mobile?46:53.4;
+  const columns=width>=680&&!mobile?2:1,rowHeight=mobile?46:60;
   const rows=Math.max(1,Math.floor(height/rowHeight));
   return {columns,rows,size:columns*rows,rowHeight};
 }

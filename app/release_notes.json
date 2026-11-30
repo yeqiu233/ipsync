@@ -1,6 +1,5 @@
 {
-  "version": "1.12.96",
-  "notes": [
-    "关闭优选统计国家列表行高自适应，桌面端固定为53.4px。"
-  ]
+  "version": "1.12.97",
+  "channel": "stable",
+  "updater_protocol": 1
 }
