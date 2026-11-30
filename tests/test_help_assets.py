@@ -55,6 +55,9 @@ class ContextualHelpAssetTests(unittest.TestCase):
         self.assertIn("systemPrefHelpItemList", css)
         self.assertIn("systemPrefHelpModuleControls", css)
         self.assertIn("ipsync.contextHelp.v1", ui)
+        catalog = (STATIC / "help-content.js").read_text(encoding="utf-8")
+        self.assertIn("const id=names.split('|')[0]", catalog)
+        self.assertIn("grouped.get(id)", help_ui)
 
     def test_interaction_supports_hover_click_keyboard_and_mobile(self):
         source = (STATIC / "help-ui.js").read_text(encoding="utf-8")
