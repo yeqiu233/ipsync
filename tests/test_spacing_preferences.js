@@ -52,3 +52,38 @@ assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),geom);
 assert.equal(geometryFns.spacingGlobalApply(geom,{})['spacing.desktop.tasksView.cardColumns'],null);
 assert.equal(geometryFns.spacingPageSnapshot(geom,'desktop','tasksView').moduleWidth,90);
 console.log('module geometry regression passed');
+
+
+// Render every scope/device/tab and exercise the visual editor without a browser dependency.
+class StudioNode{
+ constructor(tag,text,cls){this.tag=tag;this.textContent=text??'';this.className=cls||'';this.attrs={};this.children=[];this.dataset={};this.hidden=false;this.disabled=false;this.style={setProperty:(k,v)=>{this.style[k]=v;}};this.classList={add:n=>this.className+=' '+n,toggle:(n,b)=>{if(b)this.classList.add(n);}};}
+ append(...nodes){for(const n of nodes){this.children.push(n);n.parentElement=this;}}
+ prepend(n){this.children.unshift(n);n.parentElement=this;}
+ replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+ setAttribute(k,v){this.attrs[k]=String(v);}
+ get isConnected(){return true;}
+ get selectedOptions(){return studioWalk(this).filter(n=>n.tag==='option'&&n.value===this.value).slice(0,1);}
+}
+const studioWalk=n=>[n,...n.children.flatMap(studioWalk)],studioMount=new StudioNode('section');
+const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElement:tag=>new StudioNode(tag),body:new StudioNode('body'),head:new StudioNode('head'),getElementById:()=>({hidden:true})};
+const studioStorage={},studioQueued=[];
+const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,notice(){}};
+const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingRead,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
+async function studioRegression(){
+ let renders=0;
+ for(const [scope,p] of Object.entries(studio.spacingPages)){if(scope.startsWith('preset'))continue;for(const device of ['desktop','mobile'])for(const mode of ['spacing','module']){
+  studio.setScope(scope,device,mode);studio.renderSpacingPreferences();const nodes=studioWalk(studioMount);
+  assert.equal(nodes.filter(n=>n.tag==='input'&&n.type==='range').length,p.fields.filter(k=>Object.hasOwn(studio.moduleFields,k)===(mode==='module')).length,scope+' '+device+' '+mode);
+  assert.equal(nodes.filter(n=>n.className==='spacingProfileCard').length,3);renders++;
+ }}
+ studio.setScope('overview','desktop','spacing');studio.renderSpacingPreferences();
+ const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');range.value='12';range.oninput();range.onchange();
+ assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存整套布局').click();
+ assert.equal(studio.spacingRead()['spacing.globalPreset.1']['spacing.desktop.overview.top'],12);
+ range.value='20';range.onchange();
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用整套布局').click();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,12);
+ console.log('layout studio render and interactions passed: '+renders+' combinations');
+}
+studioRegression().catch(e=>{console.error(e);process.exitCode=1;});

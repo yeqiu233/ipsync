@@ -250,3 +250,6 @@ assert.ok(spacingFns.spacingCSS(spacingTestValues,'desktop','overview').includes
 assert.ok(!spacingFns.spacingCSS(spacingTestValues,'desktop','tasksView').includes('overviewSync'));
 
 require('./test_spacing_preferences.js');
+
+// Include full layout editor regression in the existing CI entrypoint.
+require('./test_spacing_preferences.js');

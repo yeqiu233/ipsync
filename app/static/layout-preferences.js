@@ -279,7 +279,7 @@ function spacingRefresh(draft={}){
  scheduleQualityRank();
 }
 spacingMedia.addEventListener('change',()=>spacingRefresh());
-function spacingStatusUpdate(){if(spacingSaveStatus?.isConnected)spacingSaveStatus.textContent=Object.keys(displayPending).some(k=>k.startsWith('spacing.'))?(displayWriting?'正在同步设置…':'等待服务端同步（自动重试）'):'已保存到服务端';}
+function spacingStatusUpdate(){if(spacingSaveStatus?.isConnected){const pending=Object.keys(displayPending).some(k=>k.startsWith('spacing.'));spacingSaveStatus.textContent=pending?(displayWriting?'正在同步设置…':'等待服务端同步（自动重试）'):'已保存到服务端';spacingSaveStatus.parentElement.dataset.pending=String(pending);}}
 function spacingSave(changes){
  for(const [k,v] of Object.entries(changes))if(!spacingValid(k,v))throw Error('布局参数无效');
  spacingAccept({...spacingRead(),...changes});spacingRefresh();queueDisplayPreferences(changes);
@@ -291,47 +291,109 @@ function spacingPreset(mode,f){
  if(f==='menuHeight')return mode==='compact'?32:mode==='relaxed'?44:36;
  return Math.max(lo,Math.min(hi,mode==='compact'?Math.min(ref,4):mode==='relaxed'?Math.max(ref,12):ref));
 }
+// The editor UI keeps its navigation state separately from persisted layout settings.
+let spacingGlobalSlot='1',spacingLocalSlot='1';
+const spacingFieldGroups=[
+ {label:'页面边距',description:'主内容区域与窗口边缘的距离',fields:['top','left','right','bottom']},
+ {label:'模块与卡片',description:'导航、模块及卡片之间的留白',fields:['navGap','moduleGap','cardX','cardY','cardPadding']},
+ {label:'内容与控件',description:'数据行、工具栏及表单的间距',fields:['rowGap','rowPadding','toolbarGap','fieldGap']},
+ {label:'侧边导航',description:'菜单尺寸与间距',fields:['menuGap','menuHeight','navWidth']},
+ {label:'模块尺寸',description:'宽度和最小高度，内容可继续扩展',fields:['moduleWidth','moduleMinHeight','workHeight']},
+ {label:'排列方式',description:'目标列数；宽度不足时自动减列',fields:['moduleColumns','cardColumns','rankColumns','cardMinWidth']},
+ {label:'卡片与数据行',description:'控制最小高度，不截断内容',fields:['cardMinHeight','rowMinHeight']}
+];
+function spacingGlyph(name){
+ const paths={layout:'M3 4h18v16H3z M3 9h18 M9 9v11',desktop:'M3 4h18v13H3z M8 21h8 M12 17v4',mobile:'M7 2h10v20H7z M10 18h4',layers:'M12 3 2 8l10 5 10-5-10-5Z M2 12l10 5 10-5 M2 16l10 5 10-5',external:'M13 5h6v6 M19 5l-9 9 M19 13v6H5V5h6',check:'m5 12 4 4L19 6',reset:'M3 12a9 9 0 1 0 3-7 M3 4v6h6',chevron:'m9 18 6-6-6-6'};
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS('http://www.w3.org/2000/svg','path');
+ svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.65');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');svg.classList.add('spacingGlyph');
+ path.setAttribute('d',paths[name]||paths.layout);svg.append(path);return svg;
+}
 function renderSpacingPreferences(){
  const mount=$('layoutPreferences');if(!mount||mount.hidden)return;mount.replaceChildren();
- const panel=el('section',undefined,'spacingPanel'),heading=el('div',undefined,'spacingHeading'),intro=el('div');
- intro.append(el('h2','界面布局'),el('p','全局默认 → 页面独立 → 模块独立。未指定的参数保留当前界面样式；修改后自动保存。','muted'));
- spacingSaveStatus=el('span',Object.keys(displayPending).some(k=>k.startsWith('spacing.'))?'等待同步':'服务端保存','muted');heading.append(intro,spacingSaveStatus);panel.append(heading);
- const globalPanel=el('section',undefined,'spacingGlobalProfiles'),globalBar=el('div',undefined,'spacingControlBar'),globalSlots=el('select'),globalHint=el('small',undefined,'muted');
- globalPanel.append(el('h3','全局布局方案'),el('p','每套保存所有页面、模块、侧边栏以及 PC / 移动端设置；应用后整体切换，未保存的当前布局会被替换。','muted'));
- globalSlots.setAttribute('aria-label','全局布局方案');
- for(let i=1;i<=3;i++){const o=el('option','全局方案 '+i+(Object.hasOwn(spacingRead(),spacingGlobalProfileKey(i))?' · 已保存':' · 未保存'));o.value=String(i);globalSlots.append(o);}
- function showGlobal(){const saved=spacingRead()[spacingGlobalProfileKey(globalSlots.value)];globalHint.textContent=spacingObject(saved)?'已保存 '+Object.keys(saved).length+' 项自定义参数（含两种设备）':'尚未保存，可将当前整套布局保存到此方案。';}
- globalSlots.onchange=showGlobal;showGlobal();
- globalBar.append(globalSlots,button('保存整套布局',async()=>{
-  const slot=globalSlots.value,k=spacingGlobalProfileKey(slot);
-  if(!await uiConfirm('将当前全部页面、模块及 PC / 移动端布局保存到全局方案 '+slot+'？已有同名方案将被覆盖。',{title:'保存全局布局',confirmText:'保存'}))return;
-  spacingSave({[k]:spacingGlobalSnapshot(spacingRead())});globalSlots.selectedOptions[0].textContent='全局方案 '+slot+' · 已保存';showGlobal();
- }),button('应用整套布局',async()=>{
-  const slot=globalSlots.value,saved=spacingRead()[spacingGlobalProfileKey(slot)];
+ const panel=el('section',undefined,'spacingPanel spacingStudio'),heading=el('div',undefined,'spacingHeading'),intro=el('div',undefined,'spacingHeadingText'),brand=el('div',undefined,'spacingHeadingIcon');
+ brand.append(spacingGlyph('layout'));intro.append(el('h2','界面布局'),el('p','统一管理主页面的间距、尺寸与排列。','muted'));
+ const pending=Object.keys(displayPending).some(k=>k.startsWith('spacing.'));
+ spacingSaveStatus=el('span',pending?'等待同步':'服务端保存','spacingSaveText');spacingSaveStatus.setAttribute('role','status');spacingSaveStatus.setAttribute('aria-live','polite');
+ const status=el('div',undefined,'spacingSaveBadge');status.dataset.pending=String(pending);status.append(el('i',undefined,'spacingSaveDot'),spacingSaveStatus);
+ heading.append(brand,intro,status);panel.append(heading);
+ function sectionHead(title,description,icon){
+  const row=el('div',undefined,'spacingSectionHead'),text=el('div');
+  if(icon){const badge=el('span',undefined,'spacingSectionIcon');badge.append(spacingGlyph(icon));row.append(badge);}
+  text.append(el('h3',title));if(description)text.append(el('p',description,'muted'));row.append(text);return row;
+ }
+ function opt(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
+ const globalPanel=el('section',undefined,'spacingGlobalProfiles'),globalBar=el('div',undefined,'spacingProfileActions'),globalCards=el('div',undefined,'spacingProfileCards'),globalHint=el('small',undefined,'muted');
+ globalPanel.append(sectionHead('全局布局方案','一次保存全部主页面、模块及 PC / 移动端布局。','layers'));
+ const globalApply=button('应用整套布局',async()=>{
+  const slot=spacingGlobalSlot,saved=spacingRead()[spacingGlobalProfileKey(slot)];
   if(!spacingObject(saved)){notice('请先保存该全局方案');return;}
   if(!await uiConfirm('应用全局方案 '+slot+'？所有页面及两种设备的当前布局将被替换，其他已保存方案及业务配置不受影响。',{title:'切换全局布局',confirmText:'应用',tone:'warning'}))return;
   spacingSave(spacingGlobalApply(spacingRead(),saved));renderSpacingPreferences();notice('已应用全局方案 '+slot);
- },'primary'));
- globalPanel.append(globalBar,globalHint);panel.append(globalPanel);
- const bar=el('div',undefined,'spacingControlBar'),device=el('select'),scope=el('select');
- function opt(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
- opt(device,'desktop','PC 端（宽度 > 680px）');opt(device,'mobile','移动端（宽度 ≤ 680px）');device.value=spacingDevice;device.setAttribute('aria-label','设备类型');
- for(const [v,p] of Object.entries(spacingPages))if(!v.startsWith('preset'))opt(scope,v,p.label);scope.value=spacingScope;scope.setAttribute('aria-label','设置范围');
- device.onchange=()=>{spacingRefresh();spacingDevice=device.value;renderSpacingPreferences();};scope.onchange=()=>{spacingRefresh();spacingScope=scope.value;renderSpacingPreferences();};bar.append(device,scope);panel.append(bar);
- const tabs=el('div',undefined,'spacingControlBar spacingEditTabs');
- for(const [mode,label] of [['spacing','间距设置'],['module','模块布局']]){
-  const b=button(label,()=>{spacingRefresh();spacingEditMode=mode;renderSpacingPreferences();},spacingEditMode===mode?'primary':'secondary');b.setAttribute('aria-pressed',String(spacingEditMode===mode));tabs.append(b);
+ },'primary');
+ function drawGlobalCards(){
+  globalCards.replaceChildren();const values=spacingRead();
+  for(let i=1;i<=3;i++){
+   const slot=String(i),saved=values[spacingGlobalProfileKey(slot)],exists=spacingObject(saved),active=slot===spacingGlobalSlot;
+   const card=button('',()=>{spacingGlobalSlot=slot;drawGlobalCards();},'spacingProfileCard');
+   card.setAttribute('aria-pressed',String(active));card.setAttribute('aria-label','全局方案 '+i+(exists?'，已保存':'，未保存'));
+   const top=el('div',undefined,'spacingProfileTop'),index=el('span','0'+i,'spacingProfileIndex'),mark=el('span',exists?'已保存':'未保存','spacingProfileState');mark.dataset.saved=String(exists);top.append(index,mark);
+   const mini=el('div',undefined,'spacingProfileMini');mini.setAttribute('aria-hidden','true');mini.append(el('i'),el('i'),el('i'),el('i'));
+   card.append(top,mini,el('strong','全局方案 '+i),el('small',exists?Object.keys(saved).length+' 项自定义参数':'尚未保存','muted'));globalCards.append(card);
+  }
+  const saved=values[spacingGlobalProfileKey(spacingGlobalSlot)];globalApply.disabled=!spacingObject(saved);
+  globalHint.textContent='当前选择：全局方案 '+spacingGlobalSlot+(spacingObject(saved)?' · 应用将替换当前整套布局':' · 可保存当前整套布局');
  }
- panel.append(tabs);
- const toolbar=el('div',undefined,'spacingControlBar'),fields=spacingPages[spacingScope].fields,visibleFields=fields.filter(f=>Object.hasOwn(moduleFields,f)===(spacingEditMode==='module')),key=f=>spacingKey(spacingDevice,spacingScope,f);
+ globalBar.append(globalHint,button('保存整套布局',async()=>{
+  const slot=spacingGlobalSlot,k=spacingGlobalProfileKey(slot);
+  if(!await uiConfirm('将当前全部页面、模块及 PC / 移动端布局保存到全局方案 '+slot+'？已有同名方案将被覆盖。',{title:'保存全局布局',confirmText:'保存'}))return;
+  spacingSave({[k]:spacingGlobalSnapshot(spacingRead())});drawGlobalCards();
+ }),globalApply);
+ globalPanel.append(globalCards,globalBar);drawGlobalCards();panel.append(globalPanel);
+ const workspace=el('section',undefined,'spacingWorkspace'),bar=el('div',undefined,'spacingScopeBar'),scopeWrap=el('label',undefined,'spacingScopeControl'),scope=el('select'),devices=el('div',undefined,'spacingSegmented');
+ const scopeTitle=el('span','设置范围','spacingControlLabel');scopeWrap.append(scopeTitle,scope);
+ const roots=[['全局',['global']],['系统状态',['overview','overviewMetrics','overviewSync','overviewDns','quality','qualityMetrics','qualityRank','qualityToolbar']],['业务页面',['tasksView','dnsView','filesView','terminalView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']],['高级设置',['settings','settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced']],['其他',['logsView','sidebar']]];
+ const added=new Set();
+ for(const [name,keys] of roots){const group=el('optgroup');group.label=name;for(const k of keys){if(!spacingPages[k])continue;opt(group,k,spacingPages[k].label);added.add(k);}scope.append(group);}
+ for(const [k,p] of Object.entries(spacingPages))if(spacingIsPage(k)&&!added.has(k))opt(scope,k,p.label);
+ scope.value=spacingScope;scope.setAttribute('aria-label','设置范围');
+ scope.onchange=()=>{spacingRefresh();spacingScope=scope.value;renderSpacingPreferences();};
+ for(const [v,label,icon] of [['desktop','PC 端','desktop'],['mobile','移动端','mobile']]){
+  const b=button('',()=>{spacingRefresh();spacingDevice=v;renderSpacingPreferences();},'spacingSegment');b.append(spacingGlyph(icon),el('span',label));b.setAttribute('aria-pressed',String(spacingDevice===v));b.title=v==='desktop'?'宽度大于 680px':'宽度小于等于 680px';devices.append(b);
+ }
+ const deviceWrap=el('div',undefined,'spacingDeviceControl');deviceWrap.append(el('span','设备类型','spacingControlLabel'),devices);bar.append(scopeWrap,deviceWrap);
+ workspace.append(bar);
+ const tabs=el('div',undefined,'spacingEditTabs'),tabGroup=el('div',undefined,'spacingSegmented');
+ for(const [mode,label] of [['spacing','间距设置'],['module','模块布局']]){
+  const b=button(label,()=>{spacingRefresh();spacingEditMode=mode;renderSpacingPreferences();},'spacingSegment');b.setAttribute('aria-pressed',String(spacingEditMode===mode));tabGroup.append(b);
+ }
+ const pathNote=el('span','全局默认 / 页面 / 模块','spacingInheritance');tabs.append(tabGroup,pathNote);workspace.append(tabs);
+ const fields=spacingPages[spacingScope].fields,visibleFields=fields.filter(f=>Object.hasOwn(moduleFields,f)===(spacingEditMode==='module')),key=f=>spacingKey(spacingDevice,spacingScope,f);
  const update=changes=>{spacingSave(changes);renderSpacingPreferences();};
- if(spacingEditMode==='spacing')for(const [mode,label] of [['compact','紧凑'],['standard','标准'],['relaxed','宽松']])toolbar.append(button(label,()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),spacingPreset(mode,f)])))));
- else toolbar.append(el('span','列数为最大目标列数；宽度不足自动减列，并保留安全最小宽度。0 表示自动，最小高度不会截断内容。','muted'));
- toolbar.append(button(spacingEditMode==='module'?'恢复当前模块布局':'恢复当前间距',()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),null])))),button('恢复全部布局默认',async()=>{if(await uiConfirm('清除两种设备的全部自定义间距和方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger'));panel.append(toolbar);
- const editor=el('div',undefined,'spacingEditorGrid'),list=el('div',undefined,'spacingFields'),preview=el('div',undefined,'spacingPreview'),canvas=el('div',undefined,'spacingCanvas'),aside=el('div',undefined,'spacingCanvasNav'),main=el('div',undefined,'spacingCanvasMain'),head=el('div','页面导航','spacingCanvasHead'),metrics=el('div',undefined,'spacingCanvasMetrics');
- for(const n of ['系统状态','任务管理','DNS 管理','文件管理'])aside.append(el('div',n));
- for(const n of ['监控状态','启用任务','异常任务','最近轮询'])metrics.append(el('div',n));main.append(head,metrics);
- for(const n of ['模块一','模块二']){const block=el('div',undefined,'spacingCanvasBlock'),rows=el('div',undefined,'spacingCanvasRows');rows.append(el('div','数据行 1'),el('div','数据行 2'));block.append(el('strong',n),rows);main.append(block);}canvas.append(aside,main);
+ const toolbar=el('div',undefined,'spacingFieldToolbar'),density=el('div',undefined,'spacingDensity');
+ if(spacingEditMode==='spacing'){
+  density.append(el('span','快速预设','spacingControlLabel'));
+  const choices=el('div',undefined,'spacingSegmented');
+  for(const [mode,label] of [['compact','紧凑'],['standard','标准'],['relaxed','宽松']])choices.append(button(label,()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),spacingPreset(mode,f)]))),'spacingSegment'));
+  density.append(choices);
+ }else density.append(el('p','0 表示自动；目标列数随可用宽度自适应。','muted'));
+ const reset=button(spacingEditMode==='module'?'恢复模块布局':'恢复当前间距',()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),null]))),'spacingQuietButton');reset.prepend(spacingGlyph('reset'));reset.disabled=!visibleFields.length;
+ toolbar.append(density,reset);
+ const editor=el('div',undefined,'spacingEditorGrid'),left=el('div',undefined,'spacingEditorControls'),list=el('div',undefined,'spacingFields'),preview=el('aside',undefined,'spacingPreview'),canvas=el('div',undefined,'spacingCanvas'),aside=el('div',undefined,'spacingCanvasNav'),main=el('div',undefined,'spacingCanvasMain'),head=el('div',undefined,'spacingCanvasHead'),metrics=el('div',undefined,'spacingCanvasMetrics');
+ left.append(toolbar,list);
+ const navLogo=el('strong','IP Sync','spacingCanvasLogo');aside.append(navLogo);
+ for(const [i,n] of ['系统状态','任务管理','DNS 管理','文件管理'].entries()){const item=el('div',n);if(i===0)item.classList.add('selected');aside.append(item);}
+ const currentLabel=spacingPages[spacingScope].label.trim();
+ head.append(el('strong',currentLabel),el('span','布局示例','spacingCanvasLabel'));
+ for(const [label,value] of [['监控状态','运行中'],['启用任务','12'],['异常任务','0'],['最近轮询','12:30']]){
+  const tile=el('div',undefined,'spacingCanvasMetric');tile.append(el('small',label),el('strong',value));metrics.append(tile);
+ }
+ main.append(head,metrics);
+ const blocks=el('div',undefined,'spacingCanvasBlocks');
+ for(const [n,title] of ['任务管理状态','DNS 管理状态'].entries()){
+  const block=el('div',undefined,'spacingCanvasBlock'),rows=el('div',undefined,'spacingCanvasRows');block.append(el('strong',title));
+  for(let i=0;i<2;i++){const item=el('div',undefined,'spacingCanvasRow'),line=el('i',undefined,'spacingCanvasLine');item.append(el('span',String(n*2+i+1).padStart(2,'0')),line,el('i',undefined,'spacingCanvasDot'));rows.append(item);}block.append(rows);blocks.append(block);
+ }
+ main.append(blocks);canvas.append(aside,main);
  let draft={};
  function drawPreview(){
   const values={...spacingRead(),...draft},resolved=f=>spacingResolved(values,spacingDevice,spacingScope,f).value;
@@ -342,41 +404,66 @@ function renderSpacingPreferences(){
   canvas.style.setProperty('--demo-rowHeight',Math.min(50,(resolved('rowMinHeight')||0)*.30)+'px');
   canvas.style.setProperty('--demo-columns',String(Math.max(1,Math.min(6,resolved('cardColumns')||resolved('rankColumns')||(spacingDevice==='mobile'?2:3)))));
   canvas.style.setProperty('--demo-minCard',Math.max(24,Math.min(110,(resolved('cardMinWidth')||150)*.25))+'px');
+  canvas.style.setProperty('--demo-moduleColumns',String(Math.max(1,resolved('moduleColumns')||1)));
   canvas.classList.toggle('spacingCanvasMobile',spacingDevice==='mobile');
  }
- preview.append(el('h3','实时预览（示意）'),el('p','示意图用于比较间距，实际页面保留自身结构和最小行高。','muted'),canvas);
+ const previewHeader=sectionHead('实时预览','示意布局 · 非实际页面截图',spacingDevice==='mobile'?'mobile':'desktop'),frame=el('div',undefined,'spacingPreviewFrame'),chrome=el('div',undefined,'spacingPreviewChrome');
+ chrome.append(el('i'),el('i'),el('i'),el('span',spacingDevice==='mobile'?'移动端':'PC 端'));frame.append(chrome,canvas);
+ preview.append(previewHeader,frame,el('p','调整滑块即可预览变化。实际页面还会根据内容和屏幕宽度自适应。','muted'));
  const page=spacingPages[spacingScope],target=page.root?spacingScope:page.parent;
- if(target&&target!=='global')preview.append(button('打开实际页面查看',async()=>{
-  if(target==='overview'||target==='quality'){await view('overview');selectOverviewPage(target==='quality'?'quality':'overview');if(target==='quality')await loadQuality();else await refresh();}
-  else if(target.startsWith('setting'))await view('settings',target==='settings'?'advanced':target.slice(7,8).toLowerCase()+target.slice(8));
-  else if(target.startsWith('terminal')){await view('terminalView');const id={terminalMain:'termMainTab',terminalHosts:'termHostsTab',terminalCommands:'termCommandsTab',terminalSettings:'termSettingsTab'}[target];if(id)$(id).click();}
-  else await view(target);
- }));
- if(!visibleFields.length)list.append(el('p','当前范围无需单独调整模块尺寸，可切换其他页面或使用间距设置。','muted'));
- for(const f of visibleFields){
-  const [name,min,max,ref]=spacingFields[f],row=el('div',undefined,'spacingField'),label=el('span',name),range=el('input'),number=el('input'),hint=el('small',undefined,'muted');
-  range.type='range';range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=1;number.setAttribute('aria-label',name+(moduleFields[f]?.[4]||'px'));
-  function show(){const values=spacingRead(),own=values[key(f)],r=spacingResolved(values,spacingDevice,spacingScope,f);range.value=number.value=r.value??ref;hint.textContent=own!==null&&own!==undefined?'独立设置 · '+spacingFormat(f,own):r.value!==null?'继承 '+spacingPages[r.source].label.trim()+' · '+spacingFormat(f,r.value):'原样式（滑块为参考值）';}
-  function save(n){if(!Number.isInteger(n)||n<min||n>max){show();notice('请输入 '+min+' 至 '+max+' 的整数',true);return;}delete draft[key(f)];spacingSave({[key(f)]:n});show();drawPreview();}
-  range.oninput=()=>{draft[key(f)]=Number(range.value);number.value=range.value;hint.textContent='预览 · '+spacingFormat(f,Number(range.value));spacingRefresh(draft);drawPreview();};
-  range.onchange=()=>save(Number(range.value));number.onchange=()=>save(number.value===''?NaN:Number(number.value));
-  row.append(label,range,number,button('继承',()=>{delete draft[key(f)];spacingSave({[key(f)]:null});show();drawPreview();}),hint);show();list.append(row);
+ if(target&&target!=='global'){
+  const open=button('查看实际页面',async()=>{
+   if(target==='overview'||target==='quality'){await view('overview');selectOverviewPage(target==='quality'?'quality':'overview');if(target==='quality')await loadQuality();else await refresh();}
+   else if(target.startsWith('setting'))await view('settings',target==='settings'?'advanced':target.slice(7,8).toLowerCase()+target.slice(8));
+   else if(target.startsWith('terminal')){await view('terminalView');const id={terminalMain:'termMainTab',terminalHosts:'termHostsTab',terminalCommands:'termCommandsTab',terminalSettings:'termSettingsTab'}[target];if(id)$(id).click();}
+   else await view(target);
+  },'secondary spacingViewPage');open.append(spacingGlyph('external'));preview.append(open);
  }
- editor.append(list,preview);panel.append(editor);
- const copies=el('div',undefined,'spacingControlBar'),dest=el('select');dest.setAttribute('aria-label','复制目标页面');
- for(const [v,p] of Object.entries(spacingPages))if(v!==spacingScope&&v!=='global'&&!v.startsWith('preset'))opt(dest,v,p.label);
- copies.append(el('span','复制到'),dest,button('复制',async()=>{const t=dest.value;if(!t||!await uiConfirm('复制到「'+spacingPages[t].label.trim()+'」？仅覆盖共同支持的自定义字段。',{title:'复制布局',confirmText:'复制'}))return;const values=spacingRead(),changes={};for(const f of fields)if(spacingPages[t].fields.includes(f)){const n=spacingResolved(values,spacingDevice,spacingScope,f).value;if(n!==null)changes[spacingKey(spacingDevice,t,f)]=n;}if(Object.keys(changes).length)update(changes);else notice('没有可复制的自定义参数');}));
+ function addField(f,container){
+  const [name,min,max,ref]=spacingFields[f],row=el('div',undefined,'spacingField'),meta=el('div',undefined,'spacingFieldMeta'),label=el('span',name,'spacingFieldName'),range=el('input'),number=el('input'),hint=el('small',undefined,'spacingFieldHint'),valueBox=el('div',undefined,'spacingValueBox'),unit=moduleFields[f]?.[4]||'px';
+  range.type='range';range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=1;number.setAttribute('aria-label',name+' '+unit);valueBox.append(number,el('span',unit));
+  function paintRange(){range.style.setProperty('--range-fill',((Number(range.value)-min)/(max-min)*100)+'%');}
+  const inherit=button('继承',()=>{delete draft[key(f)];spacingSave({[key(f)]:null});show();drawPreview();},'spacingInheritButton');inherit.title='取消独立设置并继承上级或原样式';
+  function show(){
+   const values=spacingRead(),own=values[key(f)],r=spacingResolved(values,spacingDevice,spacingScope,f),custom=own!==null&&own!==undefined;
+   range.value=number.value=r.value??ref;paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
+   hint.textContent=custom?'独立设置':r.value!==null?'继承 '+spacingPages[r.source].label.trim():'原样式 · 参考值';
+  }
+  function save(n){if(!Number.isInteger(n)||n<min||n>max){delete draft[key(f)];show();spacingRefresh(draft);drawPreview();notice('请输入 '+min+' 至 '+max+' 的整数',true);return;}delete draft[key(f)];spacingSave({[key(f)]:n});show();drawPreview();}
+  range.oninput=()=>{draft[key(f)]=Number(range.value);number.value=range.value;paintRange();hint.textContent='预览 · '+spacingFormat(f,Number(range.value));spacingRefresh(draft);drawPreview();};
+  range.onchange=()=>save(Number(range.value));number.onchange=()=>save(number.value===''?NaN:Number(number.value));
+  meta.append(label,hint);row.append(meta,range,valueBox,inherit);show();container.append(row);
+ }
+ if(!visibleFields.length)list.append(el('p','当前范围没有此类独立参数，可切换到其他页面。','spacingEmpty'));
+ const grouped=new Set();
+ for(const g of spacingFieldGroups){
+  const keys=g.fields.filter(f=>visibleFields.includes(f));if(!keys.length)continue;
+  const group=el('section',undefined,'spacingFieldGroup');group.append(sectionHead(g.label,g.description));for(const f of keys){addField(f,group);grouped.add(f);}list.append(group);
+ }
+ const remaining=visibleFields.filter(f=>!grouped.has(f));if(remaining.length){const group=el('section',undefined,'spacingFieldGroup');group.append(sectionHead('其他参数'));for(const f of remaining)addField(f,group);list.append(group);}
+ editor.append(left,preview);workspace.append(editor);panel.append(workspace);
+ const tools=el('section',undefined,'spacingManagement'),local=el('div',undefined,'spacingManagementCard'),copy=el('div',undefined,'spacingManagementCard');
+ local.append(sectionHead('当前范围独立方案','仅保存当前设备和设置范围的间距及尺寸。'));
  const slots=el('select');slots.setAttribute('aria-label','当前范围独立方案');
- const pageSlotLabel=i=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,i);return '当前范围方案 '+i+(p?p.legacy?' · 旧版共享模板':' · 已保存':' · 未保存');};
- for(let i=1;i<=3;i++)opt(slots,String(i),pageSlotLabel(i));
- const localBar=el('div',undefined,'spacingControlBar');localBar.append(el('span','当前范围独立方案'),slots,button('保存当前范围',async()=>{
+ const pageSlotLabel=i=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,i);return '方案 '+i+(p?p.legacy?' · 旧版模板':' · 已保存':' · 未保存');};
+ for(let i=1;i<=3;i++)opt(slots,String(i),pageSlotLabel(i));slots.value=spacingLocalSlot;slots.onchange=()=>{spacingLocalSlot=slots.value;syncLocal();};
+ const applyLocal=button('应用',()=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);if(!p){notice('该范围尚未保存方案');return;}update(spacingPageApply(spacingDevice,spacingScope,p));},'primary');
+ function syncLocal(){applyLocal.disabled=!spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);}
+ const localBar=el('div',undefined,'spacingControlBar');localBar.append(slots,button('保存',async()=>{
   const slot=slots.value,k=spacingPageProfileKey(spacingDevice,spacingScope,slot);
   if(!await uiConfirm('仅保存当前设备、当前设置范围到方案 '+slot+'？不会覆盖其他页面或全局方案。',{title:'保存独立布局',confirmText:'保存'}))return;
-  spacingSave({[k]:spacingPageSnapshot(spacingRead(),spacingDevice,spacingScope)});slots.selectedOptions[0].textContent=pageSlotLabel(slot);
- }),button('应用当前范围',()=>{
-  const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);if(!p){notice('该范围尚未保存方案');return;}update(spacingPageApply(spacingDevice,spacingScope,p));
- }));
- panel.append(localBar);
- panel.append(copies);mount.append(panel);drawPreview();
+  spacingSave({[k]:spacingPageSnapshot(spacingRead(),spacingDevice,spacingScope)});slots.selectedOptions[0].textContent=pageSlotLabel(slot);syncLocal();
+ }),applyLocal);local.append(localBar);syncLocal();
+ copy.append(sectionHead('复制布局','将当前范围的有效参数复制到其他页面。'));
+ const copies=el('div',undefined,'spacingControlBar'),dest=el('select');dest.setAttribute('aria-label','复制目标页面');
+ for(const [v,p] of Object.entries(spacingPages))if(v!==spacingScope&&v!=='global'&&spacingIsPage(v))opt(dest,v,p.label);
+ copies.append(dest,button('复制到此页面',async()=>{
+  const t=dest.value;if(!t||!await uiConfirm('复制到「'+spacingPages[t].label.trim()+'」？仅覆盖共同支持的自定义字段。',{title:'复制布局',confirmText:'复制'}))return;
+  const values=spacingRead(),changes={};for(const f of fields)if(spacingPages[t].fields.includes(f)){const n=spacingResolved(values,spacingDevice,spacingScope,f).value;if(n!==null)changes[spacingKey(spacingDevice,t,f)]=n;}
+  if(Object.keys(changes).length)update(changes);else notice('没有可复制的自定义参数');
+ }));copy.append(copies);tools.append(local,copy);panel.append(tools);
+ const danger=el('div',undefined,'spacingResetAll'),details=el('div');details.append(el('strong','恢复全部布局默认'),el('p','清除两种设备的自定义间距、模块尺寸与已保存方案。','muted'));
+ danger.append(details,button('全部恢复',async()=>{if(await uiConfirm('清除两种设备的全部自定义间距、模块布局和方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger'));panel.append(danger);
+ mount.append(panel);drawPreview();
 }
 window.addEventListener('ipSharedDisplayLoaded',()=>{spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
