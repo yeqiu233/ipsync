@@ -182,4 +182,92 @@ class StreamSyncTests(unittest.TestCase):
         values=[(p.folder(self.manager.console.data,self.job['id'])/r['id']/'content').read_text() for r in items]
         self.assertEqual(values,['c','b'])
 
+    def test_native_rename_and_move(self):
+        from unittest.mock import patch
+        self.a.locate('src/old').write_text('unique content')
+        self.run_sync()
+        self.a.mkdir('src/sub')
+        self.a.locate('src/old').rename(self.a.locate('src/sub/new'))
+        self.job['_force_full']=True
+        with patch.object(s,'put',side_effect=AssertionError('rename should not transfer file bytes')):
+            conflicts,changed,_=self.run_sync()
+        self.assertFalse(conflicts)
+        self.assertFalse(self.b.locate('dst/old').exists())
+        self.assertEqual(self.b.locate('dst/sub/new').read_text(),'unique content')
+        self.assertNotIn('old',self.job['baseline'])
+        self.assertIn('sub/new',self.job['baseline'])
+
+    def test_ambiguous_rename_not_guessed(self):
+        self.a.locate('src/x').write_text('duplicate')
+        self.a.locate('src/y').write_text('duplicate')
+        self.run_sync()
+        self.a.locate('src/x').rename(self.a.locate('src/z'))
+        self.job['_force_full']=True
+        from unittest.mock import patch
+        with patch.object(s,'native_move',side_effect=AssertionError('ambiguous content')):
+            self.run_sync()
+        self.assertEqual(self.b.locate('dst/z').read_text(),'duplicate')
+        self.assertFalse(self.b.locate('dst/x').exists())
+
+    def test_copy_only_does_not_move_old_file(self):
+        self.job['mirror']=False
+        self.a.locate('src/x').write_text('keep')
+        self.run_sync()
+        self.a.locate('src/x').rename(self.a.locate('src/y'))
+        self.job['_force_full']=True
+        self.run_sync()
+        self.assertEqual(self.b.locate('dst/x').read_text(),'keep')
+        self.assertEqual(self.b.locate('dst/y').read_text(),'keep')
+
+    def test_single_file_retry_preserves_other_progress(self):
+        from unittest.mock import patch
+        self.job['sync_options']['file_retries']=1
+        self.a.locate('src/a').write_text('a')
+        self.a.locate('src/b').write_text('b')
+        self.a.locate('src/c').write_text('c')
+        original=s.put;attempts={}
+        def flaky(source,p,target,q,h,previous,job,stop):
+            attempts[q]=attempts.get(q,0)+1
+            if q.endswith('/a') and attempts[q]==1:raise OSError('temporary')
+            if q.endswith('/b'):raise OSError('persistent')
+            return original(source,p,target,q,h,previous,job,stop)
+        with patch.object(s,'put',side_effect=flaky):
+            with self.assertRaises(Exception):self.run_sync()
+        self.assertEqual(attempts['dst/a'],2)
+        self.assertEqual(attempts['dst/b'],2)
+        self.assertEqual(self.b.locate('dst/a').read_text(),'a')
+        self.assertEqual(self.b.locate('dst/c').read_text(),'c')
+        self.assertIn('a',self.job['_partial_baseline'])
+        self.assertNotIn('b',self.job['_partial_baseline'])
+
+    def test_parallel_new_files(self):
+        self.job['sync_options']['file_workers']=3
+        for i in range(12):
+            self.a.locate('src/a'+str(i)).write_text(str(i))
+            self.b.locate('dst/b'+str(i)).write_text(str(i))
+        conflicts,changed,_=self.run_sync()
+        self.assertFalse(conflicts)
+        self.assertEqual(changed,24)
+        for i in range(12):
+            self.assertEqual(self.b.locate('dst/a'+str(i)).read_text(),str(i))
+            self.assertEqual(self.a.locate('src/b'+str(i)).read_text(),str(i))
+
+    def test_parallel_failure_does_not_propagate_deletion(self):
+        from unittest.mock import patch
+        self.a.locate('src/old').write_text('old')
+        self.run_sync()
+        self.a.locate('src/old').unlink()
+        self.a.locate('src/new').write_text('new')
+        self.job['sync_options'].update(file_workers=2,file_retries=0)
+        with patch.object(s,'put',side_effect=OSError('transfer failure')):
+            with self.assertRaises(Exception):self.run_sync()
+        self.assertTrue(self.b.locate('dst/old').exists())
+        self.assertNotIn('new',self.job['_partial_baseline'])
+
+    def test_new_settings_validation(self):
+        import sync_protection as p
+        self.assertEqual(p.validate({},'twoway')['file_workers'],1)
+        for bad in ({'file_workers':5},{'file_retries':True},{'before_command':chr(0)}):
+            with self.assertRaises(Exception):p.validate(bad,'twoway')
+
 if __name__=='__main__':unittest.main()

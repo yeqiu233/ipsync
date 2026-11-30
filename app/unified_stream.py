@@ -10,6 +10,8 @@ import shutil
 import stat
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import defaultdict, Counter
 from datetime import datetime, timezone
 
 import main as core
@@ -316,6 +318,77 @@ def save_protection(manager,j,a,b,rel,ah,bh,direction,old,stop):
         report(j,'正在保存保护副本',rel)
         protection.archive(manager.console.data,j,side,rel,reason,storage,u.join(j[side]['path'],rel),h,stop,stream)
 
+def queue_event(job,path,state,error=''):
+    callback=job.get('_queue')
+    if callback:callback(path,state,error)
+
+def retry_copy(source,p,target,q,h,previous,job,stop):
+    """Retry a verified write, never overwrite a newly changed destination."""
+    attempts=protection.settings(job)['file_retries']+1
+    for attempt in range(attempts):
+        if stop():fail('服务正在停止')
+        if attempt:
+            report(job,'文件重试 '+str(attempt),q)
+            if stop():fail('服务正在停止')
+            time.sleep(min(2,attempt*.25))
+        try:
+            if attempt:
+                for storage in (source,target):
+                    if storage.kind!='local':backup.reconnect(storage)
+            expected(source,p,h,stop)
+            actual=current(target,q,stop)
+            if actual==h:return
+            if actual!=previous:fail('目标在重试期间已变化：'+q)
+            put(source,p,target,q,h,previous,job,stop)
+            return
+        except Exception:
+            if attempt+1==attempts or stop():raise
+
+def move_supported(storage):
+    return storage.kind=='local' or (storage.kind=='server' and storage.remote.sftp)
+
+def move_pairs(j,af,bf,old,deferred):
+    """Only unique, unchanged-content moves with a common baseline and an absent destination."""
+    if not j['mirror'] or not j['directory'] or not protection.settings(j)['detect_moves']:return []
+    pairs=[]
+    for side,src,dst in [('a',af,bf),('b',bf,af)]:
+        if side=='b' and j['mode']=='oneway':continue
+        removed=defaultdict(list);added=defaultdict(list)
+        src_counts=Counter(src.values());dst_counts=Counter(dst.values())
+        for rel,before in old.items():
+            h=before[0]
+            if h is not None and before==[h,h] and rel not in src and dst.get(rel)==h and rel not in deferred:
+                removed[h].append(rel)
+        for rel,h in src.items():
+            if rel not in old and rel not in dst and rel not in deferred:added[h].append(rel)
+        for h,names in removed.items():
+            if len(names)==len(added[h])==src_counts[h]==dst_counts[h]==1:
+                pairs.append((side,names[0],added[h][0],h))
+    # No ambiguity between the two directions.
+    counts=Counter(rel for _,old_name,new_name,_ in pairs for rel in (old_name,new_name))
+    return [x for x in pairs if counts[x[1]]==counts[x[2]]==1]
+
+def native_move(storage,p,q,h,stop):
+    import unified_sync as u
+    expected(storage,p,h,stop);expected(storage,q,None,stop)
+    u.ensure_directory(storage,q.rpartition('/')[0])
+    if storage.kind=='local':
+        old,new=storage.locate(p),storage.locate(q)
+        # POSIX link refuses an occupied target. If interrupted, both names remain
+        # recoverable; a later full scan re-evaluates them.
+        if os.name=='nt':os.rename(old,new)
+        else:
+            try:os.link(old,new)
+            except OSError as exc:
+                import errno
+                if exc.errno in (errno.EXDEV,errno.EOPNOTSUPP,errno.ENOSYS):return False
+                raise
+            expected(storage,q,h,stop);expected(storage,p,h,stop)
+            old.unlink()
+    else:storage.remote.rename_entry(p,q)
+    expected(storage,q,h,stop);expected(storage,p,None,stop)
+    return True
+
 def targeted(manager,j,a,b):
     """Read only changed file paths for a pure event-triggered run."""
     import unified_sync as u
@@ -351,8 +424,14 @@ def targeted(manager,j,a,b):
         ah=digest(a,pa,stop) if ea else None;bh=digest(b,pb,stop) if eb else None
         direction=direction_for(j,ah,bh,old.get(rel))
         save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
-        if direction=='a':put(a,pa,b,pb,ah,bh,j,stop);bh=ah;changed+=1
-        elif direction=='b':put(b,pb,a,pa,bh,ah,j,stop);ah=bh;changed+=1
+        if direction in ('a','b'):
+            queue_event(j,rel,'running')
+            try:
+                if direction=='a':retry_copy(a,pa,b,pb,ah,bh,j,stop);bh=ah
+                else:retry_copy(b,pb,a,pa,bh,ah,j,stop);ah=bh
+                changed+=1;queue_event(j,rel,'success')
+            except Exception as exc:
+                queue_event(j,rel,'error',core.safe_error(exc));raise
         elif direction=='delete-a':
             if entry(b,pb):fail('删除来源已重新出现，请重试')
             remove(a,pa,ah,stop);ah=None;changed+=1
@@ -409,12 +488,65 @@ def execute(manager,j,a,b,resolution):
     protection.check_deletions(j,candidates,totals)
     # Preserve verified progress even if a later unrelated transfer fails.
     partial=dict(old);j['_partial_baseline']=partial
+    # Native rename is attempted only for mirror jobs; copy-only jobs preserve old names.
+    moved=set()
+    for side,old_name,new_name,h in move_pairs(j,af,bf,old,deferred):
+        source,target,sroot,troot=(a,b,ap,bp) if side=='a' else (b,a,bp,ap)
+        if not move_supported(target):continue
+        if excluded(old_name,patterns) or excluded(new_name,patterns):continue
+        expected(source,u.join(sroot,old_name),None,stop)
+        expected(source,u.join(sroot,new_name),h,stop)
+        # Preserve the previous name in recovery history, just as for deletion.
+        if protection.settings(j)['recycle']:
+            protection.archive(manager.console.data,j,'b' if side=='a' else 'a',old_name,'delete',target,u.join(troot,old_name),h,stop,stream)
+        report(j,'正在重命名',new_name)
+        if not native_move(target,u.join(troot,old_name),u.join(troot,new_name),h,stop):continue
+        baseline[new_name]=[h,h];partial[new_name]=[h,h];partial.pop(old_name,None)
+        moved.update((old_name,new_name));changed+=1
+        for rel in (old_name,new_name):ia.pop(rel,None);ib.pop(rel,None)
+        queue_event(j,new_name,'success')
+    # Parallelize only new files with independent paths, no overwrites or deletes.
+    # All parent folders are prepared serially; SFTP workers open independent sessions.
+    workers=protection.settings(j)['file_workers'];parallel=[]
+    if workers>1 and all(move_supported(x) for x in (a,b)):
+        for rel in sorted(set(af)|set(bf)):
+            if rel in moved or rel in deferred or rel in old or excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not directory and excluded(bp.rsplit('/',1)[-1],patterns)):continue
+            ah,bh=af.get(rel),bf.get(rel)
+            direction=direction_for(j,ah,bh,None,resolution)
+            if direction=='a' and bh is None:parallel.append((rel,'a',ah))
+            elif direction=='b' and ah is None:parallel.append((rel,'b',bh))
+    errors=[]
+    if parallel:
+        for rel,side,h in parallel:
+            target,root=(b,bp) if side=='a' else (a,ap)
+            u.ensure_directory(target,u.join(root,rel).rpartition('/')[0]);queue_event(j,rel,'waiting')
+        def transfer(item):
+            rel,side,h=item
+            source,target,sroot,troot=(a,b,ap,bp) if side=='a' else (b,a,bp,ap)
+            queue_event(j,rel,'running')
+            try:
+                with contextlib.ExitStack() as stack:
+                    if source.kind!='local':source=stack.enter_context(manager.open(j[side],True))
+                    if target.kind!='local':target=stack.enter_context(manager.open(j['b' if side=='a' else 'a'],True))
+                    retry_copy(source,u.join(sroot,rel),target,u.join(troot,rel),h,None,j,stop)
+                return rel,h,None
+            except Exception as exc:return rel,h,core.safe_error(exc)
+        # Batch submission bounds executor memory even for large directories.
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for offset in range(0,len(parallel),workers*4):
+                if stop():fail('服务正在停止')
+                for future in as_completed([pool.submit(transfer,x) for x in parallel[offset:offset+workers*4]]):
+                    rel,h,error=future.result();moved.add(rel)
+                    if error:
+                        errors.append((rel,error));queue_event(j,rel,'error',error);continue
+                    baseline[rel]=[h,h];partial[rel]=[h,h];ia.pop(rel,None);ib.pop(rel,None);changed+=1;queue_event(j,rel,'success')
     # Defer both sides of a file that is still being written.
     def order(rel):
         direction=direction_for(j,af.get(rel),bf.get(rel),old.get(rel),resolution)
         return (direction.startswith('delete-'),rel)
     # Publish new/changed files before propagating removals (including renames).
     for rel in sorted(set(af)|set(bf)|set(old)|deferred,key=order):
+        if rel in moved:continue
         if stop():fail('服务正在停止')
         if excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not directory and excluded(bp.rsplit('/',1)[-1],patterns)):
             partial.pop(rel,None);ia.pop(rel,None);ib.pop(rel,None);continue
@@ -426,10 +558,18 @@ def execute(manager,j,a,b,resolution):
         ah,bh=af.get(rel),bf.get(rel)
         direction=direction_for(j,ah,bh,old.get(rel),resolution)
         pa,pb=u.join(ap,rel),u.join(bp,rel)
-        save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
-        if direction=='a':put(a,pa,b,pb,ah,bh,j,stop);bh=ah;ib.pop(rel,None);changed+=1
-        elif direction=='b':put(b,pb,a,pa,bh,ah,j,stop);ah=bh;ia.pop(rel,None);changed+=1
-        elif direction=='delete-a':
+        if errors and direction.startswith('delete-'):continue
+        if direction in ('a','b'):
+            queue_event(j,rel,'running')
+            try:
+                save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
+                if direction=='a':retry_copy(a,pa,b,pb,ah,bh,j,stop);bh=ah;ib.pop(rel,None)
+                else:retry_copy(b,pb,a,pa,bh,ah,j,stop);ah=bh;ia.pop(rel,None)
+                changed+=1;queue_event(j,rel,'success')
+            except Exception as exc:
+                error=core.safe_error(exc);errors.append((rel,error));queue_event(j,rel,'error',error);continue
+        else:save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
+        if direction=='delete-a':
             if entry(b,pb):fail('删除来源已重新出现，请重试')
             remove(a,pa,ah,stop);ah=None;ia.pop(rel,None);changed+=1
         elif direction=='delete-b':
@@ -441,6 +581,7 @@ def execute(manager,j,a,b,resolution):
             continue
         if ah is not None or bh is not None:baseline[rel]=[ah,bh];partial[rel]=[ah,bh]
         else:partial.pop(rel,None)
+    if errors:fail(str(len(errors))+' 个文件同步失败（其他已成功文件保留进度）：'+errors[0][0]+' · '+errors[0][1])
     if directory:
         prior=j.get('dir_baseline',{});blocked=set()
         # File writes may have created directories after the metadata scan.

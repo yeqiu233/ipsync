@@ -100,7 +100,7 @@ class RemoteWatch:
     """Optional SSH inotifywait watcher; failure leaves polling enabled."""
     def __init__(self,cfg,data,path,recursive,callback):
         self.cfg=cfg;self.data=data;self.path=path;self.recursive=recursive;self.callback=callback
-        self.stop=threading.Event();self.ready=False
+        self.stop=threading.Event();self.ready=False;self.error='正在连接 SSH'
         self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
     def close(self):self.stop.set()
     def run(self):
@@ -127,7 +127,7 @@ class RemoteWatch:
                         if channel.recv_stderr_ready():
                             errors=(errors+channel.recv_stderr(8192))[-16384:]
                             if not self.ready and b'Watches established.' in errors:
-                                self.ready=True;self.callback(None)
+                                self.ready=True;self.error='';self.callback(None)
                         if channel.recv_ready():
                             pending+=channel.recv(65536)
                             if len(pending)>262144:pending=b'';self.callback(None)
@@ -144,8 +144,14 @@ class RemoteWatch:
                                 except (ValueError,UnicodeError):self.callback(None)
                         if channel.exit_status_ready() or channel.closed or not transport.is_active():break
                         self.stop.wait(.15)
+                    if not self.stop.is_set():
+                        lower=errors.lower()
+                        if b'not found' in lower or b'command not found' in lower:self.error='未安装 inotifywait'
+                        elif b'permission denied' in lower:self.error='监听目录或命令权限不足'
+                        elif b'no space left' in lower:self.error='系统 inotify 监听数量达到上限'
+                        else:self.error='SSH 监听退出或连接中断，已回退轮询'
                 finally:channel.close()
-        except Exception:pass
+        except Exception:self.error='SSH 连接或目录检查失败，已回退轮询'
         finally:
             was_ready=self.ready;self.ready=False
             if was_ready and not self.stop.is_set():self.callback(None)

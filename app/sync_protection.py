@@ -15,21 +15,23 @@ PREFIX='.ipsync-sync-history'
 DEFAULTS=dict(history=True,recycle=True,conflict_copy=True,conflict_policy='manual',
               keep_versions=5,keep_days=30,history_mib=5120,
               delete_count=100,delete_percent=20,delete_mib=5120,
-              full_seconds=3600,download_kib=0,upload_kib=0)
+              full_seconds=3600,download_kib=0,upload_kib=0,
+              detect_moves=True,file_retries=2,file_workers=1,hook_timeout=300,before_command='',after_command='',failure_command='')
 
 def settings(job):
     return {**DEFAULTS,**job.get('sync_options',{})}
 
 def validate(options,mode):
     out={}
-    for key in ('history','recycle','conflict_copy'):
+    for key in ('history','recycle','conflict_copy','detect_moves'):
         v=options.get(key,DEFAULTS[key])
         if type(v) is not bool:raise core.SyncError('同步保护开关无效')
         out[key]=v
     for key,low,high in (
         ('keep_versions',1,100),('keep_days',0,36500),('history_mib',1,1048576),
         ('delete_count',0,100000),('delete_percent',0,100),('delete_mib',0,1048576),
-        ('full_seconds',300,86400),('download_kib',0,1048576),('upload_kib',0,1048576)):
+        ('full_seconds',300,86400),('download_kib',0,1048576),('upload_kib',0,1048576),
+        ('file_retries',0,5),('file_workers',1,4),('hook_timeout',1,86400)):
         v=options.get(key,DEFAULTS[key])
         if type(v) is not int or not low<=v<=high:raise core.SyncError('同步保护参数无效：'+key)
         out[key]=v
@@ -37,6 +39,10 @@ def validate(options,mode):
     if policy not in ('manual','a','b') or (mode=='oneway' and policy=='b'):raise core.SyncError('冲突策略无效')
     if policy!='manual' and not out['conflict_copy']:raise core.SyncError('自动冲突处理必须启用冲突副本')
     out['conflict_policy']=policy
+    for key in ('before_command','after_command','failure_command'):
+        value=options.get(key,'')
+        if not isinstance(value,str) or len(value)>8192 or chr(0) in value:raise core.SyncError('同步命令无效')
+        out[key]=value
     return out
 
 def folder(data,job_id):

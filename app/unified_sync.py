@@ -327,6 +327,8 @@ class Manager:
         except (OSError,ValueError,TypeError,AttributeError):self.parallel_limit=2
         self.queued={}
         self.delete_approvals={}
+        self.sync_queues={}
+        self.sync_speeds={}
         self.restore_path=console.data/'archive-restores.json'
         try:self.restores=json.loads(self.restore_path.read_text(encoding='utf-8'))
         except (OSError,ValueError):self.restores={}
@@ -523,6 +525,8 @@ class Manager:
             if not isinstance(patterns,list) or len(patterns)>100 or any(not isinstance(x,str) or not x.strip() or len(x)>256 or any(ord(c)<32 for c in x) for x in patterns):err('排除规则无效，最多100项')
             result['sync_options'].update(stable_seconds=seconds,exclude=patterns)
             result['sync_options'].update(protection.validate(options,mode))
+            if any(result['sync_options'][k].strip() for k in ('before_command','after_command','failure_command')):
+                if a['service']!='server' or sm.saved(self.console,a,'server').get('protocol')!='sftp':err('同步执行命令仅支持 A 端 SFTP/SSH')
             for ep in (a,b):
                 if unified_stream.excluded(ep['path'],[]):err('不能选择同步临时或历史保护目录')
         if group is not None:result['group']=group
@@ -538,7 +542,8 @@ class Manager:
         result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history')}
         if j['mode']!='archive':
             watches={getattr(w,'side',''):w.ready and w.thread.is_alive() for w in self.watchers.get(j['id'],[])}
-            result['watch_status']={side:('实时监听' if watches.get(side) else '未监听 / 轮询或计划') for side in ('a','b') if side=='a' or j['mode']=='twoway'}
+            reasons={getattr(w,'side',''):getattr(w,'error','') for w in self.watchers.get(j['id'],[])}
+            result['watch_status']={side:('实时监听' if watches.get(side) else reasons.get(side) or '未监听 / 轮询或计划') for side in ('a','b') if side=='a' or j['mode']=='twoway'}
         return result
 
     def persist_restores(self):
@@ -605,7 +610,46 @@ class Manager:
     def sync_report(self,ident,stage,path,done,total):
         with self.lock:
             j=self.jobs.get(ident)
-            if j and ident in self.busy:j['sync_progress']={'stage':stage,'path':path,'done':done,'total':total}
+            if j and ident in self.busy:
+                now=time.monotonic();key=(ident,stage,path);previous=self.sync_speeds.get(key)
+                start,base=previous if previous and done>=previous[1] else (now,done)
+                self.sync_speeds[key]=(start,base)
+                speed=max(0,done-base)/max(.001,now-start)
+                j['sync_progress']={'stage':stage,'path':path,'done':done,'total':total,'average_bps':round(speed)}
+
+    def sync_queue_event(self,ident,path,state,error=''):
+        with self.lock:
+            if ident not in self.busy:return
+            rows=self.sync_queues.setdefault(ident,{})
+            rows[path]={'path':path,'state':state,'error':error[:300],'time':time.time()}
+
+    def sync_queue(self,ident):
+        with self.lock:
+            if not isinstance(ident,str) or ident not in self.jobs:err('任务不存在')
+            rows=list(self.sync_queues.get(ident,{}).values())
+            counts={state:sum(r['state']==state for r in rows) for state in ('waiting','running','success','error')}
+            return {'counts':counts,'rows':sorted(rows,key=lambda r:(r['state'] not in ('error','running','waiting'),-r['time']))[:200],
+                    'progress':copy.deepcopy(self.jobs[ident].get('sync_progress'))}
+
+    def watch_tools(self,obj):
+        ident=obj.get('id');side=obj.get('side')
+        if not isinstance(ident,str) or side not in ('a','b'):err('请选择监听端')
+        with self.lock:
+            j=self.jobs.get(ident)
+            if not j or j['mode']=='archive':err('找不到同步任务')
+            ep=copy.deepcopy(j[side])
+            if obj['action']=='watch_install' and (j['enabled'] or ident in self.busy or ident in self.queued):err('安装前请暂停任务并等待执行结束')
+        if ep['service']!='server' or sm.saved(self.console,ep,'server').get('protocol')!='sftp':err('远程监听组件仅支持 SFTP/SSH')
+        with self.open(ep) as storage:
+            remote=storage.remote
+            if obj['action']=='watch_install':
+                if obj.get('confirm') is not True:err('请确认安装 inotify-tools')
+                command='command -v inotifywait >/dev/null 2>&1 || { command -v apt-get >/dev/null 2>&1 && { if [ "$(id -u)" = 0 ]; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y inotify-tools; else sudo -n apt-get update && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y inotify-tools; fi; }; }'
+                archive_backup.ssh_command(remote,command,lambda _:None,timeout=300,hard_timeout=600,stage='安装监听组件')
+            output=bytearray()
+            archive_backup.ssh_command(remote,'if command -v inotifywait >/dev/null 2>&1; then printf installed; else printf missing; fi',lambda chunk:output.extend(chunk[:max(0,64-len(output))]),timeout=30,hard_timeout=60,stage='检查监听组件')
+            installed=bytes(output).strip()==b'installed'
+            return {'installed':installed,'message':'已安装 inotifywait' if installed else '未安装 inotifywait；可在 Debian/Ubuntu 安装 inotify-tools，其他系统请手动安装'}
 
     def sync_history(self,obj):
         ident=obj.get('id')
@@ -658,6 +702,8 @@ class Manager:
                     if not result:err('找不到恢复记录')
                     return {'restore':copy.deepcopy(result)}
                 return {'restores':copy.deepcopy(list(self.restores.values())[::-1])}
+        if action=='sync_queue':return self.sync_queue(obj.get('id'))
+        if action in ('watch_check','watch_install'):return self.watch_tools(obj)
         if action in ('sync_history','sync_history_restore','sync_history_clear'):return self.sync_history(obj)
         if action=='archive_history':
             with self.lock:
@@ -781,7 +827,7 @@ class Manager:
             elif action=='delete':
                 if ident in self.busy:err('任务执行中，不能删除')
                 if obj.get('confirm') is not True:err('请确认删除任务')
-                self.jobs.pop(ident);self.delete_approvals.pop(ident,None);self.queued.pop(ident,None);self.next.pop(ident,None);self.drop_watch(ident);self.persist()
+                self.sync_queues.pop(ident,None);self.jobs.pop(ident);self.delete_approvals.pop(ident,None);self.queued.pop(ident,None);self.next.pop(ident,None);self.drop_watch(ident);self.persist()
             else:err('未知操作')
         return {'ok':True}
 
@@ -859,7 +905,22 @@ class Manager:
                         targets.append((dest,ep['path']))
                     b=archive_backup.MultiTarget(targets,j.get('archive_mode')=='separate','.tar.gz' if a.kind=='server' else '.zip')
                 return archive_backup.execute(self,j,a,b)
-            return unified_stream.execute(self,j,a,b,resolution)
+            options=protection.settings(j)
+            # Hooks are explicit-run/plan only; watcher events must never create command loops.
+            hooks=j.get('_force_full') or j.get('_scheduled')
+            if not hooks:return unified_stream.execute(self,j,a,b,resolution)
+            try:
+                archive_backup.run_hook(a,options,'before_command')
+                result=unified_stream.execute(self,j,a,b,resolution)
+                j['_partial_baseline']=result[0]
+                # A conflict is not a successfully completed synchronization.
+                if result[1]:archive_backup.run_hook(a,options,'failure_command')
+                else:archive_backup.run_hook(a,options,'after_command')
+                return result
+            except Exception:
+                try:archive_backup.run_hook(a,options,'failure_command')
+                except Exception as exc:core.LOG.warning('同步失败处理命令未完成：%s',core.safe_error(exc))
+                raise
 
     def drop_watch(self,ident):
         for w in self.watchers.pop(ident,[]):w.close()
@@ -996,12 +1057,16 @@ class Manager:
         core.LOG.info('[万物同源][%s] %s：开始执行%s',mode_label,draft['name'],'（手动）' if draft.get('_force_full') else '（计划/监控）')
         try:
             if draft['mode']!='archive':
-                last=[0.0]
+                with self.lock:
+                    self.sync_queues[picked]={}
+                last={};progress_lock=threading.Lock()
                 def progress(stage,path,done,total):
-                    now=time.monotonic()
-                    if now-last[0]>=.5 or done==total:
-                        last[0]=now;self.sync_report(picked,stage,path,done,total)
+                    now=time.monotonic();key=(stage,path)
+                    with progress_lock:
+                        if now-last.get(key,0)>=.5 or done==total:
+                            last[key]=now;self.sync_report(picked,stage,path,done,total)
                 draft['_report']=progress
+                draft['_queue']=lambda path,state,error:self.sync_queue_event(picked,path,state,error)
             baseline,conflicts,changed,message=self.execute(draft,resolution)
             result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0),dir_baseline=draft.get('dir_baseline',{}))
             if conflicts:
@@ -1016,6 +1081,8 @@ class Manager:
             core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
         with self.lock:
             j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None)
+            for key in list(self.sync_speeds):
+                if key[0]==picked:self.sync_speeds.pop(key,None)
             if result['state']!='blocked':j.pop('delete_guard',None)
             if result['state']=='blocked':
                 self.drop_watch(picked);self.failures.pop(picked,None);delay=0
