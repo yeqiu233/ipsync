@@ -24,7 +24,7 @@ function serverSecret(field,placeholder){
 }
 async function serverEdit(existing,refresh){
   const credentials=existing?await serverApi('credentials',{id:existing.id}):{};
-  const {d,body,footer}=editorModal(existing?'编辑服务器':'添加服务器','');d.classList.add('serverEditDialog');
+  const {d,body,footer}=editorModal(existing?'编辑服务器':'添加服务器','',false,'serverEditDialog');
   function section(title){const card=el('section',undefined,'externalEditorCard serverFormCard'),grid=el('div',undefined,'serverFields');card.append(el('h3',title),grid);body.append(card);return grid;}
   const form=section('连接信息');
   const name=serverField(form,'连接名称','label','text',existing?.label);name.placeholder='例如：家庭服务器';

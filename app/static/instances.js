@@ -98,7 +98,7 @@ async function switchTo(origin,dialog){
  }finally{switching=false;render();}
 }
 function openManager(){
- const {d,body,footer}=editorModal('多后端管理','名单保存至当前后端，其他设备登录后自动加载；Windows 客户端内直接切换。');d.classList.add('instanceManagerDialog');
+ const {d,body,footer}=editorModal('多后端管理','名单保存至当前后端，其他设备登录后自动加载；Windows 客户端内直接切换。',false,'instanceManagerDialog');
  const tip=create('p','名单在服务器持久化；切换到其他可信后端后可接收并保存相同名单。各服务器独立登录、独立运行。','muted');
  const form=create('div',undefined,'instanceManagerForm'),name=editorField('实例名称','text'),addr=editorField('服务器根地址','url');
  name.i.maxLength=60;name.i.placeholder='例如：电信服务器';addr.i.maxLength=512;addr.i.placeholder='https://sync.example.com:8443';
@@ -131,7 +131,7 @@ async function reviewIncoming(){
   // A return trip carries no new directory data; never import or confirm it again.
   if(returning&&source&&instances.some(x=>x.origin===source)){if(same(incoming,instances))rememberReceipt(source,incoming);return;}
   if(same(incoming,instances)){rememberReceipt(source,incoming);return;}
-  const {d,body,footer}=editorModal('确认接收实例列表','发现尚未接受的新后端地址，首次确认后保存至当前后端');d.classList.add('instanceManagerDialog');
+  const {d,body,footer}=editorModal('确认接收实例列表','发现尚未接受的新后端地址，首次确认后保存至当前后端',false,'instanceManagerDialog');
   body.append(create('p','仅首次接收新的后端地址时确认。已知地址不再重复提示；不会导入账号、密码、Token 或任务数据。','muted'));
   const list=create('div',undefined,'instanceImportList');for(const item of incoming){const row=create('div');row.append(create('strong',item.name+(item.origin===current?' · 当前实例':'')),create('small',item.origin,'muted'));list.append(row);}
   body.append(list);footer.append(button('保留当前后端列表',()=>d.close()),button('接受并保存',async()=>{const existing=new Set(instances.map(x=>x.origin)),merged=[...instances,...incoming.filter(x=>!existing.has(x.origin))];if(merged.length>MAX)throw Error('合并后超过20个后端，请先移除不再使用的地址');await persist(merged);rememberReceipt(source,incoming);d.close();notice('已同步新的后端地址');},'primary'));

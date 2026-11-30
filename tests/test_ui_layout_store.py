@@ -22,6 +22,17 @@ class WindowLayoutStoreTests(unittest.TestCase):
         reopened = WindowLayoutStore(self.path)
         self.assertEqual(reopened.read()["windows"]["contentFit.v4.dialog.kind.test"], value)
 
+    def test_shared_dialog_layout_v5_is_supported(self):
+        store = WindowLayoutStore(self.path)
+        value = {
+            "rect": {"x": 32, "y": 48, "width": 820, "height": 620},
+            "maximized": False,
+            "restoreAuto": False,
+        }
+        key = "contentFit.v5.dialog.type.shared_task_settings"
+        store.update({"action": "save", "key": key, "value": value})
+        self.assertEqual(WindowLayoutStore(self.path).read()["windows"][key], value)
+
     def test_file_manager_window_geometry_is_supported(self):
         store = WindowLayoutStore(self.path)
         value = {"rect": [12, 24, 880, 570], "maximized": True}

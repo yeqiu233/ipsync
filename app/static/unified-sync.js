@@ -41,7 +41,7 @@
   }
  }
  async function openHistory(j){
-  const data=await call('archive_history',{id:j.id}),{d,body,footer}=editorModal('备份历史 · '+j.name,'最近100次仍有记录的备份，已按保留规则清除的记录不再显示。');
+  const data=await call('archive_history',{id:j.id}),{d,body,footer}=editorModal('备份历史 · '+j.name,'最近100次仍有记录的备份，已按保留规则清除的记录不再显示。',false,'archiveHistoryDialog');
   const history=(data.history||[]).slice().reverse();
   if(!history.length)body.append(el('p','暂无备份记录','muted'));
   for(const item of history){
