@@ -16,14 +16,14 @@ DEFAULTS=dict(history=True,recycle=True,conflict_copy=True,conflict_policy='manu
               keep_versions=5,keep_days=30,history_mib=5120,
               delete_count=100,delete_percent=20,delete_mib=5120,
               full_seconds=3600,download_kib=0,upload_kib=0,
-              detect_moves=True,file_retries=2,file_workers=1,hook_timeout=300,before_command='',after_command='',failure_command='')
+              detect_moves=True,block_delta=False,file_retries=2,file_workers=1,hook_timeout=300,before_command='',after_command='',failure_command='')
 
 def settings(job):
     return {**DEFAULTS,**job.get('sync_options',{})}
 
 def validate(options,mode):
     out={}
-    for key in ('history','recycle','conflict_copy','detect_moves'):
+    for key in ('history','recycle','conflict_copy','detect_moves','block_delta'):
         v=options.get(key,DEFAULTS[key])
         if type(v) is not bool:raise core.SyncError('同步保护开关无效')
         out[key]=v

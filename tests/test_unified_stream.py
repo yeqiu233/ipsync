@@ -270,4 +270,50 @@ class StreamSyncTests(unittest.TestCase):
         for bad in ({'file_workers':5},{'file_retries':True},{'before_command':chr(0)}):
             with self.assertRaises(Exception):p.validate(bad,'twoway')
 
+    def test_parallel_updates_preserve_overwrite_history(self):
+        import sync_protection as p
+        self.job['sync_options']['file_workers']=3
+        self.job['_force_full']=True
+        for i in range(6):self.a.locate('src/'+str(i)).write_text('old '+str(i))
+        self.run_sync()
+        for i in range(6):self.a.locate('src/'+str(i)).write_text('new '+str(i))
+        conflicts,changed,_=self.run_sync()
+        self.assertFalse(conflicts)
+        self.assertEqual(changed,6)
+        items=p.records(self.manager.console.data,self.job['id'])
+        self.assertEqual(sum(r['reason']=='overwrite' for r in items),6)
+        for i in range(6):self.assertEqual(self.b.locate('dst/'+str(i)).read_text(),'new '+str(i))
+
+    def test_delta_upload_only_changed_blocks(self):
+        import hashlib
+        import io
+        import subprocess
+        import sync_delta as delta
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        root=self.manager.console.data
+        original=b'a'*(8*delta.MIB)
+        replacement=original[:3*delta.MIB]+b'b'*delta.MIB+original[4*delta.MIB:]
+        (root/'old').write_bytes(original)
+        remote=SimpleNamespace(verify=lambda *a,**kw:True,occupied=lambda p:(root/p).exists(),absolute=lambda p:str(root/p),conn=SimpleNamespace(open=open))
+        progress=[]
+        def ssh(remote,command,write,**kwargs):
+            result=subprocess.run(command,shell=True,capture_output=True,check=True)
+            write(result.stdout)
+        with patch.object(delta.backup,'ssh_command',side_effect=ssh):
+            self.assertTrue(delta.upload(remote,'old','staged',io.BytesIO(replacement),len(original),len(replacement),hashlib.sha256(original).hexdigest(),lambda:False,lambda *args:progress.append(args)))
+        self.assertEqual((root/'old').read_bytes(),original)
+        self.assertEqual((root/'staged').read_bytes(),replacement)
+        self.assertEqual(progress[-1],('正在写入变更块',delta.MIB,delta.MIB))
+
+    def test_delta_helper_unavailable_falls_back(self):
+        import io
+        import sync_delta as delta
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        remote=SimpleNamespace(verify=lambda *a,**kw:True,occupied=lambda p:False)
+        def ssh(remote,command,write,**kwargs):write(b'no')
+        with patch.object(delta.backup,'ssh_command',side_effect=ssh):
+            self.assertFalse(delta.upload(remote,'old','staged',io.BytesIO(),8*delta.MIB,8*delta.MIB,'0'*64,lambda:False,lambda *a:None))
+
 if __name__=='__main__':unittest.main()

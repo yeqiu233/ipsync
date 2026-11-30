@@ -18,6 +18,7 @@ import main as core
 import archive_backup as backup
 import storage_manager as sm
 import sync_protection as protection
+import sync_delta
 
 CHUNK=backup.CHUNK
 MAX_ENTRIES=100000
@@ -229,21 +230,39 @@ def put(source,p,target,q,h,previous,job,stop):
                 with contextlib.suppress(FileNotFoundError):os.unlink(tmp)
         elif target.kind=='server':
             remote=target.remote
-            resume=remote.sftp and opts.get('resume',True)
-            ident=hashlib.sha256(json.dumps([job['id'],q,h]).encode()).hexdigest()[:40] if resume else secrets.token_hex(16)
-            tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+ident+'.part')
-            try:
-                if resume:backup.resume_sftp(remote,tmp,spool,reader,size,lambda *a:None)
-                else:remote.stream_create(tmp,reader)
-                if digest(target,tmp,stop)!=h:fail('远程暂存文件校验失败')
-                expected(target,q,previous,stop)
-                if previous is None:remote.rename_entry(tmp,q)
-                elif remote.sftp:remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
-                else:remote.conn.rename(remote.absolute(tmp),remote.absolute(q))
-            finally:
-                if not resume:
-                    with contextlib.suppress(Exception):
-                        if remote.occupied(tmp):remote.remove_entry(tmp)
+            used_delta=False
+            if remote.sftp and previous is not None and opts.get('block_delta',False) and size>=8*1024*1024:
+                old_entry=entry(target,q)
+                old_size=(old_entry or {}).get('size')
+                if type(old_size) is int:
+                    tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+secrets.token_hex(16)+'.delta')
+                    try:
+                        used_delta=sync_delta.upload(remote,q,tmp,spool,old_size,size,previous,stop,
+                            lambda stage,done,total:report(job,stage,q,done,total),protection.settings(job)['upload_kib'])
+                        if used_delta:
+                            if digest(target,tmp,stop)!=h:fail('块级暂存内容校验失败')
+                            expected(target,q,previous,stop)
+                            remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
+                    finally:
+                        with contextlib.suppress(Exception):
+                            if remote.occupied(tmp):remote.remove_entry(tmp)
+                    spool.seek(0)
+            if not used_delta:
+                resume=remote.sftp and opts.get('resume',True)
+                ident=hashlib.sha256(json.dumps([job['id'],q,h]).encode()).hexdigest()[:40] if resume else secrets.token_hex(16)
+                tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+ident+'.part')
+                try:
+                    if resume:backup.resume_sftp(remote,tmp,spool,reader,size,lambda *a:None)
+                    else:remote.stream_create(tmp,reader)
+                    if digest(target,tmp,stop)!=h:fail('远程暂存文件校验失败')
+                    expected(target,q,previous,stop)
+                    if previous is None:remote.rename_entry(tmp,q)
+                    elif remote.sftp:remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
+                    else:remote.conn.rename(remote.absolute(tmp),remote.absolute(q))
+                finally:
+                    if not resume:
+                        with contextlib.suppress(Exception):
+                            if remote.occupied(tmp):remote.remove_entry(tmp)
         elif target.kind=='webdav':
             c=target.cfg
             version=backup.dav_version(target,q) if previous is not None else None
@@ -335,10 +354,11 @@ def retry_copy(source,p,target,q,h,previous,job,stop):
             if attempt:
                 for storage in (source,target):
                     if storage.kind!='local':backup.reconnect(storage)
-            expected(source,p,h,stop)
-            actual=current(target,q,stop)
-            if actual==h:return
-            if actual!=previous:fail('目标在重试期间已变化：'+q)
+            if attempt:
+                expected(source,p,h,stop)
+                actual=current(target,q,stop)
+                if actual==h:return
+                if actual!=previous:fail('目标在重试期间已变化：'+q)
             put(source,p,target,q,h,previous,job,stop)
             return
         except Exception:
@@ -395,7 +415,7 @@ def targeted(manager,j,a,b):
     # Mirror operations always preflight both directory indexes, even when triggered by one event.
     if j['mirror'] or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
     events=j.get('_events',[])
-    if not events or any(rel is None for _,rel in events):return None
+    if not events or any(rel is None for _,rel in events) or (len(events)>1 and protection.settings(j)['file_workers']>1):return None
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
     stop=manager.console.stop.is_set
     ap,bp=j['a']['path'],j['b']['path']
@@ -416,7 +436,7 @@ def targeted(manager,j,a,b):
         pending.append((rel,pa,pb,ea,eb))
     baseline=dict(old);j['_partial_baseline']=baseline
     ia=dict(j.get('index_a',{}));ib=dict(j.get('index_b',{}))
-    conflicts=set(j.get('conflicts',[]));changed=0;deferred=0
+    conflicts=set(j.get('conflicts',[]));changed=0;deferred=0;errors=[]
     for rel,pa,pb,ea,eb in pending:
         if stop():fail('服务正在停止')
         if any(e and not stable(storage,e,opts.get('stable_seconds',2)) for storage,e in ((a,ea),(b,eb))):
@@ -431,7 +451,7 @@ def targeted(manager,j,a,b):
                 else:retry_copy(b,pb,a,pa,bh,ah,j,stop);ah=bh
                 changed+=1;queue_event(j,rel,'success')
             except Exception as exc:
-                queue_event(j,rel,'error',core.safe_error(exc));raise
+                error=core.safe_error(exc);errors.append((rel,error));queue_event(j,rel,'error',error);continue
         elif direction=='delete-a':
             if entry(b,pb):fail('删除来源已重新出现，请重试')
             remove(a,pa,ah,stop);ah=None;changed+=1
@@ -442,6 +462,7 @@ def targeted(manager,j,a,b):
         conflicts.discard(rel or ap);ia.pop(rel,None);ib.pop(rel,None)
         if ah is not None or bh is not None:baseline[rel]=[ah,bh]
         else:baseline.pop(rel,None)
+    if errors:fail(str(len(errors))+' 个文件同步失败（其他已成功文件保留进度）：'+errors[0][0]+' · '+errors[0][1])
     j['index_a']=ia;j['index_b']=ib;j['_deferred']=deferred
     return baseline,sorted(conflicts),changed,'文件事件同步完成'+('；'+str(deferred)+' 个文件等待稳定' if deferred else '')
 
@@ -505,37 +526,44 @@ def execute(manager,j,a,b,resolution):
         moved.update((old_name,new_name));changed+=1
         for rel in (old_name,new_name):ia.pop(rel,None);ib.pop(rel,None)
         queue_event(j,new_name,'success')
-    # Parallelize only new files with independent paths, no overwrites or deletes.
-    # All parent folders are prepared serially; SFTP workers open independent sessions.
+    # Parallelize independent non-conflicting writes. Protection copies and
+    # parent folders are prepared serially; SFTP workers open independent sessions.
     workers=protection.settings(j)['file_workers'];parallel=[]
     if workers>1 and all(move_supported(x) for x in (a,b)):
         for rel in sorted(set(af)|set(bf)):
-            if rel in moved or rel in deferred or rel in old or excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not directory and excluded(bp.rsplit('/',1)[-1],patterns)):continue
+            if rel in moved or rel in deferred or excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not directory and excluded(bp.rsplit('/',1)[-1],patterns)):continue
             ah,bh=af.get(rel),bf.get(rel)
-            direction=direction_for(j,ah,bh,None,resolution)
-            if direction=='a' and bh is None:parallel.append((rel,'a',ah))
-            elif direction=='b' and ah is None:parallel.append((rel,'b',bh))
+            if (old.get(rel) is None and ah is not None and bh is not None) or u.choose(mode,ah,bh,old.get(rel),j['initial'],j['mirror'])=='conflict':continue
+            direction=direction_for(j,ah,bh,old.get(rel),resolution)
+            if direction=='a':parallel.append((rel,'a',ah,bh))
+            elif direction=='b':parallel.append((rel,'b',bh,ah))
     errors=[]
     if parallel:
-        for rel,side,h in parallel:
-            target,root=(b,bp) if side=='a' else (a,ap)
-            u.ensure_directory(target,u.join(root,rel).rpartition('/')[0]);queue_event(j,rel,'waiting')
+        for rel,side,h,previous in parallel:queue_event(j,rel,'waiting')
         def transfer(item):
-            rel,side,h=item
+            rel,side,h,previous=item
             source,target,sroot,troot=(a,b,ap,bp) if side=='a' else (b,a,bp,ap)
             queue_event(j,rel,'running')
             try:
                 with contextlib.ExitStack() as stack:
                     if source.kind!='local':source=stack.enter_context(manager.open(j[side],True))
                     if target.kind!='local':target=stack.enter_context(manager.open(j['b' if side=='a' else 'a'],True))
-                    retry_copy(source,u.join(sroot,rel),target,u.join(troot,rel),h,None,j,stop)
+                    retry_copy(source,u.join(sroot,rel),target,u.join(troot,rel),h,previous,j,stop)
                 return rel,h,None
             except Exception as exc:return rel,h,core.safe_error(exc)
         # Batch submission bounds executor memory even for large directories.
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for offset in range(0,len(parallel),workers*4):
                 if stop():fail('服务正在停止')
-                for future in as_completed([pool.submit(transfer,x) for x in parallel[offset:offset+workers*4]]):
+                ready=[]
+                for item in parallel[offset:offset+workers*4]:
+                    rel,side,h,previous=item;target,root=(b,bp) if side=='a' else (a,ap)
+                    try:
+                        save_protection(manager,j,a,b,rel,af.get(rel),bf.get(rel),side,old.get(rel),stop)
+                        u.ensure_directory(target,u.join(root,rel).rpartition('/')[0]);ready.append(item)
+                    except Exception as exc:
+                        error=core.safe_error(exc);errors.append((rel,error));moved.add(rel);queue_event(j,rel,'error',error)
+                for future in as_completed([pool.submit(transfer,x) for x in ready]):
                     rel,h,error=future.result();moved.add(rel)
                     if error:
                         errors.append((rel,error));queue_event(j,rel,'error',error);continue

@@ -913,14 +913,13 @@ class Manager:
                 archive_backup.run_hook(a,options,'before_command')
                 result=unified_stream.execute(self,j,a,b,resolution)
                 j['_partial_baseline']=result[0]
-                # A conflict is not a successfully completed synchronization.
-                if result[1]:archive_backup.run_hook(a,options,'failure_command')
-                else:archive_backup.run_hook(a,options,'after_command')
-                return result
+                if not result[1]:archive_backup.run_hook(a,options,'after_command')
             except Exception:
                 try:archive_backup.run_hook(a,options,'failure_command')
                 except Exception as exc:core.LOG.warning('同步失败处理命令未完成：%s',core.safe_error(exc))
                 raise
+            if result[1]:archive_backup.run_hook(a,options,'failure_command')
+            return result
 
     def drop_watch(self,ident):
         for w in self.watchers.pop(ident,[]):w.close()
