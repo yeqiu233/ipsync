@@ -33,8 +33,7 @@ assert.notEqual(helpers.uiDialogKey(schedule), helpers.uiDialogKey(output), 'dif
 const mediaVideo = dialog(['externalEditorDialog', 'fmMediaDialog'], '视频预览');
 const mediaAudio = dialog(['externalEditorDialog', 'fmMediaDialog'], '音频预览');
 assert.notEqual(helpers.uiDialogKey(mediaVideo), helpers.uiDialogKey(mediaAudio), 'media preview subtypes remain distinct');
-assert.ok(ui.includes("layoutKey='contentFit.v5.'"), 'new shared keys use the current layout schema');
-assert.ok(ui.includes("legacyLayoutKey='contentFit.v4.'"), 'old individual layouts can be migrated');
+assert.ok(ui.includes("layoutKey='contentFit.v6.'"), 'fixed geometry uses a fresh schema instead of restoring old auto-fit geometry');
 const taskEditor = ui.slice(ui.indexOf('function openTaskEditor'), ui.indexOf('function attachTaskBody'));
 assert.ok(taskEditor.indexOf("d.classList.add('modernTaskDialog'") < taskEditor.indexOf('showDialog(d)'), 'task subtype classes are set before the dialog is opened');
 const editorModal = ui.slice(ui.indexOf('function editorModal('), ui.indexOf('function editorField(', ui.indexOf('function editorModal(')));
@@ -46,10 +45,7 @@ assert.ok(ui.includes("false,'fmRemoteUploadDialog'"), 'remote upload uses a sha
 assert.ok(server.includes("false,'serverEditDialog'"), 'server editor uses a shared semantic type');
 assert.ok(instances.includes("false,'instanceManagerDialog'"), 'instance manager uses a shared semantic type');
 assert.ok(terminal.includes("false,'terminalCommandDialog'"), 'terminal command editor uses a shared semantic type');
-const decisionFit = css.slice(css.lastIndexOf('/* V1.12.66 · confirmation dialogs must size to their content'));
-assert.ok(decisionFit.includes('>.decisionShell{') && decisionFit.includes('flex:0 0 auto;'), 'confirmation shell must not stretch to the dialog max height');
-assert.ok(decisionFit.includes('>.decisionShell>.decisionBody{') && decisionFit.includes('flex:0 1 auto;'), 'confirmation body must size to its content and only scroll when necessary');
-assert.ok(decisionFit.includes('max-height:calc(var(--dialog-vh,100dvh) - 190px)'), 'long confirmation messages remain scrollable within the viewport');
+assert.ok(css.includes('dialog.windowedDialog.decisionDialog[open]>.decisionShell>.decisionBody{flex:1 1 0!important;max-height:none;min-height:0;overflow:auto}'), 'long decision messages scroll within the fixed window');
 
 const crumbStart = ui.indexOf('function fmCrumbs()');
 const crumbEnd = ui.indexOf('function fmDrawConnections()', crumbStart);
@@ -67,40 +63,17 @@ assert.ok(sshAddressCss.includes('.fmAddress:hover .fmCopyPath'), 'hovering the 
 assert.ok(sshAddressCss.includes('@media(hover:none)'), 'touch devices keep the copy button visible');
 
 
-const enhanceStart = ui.indexOf('function enhanceDialogWindow(');
-const restoreStart = ui.indexOf('d.uiRestoreLayout=()=>', enhanceStart);
-const restoreEnd = ui.indexOf('function autoFit()', restoreStart);
-const restoreLogic = ui.slice(restoreStart, restoreEnd);
-const boundsAutoStart = ui.indexOf('function boundsAuto(');
-const boundsAutoEnd = ui.indexOf('function reset()', boundsAutoStart);
-const boundsAutoCode = ui.slice(boundsAutoStart, boundsAutoEnd);
-assert.ok(boundsAutoCode.includes('const actualHeight=Math.min(d.getBoundingClientRect().height,maxH)'), 'content-fit dialogs must measure their rendered height before clamping vertical position');
-assert.ok(boundsAutoCode.includes('vh-actualHeight-8'), 'content-fit dialogs must remain vertically draggable when max-height spans the viewport');
-assert.ok(boundsAutoCode.includes('maxHeight:maxH'), 'content-fit dialogs must retain their max-height separately from rendered height');
-assert.ok(restoreLogic.includes("if(d.classList.contains('decisionDialog'))"), 'confirmation dialogs must ignore stale fixed-height window layouts');
-assert.ok(restoreLogic.includes('boundsAuto(saved.maximized?natural.x:r.x'), 'confirmation dialogs must restore using content-driven height even after an old maximized layout');
-const toggleStart = ui.indexOf('function toggle(){', restoreEnd);
-const toggleEnd = ui.indexOf('maximize.addEventListener', toggleStart);
-assert.ok(ui.slice(toggleStart, toggleEnd).includes("boundsAuto(old.x,old.y,old.width,innerHeight-16)"), 'restoring a maximized confirmation must return to content-fit height');
-const moveStart = ui.indexOf('function move(e)', toggleEnd);
-const moveEnd = ui.indexOf('function finish(e,apply)', moveStart);
-assert.ok(ui.slice(moveStart, moveEnd).includes("d.classList.contains('decisionDialog'))boundsAuto"), 'resizing a confirmation may change width but must keep height content-driven');
-assert.ok(ui.slice(moveStart, moveEnd).includes('applied?.maxHeight||r.height'), 'dragging an auto-fit dialog must reuse its maximum height, not its viewport-sized clamp height');
-const resizeStart = ui.indexOf('const onResize=()=>', enhanceStart);
-const resizeEnd = ui.indexOf('const finishOutside=', resizeStart);
-assert.ok(ui.slice(resizeStart, resizeEnd).includes('applied.maxHeight||applied.height'), 'auto-fit dialogs must preserve their max-height after viewport resize');
-
-
-const chromeStart=ui.indexOf('function enhanceDialogWindow(');
-const chromeEnd=ui.indexOf("const layoutKey='contentFit.v5.'",chromeStart);
-const chromeCode=ui.slice(chromeStart,chromeEnd);
-assert.ok(chromeCode.includes("caption.setAttribute('aria-hidden','true')"));
-assert.ok(chromeCode.includes("closeButton.textContent='×'"));
-assert.ok(chromeCode.includes("cancel.click()"));
-assert.ok(chromeCode.includes("d.append(actions)"));
-assert.ok(chromeCode.includes("b.textContent='完成'"));
-assert.ok(chromeCode.includes("const baseLayoutKey=uiDialogKey(d)"));
-assert.ok(css.includes('>.dnsReadGroupFooter{flex:0 0 auto;position:static'));
-assert.ok(css.includes('.updateDialog{padding:0!important}'));
-assert.ok(css.includes('.ipgSidebar{height:100%;max-height:none'));
+const enhanceStart=ui.indexOf('function enhanceDialogWindow(');
+const enhanceEnd=ui.indexOf('function prepareDialog(',enhanceStart);
+const chromeCode=ui.slice(enhanceStart,enhanceEnd);
+assert.ok(chromeCode.includes("const decision=d.classList.contains('decisionDialog')"));
+assert.ok(chromeCode.includes("if(!decision){bar.append(caption,fit,maximize);bar.append(closeButton);d.prepend(bar);}"), 'decision dialog keeps its original header and close button');
+assert.ok(!chromeCode.includes('function boundsAuto('), 'manual drag and resize must use fixed geometry');
+assert.ok(chromeCode.includes("const saved=uiPreference(layoutKey,null)"), 'old adaptive window sizes must not be restored');
+assert.ok(chromeCode.includes("function restoreDefault()"), 'reset restores the fixed default size');
+assert.ok(ui.includes("p.dialogMode='fixed'"), 'old auto preference is normalized');
+assert.ok(!ui.includes("select('默认窗口模式'"), 'obsolete adaptive setting is removed');
+assert.ok(css.includes('grid-template-rows:minmax(0,1fr) auto;flex:1 1 0!important;gap:0!important'), 'IP group body and footer use adjacent grid rows');
+assert.ok(css.includes("stroke-width='1'"), 'window icons have consistent one-pixel strokes');
+assert.ok(chromeCode.includes("cancel.click()")&&chromeCode.includes("d.append(actions)"), 'read group cancellation and footer remain functional');
 console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');
