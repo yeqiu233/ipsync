@@ -10,14 +10,14 @@ class ReleaseVersionConsistencyTests(unittest.TestCase):
     def test_manifest_matches_application_server_header(self):
         manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
         source = (ROOT / "app" / "webui.py").read_text(encoding="utf-8")
-        match = re.search(r"server_version\\s*=\\s*['\\"]SyncConsole/(\\d+\\.\\d+\\.\\d+)['\\"]", source)
+        match = re.search(r'''server_version\s*=\s*['"]SyncConsole/(\d+\.\d+\.\d+)['"]''', source)
         self.assertIsNotNone(match, "app/webui.py must declare its SyncConsole server version")
         self.assertEqual(match.group(1), manifest["version"])
 
     def test_manifest_matches_console_update_manager(self):
         manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
         source = (ROOT / "app" / "update_manager.py").read_text(encoding="utf-8")
-        match = re.search(r"^VERSION\\s*=\\s*['\\"](\\d+\\.\\d+\\.\\d+)['\\"]", source, re.MULTILINE)
+        match = re.search(r'''^VERSION\s*=\s*['"](\d+\.\d+\.\d+)['"]''', source, re.MULTILINE)
         self.assertIsNotNone(match, "app/update_manager.py must declare VERSION")
         self.assertEqual(match.group(1), manifest["version"])
 
