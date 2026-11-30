@@ -2472,3 +2472,9 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
 #helpPreferences .helpPrefStatus>span{flex:1;min-width:0;overflow-wrap:anywhere}
 @media(max-width:480px){#helpPreferences .systemPrefHelpModuleControls{grid-template-columns:1fr;justify-items:stretch}}
 
+
+/* Compact, ordered click-to-configure panels for archive upload settings. */
+.modernUnifiedDialog .archiveSettingsTiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
+.modernUnifiedDialog .archiveSettingsTiles .taskSettingTile{min-height:66px}
+.modernUnifiedDialog .archiveSettingsTiles .taskSettingInfo small{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+@media(max-width:650px){.modernUnifiedDialog .archiveSettingsTiles{grid-template-columns:1fr}}

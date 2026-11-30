@@ -141,17 +141,18 @@
   }
   const a=endpoint(mode==='twoway'?'同步端 A':'源端',existing?.a,'a'),b=endpoint(mode==='twoway'?'同步端 B':'目标端',existing?.b,'b'),ends=el('div',undefined,'unifiedEndpointGrid');ends.append(a.card,b.card);const route=el('section',undefined,'taskConfigCard unifiedRouteCard');route.append(el('h3','存储连接与路径'),ends);body.append(route);
   const extras=[];
+  let extraTargetsPanel=null,extraTargetsList=null,addExtraTargetButton=null;
+  function addExtraTarget(old){
+   if(extras.length>=4){notice('最多5个上传目标');return;}
+   const item=endpoint('附加上传目标',old,'b'),remove=button('移除此目标',()=>{extras.splice(extras.indexOf(item),1);item.card.remove();if(addExtraTargetButton)addExtraTargetButton.disabled=false;drawArchiveSettingsTiles();},'danger');
+   item.card.append(remove);extras.push(item);extraTargetsList.append(item.card);if(addExtraTargetButton)addExtraTargetButton.disabled=extras.length>=4;
+   drawArchiveSettingsTiles();
+  }
   if(mode==='archive'){
-   const panel=el('section',undefined,'taskConfigCard'),list=el('div',undefined,'unifiedEndpointGrid'),head=el('div',undefined,'actions');
-   const add=button('＋ 添加上传目标',()=>addTarget());
-   function addTarget(old){
-    if(extras.length>=4){notice('最多5个上传目标');return;}
-    const item=endpoint('附加上传目标',old,'b'),remove=button('移除此目标',()=>{extras.splice(extras.indexOf(item),1);item.card.remove();add.disabled=false;},'danger');
-    item.card.append(remove);extras.push(item);list.append(item.card);add.disabled=extras.length>=4;
-   }
-   head.append(add);panel.append(el('h3','多目标上传（选填）'),el('p','同一压缩包依次上传到所有目标；全部校验成功后才执行源端自动清理。','muted'),list,head);
-   for(const ep of existing?.extra_targets||[])addTarget(ep);
-   body.append(panel);
+   extraTargetsPanel=el('section',undefined,'taskConfigCard');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');
+   addExtraTargetButton=button('＋ 添加上传目标',()=>addExtraTarget());
+   head.append(addExtraTargetButton);extraTargetsPanel.append(el('p','同一压缩包依次上传到所有目标；全部校验成功后才执行源端自动清理。','muted'),extraTargetsList,head);
+   for(const ep of existing?.extra_targets||[])addExtraTarget(ep);
   }
   const interval=editorField('远程增量检查间隔（秒）','number',existing?.interval||30);interval.i.min='2';interval.i.max='86400';
   const initial=selectField('首次发现同名不同内容',[['safe','保留双方，提示冲突'],['a','采用 A / 源端'],...(mode==='twoway'?[['b','采用 B 端']]:[])],existing?.initial||'safe');
@@ -167,7 +168,39 @@
   const resume=flag('保留中转压缩包并启用 SFTP 断点续传',options.resume_upload??true),fast=flag('压缩前按文件元数据检测变化（需同时开启未变化跳过）',!!options.fast_check),reconnect=flag('失败时尝试重新连接',options.reconnect??true),empty=flag('清理本地或 SFTP 目标历史空目录',options.clean_empty_dirs??true);
   for(const [f,min,max] of [[stable,0,86400],[reserve,0,1048576],[rate,0,1048576],[hookTimeout,1,86400]]){f.i.min=String(min);f.i.max=String(max);f.i.step='1';}
   for(const [f,max] of [[keepCount,10000],[keepDays,36500],[retries,5]]){f.i.min='0';f.i.max=String(max);f.i.step='1';}
-  if(mode==='archive'){const grid=el('div',undefined,'unifiedFormGrid'),check=el('label',undefined,'check');check.append(unchanged,el('span','内容未变化且已有完整备份时跳过上传'));const cleanup=el('label',undefined,'check');cleanup.append(cleanupSource,el('span','上传成功并校验后自动清理 VPS 源文件（慎用）'));grid.append(policy.w,keepCount.w,keepDays.w,retries.w,check,cleanup);const settings=taskConfigCard('备份与上传策略',grid);settings.append(el('p','保留规则仅清理本任务记录且校验一致的历史备份；同时设置份数和天数时，任一超限即清理。默认永久保留。FTP/FTPS 不支持安全覆盖；GitHub 单文件上限 100 MiB。源端清理仅支持 VPS，删除已打包且内容校验一致的普通文件，保留文件夹；不要对正在运行的应用或数据库目录启用。','muted'));body.append(settings);const advanced=el('div',undefined,'unifiedFormGrid');advanced.append(fileMode.w,level.w,stable.w,reserve.w,rate.w,fast.w,reconnect.w,resume.w,empty.w,excludes.w);const advancedCard=taskConfigCard('压缩与传输优化',advanced);advancedCard.append(el('p','智能直传仅适用于分别上传时单独选中的压缩文件；目录仍整体压缩。元数据检查仅用于 VPS，不能识别大小和时间完全不变的修改。文件稳定时间未达到时本轮保留源端，等待下次执行。','muted'));body.append(advancedCard);const commands=el('div',undefined,'unifiedFormGrid');commands.append(before.w,afterCompress.w,after.w,failure.w,hookTimeout.w);const commandCard=taskConfigCard('VPS 备份执行命令（高级）',commands);commandCard.append(el('p','命令以已配置 SSH 用户权限在源服务器执行；默认留空，不自动停止服务。失败后命令可用于恢复服务，命令须自行验证且不要写入密码或令牌。','muted'));body.append(commandCard);}
+  if(mode==='archive'){
+   const backupGrid=el('div',undefined,'unifiedFormGrid'),check=el('label',undefined,'check');check.append(unchanged,el('span','内容未变化且已有完整备份时跳过上传'));const cleanup=el('label',undefined,'check');cleanup.append(cleanupSource,el('span','上传成功并校验后自动清理 VPS 源文件（慎用）'));backupGrid.append(policy.w,keepCount.w,keepDays.w,retries.w,check,cleanup);
+   const backupPanel=taskConfigCard('策略设置',backupGrid);backupPanel.append(el('p','保留规则仅清理本任务记录且校验一致的历史备份；同时设置份数和天数时，任一超限即清理。默认永久保留。FTP/FTPS 不支持安全覆盖；GitHub 单文件上限 100 MiB。源端清理仅支持 VPS，删除已打包且内容校验一致的普通文件，保留文件夹；不要对正在运行的应用或数据库目录启用。','muted'));
+   const compressionGrid=el('div',undefined,'unifiedFormGrid');compressionGrid.append(fileMode.w,level.w,stable.w,reserve.w,rate.w,fast.w,reconnect.w,resume.w,empty.w,excludes.w);
+   const compressionPanel=taskConfigCard('压缩与传输参数',compressionGrid);compressionPanel.append(el('p','智能直传仅适用于分别上传时单独选中的压缩文件；目录仍整体压缩。元数据检查仅用于 VPS，不能识别大小和时间完全不变的修改。文件稳定时间未达到时本轮保留源端，等待下次执行。','muted'));
+   const commandGrid=el('div',undefined,'unifiedFormGrid');commandGrid.append(before.w,afterCompress.w,after.w,failure.w,hookTimeout.w);
+   const commandPanel=taskConfigCard('SSH 执行命令',commandGrid);commandPanel.append(el('p','命令以已配置 SSH 用户权限在源服务器执行；默认留空，不自动停止服务。失败后命令可用于恢复服务，命令须自行验证且不要写入密码或令牌。','muted'));
+   function openArchiveSettingsDialog(title,subtitle,content){
+    const {d,body:dialogBody,footer:dialogFooter}=editorModal(title,subtitle,false,'taskOptionDialog modernUnifiedDialog');
+    dialogBody.append(content);dialogFooter.append(button('完成',()=>d.close(),'primary'));
+    d.addEventListener('close',()=>drawArchiveSettingsTiles(),{once:true});return d;
+   }
+   const settingTiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles');
+   function drawArchiveSettingsTiles(){
+    if(!settingTiles.isConnected)return;
+    const policyName=policy.i.selectedOptions[0]?.textContent||policy.i.value;
+    const commandCount=[before,afterCompress,after,failure].filter(x=>x.i.value.trim()).length;
+    const summaries=[
+     policyName+' · 保留 '+(keepCount.i.value||'0')+' 份 / '+(keepDays.i.value||'0')+' 天',
+     (fileMode.i.selectedOptions[0]?.textContent||fileMode.i.value)+' · 压缩级别 '+level.i.value+' · '+(resume.i.checked?'启用断点续传':'不保留中转包'),
+     extras.length+' 个附加上传目标',
+     commandCount+' 条已配置命令 · SSH 时限 '+hookTimeout.i.value+' 秒'
+    ];
+    const entries=[
+     ['备份与上传策略',summaries[0],()=>openArchiveSettingsDialog('备份与上传策略','设置备份命名、保留规则、上传重试及 VPS 源文件清理策略。',backupPanel),'output'],
+     ['压缩与传输优化',summaries[1],()=>openArchiveSettingsDialog('压缩与传输优化','按需调整压缩方式、压缩级别、磁盘预留、上传限速、断点续传和排除规则。',compressionPanel),'output'],
+     ['多目标上传（选填）',summaries[2],()=>openArchiveSettingsDialog('多目标上传（选填）','可添加最多 4 个附加目标；同一压缩包依次上传，全部校验成功后才执行源端自动清理。',extraTargetsPanel),'output'],
+     ['VPS 备份执行命令（高级）',summaries[3],()=>openArchiveSettingsDialog('VPS 备份执行命令（高级）','配置压缩前、上传前、校验清理后及任务失败后的 SSH 命令。',commandPanel),'output']
+    ];
+    settingTiles.replaceChildren(...entries.map(([title,summary,open,icon])=>taskSettingButton(title,summary,open,icon)));
+   }
+   drawArchiveSettingsTiles();body.append(settingTiles);
+  }
   const syncOptions=existing?.sync_options||{},syncStable=editorField('文件最短稳定时间（秒，0关闭）','number',syncOptions.stable_seconds??2),syncExclude=multiline('排除规则（每行一个，如 *.log、cache）',(syncOptions.exclude||[]).join('\n')),remoteWatch=flag('SSH 远程实时监听（失败自动轮询）',syncOptions.remote_watch??true),syncResume=flag('SFTP 断点续传',syncOptions.resume??true),permissions=flag('传输时保留普通权限和修改时间',syncOptions.permissions??false);
   syncStable.i.min='0';syncStable.i.max='86400';syncStable.i.step='1';
   if(mode!=='archive'){
