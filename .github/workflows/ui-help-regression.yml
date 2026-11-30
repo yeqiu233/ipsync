@@ -1,4 +1,4 @@
-name: UI help regression
+name: UI help and window layout regression
 
 on:
   push:
@@ -13,12 +13,9 @@ on:
       - 'app/static/external-editor.css'
       - 'app/webui.py'
       - 'app/ui_layout_store.py'
-      - 'tests/test_ui_layout_store.py'
-      - 'tests/test_webui.py'
       - 'app/update_manager.py'
       - 'version.json'
       - 'tests/test_help_assets.py'
-      - 'app/ui_layout_store.py'
       - 'tests/test_ui_layout_store.py'
       - 'tests/test_webui.py'
       - '.github/workflows/ui-help-regression.yml'
@@ -33,18 +30,21 @@ on:
       - 'app/static/external-editor.html'
       - 'app/static/external-editor.css'
       - 'app/webui.py'
+      - 'app/ui_layout_store.py'
       - 'app/update_manager.py'
       - 'version.json'
       - 'tests/test_help_assets.py'
+      - 'tests/test_ui_layout_store.py'
+      - 'tests/test_webui.py'
       - '.github/workflows/ui-help-regression.yml'
 
 permissions:
   contents: read
 
 jobs:
-  help-regression:
+  help-and-layout-regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
