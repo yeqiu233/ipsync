@@ -69,6 +69,18 @@ const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElemen
 const studioStorage={},studioQueued=[];
 const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,notice(){}};
 const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingRead,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
+const builtinFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingBuiltinSnapshot,spacingBuiltinMatches,spacingValid,spacingGlobalApply};')(()=>({matches:false}));
+for(const mode of ['compact','standard','relaxed']){
+ const snapshot=builtinFns.spacingBuiltinSnapshot(mode);
+ assert.ok(builtinFns.spacingValid('spacing.globalPreset.1',snapshot));
+ assert.ok(builtinFns.spacingBuiltinMatches(snapshot,mode));
+ assert.ok(!builtinFns.spacingBuiltinMatches(snapshot,mode==='compact'?'standard':'compact'));
+ assert.ok(Object.keys(snapshot).some(k=>k.startsWith('spacing.mobile.')));
+ assert.ok(!Object.hasOwn(builtinFns.spacingGlobalApply({'spacing.globalPreset.1':snapshot},snapshot),'spacing.globalPreset.1'));
+}
+assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.desktop.global.top'],4);
+assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
+assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
 async function studioRegression(){
  let renders=0;
  for(const [scope,p] of Object.entries(studio.spacingPages)){if(scope.startsWith('preset'))continue;for(const device of ['desktop','mobile'])for(const mode of ['spacing','module']){
@@ -84,6 +96,13 @@ async function studioRegression(){
  range.value='20';range.onchange();
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用整套布局').click();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,12);
+ await studioWalk(studioMount).find(n=>n.className==='spacingProfileCard'&&n.dataset.density==='compact').click();
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用内置布局').click();
+ assert.equal(studio.spacingRead()['spacing.desktop.global.top'],4);
+ assert.equal(studio.spacingRead()['spacing.mobile.global.top'],4);
+ assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],undefined);
+ assert.equal(studio.spacingRead()['spacing.globalPreset.1']['spacing.desktop.overview.top'],12);
+ assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,12);
  console.log('layout studio render and interactions passed: '+renders+' combinations');
 }
 studioRegression().catch(e=>{console.error(e);process.exitCode=1;});

@@ -94,6 +94,31 @@ function spacingValid(key,value){
  }
  return spacingScalarValid(key,value);
 }
+// Built-in profiles are immutable templates; custom snapshots retain their existing storage keys.
+const spacingBuiltins={
+ compact:{label:'紧凑布局',description:'高信息密度 · 减少留白',desktop:[4,4,4,6,2,3,36,32,190,3,300,72],mobile:[4,4,4,6,2,3,40,36,190,1,300,65]},
+ standard:{label:'标准布局',description:'均衡实用 · 日常办公',desktop:[8,8,8,10,4,5,48,38,218,2,350,88],mobile:[8,8,8,10,4,5,48,40,218,1,320,77]},
+ relaxed:{label:'舒适布局',description:'充足留白 · 阅读舒适',desktop:[16,14,12,16,8,8,60,44,250,1,420,108],mobile:[12,12,10,12,6,7,56,44,230,1,350,95]}
+};
+function spacingBuiltinSnapshot(mode){
+ if(!Object.hasOwn(spacingBuiltins,mode))throw Error('未知内置布局');
+ const snapshot={};
+ for(const device of ['desktop','mobile']){
+  const [edge,gap,card,padding,row,rowPadding,rowHeight,menuHeight,navWidth,taskCols,taskWidth,metricHeight]=spacingBuiltins[mode][device];
+  const put=(scope,fields)=>{for(const [f,v] of Object.entries(fields)){const key=spacingKey(device,scope,f);if(!spacingScalarValid(key,v,true))throw Error('内置布局参数无效 '+key);snapshot[key]=v;}};
+  put('global',{top:edge,left:edge,right:edge,bottom:edge,navGap:gap,moduleGap:gap,cardX:card,cardY:card,cardPadding:padding,rowGap:row,rowPadding,toolbarGap:gap,fieldGap:gap,menuGap:row,menuHeight,navWidth,rowMinHeight:rowHeight});
+  put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
+  put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
+  put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
+  for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'])put(scope,{cardColumns:taskCols,cardMinWidth:taskWidth});
+  for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','terminalSettings'])put(scope,{cardColumns:device==='mobile'?1:mode==='relaxed'?1:2,cardMinWidth:device==='mobile'?265:mode==='compact'?265:300});
+ }
+ return snapshot;
+}
+function spacingBuiltinMatches(values,mode){
+ const a=spacingGlobalSnapshot(values),b=spacingBuiltinSnapshot(mode);
+ return Object.keys(a).length===Object.keys(b).length&&Object.entries(b).every(([k,v])=>a[k]===v);
+}
 function spacingGlobalSnapshot(values){
  return Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
 }
@@ -292,7 +317,7 @@ function spacingPreset(mode,f){
  return Math.max(lo,Math.min(hi,mode==='compact'?Math.min(ref,4):mode==='relaxed'?Math.max(ref,12):ref));
 }
 // The editor UI keeps its navigation state separately from persisted layout settings.
-let spacingGlobalSlot='1',spacingLocalSlot='1';
+let spacingGlobalSlot='1',spacingLocalSlot='1',spacingBuiltinMode='standard';
 const spacingFieldGroups=[
  {label:'页面边距',description:'主内容区域与窗口边缘的距离',fields:['top','left','right','bottom']},
  {label:'模块与卡片',description:'导航、模块及卡片之间的留白',fields:['navGap','moduleGap','cardX','cardY','cardPadding']},
@@ -322,33 +347,50 @@ function renderSpacingPreferences(){
   text.append(el('h3',title));if(description)text.append(el('p',description,'muted'));row.append(text);return row;
  }
  function opt(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
- const globalPanel=el('section',undefined,'spacingGlobalProfiles'),globalBar=el('div',undefined,'spacingProfileActions'),globalCards=el('div',undefined,'spacingProfileCards'),globalHint=el('small',undefined,'muted');
- globalPanel.append(sectionHead('全局布局方案','一次保存全部主页面、模块及 PC / 移动端布局。','layers'));
+ const globalPanel=el('section',undefined,'spacingGlobalProfiles'),globalCards=el('div',undefined,'spacingProfileCards'),presetBar=el('div',undefined,'spacingProfileActions'),presetHint=el('small',undefined,'muted');
+ globalPanel.append(sectionHead('全局布局方案','三种内置风格，应用后统一调整全部主页面及 PC / 移动端。','layers'));
+ const applyPreset=button('应用内置布局',async()=>{
+  const mode=spacingBuiltinMode,preset=spacingBuiltins[mode];
+  if(!await uiConfirm('应用「'+preset.label+'」？当前页面和模块的自定义布局将替换为内置参数。已保存的自定义方案不受影响。',{title:'切换全局布局',confirmText:'应用',tone:'warning'}))return;
+  spacingSave(spacingGlobalApply(spacingRead(),spacingBuiltinSnapshot(mode)));renderSpacingPreferences();notice('已应用'+preset.label);
+ },'primary');
+ function drawBuiltins(){
+  globalCards.replaceChildren();const values=spacingRead();
+  for(const [mode,preset] of Object.entries(spacingBuiltins)){
+   const current=spacingBuiltinMatches(values,mode),selected=mode===spacingBuiltinMode;
+   const card=button('',()=>{spacingBuiltinMode=mode;drawBuiltins();},'spacingProfileCard');
+   card.dataset.density=mode;card.setAttribute('aria-pressed',String(selected));card.setAttribute('aria-label',preset.label+(current?'，当前布局':''));
+   const top=el('div',undefined,'spacingProfileTop'),mark=el('span',current?'当前布局':'内置方案','spacingProfileState');mark.dataset.saved=String(current);top.append(el('span',preset.desktop[0]+' px 边距','spacingProfileIndex'),mark);
+   const mini=el('div',undefined,'spacingProfileMini');mini.setAttribute('aria-hidden','true');mini.append(el('i'),el('i'),el('i'),el('i'));
+   card.append(top,mini,el('strong',preset.label),el('small',preset.description,'muted'));globalCards.append(card);
+  }
+  presetHint.textContent='当前选择：'+spacingBuiltins[spacingBuiltinMode].label+' · 一次应用两种设备';
+ }
+ presetBar.append(presetHint,applyPreset);globalPanel.append(globalCards,presetBar);drawBuiltins();
+ const custom=el('section',undefined,'spacingCustomProfiles'),globalBar=el('div',undefined,'spacingProfileActions'),globalSlots=el('select'),globalHint=el('small',undefined,'muted');
+ custom.append(sectionHead('自定义全局存档','保留三套个人布局，独立于内置风格。'));
+ const customName=slot=>'自定义 '+String.fromCharCode(64+Number(slot));
+ globalSlots.setAttribute('aria-label','自定义全局存档');
  const globalApply=button('应用整套布局',async()=>{
   const slot=spacingGlobalSlot,saved=spacingRead()[spacingGlobalProfileKey(slot)];
-  if(!spacingObject(saved)){notice('请先保存该全局方案');return;}
-  if(!await uiConfirm('应用全局方案 '+slot+'？所有页面及两种设备的当前布局将被替换，其他已保存方案及业务配置不受影响。',{title:'切换全局布局',confirmText:'应用',tone:'warning'}))return;
-  spacingSave(spacingGlobalApply(spacingRead(),saved));renderSpacingPreferences();notice('已应用全局方案 '+slot);
- },'primary');
- function drawGlobalCards(){
-  globalCards.replaceChildren();const values=spacingRead();
-  for(let i=1;i<=3;i++){
-   const slot=String(i),saved=values[spacingGlobalProfileKey(slot)],exists=spacingObject(saved),active=slot===spacingGlobalSlot;
-   const card=button('',()=>{spacingGlobalSlot=slot;drawGlobalCards();},'spacingProfileCard');
-   card.setAttribute('aria-pressed',String(active));card.setAttribute('aria-label','全局方案 '+i+(exists?'，已保存':'，未保存'));
-   const top=el('div',undefined,'spacingProfileTop'),index=el('span','0'+i,'spacingProfileIndex'),mark=el('span',exists?'已保存':'未保存','spacingProfileState');mark.dataset.saved=String(exists);top.append(index,mark);
-   const mini=el('div',undefined,'spacingProfileMini');mini.setAttribute('aria-hidden','true');mini.append(el('i'),el('i'),el('i'),el('i'));
-   card.append(top,mini,el('strong','全局方案 '+i),el('small',exists?Object.keys(saved).length+' 项自定义参数':'尚未保存','muted'));globalCards.append(card);
-  }
+  if(!spacingObject(saved)){notice('请先保存该自定义存档');return;}
+  if(!await uiConfirm('应用「'+customName(slot)+'」？当前整套布局将被替换，其他存档及业务配置不受影响。',{title:'切换自定义布局',confirmText:'应用',tone:'warning'}))return;
+  spacingSave(spacingGlobalApply(spacingRead(),saved));renderSpacingPreferences();notice('已应用'+customName(slot));
+ },'secondary');
+ function drawCustom(){
+  globalSlots.replaceChildren();const values=spacingRead();
+  for(let i=1;i<=3;i++){const saved=values[spacingGlobalProfileKey(i)];opt(globalSlots,String(i),customName(i)+(spacingObject(saved)?' · 已保存':' · 未保存'));}
+  globalSlots.value=spacingGlobalSlot;
   const saved=values[spacingGlobalProfileKey(spacingGlobalSlot)];globalApply.disabled=!spacingObject(saved);
-  globalHint.textContent='当前选择：全局方案 '+spacingGlobalSlot+(spacingObject(saved)?' · 应用将替换当前整套布局':' · 可保存当前整套布局');
+  globalHint.textContent=spacingObject(saved)?Object.keys(saved).length+' 项自定义参数':'尚未保存';
  }
- globalBar.append(globalHint,button('保存整套布局',async()=>{
+ globalSlots.onchange=()=>{spacingGlobalSlot=globalSlots.value;drawCustom();};
+ globalBar.append(globalSlots,globalHint,button('保存整套布局',async()=>{
   const slot=spacingGlobalSlot,k=spacingGlobalProfileKey(slot);
-  if(!await uiConfirm('将当前全部页面、模块及 PC / 移动端布局保存到全局方案 '+slot+'？已有同名方案将被覆盖。',{title:'保存全局布局',confirmText:'保存'}))return;
-  spacingSave({[k]:spacingGlobalSnapshot(spacingRead())});drawGlobalCards();
+  if(!await uiConfirm('将当前完整布局保存到「'+customName(slot)+'」？已有存档将被覆盖。',{title:'保存自定义布局',confirmText:'保存'}))return;
+  spacingSave({[k]:spacingGlobalSnapshot(spacingRead())});drawCustom();
  }),globalApply);
- globalPanel.append(globalCards,globalBar);drawGlobalCards();panel.append(globalPanel);
+ custom.append(globalBar);globalPanel.append(custom);drawCustom();panel.append(globalPanel);
  const workspace=el('section',undefined,'spacingWorkspace'),bar=el('div',undefined,'spacingScopeBar'),scopeWrap=el('label',undefined,'spacingScopeControl'),scope=el('select'),devices=el('div',undefined,'spacingSegmented');
  const scopeTitle=el('span','设置范围','spacingControlLabel');scopeWrap.append(scopeTitle,scope);
  const roots=[['全局',['global']],['系统状态',['overview','overviewMetrics','overviewSync','overviewDns','quality','qualityMetrics','qualityRank','qualityToolbar']],['业务页面',['tasksView','dnsView','filesView','terminalView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']],['高级设置',['settings','settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced']],['其他',['logsView','sidebar']]];
