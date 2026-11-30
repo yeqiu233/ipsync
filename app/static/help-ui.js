@@ -129,7 +129,7 @@
    catch(e){helpError=e.message||'帮助设置保存失败';throw e;}
   });
  }
- function resetSettings(){return serialHelp(async()=>publishSettings(await helpRequest({action:'reset'})));}
+ function resetSettings(){return serialHelp(async()=>{try{return publishSettings(await helpRequest({action:'reset'}));}catch(e){helpError=e.message||'帮助设置恢复失败';throw e;}});}
  function refreshRemote(){if(Date.now()-lastRead>3000)reloadSettings().catch(()=>{});}
  window.addEventListener('focus',refreshRemote);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshRemote();});
@@ -270,16 +270,16 @@
    }
   }
   const name=nameOf(anchor);
-  if(!name||name.length>130||(!anchor.matches('.nav,.navParent')&&/^(?:关闭|取消|知道了|确定|上一页|下一页|首页|末页|全部|展开|收起)$/.test(name))){if(old)unbind(old);return;}
+  if(!name||name.length>130||(!anchor.matches('.nav,.navParent')&&/^(?:关闭|取消|知道了|确定|上一页|下一页|首页|末页|全部|展开|收起|全部展开|全部收起)$/.test(name))){if(old)unbind(old);return;}
   const data=lookup(name,anchor);
   if(old&&old.name===name&&old.trigger.isConnected&&!scopeChanged(old)){applyInfo(old);return;}
   if(old)unbind(old);
   if(!data)return;
   const helpScope=anchor.closest('.field,.systemPrefField,.systemPrefToggle,.taskRunSwitchInfo,.taskSettingTile');
-  if(helpScope&&[...helpScope.querySelectorAll('.ipHelpTrigger')].some(existing=>existing.dataset.ipHelpName===name))return;
+  if(helpScope&&[...helpScope.querySelectorAll('.ipHelpTrigger')].some(existing=>existing.dataset.ipHelpName===name||existing.dataset.ipHelpId===(catalogIds.get(data)||name)))return;
   // Use a sibling for controls rather than nesting an interactive element in a button.
   // The span role=button avoids polluting existing native-button collections.
-  const q=make('span','ipHelpTrigger');q.dataset.ipHelpName=name;q.tabIndex=0;q.setAttribute('role','button');q.setAttribute('aria-label',name+'：功能说明');q.setAttribute('aria-controls',panel.id);q.setAttribute('aria-expanded','false');
+  const q=make('span','ipHelpTrigger');q.dataset.ipHelpName=name;q.dataset.ipHelpId=catalogIds.get(data)||name;q.tabIndex=0;q.setAttribute('role','button');q.setAttribute('aria-label',name+'：功能说明');q.setAttribute('aria-controls',panel.id);q.setAttribute('aria-expanded','false');
   const extra=contextDescription(anchor)?.summary||'';
   const supplement=extra&&extra!==data.summary&&extra!==data.detail?extra:'';
   const scope=classify(anchor),info={anchor,trigger:q,name,data,itemId:catalogIds.get(data)||name,...scope,wrapper:null,supplement,moved:null,shouldMoveInline:false};
@@ -340,6 +340,7 @@
    if(panel.contains(r.target)||r.target===panel||r.target.closest?.('.ipHelpTrigger'))continue;
    if(r.type==='attributes'){
     if(r.target.classList?.contains('ipHelpMoved')||r.target.closest?.('#ipContextHelp'))continue;
+    if(!anchors.has(r.target)&&!r.target.querySelector?.('.ipHelpTrigger'))continue;
     if(!scheduled){scheduled=true;requestAnimationFrame(flush);}continue;
    }
    if(r.type==='characterData'){queue(r.target.parentElement?.closest(candidate));continue;}
