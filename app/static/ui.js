@@ -220,6 +220,7 @@ const settingModuleActions={webdav:['添加连接组',''],github:['添加连接�
 function settingActionTarget(key,index){if(['webdav','github','cloudflare'].includes(key))return document.querySelector('#globals>[data-profile-service="'+key+'"] .profileAdd');if(key==='server')return $('serverManage');if(key==='advanced')return $(index===0?'importConfig':'exportConfig');if(key==='update')return $(index===0?'updateCheck':'updateInstall');return null;}
 function drawSettingModule(){ $('settingsOverviewRefresh').textContent=settingTitles[activeSetting];const labels=settingModuleActions[activeSetting]||[];for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries()){const b=$(id);b.hidden=!labels[i];b.textContent=labels[i]||'';} $('settingsSaveAction').hidden=['editor','server','update','advanced','layout','help'].includes(activeSetting);$('settingsActionsToggle').hidden=activeSetting==='layout';const toggle=$('settingsActionsToggle');toggle.firstChild.textContent=['advanced','help'].includes(activeSetting)?'模块管理 ':'配置管理 ';}
 function selectSettingPage(key){
+  layoutPreviewCaptureCurrent();
   activeSetting=Object.hasOwn(settingTitles,key)?key:'webdav';$('settings').dataset.settingPage=activeSetting;sessionWrite('settingsPage',activeSetting);drawSettingModule();setModuleExpanded('settingsActionsToggle','settingsPageActions',uiPreference('panel.settings.'+activeSetting,false)===true);$('systemPreferences').hidden=activeSetting!=='advanced';$('helpPreferences').hidden=activeSetting!=='help';$('layoutPreferences').hidden=activeSetting!=='layout';if(activeSetting==='layout')renderSpacingPreferences();if(activeSetting==='advanced')renderSystemPreferences();if(activeSetting==='help')renderHelpPreferences();
   for(const b of document.querySelectorAll('[data-setting]')){const current=b.dataset.setting===activeSetting&&activeView==='settings';b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
   $('editorTool').hidden=activeSetting!=='editor';
@@ -234,7 +235,7 @@ async function view(name,setting){
   const nextSetting=name==='settings'?(setting||sessionRead('settingsPage')||'webdav'):activeSetting;
   const request=++viewRequest;
   if((name!==activeView||nextSetting!==activeSetting)&&cfg&&(dirty||saving)){try{await ensureSaved();}catch(e){fail(e);return;}if(request!==viewRequest)return;}
-  activeView=name;sessionWrite('activeView',name);
+  layoutPreviewCaptureCurrent();activeView=name;sessionWrite('activeView',name);
   const unifiedMode=unifiedViewRoutes[name];
   for(const key of Object.keys(titles)){if(!Object.hasOwn(unifiedViewRoutes,key))$(key).hidden=key!==name;}
   $('unifiedView').hidden=!unifiedMode;
@@ -1154,6 +1155,7 @@ function paginateRendered(root){
  draw();
 }
 function selectOverviewPage(name,persist=true){
+  layoutPreviewCaptureCurrent();
   const quality=name==='quality';$('overviewMetrics').hidden=quality;$('syncStatusModule').hidden=quality;$('dnsStatusModule').hidden=quality;$('qualityStatusModule').hidden=!quality;
   for(const [id,current] of [['systemOverviewRefresh',!quality],['systemQualityTab',quality]]){const b=$(id);b.classList.toggle('active',current);b.setAttribute('aria-pressed',String(current));}
   if(persist)sessionWrite('overviewGroup',quality?'quality':'overview');spacingRefresh();if(quality)requestAnimationFrame(()=>scheduleQualityRank());
@@ -1330,20 +1332,9 @@ function rankSpacing(height,capacity){
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
   const x=qualityRankLayout;if(!x||!x.listing.isConnected||!x.listing.clientWidth||$('overview').hidden||$('qualityStatusModule').hidden)return;
-  const workspace=document.querySelector('.workspace'),viewport=workspace.getBoundingClientRect(),mobile=qualityMobile.matches;
-  // Measure from the list itself so scrolling and page chrome cannot skew the viewport budget.
-  const notes=[...$('qualityResults').children].filter(n=>n!==x.listing&&!n.classList.contains('qualityMetrics')).reduce((sum,n)=>sum+n.getBoundingClientRect().height+8,0);
-  const rowTop=x.rows.getBoundingClientRect().top,bottom=Math.min(innerHeight,viewport.bottom);
-  const pagerHeight=x.pager.childElementCount?Math.ceil(x.pager.getBoundingClientRect().height):(mobile?80:48);
-  const bottomGap=spacingResolved(spacingRead(),mobile?'mobile':'desktop','quality','bottom').value??4;
-  const rowGap=Math.max(0,parseFloat(getComputedStyle(x.rows).rowGap)||0);
-  const h=Math.max(mobile?46:54,Math.floor(bottom-rowTop-pagerHeight-notes-bottomGap));
-  const layout=spacingRead(),device=mobile?'mobile':'desktop',requestedHeight=spacingResolved(layout,device,'qualityRank','workHeight').value||0;
-  const actualHeight=requestedHeight>0?Math.min(h,requestedHeight):h;
-  const capacity=rankCapacity(x.listing.clientWidth,actualHeight,x.countries.length,mobile,rowGap,spacingResolved(layout,device,'qualityRank','rankColumns').value||0,spacingResolved(layout,device,'qualityRank','rowMinHeight').value||0),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
+  const mobile=qualityMobile.matches,layout=spacingRead(),g=layoutQualityGeometry(document,window,x.listing,x.rows,x.pager,layout,mobile,x.countries.length),{capacity,rowGap,rowHeight,gridHeight}=g,{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
-  const {rowHeight,gridHeight}=rankSpacing(actualHeight,capacity);
   const signature=[columns,rows,usedRows,rowHeight,gridHeight,rowGap,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   x.rows.style.setProperty('--rank-cols',String(columns));
   x.rows.style.setProperty('--rank-rows',String(Math.max(rows,usedRows)));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;
@@ -1727,7 +1718,7 @@ function migrationValidateLayoutDevice(key,raw){
   if(Object.entries(data).some(([k,v])=>!allowed.has(k)||typeof v!=='boolean'))throw Error('布局折叠状态无效');
  }else{
   if(Object.keys(data).some(k=>!['desktop','mobile'].includes(k)))throw Error('预览设备类型无效');
-  const fields=new Set(['size','width','height','systemScale','diagonal','diagonalMode','zoom']);
+  const fields=new Set(['size','width','height','systemScale','browserScale','diagonal','diagonalMode','zoom']);
   for(const [device,value] of Object.entries(data)){
    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!fields.has(k)))throw Error('预览参数无效');
    const normalized=layoutPreviewNormalize(device,value);

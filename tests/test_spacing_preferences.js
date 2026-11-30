@@ -39,7 +39,7 @@ const geom={'spacing.desktop.global.moduleWidth':90,'spacing.desktop.tasksView.c
 assert.ok(geometryFns.spacingValid('spacing.desktop.global.moduleWidth',90));
 assert.ok(!geometryFns.spacingValid('spacing.desktop.global.moduleWidth',101));
 assert.ok(!geometryFns.spacingValid('spacing.desktop.sidebar.cardColumns',2));
-assert.equal(geometryFns.spacingGridTemplate(3,320,300,8),'repeat(auto-fill,minmax(min(100%,max(320px,calc((100% - 16px) / 3))),1fr))');
+assert.equal(geometryFns.spacingGridTemplate(3,320,300,8),'repeat(auto-fit,minmax(min(100%,max(320px,calc((100% - 16px) / 3))),1fr))');
 assert.equal(geometryFns.spacingGridTemplate(1,320,300,8),'minmax(0,1fr)');
 assert.equal(geometryFns.spacingGridTemplate(null,null,300,8),null);
 assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('max(320px,calc((100% - 16px) / 3))'));
@@ -220,3 +220,16 @@ assert.ok(sameInchesFhd.transformX>monitor24.transformX);
 assert.equal(geo('desktop',{size:'qhd',diagonal:24,systemScale:150,zoom:'physical'},640).displayWidth,monitor24.displayWidth);
 assert.ok(Math.abs(geo('desktop',{size:'qhd',diagonal:32,zoom:'physical'},640,180).displayHeight-180)<=1);
 console.log('physical screen dimensions and relative inch preview regression passed');
+
+
+// Browser zoom affects logical layout, but outer preview zoom does not.
+assert.ok(geometryFns.spacingCSS({'spacing.desktop.overviewMetrics.cardColumns':0},'desktop','overview').includes('repeat(auto-fit,minmax(min(100%,max(160px,calc((100% - 24px) / 4))),1fr))'));
+assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes(' / 2)'));
+assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:125}).width,1638);
+assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:80}).width,2560);
+const current=geo('desktop',{size:'qhd',systemScale:125,zoom:'auto'},500,Infinity,{width:1536,height:804});
+assert.equal(current.width,1536);assert.equal(current.height,804);assert.equal(current.transformX,current.transformY);
+assert.ok(previewSource.includes("'data-system-density'"));
+assert.ok(previewSource.includes("live.root"));
+assert.ok(previewSource.includes("layoutPreviewNavigation(doc,viewport.width"));
+console.log('viewport, density and real-root parity regression passed');

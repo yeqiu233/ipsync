@@ -1,0 +1,105 @@
+"""Chromium layout parity: real console HTML/CSS, isolated read-only frame.
+Uses local static assets only; no credentials, remote services or business requests.
+"""
+from pathlib import Path
+import re
+from playwright.sync_api import sync_playwright
+
+STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
+HTML = (STATIC / "index.html").read_text(encoding="utf-8")
+SHELL = re.sub(r"<script\b[^>]*>.*?</script>", "", HTML, flags=re.S|re.I)
+CHECK = r"""
+async ({html,target,width,height,pinned,theme,density,custom})=>{
+ const root=spacingPages[target].root,device=width<=680?'mobile':'desktop';
+ const current=document.querySelector(root);
+ for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==current;
+ current.hidden=false;
+ if(root==='#overview'){
+  const q=target==='quality';
+  for(const id of ['overviewMetrics','syncStatusModule','dnsStatusModule'])document.getElementById(id).hidden=q;
+  document.getElementById('qualityStatusModule').hidden=!q;
+ }
+ if(target.startsWith('setting'))current.dataset.settingPage=target.slice(7,8).toLowerCase()+target.slice(8);
+ if(target.startsWith('terminal')){
+  document.getElementById('termMain').hidden=target!=='terminalMain';
+  document.getElementById('serverPanel').hidden=target!=='terminalHosts';
+  document.getElementById('termAux').hidden=!['terminalCommands','terminalSettings'].includes(target);
+ }
+ document.documentElement.dataset.theme=theme;
+ document.documentElement.dataset.systemDensity=density;
+ document.documentElement.style.setProperty('--system-font-scale','1.15');
+ document.body.dataset.spacingActive=target;
+ localStorage.setItem('ipsync.navPinned',String(pinned));
+ layoutPreviewNavigation(document,width,pinned);
+ const values=custom?Object.fromEntries(['top','left','right','bottom','cardX','cardY','cardPadding','moduleGap','moduleWidth','cardColumns'].map((f,i)=>['spacing.'+device+'.global.'+f,[7,13,17,9,11,12,15,10,100,0][i]])):{};
+ const style=document.createElement('style');style.textContent=spacingCSS(values,device,target);document.head.append(style);
+ const snapshot=lpCopyNode(current);
+ const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-same-origin');
+ frame.style.cssText='position:fixed;left:0;top:0;box-sizing:content-box;border:0;padding:0;width:'+width+'px;height:'+height+'px;transform-origin:top left;transform:scale(.25);pointer-events:none';
+ const loaded=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('preview load timeout')),10000);frame.onload=()=>{if(frame.contentDocument?.documentElement?.dataset.layoutPreview===target){clearTimeout(timer);resolve();}}});
+ frame.srcdoc=layoutPreviewDocument(html,target,device,layoutPreviewAppearance(),{root:snapshot,sidebar:lpSnapshot('appSidebar'),navOpen:lpSnapshot('navOpen'),nodes:{},countries:[],total:0});
+ document.body.append(frame);await loaded;
+ const d=frame.contentDocument,w=frame.contentWindow;
+ d.getElementById('layoutPreviewRules').textContent=spacingCSS(values,device,target);
+ layoutPreviewNavigation(d,width,pinned);
+ await Promise.all([document.fonts.ready,d.fonts.ready]);
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ function measure(doc,win,sel){
+  const n=doc.querySelector(sel);if(!n||!n.getClientRects().length)return null;
+  const r=n.getBoundingClientRect(),s=win.getComputedStyle(n);
+  return {rect:[r.left,r.top,r.width,r.height],style:['display','gridTemplateColumns','columnGap','rowGap','paddingTop','paddingRight','paddingBottom','paddingLeft','marginTop','marginRight','marginBottom','marginLeft','fontSize','lineHeight'].map(k=>s[k])};
+ }
+ const selectors=['.workspace','main',root,root+' > .pageHead',root+' > .modulePageNav',root+' > .panel',root+' .metric',root+' .metrics',root+' .formgrid',root+' .task',root+' .qualityToolbar'];
+ const diffs=[];
+ for(const sel of new Set(selectors)){
+  const a=measure(document,window,sel),b=measure(d,w,sel);
+  if(!a&&!b)continue;
+  if(!a||!b||a.rect.some((n,i)=>Math.abs(n-b.rect[i])>1.1)||JSON.stringify(a.style)!==JSON.stringify(b.style))diffs.push({sel,a,b});
+ }
+ if(w.innerWidth!==width||w.innerHeight!==height)diffs.push({viewport:[w.innerWidth,w.innerHeight],expected:[width,height]});
+ if(target==='overview'&&width>=1536){
+  const grid=d.querySelector('#overviewMetrics'),cards=[...grid.querySelectorAll('.metric')],r=grid.getBoundingClientRect(),last=cards.at(-1).getBoundingClientRect();
+  if(cards.length!==4||Math.abs(r.right-last.right)>1.1||cards.some(n=>Math.abs(n.getBoundingClientRect().width-cards[0].getBoundingClientRect().width)>1.1))diffs.push({metricGrid:'four equal cards must fill the row',grid:r.width,cardWidths:cards.map(n=>n.getBoundingClientRect().width),unused:r.right-last.right});
+ }
+ frame.remove();style.remove();
+ return diffs;
+}
+"""
+
+def main():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        def route_handler(route):
+            path=route.request.url.split("?",1)[0].removeprefix("http://ipsync.test/")
+            if path=="":
+                route.fulfill(status=200,content_type="text/html; charset=utf-8",body=SHELL)
+            elif path in {"ui.css","help-ui.css"}:
+                route.fulfill(status=200,content_type="text/css; charset=utf-8",body=(STATIC/path).read_text(encoding="utf-8"))
+            else:
+                route.fulfill(status=404,body="")
+        page.route("**/*",route_handler)
+        total=0
+        # Every supported scope gets a real DOM/CSS comparison at PC and mobile
+        # sizes. Additional overview cases exercise browser zoom and nav state.
+        for width,height,pinned,theme,density,custom in [
+            (2048,1152,True,"light","compact",True),
+            (390,844,False,"dark","relaxed",True),
+            (1536,864,False,"dark","relaxed",False),
+            (3840,2160,True,"light","compact",True),
+        ]:
+            page.set_viewport_size({"width":width,"height":height})
+            page.goto("http://ipsync.test/")
+            for name in ("layout-preview.js","layout-preferences.js"):
+                page.add_script_tag(content=(STATIC/name).read_text(encoding="utf-8"))
+            pages=page.evaluate("layoutPreviewPages") if width in (2048,390) else ["overview"]
+            for target in pages:
+                diffs=page.evaluate(CHECK,{"html":HTML,"target":target,"width":width,"height":height,"pinned":pinned,"theme":theme,"density":density,"custom":custom})
+                if diffs:
+                    raise AssertionError(f"{target} {width}x{height}: {diffs}")
+                total+=1
+        print(f"Chromium DOM/CSS parity passed: {total} page/viewport cases")
+        browser.close()
+
+if __name__=="__main__":
+    main()

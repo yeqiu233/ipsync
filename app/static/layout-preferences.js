@@ -71,8 +71,8 @@ function spacingGridTemplate(count,minWidth,floor,gap){
  if(count===null&&minWidth===null)return null;
  const width=Math.max(floor,minWidth||0);
  if(count===1)return 'minmax(0,1fr)';
- if(!count)return 'repeat(auto-fill,minmax(min(100%,'+width+'px),1fr))';
- return 'repeat(auto-fill,minmax(min(100%,max('+width+'px,calc((100% - '+((count-1)*gap)+'px) / '+count+'))),1fr))';
+ if(!count)return 'repeat(auto-fit,minmax(min(100%,'+width+'px),1fr))';
+ return 'repeat(auto-fit,minmax(min(100%,max('+width+'px,calc((100% - '+((count-1)*gap)+'px) / '+count+'))),1fr))';
 }
 const spacingKey=(device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field;
 const spacingGlobalProfileKey=slot=>'spacing.globalPreset.'+slot;
@@ -192,6 +192,7 @@ function spacingCSS(values,device,scope){
   let count=layoutValue('cardColumns',owner),width=layoutValue('cardMinWidth',owner);
   if(options.moduleGrid){count=layoutValue('moduleColumns',owner);width=null;}
   else if(count===null&&width===null&&layoutValue('moduleWidth',owner)!==null)count=options.autoColumns??0;
+  if(options.maxAutoColumns&&!count&&(count!==null||width!==null))count=options.maxAutoColumns;
   const customGap=layoutValue(options.moduleGrid?'moduleGap':'cardX',owner);
   const template=spacingGridTemplate(count,width,floor,customGap??defaultGap);
   if(template!==null){
@@ -247,7 +248,7 @@ function spacingCSS(values,device,scope){
  // Geometry is scoped to the active main page, never dialogs.
  if(scope==='overview'){
   geometry(' > .metrics','overviewMetrics');
-  grid(' > .metrics',' > .metrics > .metric','overviewMetrics',device==='mobile'?145:160,8,{resetPlacement:true,autoColumns:4});
+  grid(' > .metrics',' > .metrics > .metric','overviewMetrics',device==='mobile'?145:160,8,{resetPlacement:true,autoColumns:device==='mobile'?2:4,maxAutoColumns:device==='mobile'?2:4});
   grid(' #statusPanel',' #statusPanel > .statusModule','overview',850,8,{moduleGrid:true});
   for(const [id,owner] of [['#syncStatusModule','overviewSync'],['#dnsStatusModule','overviewDns']]){
    geometry(' '+id,owner);rowMinimum(' '+id+' .stateRow',owner);
@@ -255,7 +256,7 @@ function spacingCSS(values,device,scope){
   }
  }else if(scope==='quality'){
   geometry(' #qualityStatusModule .qualityMetrics','qualityMetrics');
-  grid(' #qualityStatusModule .qualityMetrics',' #qualityStatusModule .qualityMetrics > .qualityMetric','qualityMetrics',device==='mobile'?110:180,8,{resetPlacement:true,autoColumns:3});
+  grid(' #qualityStatusModule .qualityMetrics',' #qualityStatusModule .qualityMetrics > .qualityMetric','qualityMetrics',device==='mobile'?110:180,8,{resetPlacement:true,autoColumns:device==='mobile'?2:3,maxAutoColumns:device==='mobile'?2:3});
   geometry(' #qualityStatusModule .qualityToolbar','qualityToolbar');
   const width=layoutValue('moduleWidth','qualityRank');
   if(width!==null)rule(' #qualityStatusModule .qualityListing','width:'+width+'%!important;min-width:min(100%,300px);max-width:100%;box-sizing:border-box;justify-self:center;margin-inline:auto');
