@@ -35,3 +35,10 @@
 
 /* The help trigger uses !important for inline alignment; explicitly honor its hidden state. */
 .ipHelpTrigger[hidden],.ipHelpPanel[hidden]{display:none!important}
+
+
+/* Keep update actions in a single layout cell and never leave orphan questions. */
+.ipHelpPair:has(>button[hidden]),.ipHelpTrigger[aria-hidden=true]{display:none!important}
+#systemUpdatePanel .updateActions .ipHelpUpdatePair{display:flex;align-items:center;gap:5px;min-width:0;flex:1 1 auto}
+#systemUpdatePanel .updateActions .ipHelpUpdatePair>button{flex:1 1 auto;min-width:0;width:auto}
+#systemUpdatePanel .updateActions .ipHelpUpdatePair:has(>button[hidden]),#systemUpdatePanel .updateActions button[hidden]{display:none!important}
