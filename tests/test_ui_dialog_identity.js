@@ -86,7 +86,7 @@ const moveStart = ui.indexOf('function move(e)', toggleEnd);
 const moveEnd = ui.indexOf('function finish(e,apply)', moveStart);
 assert.ok(ui.slice(moveStart, moveEnd).includes("d.classList.contains('decisionDialog'))boundsAuto"), 'resizing a confirmation may change width but must keep height content-driven');
 assert.ok(ui.slice(moveStart, moveEnd).includes('applied?.maxHeight||r.height'), 'dragging an auto-fit dialog must reuse its maximum height, not its viewport-sized clamp height');
-const resizeStart = ui.indexOf('const onResize=()=>', moveEnd);
+const resizeStart = ui.indexOf('const onResize=()=>', enhanceStart);
 const resizeEnd = ui.indexOf('const finishOutside=', resizeStart);
 assert.ok(ui.slice(resizeStart, resizeEnd).includes('applied.maxHeight||applied.height'), 'auto-fit dialogs must preserve their max-height after viewport resize');
 
