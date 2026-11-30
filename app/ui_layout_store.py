@@ -268,8 +268,77 @@ _SYSTEM_SIZES = {group + axis for group in ("large", "output", "workspace", "med
 _DISPLAY_KEY = re.compile(r"^(?:pageSize|page|textarea|systemPrefs\.fold|panel\.tasks|panel\.settings)\.[A-Za-z0-9._-]{1,180}$")
 
 
+
+# Fine-grained spacing preferences: explicit allowlist, integer values only.
+_SPACING_BOUNDS = {
+    "top": (0, 32),
+    "left": (0, 32),
+    "right": (0, 32),
+    "bottom": (0, 32),
+    "navGap": (0, 32),
+    "moduleGap": (0, 32),
+    "cardX": (0, 32),
+    "cardY": (0, 32),
+    "rowGap": (0, 24),
+    "cardPadding": (0, 32),
+    "rowPadding": (0, 24),
+    "toolbarGap": (0, 32),
+    "fieldGap": (0, 32),
+    "menuGap": (0, 24),
+    "menuHeight": (28, 64),
+    "navWidth": (150, 300),
+}
+_SPACING_SCOPES = {
+    "global": ["top","left","right","bottom","navGap","moduleGap","cardX","cardY","rowGap","cardPadding","rowPadding","toolbarGap","fieldGap","menuGap","menuHeight","navWidth"],
+    "overview": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","rowGap","rowPadding"],
+    "overviewMetrics": ["cardX","cardY","cardPadding"],
+    "overviewSync": ["rowGap","rowPadding","cardPadding"],
+    "overviewDns": ["rowGap","rowPadding","cardPadding"],
+    "quality": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","rowGap"],
+    "qualityMetrics": ["cardX","cardY","cardPadding"],
+    "qualityRank": ["cardX","rowGap"],
+    "qualityToolbar": ["toolbarGap","cardPadding"],
+    "tasksView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "dnsView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "filesView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","rowPadding"],
+    "terminalView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","rowPadding","fieldGap"],
+    "terminalMain": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardPadding"],
+    "terminalHosts": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","rowPadding"],
+    "terminalCommands": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","rowPadding"],
+    "terminalSettings": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "unifiedArchiveView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding"],
+    "unifiedOnewayView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding"],
+    "unifiedTwowayView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding"],
+    "settings": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "settingWebdav": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "settingGithub": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "settingCloudflare": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "settingMonitor": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "settingEditor": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "settingAdvanced": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "settingLayout": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "settingHelp": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap"],
+    "logsView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","rowPadding"],
+    "sidebar": ["menuGap","menuHeight","navWidth"],
+    "preset1": ["top","left","right","bottom","navGap","moduleGap","cardX","cardY","rowGap","cardPadding","rowPadding","toolbarGap","fieldGap","menuGap","menuHeight","navWidth"],
+    "preset2": ["top","left","right","bottom","navGap","moduleGap","cardX","cardY","rowGap","cardPadding","rowPadding","toolbarGap","fieldGap","menuGap","menuHeight","navWidth"],
+    "preset3": ["top","left","right","bottom","navGap","moduleGap","cardX","cardY","rowGap","cardPadding","rowPadding","toolbarGap","fieldGap","menuGap","menuHeight","navWidth"],
+}
+
+
+def valid_spacing_preference(key, value):
+    match = re.fullmatch(r"spacing\.(desktop|mobile)\.([A-Za-z0-9]+)\.([A-Za-z0-9]+)", key)
+    if not match:
+        return False
+    _, scope, field = match.groups()
+    if field not in _SPACING_SCOPES.get(scope, ()) or field not in _SPACING_BOUNDS:
+        return False
+    low, high = _SPACING_BOUNDS[field]
+    return value is None or (type(value) is int and low <= value <= high)
+
+
 def validate_display_preferences(values):
-    if not isinstance(values, dict) or len(values) > 1000:
+    if not isinstance(values, dict) or len(values) > 1800:
         raise ValueError("界面偏好格式无效")
     clean = {}
     for key, value in values.items():
@@ -282,6 +351,8 @@ def validate_display_preferences(values):
         elif key in ("fontSize", "editorFontSize"):
             low, high = (12, 20) if key == "fontSize" else (11, 22)
             valid = type(value) is int and low <= value <= high
+        elif isinstance(key, str) and key.startswith("spacing."):
+            valid = valid_spacing_preference(key, value)
         elif key in ("terminalPrefs", "terminalFunctions"):
             value = validate_terminal_preferences(key, value)
             valid = True
@@ -336,6 +407,7 @@ class DisplayPreferencesStore(HelpSettingsStore):
             elif action == "save":
                 changes = validate_display_preferences(obj.get("changes"))
                 settings = validate_display_preferences({**(current or {}), **changes})
+                settings = {k: v for k, v in settings.items() if not (k.startswith("spacing.") and v is None)}
             elif action == "initialize_extras":
                 changes = validate_display_preferences(obj.get("changes"))
                 if any(not (k in ("qualityRankSize", "collapseSync", "collapseDns", "quality.detailPageSize", "audioQueue.mode", "fm.actions")

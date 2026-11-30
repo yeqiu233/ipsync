@@ -182,7 +182,7 @@ function notice(msg,error=false){
 function fail(e){notice(e.message || String(e),true);}
 function on(id,fn){$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));}
 function button(text,fn,cls='secondary'){const b=el('button',text,cls);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));return b;}
-const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',advanced:'系统设置',help:'帮助设置'};
+const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',advanced:'系统设置',layout:'界面布局',help:'帮助设置'};
 let activeSetting='webdav';
 const navMedia=matchMedia('(min-width: 901px)');
 let navPinned=true,navDrawerOpen=false;
@@ -218,9 +218,9 @@ function initNavigation(){initFloatingNav();
 function setModuleExpanded(buttonId,panelId,expanded){const b=$(buttonId),p=$(panelId);p.hidden=!expanded;b.setAttribute('aria-expanded',String(expanded));b.querySelector('span').textContent=expanded?'▴':'▾';b.classList.toggle('active',expanded);}
 const settingModuleActions={webdav:['添加连接组',''],github:['添加连接组',''],cloudflare:['添加连接组',''],server:['添加服务器',''],monitor:['',''],editor:['',''],advanced:['全部展开','全部收起'],help:['全部展开','全部收起'],update:['检查更新','立即升级']};
 function settingActionTarget(key,index){if(['webdav','github','cloudflare'].includes(key))return document.querySelector('#globals>[data-profile-service="'+key+'"] .profileAdd');if(key==='server')return $('serverManage');if(key==='advanced')return $(index===0?'importConfig':'exportConfig');if(key==='update')return $(index===0?'updateCheck':'updateInstall');return null;}
-function drawSettingModule(){ $('settingsOverviewRefresh').textContent=settingTitles[activeSetting];const labels=settingModuleActions[activeSetting]||[];for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries()){const b=$(id);b.hidden=!labels[i];b.textContent=labels[i]||'';} $('settingsSaveAction').hidden=['editor','server','update','advanced','help'].includes(activeSetting);$('settingsActionsToggle').hidden=false;const toggle=$('settingsActionsToggle');toggle.firstChild.textContent=['advanced','help'].includes(activeSetting)?'模块管理 ':'配置管理 ';}
+function drawSettingModule(){ $('settingsOverviewRefresh').textContent=settingTitles[activeSetting];const labels=settingModuleActions[activeSetting]||[];for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries()){const b=$(id);b.hidden=!labels[i];b.textContent=labels[i]||'';} $('settingsSaveAction').hidden=['editor','server','update','advanced','layout','help'].includes(activeSetting);$('settingsActionsToggle').hidden=activeSetting==='layout';const toggle=$('settingsActionsToggle');toggle.firstChild.textContent=['advanced','help'].includes(activeSetting)?'模块管理 ':'配置管理 ';}
 function selectSettingPage(key){
-  activeSetting=Object.hasOwn(settingTitles,key)?key:'webdav';$('settings').dataset.settingPage=activeSetting;sessionWrite('settingsPage',activeSetting);drawSettingModule();setModuleExpanded('settingsActionsToggle','settingsPageActions',uiPreference('panel.settings.'+activeSetting,false)===true);$('systemPreferences').hidden=activeSetting!=='advanced';$('helpPreferences').hidden=activeSetting!=='help';if(activeSetting==='advanced')renderSystemPreferences();if(activeSetting==='help')renderHelpPreferences();
+  activeSetting=Object.hasOwn(settingTitles,key)?key:'webdav';$('settings').dataset.settingPage=activeSetting;sessionWrite('settingsPage',activeSetting);drawSettingModule();setModuleExpanded('settingsActionsToggle','settingsPageActions',uiPreference('panel.settings.'+activeSetting,false)===true);$('systemPreferences').hidden=activeSetting!=='advanced';$('helpPreferences').hidden=activeSetting!=='help';$('layoutPreferences').hidden=activeSetting!=='layout';if(activeSetting==='layout')renderSpacingPreferences();if(activeSetting==='advanced')renderSystemPreferences();if(activeSetting==='help')renderHelpPreferences();
   for(const b of document.querySelectorAll('[data-setting]')){const current=b.dataset.setting===activeSetting&&activeView==='settings';b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
   $('editorTool').hidden=activeSetting!=='editor';
   if(activeSetting==='editor')editorSettings().catch(fail);
@@ -241,7 +241,7 @@ async function view(name,setting){
   if(unifiedMode){toggleUnifiedNav(true);sessionWrite('unifiedTab',unifiedMode);}
   document.querySelectorAll('.nav[data-view]').forEach(b=>{const current=b.dataset.view===name;b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   if(name==='settings'){toggleSettingsNav(true);selectSettingPage(nextSetting);}else for(const b of document.querySelectorAll('[data-setting]')){b.classList.remove('active');b.removeAttribute('aria-current');}
-  drawNavigation();dismissOverlay();window.scrollTo(0,0);
+  drawNavigation();spacingRefresh();dismissOverlay();window.scrollTo(0,0);
   if(name==='settings'&&activeSetting==='monitor'&&cfg)loadMonitorAssignments().catch(fail);if(name==='overview')scheduleQualityRank();if(name==='tasksView'&&cfg)renderTasks();if(name==='dnsView'&&cfg)renderDnsTasks();if(name==='logsView'&&!paused)logs().catch(fail);if(name==='filesView')openStorageManager().catch(fail);if(name==='terminalView')window.ipTerminal?.show();if(unifiedMode)window.ipUnified?.show(unifiedMode);window.ipHelp?.refresh();
 }
 async function api(path,data,signal){const opt=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(data)};if(signal)opt.signal=signal;if(path==='/api/ui-preferences'&&data?.action==='save')opt.keepalive=true;const r=await fetch(path,opt);if(r.status===401){clearConsoleView();location.replace('/login');throw new Error('登录已失效');}const j=await r.json();if(!r.ok)throw new Error(j.error||`HTTP ${r.status}`);return j;}
@@ -656,7 +656,7 @@ function flushDisplayPreferences(){
    catch(_){failed=true;displayRetry=setTimeout(flushDisplayPreferences,5000);break;}
    for(const [k,v] of Object.entries(batch))if(JSON.stringify(displayPending[k])===JSON.stringify(v))delete displayPending[k];
    cacheDisplayPending();
- }})().finally(()=>{displayWriting=false;if(!failed&&Object.keys(displayPending).length)flushDisplayPreferences();});
+ }})().finally(()=>{displayWriting=false;spacingStatusUpdate();if(!failed&&Object.keys(displayPending).length)flushDisplayPreferences();});
  return displayFlight;
 }
 function legacyDisplayPreferences(source=null){
@@ -696,6 +696,7 @@ function terminalPreferenceParts(raw){
 }
 function legacyTerminalPreferences(){try{return terminalPreferenceParts(JSON.parse(localStorage.getItem('ipsync.terminalPrefs')||'{}'));}catch(_){return {};}}
 function applySharedDisplayPreferences(values){
+ spacingAccept(values);
  const p={...systemDefaults},layout=readSystemLayout();
  for(const k of Object.keys(layout))if(displayLayoutKey(k))delete layout[k];
  for(const [k,v] of Object.entries(values)){if(displaySystemKey(k))p[k]=v;else if(displayLayoutKey(k))layout[k]=v;}
@@ -716,7 +717,7 @@ async function loadDisplayPreferences(){
   if(!response.settings?.extrasInitialized){const extras=Object.fromEntries(Object.entries(legacy).filter(([k])=>['qualityRankSize','collapseSync','collapseDns','quality.detailPageSize','audioQueue.mode','fm.actions'].includes(k)||k.startsWith('panel.')||k.startsWith('terminal.')||k.endsWith('.sort')||k.endsWith('.expanded')));if(Object.keys(extras).length)response=await api('/api/ui-preferences',{action:'initialize_extras',changes:extras});}
   const terminal=legacyTerminalPreferences(),missing=Object.fromEntries(Object.entries(terminal).filter(([k])=>!Object.hasOwn(response.settings||{},k)));
   if(Object.keys(missing).length)response=await api('/api/ui-preferences',{action:'initialize_terminal',changes:missing});
-  if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});
+  if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});else {spacingAccept(displayPending);spacingRefresh();}
  }catch(e){notice('界面偏好暂未同步：'+e.message,true);}
  finally{displayLoaded=true;flushDisplayPreferences();}
 }
@@ -1155,7 +1156,7 @@ function paginateRendered(root){
 function selectOverviewPage(name,persist=true){
   const quality=name==='quality';$('overviewMetrics').hidden=quality;$('syncStatusModule').hidden=quality;$('dnsStatusModule').hidden=quality;$('qualityStatusModule').hidden=!quality;
   for(const [id,current] of [['systemOverviewRefresh',!quality],['systemQualityTab',quality]]){const b=$(id);b.classList.toggle('active',current);b.setAttribute('aria-pressed',String(current));}
-  if(persist)sessionWrite('overviewGroup',quality?'quality':'overview');if(quality)requestAnimationFrame(()=>scheduleQualityRank());
+  if(persist)sessionWrite('overviewGroup',quality?'quality':'overview');spacingRefresh();if(quality)requestAnimationFrame(()=>scheduleQualityRank());
 }
 function setupOverviewCollapse(){for(const id of ['syncStatusGroup','dnsStatusGroup']){const group=$(id),head=group.previousElementSibling,actions=el('div',undefined,'moduleHeadingActions');let hidden=false;try{hidden=localStorage.getItem('ipsync.collapse.'+id)==='true';}catch(_){}const b=button('',()=>{group.hidden=!group.hidden;draw();try{localStorage.setItem('ipsync.collapse.'+id,String(group.hidden));}catch(_){}queueDisplayPreferences({[id==='syncStatusGroup'?'collapseSync':'collapseDns']:group.hidden});});function draw(){b.textContent=group.hidden?'展开 ▾':'收起 ▴';b.setAttribute('aria-expanded',String(!group.hidden));}group.hidden=hidden;b.setAttribute('aria-controls',id);for(const child of [...head.children])if(child.matches('button'))actions.append(child);actions.append(b);head.append(actions);draw();window.addEventListener('ipSharedDisplayLoaded',()=>{group.hidden=localStorage.getItem('ipsync.collapse.'+id)==='true';draw();});}}
 function renderTasks(){
@@ -1315,16 +1316,16 @@ function renderQuality(){
   if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));
 }
 
-function rankCapacity(width,height,total,mobile=false){
+function rankCapacity(width,height,total,mobile=false,gap=0){
   const columns=width>=680&&!mobile?2:1,rows=10,minRowHeight=mobile?46:54;
-  const rowHeight=Math.max(minRowHeight,height/rows);
-  return {columns,rows,size:columns*rows,rowHeight};
+  const rowHeight=Math.max(minRowHeight,(height-(rows-1)*gap)/rows);
+  return {columns,rows,size:columns*rows,rowHeight,gap};
 }
 function rankPageSize(mode,capacity){return mode==='auto'?capacity.size:Number(mode);}
 function rankSpacing(height,capacity){
   const rowHeight=capacity.rowHeight,available=Math.max(rowHeight,Math.floor(height));
   // 固定保留10个等分位置；未使用的位置留空，不拉伸已有数据行。
-  return {rowHeight,gridHeight:Math.max(available,rowHeight*capacity.rows)};
+  return {rowHeight,gridHeight:available};
 }
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
@@ -1334,14 +1335,16 @@ function drawQualityRank(){
   const notes=[...$('qualityResults').children].filter(n=>n!==x.listing&&!n.classList.contains('qualityMetrics')).reduce((sum,n)=>sum+n.getBoundingClientRect().height+8,0);
   const rowTop=x.rows.getBoundingClientRect().top,bottom=Math.min(innerHeight,viewport.bottom);
   const pagerHeight=x.pager.childElementCount?Math.ceil(x.pager.getBoundingClientRect().height):(mobile?80:48);
-  const h=Math.max(mobile?46:54,Math.floor(bottom-rowTop-pagerHeight-notes-4));
-  const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
+  const bottomGap=spacingResolved(spacingRead(),mobile?'mobile':'desktop','quality','bottom').value??4;
+  const rowGap=Math.max(0,parseFloat(getComputedStyle(x.rows).rowGap)||0);
+  const h=Math.max(mobile?46:54,Math.floor(bottom-rowTop-pagerHeight-notes-bottomGap));
+  const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile,rowGap),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
   const {rowHeight,gridHeight}=rankSpacing(h,capacity);
-  const signature=[columns,rows,rowHeight,gridHeight,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
+  const signature=[columns,rows,usedRows,rowHeight,gridHeight,rowGap,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   x.rows.style.setProperty('--rank-cols',String(columns));
-  x.rows.style.setProperty('--rank-rows',String(usedRows));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;
+  x.rows.style.setProperty('--rank-rows',String(Math.max(rows,usedRows)));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;
   visible.forEach((item,index)=>{
     const rank=start+index+1,pct=x.total?item.count/x.total*100:0,country=item.unknown?'':item.name;
     const row=el('div',undefined,'qualityRankRow'),badge=el('span',String(rank).padStart(2,'0'),'qualityRankNumber'),detail=el('div',undefined,'qualityRankDetail'),line=el('div',undefined,'qualityRankLine'),name=el('strong',item.name,'qualityRankName'),stats=el('div',undefined,'qualityRankStats'),track=el('div',undefined,'qualityRankTrack'),fill=el('div',undefined,'qualityRankFill'),actions=el('div',undefined,'qualityRankActions');
@@ -1349,7 +1352,7 @@ function drawQualityRank(){
     stats.append(el('b',String(item.count),'qualityRankCount'),el('span',pct.toFixed(1)+'%','qualityRankShare'));line.append(name,stats);
     fill.style.width=Math.max(0,Math.min(100,pct))+'%';track.setAttribute('aria-hidden','true');track.append(fill);detail.append(line,track);
     const view=button('查看',()=>qualityCountryDialog(x.source,country,item.name)),remove=button('删除',()=>qualityCountryDialog(x.source,country,item.name,true),'danger');
-    view.setAttribute('aria-label','查看 '+item.name);remove.setAttribute('aria-label','删除 '+item.name);actions.append(view,remove);row.append(badge,detail,actions);x.rows.append(row);
+    view.setAttribute('aria-label','查看 '+item.name);remove.setAttribute('aria-label','删除 '+item.name);actions.append(view,remove);row.append(badge,detail,actions);row.style.gridRow=String(index%usedRows+1);row.style.gridColumn=String(Math.floor(index/usedRows)+1);x.rows.append(row);
   });
   const go=n=>{qualityRankPage=Math.max(1,Math.min(pages,Math.trunc(n)||1));drawQualityRank();},prev=button('‹',()=>go(qualityRankPage-1)),next=button('›',()=>go(qualityRankPage+1)),jump=el('input');
   prev.disabled=qualityRankPage<=1;next.disabled=qualityRankPage>=pages;prev.setAttribute('aria-label','上一页');next.setAttribute('aria-label','下一页');
@@ -1666,7 +1669,7 @@ function theme(dark,persist=true){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.
 let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark',false);let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);applySystemPreferences();initNavigation();const displayPreferencesReady=loadDisplayPreferences();setupOverviewCollapse();selectOverviewPage(sessionRead('overviewGroup'),false);for(const id of ['tasks','dnsTasks','statusList','dnsStatusList']){const node=$(id);new MutationObserver(()=>paginateRendered(node)).observe(node,{childList:true});}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go)));
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
-on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='advanced'){renderSystemPreferences();return;}if(key==='help'){await window.ipHelp?.reloadSettings();renderHelpPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;if(activeSetting==='help')return helpFoldToolbar(expanded);setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}if(activeSetting==='help'){return helpFoldAll(i===0);}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
+on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='advanced'){renderSystemPreferences();return;}if(key==='layout'){renderSpacingPreferences();return;}if(key==='help'){await window.ipHelp?.reloadSettings();renderHelpPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;if(activeSetting==='help')return helpFoldToolbar(expanded);setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}if(activeSetting==='help'){return helpFoldAll(i===0);}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
   const next=tab.dataset.logCategory;
   if(next==='unified'&&logCategory==='unified'){logUnifiedExpanded=!logUnifiedExpanded;drawLogs();return;}
   logCategory=next;logUnifiedExpanded=next==='unified';

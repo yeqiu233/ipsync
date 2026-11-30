@@ -107,6 +107,24 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             domain.update({"action": "reset"})
             self.assertEqual(ip.update({"action": "initialize", "settings": settings})["settings"], {})
 
+    def test_spacing_overrides_and_inheritance_are_persisted(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = DisplayPreferencesStore(Path(root) / "prefs.json")
+            a = "spacing.desktop.global.moduleGap"
+            b = "spacing.desktop.overviewSync.rowGap"
+            c = "spacing.mobile.overviewSync.rowGap"
+            store.update({"action": "save", "changes": {a: 4, b: 0, c: 8}})
+            self.assertEqual(store.read()["settings"], {a: 4, b: 0, c: 8})
+            store.update({"action": "save", "changes": {b: None}})
+            self.assertEqual(store.read()["settings"], {a: 4, c: 8})
+            for invalid in ({a: True}, {b: 25}, {"spacing.mobile.unknown.rowGap": 4},
+                            {"spacing.desktop.overviewSync.navWidth": 200}, {c: "4px"}):
+                with self.assertRaises(ValueError):
+                    store.update({"action": "save", "changes": invalid})
+            self.assertEqual(store.read()["settings"], {a: 4, c: 8})
+            store.update({"action": "reset"})
+            self.assertEqual(store.read()["settings"], {})
+
     def test_invalid_values_do_not_overwrite_saved_preferences(self):
         with tempfile.TemporaryDirectory() as root:
             store = DisplayPreferencesStore(Path(root) / "prefs.json")

@@ -2741,3 +2741,24 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 #terminalView #termMain{flex:1 1 0;min-height:0;max-height:none;margin:0}
 #logsView .logManagement,#logsView .logTableWrap{flex:1 1 0;min-height:0}
 #logsView .logTableWrap{overflow:auto}
+
+/* V1.13.10 fine-grained spacing settings */
+#layoutPreferences[hidden]{display:none!important}
+#layoutPreferences{display:grid;gap:8px;min-width:0}
+#layoutPreferences .spacingPanel{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius,10px);box-shadow:var(--shadow);padding:14px;display:grid;gap:12px;min-width:0}
+.spacingHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.spacingHeading h2,.spacingPreview h3{margin:0}.spacingHeading p,.spacingPreview p{margin:4px 0}
+.spacingControlBar{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.spacingControlBar select{width:auto;max-width:100%;min-width:0}
+.spacingEditorGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.9fr);gap:12px;align-items:start}
+.spacingFields{display:grid;gap:6px;min-width:0}.spacingField{display:grid;grid-template-columns:minmax(110px,1fr) minmax(55px,1fr) 62px auto;align-items:center;gap:7px;background:var(--surface2);border:1px solid var(--line);border-radius:7px;padding:7px}
+.spacingField input[type=range]{width:100%;min-width:0;margin:0;padding:0;accent-color:var(--accent)}.spacingField input[type=number]{width:62px;min-width:0;margin:0;padding:4px}.spacingField button{margin:0;padding:4px 8px}.spacingField small{grid-column:1/-1;min-width:0}
+.spacingPreview{min-width:0;display:grid;gap:8px;position:sticky;top:8px}
+.spacingCanvas{display:flex;min-width:0;min-height:210px;background:var(--soft);border:1px solid var(--line);border-radius:9px;overflow:hidden;font-size:10px}
+.spacingCanvasNav{width:min(40%,var(--demo-navWidth,110px));flex:none;background:var(--surface);padding:5px;display:flex;flex-direction:column;gap:var(--demo-menuGap,3px)}.spacingCanvasNav>div{min-height:var(--demo-menuHeight,20px);padding:3px;background:var(--surface2);border-radius:3px;overflow-wrap:anywhere}
+.spacingCanvasMain{flex:1;min-width:0;padding:var(--demo-top,4px) var(--demo-right,4px) var(--demo-bottom,2px) var(--demo-left,4px);display:flex;flex-direction:column;gap:var(--demo-moduleGap,3px)}
+.spacingCanvasHead{margin-bottom:var(--demo-navGap,3px)}.spacingCanvasHead,.spacingCanvasMetrics>div,.spacingCanvasBlock{background:var(--surface);border-radius:4px;padding:var(--demo-cardPadding,4px);overflow-wrap:anywhere}
+.spacingCanvasMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--demo-cardY,3px) var(--demo-cardX,3px)}
+.spacingCanvasRows{display:grid;gap:var(--demo-rowGap,2px);margin-top:3px}.spacingCanvasRows>div{padding:var(--demo-rowPadding,3px) 4px;border:1px solid var(--line);border-radius:3px}
+.spacingCanvasMobile{max-width:250px}.spacingCanvasMobile .spacingCanvasNav{display:none}
+@media(max-width:950px){.spacingEditorGrid{grid-template-columns:1fr}.spacingPreview{position:static;grid-row:1}}
+@media(max-width:480px){#layoutPreferences .spacingPanel{padding:8px}.spacingField{grid-template-columns:minmax(0,1fr) 58px auto;gap:5px}.spacingField>span{grid-column:1/-1}.spacingField input[type=number]{width:58px}}

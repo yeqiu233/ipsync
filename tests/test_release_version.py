@@ -28,6 +28,13 @@ class ReleaseVersionConsistencyTests(unittest.TestCase):
         self.assertTrue(1 <= len(notes["notes"]) <= 3)
         self.assertTrue(all(isinstance(s, str) and 0 < len(s.strip()) <= 80 for s in notes["notes"]))
 
+    def test_frontend_resource_versions_match_manifest(self):
+        manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
+        source = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        versions = re.findall(r'(?:src|href)="/[^"]+\?v=(\d+\.\d+\.\d+)"', source)
+        self.assertTrue(versions)
+        self.assertTrue(all(v == manifest["version"] for v in versions))
+
     def test_host_updater_checks_the_same_server_version_contract(self):
         source = (ROOT / "updater" / "agent.py").read_text(encoding="utf-8")
         self.assertIn("server_version", source)

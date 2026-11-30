@@ -1,0 +1,14 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../app/static/layout-preferences.js'),'utf8');
+const f=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh()'))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS};')(()=>({matches:false}));
+const values={'spacing.desktop.global.moduleGap':4,'spacing.desktop.overview.rowGap':6,'spacing.desktop.overviewSync.rowGap':0,'spacing.mobile.overviewSync.rowGap':8};
+assert.equal(f.spacingCSS({},'desktop','overview'),'');
+assert.equal(f.spacingResolved(values,'desktop','overviewSync','rowGap').value,0);
+assert.equal(f.spacingResolved({...values,'spacing.desktop.overviewSync.rowGap':null},'desktop','overviewSync','rowGap').value,6);
+assert.equal(f.spacingResolved(values,'mobile','overviewSync','rowGap').value,8);
+assert.ok(!f.spacingValid('spacing.desktop.overviewSync.navWidth',200));
+assert.ok(!f.spacingValid('spacing.desktop.overviewSync.rowGap',true));
+assert.ok(f.spacingCSS(values,'desktop','overview').includes('--layout-overviewSync-rowGap:0px'));
+assert.ok(!f.spacingCSS(values,'desktop','tasksView').includes('overviewSync'));
+console.log('spacing preferences regression passed');
