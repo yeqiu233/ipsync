@@ -458,7 +458,7 @@ body:has(#filesView:not([hidden])) main{width:100%;max-width:none;margin:0;align
 #systemUpdatePanel .updateActions button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;border-radius:10px;padding:9px 16px;min-width:122px}
 #systemUpdatePanel .updateActions .primary:disabled{box-shadow:none}
 #systemUpdatePanel .updateDetails{grid-column:1/-1;border-top:1px solid var(--line);padding-top:10px;margin-top:3px;min-width:0;font-size:calc(12px * var(--system-font-scale,1))}
-#systemUpdatePanel .updateDetails summary{margin:0;font-weight:500;width:fit-content}
+#systemUpdatePanel .updateDetails h3{margin:0;font-weight:600;font-size:inherit;line-height:1.5}
 #systemUpdatePanel .updateDetails dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 14px;margin:12px 0}
 #systemUpdatePanel .updateDetails dd{margin:0;color:var(--text);overflow-wrap:anywhere;white-space:pre-wrap}
 #systemUpdatePanel .updateDetails a{color:var(--accent);display:inline-flex;align-items:center;gap:6px;text-decoration:none}
@@ -2221,9 +2221,6 @@ dialog.windowedDialog[open]>.externalEditorBody{min-height:0;min-width:0}
 .taskRunProtectionCard .taskRunGroupLabel{font-size:calc(11px * var(--system-font-scale,1));font-weight:650;letter-spacing:.02em;color:var(--muted);line-height:1.4}
 .taskConfigCard.taskRunProtectionCard .taskRunGroup>.taskSettingTiles,
 .taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0;align-items:stretch}
-.taskConfigCard.taskRunProtectionCard .taskRunGroup>.taskSettingTiles>:only-child,
-.taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid>:only-child{grid-column:1/-1}
-.taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid>.taskRunSwitch:last-child:nth-child(odd){grid-column:1/-1}
 .taskConfigCard.taskRunProtectionCard .taskSettingTile,
 .taskConfigCard.taskRunProtectionCard .taskRunSelectTile{display:flex;align-items:center;gap:10px;padding:11px 12px;min-height:68px;min-width:0;width:100%;height:auto;margin:0;border:1px solid var(--line);border-radius:9px;background:var(--surface2);box-shadow:none;text-align:left;color:var(--text)}
 .taskConfigCard.taskRunProtectionCard button.taskSettingTile:hover{background:var(--soft);border-color:var(--accent)}
@@ -2562,7 +2559,7 @@ dialog.windowedDialog>.dialogWindowBar>.dialogWindowMax[title*="最小化"]::bef
 :root[data-system-dialog-mode=fixed] dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):not(.decisionDialog){
  width:var(--dialog-fit-width)!important;height:var(--dialog-fit-height)!important;min-width:0!important;min-height:0!important
 }
-:root[data-system-dialog-mode=fixed] dialog.windowedDialog.updateDialog[open]:not(.dialogSized){--system-window-height:420px}
+:root[data-system-dialog-mode=fixed] dialog.windowedDialog.updateDialog[open]:not(.dialogSized){--system-window-height:520px}
 :root[data-system-dialog-mode=fixed] dialog.recordDialog.fileWorkspace[open]:not(.dialogSized):not(.workspaceMax){
  width:min(var(--system-dialog-file-width-custom,1000px),calc(100vw - 24px))!important;
  height:min(var(--system-dialog-file-height-custom,720px),calc(var(--dialog-vh,100dvh) - 24px))!important
@@ -2596,3 +2593,18 @@ dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowMax>svg{display:block!
 .taskConfigCard.taskRunProtectionCard .taskRunUnifiedGrid> .taskSettingTiles>*{min-width:0}
 #terminalView .termFileWorkspace .fmAddress .fmCopyPath{display:grid!important;opacity:1!important;visibility:visible!important;pointer-events:auto;flex:0 0 28px;min-width:28px}
 @media(max-width:680px){.taskConfigCard.taskRunProtectionCard .taskRunUnifiedGrid{grid-template-columns:minmax(0,1fr)}}
+
+
+/* V1.12.75 — consistent settings cards and an explicit two-column runtime grid. */
+.taskConfigCard.taskRunProtectionCard .taskRunUnifiedGrid>.taskSettingTiles,
+.taskConfigCard.taskRunProtectionCard .taskRunUnifiedGrid>.taskRunSwitchGrid{display:contents!important}
+.taskConfigCard.taskRunProtectionCard .taskRunUnifiedGrid>:is(.taskSettingTiles,.taskRunSwitchGrid)>*{grid-column:auto!important;min-width:0;align-self:stretch}
+#settings #systemPreferences :is(#help-category-appearance,#help-category-navigation) .systemPrefGrid{align-items:stretch;grid-auto-rows:1fr}
+#settings #systemPreferences :is(#help-category-appearance,#help-category-navigation) .systemPrefGrid>:is(.systemPrefField,.systemPrefToggle){height:100%;box-sizing:border-box;align-self:stretch}
+#settings #systemPreferences :is(#help-category-appearance,#help-category-navigation) .systemPrefGrid>.systemPrefField{grid-template-rows:auto auto 1fr}
+#settings #systemPreferences #help-category-windows .systemPrefSizes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:8px;border:0;border-radius:0;overflow:visible}
+#settings #systemPreferences #help-category-windows .systemPrefSizeRow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:1fr auto;align-items:start;min-width:0;gap:8px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);padding:10px 12px}
+#settings #systemPreferences #help-category-windows .systemPrefSizeRow>div{grid-column:1/-1;align-content:start}
+#settings #systemPreferences #help-category-windows .systemPrefSizeRow>.systemPrefField{min-width:0}
+@media(max-width:900px){#settings #systemPreferences #help-category-windows .systemPrefSizes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){#settings #systemPreferences #help-category-windows .systemPrefSizes{grid-template-columns:minmax(0,1fr)}}

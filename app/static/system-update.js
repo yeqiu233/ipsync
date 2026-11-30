@@ -16,7 +16,7 @@ function showUpdateState(s){
   $('updateMessage').textContent=message;
   $('updateLastCheck').textContent=s.last_check?new Date(s.last_check*1000).toLocaleString():'—';
   $('updateService').textContent=s.check_mode==='manual'&&!['offline','unconfigured'].includes(s.phase)?'就绪 · 手动模式':label;
-  $('updateDetailMessage').textContent=[s.message,...(Array.isArray(s.steps)?s.steps:[])].filter(Boolean).join(' · ')||'—';if(['rolled_back','error'].includes(s.phase)){$('updateDetails').open=true;$('updateMessage').textContent=s.failure||s.message||message;}
+  $('updateDetailMessage').textContent=[s.message,...(Array.isArray(s.steps)?s.steps:[])].filter(Boolean).join(' · ')||'—';if(['rolled_back','error'].includes(s.phase)){$('updateMessage').textContent=s.failure||s.message||message;}
   $('updateRepair').hidden=s.check_mode==='manual'&&!['offline','unconfigured'].includes(s.phase);
   $('updateLatest').classList.toggle('updateSameVersion',!!s.latest&&s.latest===s.current);
   $('updateInstall').hidden=s.phase!=='available';
@@ -58,8 +58,7 @@ async function sendUpdate(action){
     const r=await fetch('/api/system-update',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(payload)});
     if(!r.ok){let msg='更新请求失败（HTTP '+r.status+'）';try{const error=await r.json();if(error.error)msg=error.error;}catch(_){}throw Error(msg);}
     updateRequested=action==='install';let s;try{s=await r.json();}catch(_){systemUpdate={...systemUpdate,phase:'queued'};return;}if(s&&typeof s.phase==='string')systemUpdate=s;
-  }catch(e){$('updateDetails').open=true;throw e;}
-  finally{updateSending=false;showUpdateState(systemUpdate);refreshSystemUpdate();}
+  }finally{updateSending=false;showUpdateState(systemUpdate);refreshSystemUpdate();}
 }
 on('updateCheck',()=>sendUpdate('check'));on('updateInstall',()=>sendUpdate('install'));
 window.openUpdateDialog=()=>{const d=$('updateDialog');if(!d.open)d.showModal();refreshSystemUpdate();};on('sidebarUpdate',window.openUpdateDialog);on('updateClose',()=>$('updateDialog').close());

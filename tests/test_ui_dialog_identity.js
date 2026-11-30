@@ -83,4 +83,9 @@ assert.ok(ui.includes("grid.append(settings);if(checks)")&&!ui.includes("group('
 const unified = fs.readFileSync('app/static/unified-sync.js','utf8');
 assert.ok(unified.includes("const save=button('完成',async()=>")&&unified.includes("notice('任务已保存');}finally{save.disabled=false;}},'primary');footer.append(save);"), 'unified task editor has only the completion action');
 assert.ok(chromeCode.includes("cancel.click()")&&chromeCode.includes("d.append(actions)"), 'read group cancellation and footer remain functional');
+assert.ok(!css.includes('.taskRunSwitchGrid>:only-child{grid-column:1/-1}'), 'single switch must not span both columns');
+assert.ok(css.includes('>:is(.taskSettingTiles,.taskRunSwitchGrid)>*{grid-column:auto!important'), 'each runtime setting occupies exactly one grid cell');
+assert.ok(css.includes(':is(#help-category-appearance,#help-category-navigation) .systemPrefGrid{align-items:stretch;grid-auto-rows:1fr}'), 'appearance and navigation rows share equal heights');
+assert.ok(css.includes('#help-category-windows .systemPrefSizes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))'), 'desktop window size cards are arranged in three columns');
+assert.ok(crumbCode.includes("const home=button(ssh?'根目录'")&&crumbCode.includes("()=>fmNavigate(''),'fmCrumb'"), 'SSH root label is independent of server name and remains clickable');
 console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');
