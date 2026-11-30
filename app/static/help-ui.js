@@ -37,13 +37,14 @@
   if(view){
    if(view.id==='unifiedView'){
     const active=document.querySelector('#unifiedNavChildren .navChild.active')?.dataset.view;
-    const tab=active||({archive:'unifiedArchiveView',oneway:'unifiedOnewayView',twoway:'unifiedTwowayView'}[sessionStorage.getItem('ipsync.unifiedTab')||localStorage.getItem('ipsync.unifiedTab')||'archive']);
+    let stored='archive';try{stored=sessionStorage.getItem('ipsync.unifiedTab')||localStorage.getItem('ipsync.unifiedTab')||'archive';}catch(_){}
+    const tab=active||({archive:'unifiedArchiveView',oneway:'unifiedOnewayView',twoway:'unifiedTwowayView'}[stored]);
     return ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'].includes(tab)?tab:'unifiedArchiveView';
    }
    if(view.id==='settings')return 'settings.'+(view.dataset.settingPage||'webdav');
    return view.id;
   }
-  return 'externalEditor';
+  return document.getElementById('workbar')?'externalEditor':'global';
  }
  function classify(anchor){
   if(anchor.closest('#appSidebar')&&anchor.matches('.nav,.navParent')){
