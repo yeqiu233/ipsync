@@ -66,4 +66,18 @@ assert.ok(sshAddressCss.includes('.fmCopyPath{display:grid!important;opacity:0;'
 assert.ok(sshAddressCss.includes('.fmAddress:hover .fmCopyPath'), 'hovering the address reveals the copy button');
 assert.ok(sshAddressCss.includes('@media(hover:none)'), 'touch devices keep the copy button visible');
 
-console.log('UI dialog, intrinsic sizing, and SSH breadcrumb regression tests passed');
+
+const enhanceStart = ui.indexOf('function enhanceDialogWindow(');
+const restoreStart = ui.indexOf('d.uiRestoreLayout=()=>', enhanceStart);
+const restoreEnd = ui.indexOf('function autoFit()', restoreStart);
+const restoreLogic = ui.slice(restoreStart, restoreEnd);
+assert.ok(restoreLogic.includes("if(d.classList.contains('decisionDialog'))"), 'confirmation dialogs must ignore stale fixed-height window layouts');
+assert.ok(restoreLogic.includes('boundsAuto(saved.maximized?natural.x:r.x'), 'confirmation dialogs must restore using content-driven height even after an old maximized layout');
+const toggleStart = ui.indexOf('function toggle(){', restoreEnd);
+const toggleEnd = ui.indexOf('maximize.addEventListener', toggleStart);
+assert.ok(ui.slice(toggleStart, toggleEnd).includes("boundsAuto(old.x,old.y,old.width,innerHeight-16)"), 'restoring a maximized confirmation must return to content-fit height');
+const moveStart = ui.indexOf('function move(e)', toggleEnd);
+const moveEnd = ui.indexOf('function finish(e,apply)', moveStart);
+assert.ok(ui.slice(moveStart, moveEnd).includes("d.classList.contains('decisionDialog'))boundsAuto"), 'resizing a confirmation may change width but must keep height content-driven');
+
+console.log('UI dialog sizing, archive settings, and SSH breadcrumb regression tests passed');

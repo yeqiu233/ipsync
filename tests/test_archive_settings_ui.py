@@ -25,6 +25,14 @@ class ArchiveSettingsDialogTests(unittest.TestCase):
         self.assertIn("body.append(archiveSettingsTiles)", SOURCE)
         self.assertIn("if(!archiveSettingsTiles?.isConnected)return", SOURCE)
 
+
+    def test_settings_tiles_are_mounted_before_the_initial_render(self):
+        mount = SOURCE.index("body.append(archiveSettingsHeading,archiveSettingsTiles);")
+        render = SOURCE.index("drawArchiveSettingsTiles();", mount)
+        self.assertLess(mount, render, "the four settings buttons must be rendered only after their container is attached")
+        self.assertIn("archiveSettingsSectionHead", SOURCE)
+        self.assertIn("备份与上传设置", SOURCE)
+
     def test_original_options_and_multi_target_data_remain_connected_to_save(self):
         for token in (
             "policy.i.value", "keepCount.i.value", "keepDays.i.value", "retries.i.value",

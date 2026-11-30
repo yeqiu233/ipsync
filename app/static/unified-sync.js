@@ -199,7 +199,7 @@
     ];
     archiveSettingsTiles.replaceChildren(...entries.map(([title,summary,open,icon])=>taskSettingButton(title,summary,open,icon)));
    }
-   drawArchiveSettingsTiles();body.append(archiveSettingsTiles);
+   const archiveSettingsHeading=el('div',undefined,'archiveSettingsSectionHead');archiveSettingsHeading.append(el('h3','备份与上传设置'),el('p','点击下方卡片打开独立设置窗口，修改内容会在保存任务时统一生效。','muted'));body.append(archiveSettingsHeading,archiveSettingsTiles);drawArchiveSettingsTiles();
   }
   const syncOptions=existing?.sync_options||{},syncStable=editorField('文件最短稳定时间（秒，0关闭）','number',syncOptions.stable_seconds??2),syncExclude=multiline('排除规则（每行一个，如 *.log、cache）',(syncOptions.exclude||[]).join('\n')),remoteWatch=flag('SSH 远程实时监听（失败自动轮询）',syncOptions.remote_watch??true),syncResume=flag('SFTP 断点续传',syncOptions.resume??true),permissions=flag('传输时保留普通权限和修改时间',syncOptions.permissions??false);
   syncStable.i.min='0';syncStable.i.max='86400';syncStable.i.step='1';
