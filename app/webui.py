@@ -1346,6 +1346,7 @@ def make_handler(console, username, password):
     expected = ('Basic ' + base64.b64encode((username + ':' + password).encode()).decode()).encode()
     session_path = Path(console.data)/'web-sessions.json'
     window_layouts = ui_layout_store.WindowLayoutStore(Path(console.data)/'ui-window-layouts.json')
+    help_settings = ui_layout_store.HelpSettingsStore(Path(console.data)/'ui-help-settings.json')
     def session_key(token):
         return hmac.new(expected, token.encode(), hashlib.sha256).hexdigest() if token else ''
     try:
@@ -1605,6 +1606,7 @@ def make_handler(console, username, password):
                     page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
                     self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8', csp=page_csp)
                 elif path == '/api/ui-layout': self.send(200, window_layouts.read())
+                elif path == '/api/ui-help': self.send(200, help_settings.read())
                 elif path == '/api/status': self.send(200, console.snapshot())
                 elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary())
@@ -1664,6 +1666,7 @@ def make_handler(console, username, password):
                         bridge.assets.ensure();self.send(200,bridge.assets.status())
                     else:self.send(200,terminals.handle(sid,obj,valid))
                 elif path == '/api/ui-layout': self.send(200, window_layouts.update(obj))
+                elif path == '/api/ui-help': self.send(200, help_settings.update(obj))
                 elif path == '/api/instances': self.send(200, instance_registry(console,obj))
                 elif path == '/api/config': self.send(200, console.save(obj))
                 elif path == '/api/system-update':
