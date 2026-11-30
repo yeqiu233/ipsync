@@ -103,6 +103,7 @@ assert.ok(chromeCode.includes("if(!caption.childNodes.length&&d.getAttribute('ar
 assert.ok(chromeCode.includes('bar.append(caption,fit,maximize)'), 'title remains on the left and window controls remain on the right');
 assert.ok(chromeCode.includes("classList.add('dialogWindowMax','dialogWindowClose')"), 'existing header close buttons move into the shared window controls');
 assert.ok(chromeCode.includes('bar.append(closeControl)'), 'close button is placed beside maximize and content-fit controls');
+assert.ok(chromeCode.includes("关闭(?:窗口|弹窗)?")&&chromeCode.includes(String.raw`close(?:\s+window)`), 'Chinese and English close-button labels are promoted into the shared title bar');
 assert.ok(chromeCode.includes("parent.children.length<=4&&!parent.querySelector('button,input,select,textarea,a,[contenteditable]')"), 'simple heading wrappers are moved intact so title and subtitle stay together');
 assert.ok(chromeCode.includes('originalHead.remove()'), 'empty original header rows are removed after their title is moved');
 assert.ok(css.includes('.dialogWindowTaskCaption h1,.dialogWindowTaskCaption h2,.dialogWindowTaskCaption h3') && css.includes('.dialogWindowTaskCaption p'), 'all dialog titles and subtitles have compact title-bar typography');
