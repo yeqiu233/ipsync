@@ -89,7 +89,10 @@ def stream(storage,p,write,stop):
         nonlocal n
         if stop():fail('服务正在停止')
         n+=len(data);write(data)
-    backup.stream_source(storage,p,add)
+    if storage.kind=='server' and storage.remote.sftp:
+        with storage.remote.conn.open(storage.remote.absolute(p),'rb') as f:
+            while chunk:=f.read(CHUNK):add(chunk)
+    else:backup.stream_source(storage,p,add)
     after=entry(storage,p)
     if not after or after['directory'] or token(storage,before)!=token(storage,after) or (isinstance(before.get('size'),int) and n!=before['size']):
         fail('文件在读取期间发生变化：'+p)
@@ -272,15 +275,19 @@ def execute(manager,j,a,b,resolution):
     if not ae and not be and not old:fail('两端均不存在')
     if (old or j.get('dir_baseline')) and directory and (not ae or not be):fail('同步根目录消失，已停止以避免批量误删')
     deferred=da|db
+    j['_deferred']=len(deferred)
     baseline={};conflicts=[];changed=0
+    # Preserve verified progress even if a later unrelated transfer fails.
+    partial=dict(old);j['_partial_baseline']=partial
     # Defer both sides of a file that is still being written.
     for rel in sorted(set(af)|set(bf)|set(old)|deferred):
         if stop():fail('服务正在停止')
-        if rel in deferred or excluded(rel or ap.rsplit('/',1)[-1],patterns):
+        if excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not directory and excluded(bp.rsplit('/',1)[-1],patterns)):
+            partial.pop(rel,None);ia.pop(rel,None);ib.pop(rel,None);continue
+        if rel in deferred:
             if rel in old:baseline[rel]=old[rel]
-            if rel in deferred:
-                if rel in j.get('index_a',{}):ia[rel]=j['index_a'][rel]
-                if rel in j.get('index_b',{}):ib[rel]=j['index_b'][rel]
+            if rel in j.get('index_a',{}):ia[rel]=j['index_a'][rel]
+            if rel in j.get('index_b',{}):ib[rel]=j['index_b'][rel]
             continue
         ah,bh=af.get(rel),bf.get(rel)
         direction=u.choose(mode,ah,bh,old.get(rel),j['initial'],j['mirror'],resolution)
@@ -293,26 +300,35 @@ def execute(manager,j,a,b,resolution):
             conflicts.append(rel or ap)
             if rel in old:baseline[rel]=old[rel]
             continue
-        if ah is not None or bh is not None:baseline[rel]=[ah,bh]
+        if ah is not None or bh is not None:baseline[rel]=[ah,bh];partial[rel]=[ah,bh]
+        else:partial.pop(rel,None)
     if directory:
-        prior=j.get('dir_baseline',{})
+        prior=j.get('dir_baseline',{});blocked=set()
+        # File writes may have created directories after the metadata scan.
+        for rel in ad|bd|set(prior):
+            if excluded(rel,patterns):continue
+            if rel not in ad and entry(a,u.join(ap,rel)):ad.add(rel)
+            if rel not in bd and entry(b,u.join(bp,rel)):bd.add(rel)
         for rel in sorted(ad|bd|set(prior),key=lambda x:(-x.count('/'),x)):
             if not rel or excluded(rel,patterns):continue
             left,right=rel in ad,rel in bd
             if left==right:continue
             before=prior.get(rel)
             if j['mirror'] and before==[True,True] and (not left or mode=='twoway' and not right):
-                # Only empty directories are removed; excluded/changed content blocks deletion.
-                if left and mode=='twoway' and remove_empty(a,u.join(ap,rel)):ad.discard(rel)
-                if right and not left and remove_empty(b,u.join(bp,rel)):bd.discard(rel)
+                if left and mode=='twoway':
+                    if remove_empty(a,u.join(ap,rel)):ad.discard(rel);changed+=1
+                    else:blocked.add(rel)
+                if right and not left:
+                    if remove_empty(b,u.join(bp,rel)):bd.discard(rel);changed+=1
+                    else:blocked.add(rel)
         for rel in sorted(ad-bd,key=lambda x:(x.count('/'),x)):
-            if j['mirror'] and mode=='twoway' and prior.get(rel)==[True,True]:continue
-            u.ensure_directory(b,u.join(bp,rel));bd.add(rel)
+            if rel in blocked:continue
+            u.ensure_directory(b,u.join(bp,rel));bd.add(rel);changed+=1
         if mode=='twoway':
             for rel in sorted(bd-ad,key=lambda x:(x.count('/'),x)):
-                if j['mirror'] and prior.get(rel)==[True,True]:continue
-                u.ensure_directory(a,u.join(ap,rel));ad.add(rel)
-        j['dir_baseline']={rel:[rel in ad,rel in bd] for rel in ad|bd}
+                if rel in blocked:continue
+                u.ensure_directory(a,u.join(ap,rel));ad.add(rel);changed+=1
+        j['dir_baseline']={rel:([True,True] if rel in blocked else [rel in ad,rel in bd]) for rel in ad|bd if not excluded(rel,patterns)}
     j['index_a']=ia;j['index_b']=ib
     if full:j['last_full']=time.time()
     return baseline,conflicts,changed,'本轮同步完成'+('；'+str(len(deferred))+' 个文件等待稳定' if deferred else '')
