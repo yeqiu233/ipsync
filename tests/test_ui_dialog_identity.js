@@ -138,7 +138,7 @@ for(const [id,note] of [['statusList','手动同步强制读取源表格，仍�
  const empty=simulatePager(note,0);empty.draw();assert.equal(empty.root.nextElementSibling.childNodes[1].childNodes[0].textContent,'共 0 条');
 }
 const plain=simulatePager(undefined,0);plain.draw();assert.equal(plain.root.nextElementSibling,null);
-assert.ok(css.includes('>.stateRow{min-height:52px;padding-block:7px}'));
+assert.ok(css.includes('>.stateRow{min-height:48px;padding-block:5px}'), 'default overview row size remains the V1.13.9 baseline');
 
 const storageStart=ui.indexOf('function fmStoredConnection('),storageEnd=ui.indexOf('function createFileController(',storageStart);
 const openStart=ui.indexOf('async function openStorageManager(force=false)'),openEnd=ui.indexOf('async function fmSelectConnection(',openStart);
