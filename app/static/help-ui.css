@@ -1,0 +1,34 @@
+/* Scoped contextual help. Existing action and form classes remain intact. */
+.ipHelpTrigger{display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;vertical-align:middle;flex:0 0 auto;width:16px;height:16px;min-width:16px;min-height:16px;margin-inline-start:5px;border:1px solid color-mix(in srgb,var(--accent) 65%,var(--line));border-radius:50%;background:var(--surface);color:var(--accent);font-family:inherit;font-size:11px!important;font-weight:700;line-height:1!important;cursor:help;user-select:none;white-space:nowrap;touch-action:manipulation;text-decoration:none;position:relative}
+.ipHelpTrigger::before{content:"?"}
+.ipHelpTrigger:hover,.ipHelpTrigger:focus-visible,.ipHelpTrigger[aria-expanded=true]{background:var(--soft);border-color:var(--accent);outline:2px solid color-mix(in srgb,var(--accent) 32%,transparent);outline-offset:1px}
+.ipHelpAfterAction{margin-inline-start:-2px;margin-inline-end:3px;align-self:center}
+.ipHelpPair{display:inline-flex;align-items:center;gap:4px;min-width:0}
+.ipHelpPair>.ipHelpTrigger{margin:0 1px 0 0}
+#appSidebar .ipHelpNavPair{width:100%;display:flex;align-items:center;gap:4px}
+#appSidebar .ipHelpNavPair>.nav{flex:1 1 auto;min-width:0;width:auto}
+#appSidebar .ipHelpNavPair>.nav>span{min-width:0;overflow-wrap:anywhere}
+#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:15px;height:15px;min-width:15px;min-height:15px;font-size:10px!important}
+.ipHelpTilePair{display:flex;min-width:0;gap:5px}
+.ipHelpTilePair>.taskSettingTile{flex:1 1 auto;min-width:0;width:auto}
+.ipHelpMoved{display:none!important}
+.ipHelpPanel{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(440px,calc(100vw - 20px));max-width:calc(100vw - 20px);max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain;z-index:2147483000;background:var(--surface,#fff);color:var(--text,#172033);border:1px solid var(--line,#d5dae2);border-radius:12px;padding:0;box-shadow:0 12px 38px #0003;font-size:calc(13px * var(--system-font-scale,1));text-align:left;line-height:1.6;white-space:normal;word-break:break-word;isolation:isolate}
+.ipHelpPanel[hidden]{display:none!important}
+.ipHelpHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 13px;position:sticky;top:0;background:var(--surface,#fff);border-bottom:1px solid var(--line,#d5dae2);z-index:1}
+.ipHelpTitle{font-size:calc(14px * var(--system-font-scale,1));font-weight:700;color:var(--text);min-width:0}
+.ipHelpClose{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:26px;width:26px;height:26px;min-height:26px;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--surface2);color:var(--text);font-size:19px;line-height:1;cursor:pointer;box-shadow:none}
+.ipHelpClose:hover{color:var(--accent);border-color:var(--accent)}
+.ipHelpBody{padding:12px 14px}
+.ipHelpBody p{margin:0 0 9px;font-size:inherit;line-height:1.65}
+.ipHelpBody p:last-child{margin-bottom:0}
+.ipHelpSummary{font-weight:600}
+.ipHelpDetail,.ipHelpSupplement{color:var(--text)}
+.ipHelpExample{border:1px solid var(--line);background:var(--surface2);border-radius:7px;padding:8px 10px;margin:10px 0}
+.ipHelpExample>strong,.ipHelpFlowTitle{display:block;font-size:calc(12px * var(--system-font-scale,1));font-weight:650;color:var(--accent);margin-bottom:5px}
+.ipHelpExample pre{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:calc(12px * var(--system-font-scale,1));background:none;border:none;padding:0;color:var(--text)}
+.ipHelpFlow{display:grid;list-style:none;padding:0;margin:6px 0 0;gap:14px}
+.ipHelpStep{display:flex;align-items:center;gap:8px;min-height:32px;padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface2);position:relative}
+.ipHelpStep:not(:last-child)::after{content:"↓";position:absolute;bottom:-16px;left:calc(50% - 5px);color:var(--accent);font-size:13px;line-height:16px}
+.ipHelpStepNumber{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--soft);color:var(--accent);font-size:11px;font-weight:700;flex:none}
+.ipHelpStepText{min-width:0;flex:1}
+@media(max-width:680px){.ipHelpTrigger{width:20px;height:20px;min-width:20px;min-height:20px;font-size:12px!important}.ipHelpAfterAction{margin-inline-start:-2px;margin-inline-end:1px}#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:19px;height:19px;min-width:19px;min-height:19px;font-size:12px!important}.ipHelpPanel{border-radius:10px}.ipHelpBody{padding:10px 12px}}
