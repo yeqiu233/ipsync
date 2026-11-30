@@ -2458,3 +2458,16 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
  #settings [data-profile-service=webdav] .webdavPasswordRow>.secretControl{flex-basis:100%}
  #settings [data-profile-service=webdav] .webdavPasswordRow>.webdavConnectionTest{margin-left:auto}
 }
+
+
+/* Help management uses the same independent card folding pattern as system settings. */
+#helpPreferences .systemPrefFold{min-height:28px;padding:4px 9px;flex:none}
+#helpPreferences .systemPrefCollapsed>.systemPrefHeading{margin:0;padding:0;border:0}
+#helpPreferences .helpPrefModuleRow{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+#helpPreferences .helpPrefModuleHeading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+#helpPreferences .helpPrefModuleHeading>strong{min-width:0;overflow-wrap:anywhere;font-size:calc(12px * var(--system-font-scale,1))}
+#helpPreferences .systemPrefHelpModuleControls[hidden],#helpPreferences .systemPrefBody[hidden]{display:none!important}
+#helpPreferences .systemPrefHelpModuleControls{grid-template-columns:repeat(3,minmax(0,1fr));justify-items:start}
+#helpPreferences .helpPrefStatus{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px;border:1px solid var(--line);border-radius:8px;color:var(--text)}
+#helpPreferences .helpPrefStatus>span{flex:1;min-width:0;overflow-wrap:anywhere}
+@media(max-width:480px){#helpPreferences .systemPrefHelpModuleControls{grid-template-columns:1fr;justify-items:stretch}}
