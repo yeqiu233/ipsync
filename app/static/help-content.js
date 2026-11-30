@@ -2,7 +2,7 @@
 // Help is deliberately separate from task logic and never reads credentials or configuration values.
 (()=> {
  const entries=Object.create(null);
- function add(names,summary,detail='',example='',flow=[]){for(const name of names.split('|'))entries[name]={summary,detail,example,flow};}
+ function add(names,summary,detail='',example='',flow=[]){const id=names.split('|')[0];for(const name of names.split('|'))entries[name]={id,summary,detail,example,flow};}
  add('系统状态|概览','查看后台运行状态及同步、DNS 任务结果。','页面刷新只读取状态，不会执行任务。失败原因可从运行日志和任务历史查看。');
  add('优选统计|优选统计来源|来源设置','汇总不同日期、国家或地区的优质 IP 数量。','表格按日期筛选；TXT 按全量统计。选择来源和字段后手动读取，避免每次页面刷新都下载文件。','选择优质IP保留电信.xlsx，统计最近7天。',['选择数据来源','识别日期、IP及地区字段','读取统计','查看地区分布']);
  add('任务管理','管理本模块的任务。','展开后可新增、分组、按需启停及批量执行；每个操作仅针对当前模块。全部停止不会强制中断正在执行的任务。');
