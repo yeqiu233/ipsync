@@ -74,6 +74,13 @@ assert.ok(chromeCode.includes("function restoreDefault()"), 'reset restores the 
 assert.ok(ui.includes("p.dialogMode='fixed'"), 'old auto preference is normalized');
 assert.ok(!ui.includes("select('默认窗口模式'"), 'obsolete adaptive setting is removed');
 assert.ok(css.includes('grid-template-rows:minmax(0,1fr) auto;flex:1 1 0!important;gap:0!important'), 'IP group body and footer use adjacent grid rows');
-assert.ok(css.includes("stroke-width='1'"), 'window icons have consistent one-pixel strokes');
+assert.ok(ui.includes("path.setAttribute('stroke-width','1')"), 'window icons have consistent one-pixel strokes');
+assert.ok(ui.includes("dialogWindowIcon(closeButton,'close')")&&ui.includes("dialogWindowIcon(maximize,'restore')"), 'close and maximize use CSP-safe inline SVG');
+assert.ok(css.includes('.dialogWindowMax>svg{display:block!important'), 'inline SVG icons are visible');
+assert.ok(!css.includes('--window-icon:url("data:'), 'no CSP-blocked icon mask remains');
+assert.ok(css.includes('.fmAddress .fmCopyPath{display:grid!important;opacity:1!important'), 'SSH copy is always visible');
+assert.ok(ui.includes("grid.append(settings);if(checks)")&&!ui.includes("group('行为与保护',checks)"), 'runtime settings share one grid');
+const unified = fs.readFileSync('app/static/unified-sync.js','utf8');
+assert.ok(unified.includes("const save=button('完成',async()=>")&&unified.includes("notice('任务已保存');}finally{save.disabled=false;}},'primary');footer.append(save);"), 'unified task editor has only the completion action');
 assert.ok(chromeCode.includes("cancel.click()")&&chromeCode.includes("d.append(actions)"), 'read group cancellation and footer remain functional');
 console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');
