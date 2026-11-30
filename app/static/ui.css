@@ -2678,18 +2678,18 @@ dialog.windowedDialog.updateDialog>.dialogWindowResize{right:4px;bottom:4px;widt
 @media(max-width:680px){dialog.windowedDialog.updateDialog[open]{padding-bottom:0!important}}
 
 /* Compact overview status panels; explanatory text shares the pagination bar. */
-#statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:8px 14px;gap:6px}
-#statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading p{margin-top:2px}
-#statusPanel :is(#syncStatusGroup,#dnsStatusGroup) .tableHead{padding-block:8px}
-#statusPanel :is(#statusList,#dnsStatusList){gap:4px;padding:4px 6px}
-#statusPanel :is(#statusList,#dnsStatusList)>.stateRow{min-height:52px;padding-block:7px}
-#statusPanel :is(#statusList,#dnsStatusList) .stateName p.muted{margin-top:2px;line-height:1.4}
+#statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:5px 14px;gap:4px}
+#statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading p{margin-top:1px}
+#statusPanel :is(#syncStatusGroup,#dnsStatusGroup) .tableHead{padding-block:6px}
+#statusPanel :is(#statusList,#dnsStatusList){gap:2px;padding:3px 6px}
+#statusPanel :is(#statusList,#dnsStatusList)>.stateRow{min-height:48px;padding-block:5px}
+#statusPanel :is(#statusList,#dnsStatusList) .stateName p.muted{margin-top:1px;line-height:1.35}
 #statusPanel :is(#syncStatusGroup,#dnsStatusGroup)>.statusPager{justify-content:space-between;gap:6px 12px;padding:5px 10px}
 #statusPanel .statusPagerNote{display:flex;align-items:center;gap:6px;flex:1 1 260px;min-width:0;color:var(--muted);font-size:calc(11px * var(--system-font-scale,1));line-height:1.4;overflow-wrap:anywhere}
 #statusPanel .statusPagerNote .dot{flex:none}
 #statusPanel .statusPagerControls{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex:0 1 auto;flex-wrap:wrap;min-width:0;margin-left:auto}
 #statusPanel .statusPagerControls :is(select,input,button){min-height:28px;margin:0;padding-block:3px}
-@media(max-width:680px){#statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:8px 10px}#statusPanel :is(#statusList,#dnsStatusList)>.stateRow{padding-block:8px;row-gap:7px}#statusPanel .statusPagerNote{flex-basis:100%}#statusPanel .statusPagerControls{justify-content:flex-end;gap:4px}}
+@media(max-width:680px){#statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:5px 10px}#statusPanel :is(#statusList,#dnsStatusList)>.stateRow{padding-block:6px;row-gap:5px}#statusPanel .statusPagerNote{flex-basis:100%}#statusPanel .statusPagerControls{justify-content:flex-end;gap:4px}}
 
 /* Compact DNS management cards, leaving the task-management layout unchanged. */
 #dnsTasks{row-gap:max(3.5px,calc(var(--card-gap,8px)*.65 - .5px))}

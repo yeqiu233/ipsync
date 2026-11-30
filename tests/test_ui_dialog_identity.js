@@ -215,3 +215,8 @@ assert.ok(ui.includes('x.pager.replaceChildren(qualityPagerNote(),controls)'));
 assert.ok(ui.includes('qualityRankObserver.observe(qualityRankLayout.pager)'));
 assert.ok(ui.includes('Math.ceil(x.pager.getBoundingClientRect().height)'));
 assert.ok(css.includes('#qualityStatusModule .qualityAutoPager>.qualityPagerNote{flex-basis:100%}'));
+
+assert.ok(css.includes('.moduleHeading{padding:5px 14px;gap:4px}'), 'overview status headings use compact vertical spacing');
+assert.ok(css.includes('.tableHead{padding-block:6px}'), 'overview status table headers are compact');
+assert.ok(css.includes('{gap:2px;padding:3px 6px}'), 'overview status cards have tighter outer spacing');
+assert.ok(css.includes('>.stateRow{min-height:48px;padding-block:5px}'), 'overview status cards use reduced vertical padding');
