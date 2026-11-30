@@ -585,6 +585,9 @@ updateMobileDialogViewport();window.addEventListener('resize',updateMobileDialog
 // Store only validated display settings, never form contents or command drafts.
 const uiPrefsKey='ipsync.uiLayout.v1';
 const systemPrefsKey='ipsync.systemPreferences.v1';
+let uiWindowLayoutsLoaded=false,uiWindowLayoutsReady=Promise.resolve(),uiWindowLayoutFlushBusy=false;
+const uiWindowLayoutPending=new Map();
+const uiIsWindowLayoutKey=key=>/^(?:contentFit\.v\d+\.|viewportFit\.v\d+\.|dialog\.|fm\.window\.)/.test(String(key));
 const systemFonts={default:'Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif',yahei:'"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif',system:'system-ui,-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif',heiti:'"SimHei","Heiti SC","Noto Sans CJK SC",sans-serif',serif:'"Songti SC","SimSun","Noto Serif CJK SC",serif'};
 const systemDefaults={font:'default',fontSize:14,editorFontSize:14,gap:'default',radius:0,navWidth:0,pageSize:20,refreshSeconds:5,unifiedRefreshSeconds:3,rememberWindows:true,dialogMode:'auto',largeWidth:1360,largeHeight:960,outputWidth:1360,outputHeight:1100,workspaceWidth:1200,workspaceHeight:850,mediumWidth:1060,mediumHeight:800,normalWidth:900,normalHeight:720,fileWidth:1800,fileHeight:2400,rememberTextarea:true,rememberPage:true,rememberView:true,startView:'overview',editorWrap:false,editorLineNumbers:true};
 const systemDialogGroups=[['large','大型任务','任务设置、万物同源、历史详情等'],['output','输出组合','同步任务输出字段及数据预览'],['workspace','工作区与选择器','文件选择、计划管理、任务分组'],['medium','中型工具','DNS 数据、服务器编辑、文件分享管理等'],['normal','普通设置','确认框、普通表单、定时设置等'],['file','文件编辑窗口','文本及表格编辑器，仍按内容适应']];
@@ -615,9 +618,12 @@ function applySystemPreferences(){
 }
 function saveSystemPreference(key,value){const p=normalizeSystemPreferences({...readSystemPreferences(),[key]:value});localStorage.setItem(systemPrefsKey,JSON.stringify(p));applySystemPreferences();}
 function readSystemLayout(){try{const old=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');return old&&typeof old==='object'&&!Array.isArray(old)?old:{};}catch(_){return {};}}
-function clearSystemLayout(onlyWindows=false){
- const old=readSystemLayout();if(onlyWindows){for(const k of Object.keys(old))if(/^(?:contentFit\.v4\.|viewportFit\.v3\.|dialog\.)/.test(k))delete old[k];localStorage.setItem(uiPrefsKey,JSON.stringify(old));}
+async function clearSystemLayout(onlyWindows=false){
+ const old=readSystemLayout();
+ if(onlyWindows){for(const k of Object.keys(old))if(uiIsWindowLayoutKey(k))delete old[k];localStorage.setItem(uiPrefsKey,JSON.stringify(old));}
  else localStorage.removeItem(uiPrefsKey);
+ uiWindowLayoutPending.clear();
+ try{if(!uiWindowLayoutsLoaded)await uiWindowLayoutsReady;await api('/api/ui-layout',{action:'clear'});}catch(_){}
 }
 function syncSystemPreferenceControls(){const root=$('systemPreferences');if(!root||root.hidden)return;const themeControl=root.querySelector('[data-system-pref="theme"]'),paletteControl=root.querySelector('[data-system-pref="palette"]');if(themeControl)themeControl.value=document.documentElement.dataset.theme||'light';if(paletteControl)paletteControl.value=document.documentElement.dataset.palette||'aurora';}
 let systemPreferenceSections=[];
@@ -697,7 +703,40 @@ function renderSystemPreferences(){
 }
 
 function uiPreference(key,fallback=null){try{const data=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');return Object.hasOwn(data,key)?data[key]:fallback;}catch(_){return fallback;}}
-function uiRemember(key,value){try{const data=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');const next=data&&typeof data==='object'&&!Array.isArray(data)?data:{};if(JSON.stringify(next[key])===JSON.stringify(value))return;delete next[key];next[key]=value;for(const k of Object.keys(next).slice(0,Math.max(0,Object.keys(next).length-500)))delete next[k];localStorage.setItem(uiPrefsKey,JSON.stringify(next));}catch(_){}}
+function uiQueueWindowLayout(key,value){
+ if(!uiIsWindowLayoutKey(key))return;
+ uiWindowLayoutPending.set(key,value);
+ if(uiWindowLayoutsLoaded)uiFlushWindowLayouts();
+}
+function uiFlushWindowLayouts(){
+ if(!uiWindowLayoutsLoaded||uiWindowLayoutFlushBusy||!uiWindowLayoutPending.size)return;
+ uiWindowLayoutFlushBusy=true;
+ (async()=>{
+  while(uiWindowLayoutPending.size){
+   const [key,value]=uiWindowLayoutPending.entries().next().value;
+   uiWindowLayoutPending.delete(key);
+   try{await api('/api/ui-layout',value===null?{action:'delete',key}:{action:'save',key,value});}
+   catch(_){uiWindowLayoutPending.set(key,value);setTimeout(uiFlushWindowLayouts,5000);break;}
+  }
+ })().finally(()=>{uiWindowLayoutFlushBusy=false;if(uiWindowLayoutPending.size&&uiWindowLayoutsLoaded)setTimeout(uiFlushWindowLayouts,100);});
+}
+async function uiLoadWindowLayouts(){
+ try{
+  const response=await api('/api/ui-layout'),remote=response&&response.windows&&typeof response.windows==='object'?response.windows:{};
+  const local=readSystemLayout(),migrate={};
+  for(const [key,value] of Object.entries(local))if(uiIsWindowLayoutKey(key)&&value&&typeof value==='object'&&!Object.hasOwn(remote,key))migrate[key]=value;
+  Object.assign(local,remote);
+  localStorage.setItem(uiPrefsKey,JSON.stringify(local));
+  for(const [key,value] of Object.entries(migrate))uiWindowLayoutPending.set(key,value);
+ }catch(_){}
+ uiWindowLayoutsLoaded=true;uiFlushWindowLayouts();
+ for(const dialog of document.querySelectorAll('dialog[open]'))if(dialog.dataset.uiLayoutTouched!=='true')dialog.uiRestoreLayout?.();
+}
+function uiRemember(key,value){
+ try{const data=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');const next=data&&typeof data==='object'&&!Array.isArray(data)?data:{};if(JSON.stringify(next[key])===JSON.stringify(value))return;delete next[key];next[key]=value;for(const k of Object.keys(next).slice(0,Math.max(0,Object.keys(next).length-500)))delete next[k];localStorage.setItem(uiPrefsKey,JSON.stringify(next));}catch(_){}
+ uiQueueWindowLayout(key,value);
+}
+uiWindowLayoutsReady=uiLoadWindowLayouts();
 function uiLayoutHash(value){let h=2166136261;for(const c of String(value)){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return (h>>>0).toString(36);}
 function uiLegacyDialogKey(d){const title=d.querySelector('h2,h3')?.textContent||d.getAttribute('aria-label')||'';const classes=[...d.classList].filter(c=>!['windowedDialog','dialogSized','dialogMoving'].includes(c)).sort().join('.');return 'dialog.'+uiLayoutHash(classes+'|'+title);}
 function uiDialogKey(d){return d.dataset.dialogKind?'dialog.kind.'+d.dataset.dialogKind:'dialog.v2.'+uiLegacyDialogKey(d).slice(7);}
