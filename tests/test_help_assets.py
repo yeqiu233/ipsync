@@ -39,6 +39,23 @@ class ContextualHelpAssetTests(unittest.TestCase):
             with self.subTest(feature=feature):
                 self.assertIn(feature, source)
 
+    def test_hierarchical_help_visibility_settings(self):
+        ui = (STATIC / "ui.js").read_text(encoding="utf-8")
+        help_ui = (STATIC / "help-ui.js").read_text(encoding="utf-8")
+        css = (STATIC / "ui.css").read_text(encoding="utf-8")
+        for token in ("ipsync.contextHelp.v1", "getSettings:copySettings", "setSettings", "leftNav", "modulesEnabled", "dialogsEnabled", "itemsEnabled"):
+            with self.subTest(token=token):
+                self.assertIn(token, help_ui)
+        for label in ("全局帮助开关", "左侧功能导航栏", "模块帮助设置", "顶部导航", "页面显示", "弹窗帮助", "单项功能说明", "恢复全部帮助默认设置"):
+            with self.subTest(label=label):
+                self.assertIn(label, ui)
+        for module in ("unifiedArchiveView", "unifiedOnewayView", "unifiedTwowayView", "settings.webdav", "settings.github", "settings.cloudflare", "settings.monitor", "settings.editor", "settings.advanced", "externalEditor"):
+            with self.subTest(module=module):
+                self.assertIn(module, ui)
+        self.assertIn("systemPrefHelpItemList", css)
+        self.assertIn("systemPrefHelpModuleControls", css)
+        self.assertIn("ipsync.contextHelp.v1", ui)
+
     def test_interaction_supports_hover_click_keyboard_and_mobile(self):
         source = (STATIC / "help-ui.js").read_text(encoding="utf-8")
         css = (STATIC / "help-ui.css").read_text(encoding="utf-8")
