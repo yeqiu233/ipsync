@@ -621,6 +621,7 @@ function clearSystemLayout(onlyWindows=false){
 }
 function syncSystemPreferenceControls(){const root=$('systemPreferences');if(!root||root.hidden)return;const themeControl=root.querySelector('[data-system-pref="theme"]'),paletteControl=root.querySelector('[data-system-pref="palette"]');if(themeControl)themeControl.value=document.documentElement.dataset.theme||'light';if(paletteControl)paletteControl.value=document.documentElement.dataset.palette||'aurora';}
 let systemPreferenceSections=[];
+window.addEventListener('ipHelpReady',()=>{if(activeView==='settings'&&activeSetting==='advanced'&&!$('systemPreferences').hidden)renderSystemPreferences();});
 function renderSystemPreferences(){
  const mount=$('systemPreferences'),p=readSystemPreferences();mount.replaceChildren();const sections=[];systemPreferenceSections=sections;
  function fold(panel,heading,body,key){const id='system-pref-'+key;body.id=id;const b=button('',()=>set(body.hidden),'secondary systemPrefFold'),label=el('span','','systemPrefFoldLabel'),arrow=el('span','','systemPrefFoldArrow');b.type='button';arrow.setAttribute('aria-hidden','true');b.append(label,arrow);b.setAttribute('aria-controls',id);heading.append(b);function set(expanded,remember=true){body.hidden=!expanded;panel.classList.toggle('systemPrefCollapsed',!expanded);label.textContent=expanded?'收起':'展开';b.setAttribute('aria-expanded',String(expanded));if(remember)uiRemember('systemPrefs.fold.'+key,expanded);}set(uiPreference('systemPrefs.fold.'+key,true)!==false,false);sections.push(set);}
