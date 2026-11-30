@@ -183,7 +183,7 @@ assert.equal(cap.size,20);
 assert.equal(rankFns.rankPageSize('20',cap),20);
 const filled=rankFns.rankSpacing(650,cap,10,false);
 assert.equal(filled.rowHeight,60.4);
-assert.equal(filled.gridHeight,604);
+assert.equal(filled.gridHeight,650);
 const sparse=rankFns.rankSpacing(650,cap,2,false);
 assert.equal(sparse.rowHeight,60.4);
 assert.equal(sparse.gridHeight,120.8);
@@ -192,7 +192,7 @@ assert.equal(overflow.rowHeight,60.4);
 assert.equal(overflow.gridHeight,650);
 const taller=rankFns.rankCapacity(1600,900,20,false);
 assert.equal(rankFns.rankSpacing(900,taller,10,false).rowHeight,60.4);
-assert.equal(rankFns.rankSpacing(900,taller,10,false).gridHeight,604);
+assert.equal(rankFns.rankSpacing(900,taller,10,false).gridHeight,900);
 assert.equal(rankFns.rankSpacing(400,cap,10,false).gridHeight,400);
 assert.equal(rankFns.rankCapacity(1600,535,20,false).size,16);
 const mobileCap=rankFns.rankCapacity(390,500,20,true);
@@ -201,6 +201,8 @@ assert.equal(mobileSpacing.rowHeight,46);
 assert.equal(mobileSpacing.gridHeight,460);
 assert.ok(ui.includes("x.rows.style.height=gridHeight+'px'"));
 assert.ok(css.includes('height:var(--rank-row-height,54px);min-height:var(--rank-row-height,54px)'));
+assert.ok(css.includes('align-content:space-between'));
+assert.ok(css.includes('main{padding-bottom:2px}'));
 
 
 const qualityNoteStart=ui.indexOf('function qualityPagerNote()'),qualityNoteEnd=ui.indexOf('function renderQuality()',qualityNoteStart);

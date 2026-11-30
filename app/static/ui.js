@@ -1322,10 +1322,9 @@ function rankCapacity(width,height,total,mobile=false){
 }
 function rankPageSize(mode,capacity){return mode==='auto'?capacity.size:Number(mode);}
 function rankSpacing(height,capacity,usedRows,mobile=false){
-  const base=capacity.rowHeight;
+  const base=capacity.rowHeight,available=Math.max(base,Math.floor(height)),required=Math.max(1,usedRows)*base;
   if(mobile)return {rowHeight:base,gridHeight:capacity.rows*base};
-  // Fixed desktop row height; only the scroll viewport and automatic page capacity may adapt.
-  return {rowHeight:base,gridHeight:Math.min(Math.max(base,Math.floor(height)),Math.max(1,usedRows)*base)};
+  return {rowHeight:base,gridHeight:usedRows>=4?available:Math.min(available,required)};
 }
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
@@ -1335,7 +1334,7 @@ function drawQualityRank(){
   const notes=[...$('qualityResults').children].filter(n=>n!==x.listing&&!n.classList.contains('qualityMetrics')).reduce((sum,n)=>sum+n.getBoundingClientRect().height+8,0);
   const top=box.top+Math.max(0,workspace.scrollTop)+Math.max(0,window.scrollY);
   const pagerHeight=x.pager.childElementCount?Math.ceil(x.pager.getBoundingClientRect().height):(mobile?80:48);
-  const h=Math.max(mobile?46:54,Math.floor(Math.min(innerHeight,viewport.bottom)-top-x.listing.firstElementChild.offsetHeight-pagerHeight-notes-10));
+  const h=Math.max(mobile?46:54,Math.floor(Math.min(innerHeight,viewport.bottom)-top-x.listing.firstElementChild.offsetHeight-pagerHeight-notes-2));
   const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));

@@ -1068,7 +1068,7 @@ button.danger:disabled{border-color:var(--line)}
 @media(max-width:480px){#qualityStatusModule .qualityRankGrid{padding:0 7px}#qualityStatusModule .qualityRankRow{grid-template-columns:23px minmax(0,1fr) auto;gap:6px;padding:8px 2px;min-height:54px}#qualityStatusModule .qualityRankNumber{width:22px;height:24px}#qualityStatusModule .qualityRankStats{gap:5px}#qualityStatusModule .qualityRankShare{min-width:35px;font-size:calc(10px * var(--system-font-scale,1))}#qualityStatusModule .qualityRankActions{gap:3px}#qualityStatusModule .qualityRankActions button{padding:3px 5px;min-width:0}#qualityStatusModule .qualityRankName{font-size:calc(12px * var(--system-font-scale,1))}#qualityStatusModule .qualityListHead{padding:10px}}
 
 /* V1.10.24: viewport-aware rank paging and structured runtime log workspace */
-#qualityStatusModule .qualityRankGrid{display:grid;grid-template-columns:repeat(var(--rank-cols,1),minmax(0,1fr));grid-template-rows:repeat(var(--rank-rows,1),54px);grid-auto-flow:column;align-content:start;gap:0 14px;padding:0 12px}
+#qualityStatusModule .qualityRankGrid{display:grid;grid-template-columns:repeat(var(--rank-cols,1),minmax(0,1fr));grid-template-rows:repeat(var(--rank-rows,1),54px);grid-auto-flow:column;align-content:space-between;gap:0 14px;padding:0 12px}
 #qualityStatusModule .qualityRankGrid>.qualityRankRow{min-height:0;height:54px;padding:6px 4px;gap:8px}
 #qualityStatusModule .qualityAutoPager{justify-content:flex-end;flex-wrap:wrap;margin:0;padding:5px 10px;gap:6px;min-height:36px}
 #qualityStatusModule .qualityAutoPager :is(input,button){height:26px;min-height:26px;margin:0;padding:2px 6px}
@@ -2721,3 +2721,10 @@ dialog.windowedDialog.updateDialog>.dialogWindowResize{right:4px;bottom:4px;widt
  #qualityStatusModule .qualityPagerControls{flex:1 1 100%;justify-content:space-between;flex-wrap:nowrap;gap:4px}
 }
 @media(max-width:360px){#qualityStatusModule .qualityPagerControls{gap:3px;flex-wrap:wrap}}
+
+/* 优选统计桌面布局：国家行填满可用高度，底部仅保留 2px。 */
+@media(min-width:681px){
+ body:has(#qualityStatusModule:not([hidden])) main{padding-bottom:2px}
+ body:has(#qualityStatusModule:not([hidden])) #statusPanel{margin-bottom:0}
+ body:has(#qualityStatusModule:not([hidden])) #qualityStatusModule{margin-bottom:0}
+}
