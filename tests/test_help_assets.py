@@ -62,6 +62,24 @@ class ContextualHelpAssetTests(unittest.TestCase):
         self.assertIn("const id=names.split('|')[0]", catalog)
         self.assertIn("grouped.get(id)", help_ui)
 
+    def test_help_settings_are_a_dedicated_advanced_module(self):
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        ui = (STATIC / "ui.js").read_text(encoding="utf-8")
+        help_ui = (STATIC / "help-ui.js").read_text(encoding="utf-8")
+        help_css = (STATIC / "help-ui.css").read_text(encoding="utf-8")
+        layout_css = (STATIC / "ui.css").read_text(encoding="utf-8")
+        self.assertIn('data-setting="help"', html)
+        self.assertIn('id="helpPreferences"', html)
+        self.assertIn("help:'帮助设置'", ui)
+        self.assertIn("function renderHelpPreferences", ui)
+        self.assertIn("all&&hp.leftNav", ui)
+        self.assertIn("p.itemsEnabled=false", ui)
+        self.assertIn("if(window.ipHelp?.refresh)return", help_ui)
+        self.assertIn("helpScope.querySelectorAll('.ipHelpTrigger')", help_ui)
+        self.assertIn(".ipHelpTrigger[hidden]", help_css)
+        self.assertIn(">.decisionShell{flex:0 1 auto", layout_css)
+        self.assertIn("grid-auto-rows:max-content;align-content:start", layout_css)
+
     def test_interaction_supports_hover_click_keyboard_and_mobile(self):
         source = (STATIC / "help-ui.js").read_text(encoding="utf-8")
         css = (STATIC / "help-ui.css").read_text(encoding="utf-8")
