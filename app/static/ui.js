@@ -778,7 +778,7 @@ async function uiLoadWindowLayouts(){
  for(const dialog of document.querySelectorAll('dialog[open]'))if(dialog.dataset.uiLayoutTouched!=='true')dialog.uiRestoreLayout?.();
 }
 function uiRemember(key,value){
- try{const data=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');const next=data&&typeof data==='object'&&!Array.isArray(data)?data:{};if(JSON.stringify(next[key])===JSON.stringify(value))return;delete next[key];next[key]=value;for(const k of Object.keys(next).slice(0,Math.max(0,Object.keys(next).length-500)))delete next[k];localStorage.setItem(uiPrefsKey,JSON.stringify(next));}catch(_){}
+ try{const data=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');const next=data&&typeof data==='object'&&!Array.isArray(data)?data:{};if(JSON.stringify(next[key])===JSON.stringify(value)){if(uiIsWindowLayoutKey(key))uiQueueWindowLayout(key,value);return;}delete next[key];next[key]=value;for(const k of Object.keys(next).slice(0,Math.max(0,Object.keys(next).length-500)))delete next[k];localStorage.setItem(uiPrefsKey,JSON.stringify(next));}catch(_){}
  uiQueueWindowLayout(key,value);
 }
 uiWindowLayoutsReady=uiLoadWindowLayouts();
