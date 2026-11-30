@@ -1133,7 +1133,25 @@ function listPager(total,state,redraw,showTotal=true){const n=el('div',undefined
 function pageSlice(items,state){state.size=[5,10,20,50,100].includes(state.size)?state.size:20;state.page=Math.max(1,Math.min(Math.max(1,Math.ceil(items.length/state.size)),state.page||1));return items.slice((state.page-1)*state.size,state.page*state.size);}
 const sharedPageState={};
 function getSharedPageState(id){return sharedPageState[id]??=(uiPageState(id));}
-function paginateRendered(root){if(!root)return;const state=getSharedPageState(root.id);let p=root.nextElementSibling;if(!p?.classList.contains('listPager'))p=null;const children=[...root.children];const rows=children.filter(x=>x.matches('.task,.stateRow'));if(!rows.length){p?.remove();return;}const draw=()=>{const shown=new Set(pageSlice(rows,state));for(const row of rows)row.hidden=!shown.has(row);const next=listPager(rows.length,state,draw);if(p)p.replaceWith(next);else root.after(next);p=next;};draw();}
+function paginateRendered(root){
+ if(!root)return;
+ const state=getSharedPageState(root.id),note=root.dataset.pagerNote;
+ let p=root.nextElementSibling;if(!p?.classList.contains('listPager'))p=null;
+ const rows=[...root.children].filter(x=>x.matches('.task,.stateRow'));
+ if(!rows.length&&!note){p?.remove();return;}
+ const draw=()=>{
+  const shown=new Set(pageSlice(rows,state));for(const row of rows)row.hidden=!shown.has(row);
+  const next=listPager(rows.length,state,draw);
+  if(note){
+   next.classList.add('statusPager');
+   const controls=el('div',undefined,'statusPagerControls');controls.append(...next.childNodes);
+   const description=el('div',undefined,'statusPagerNote');description.append(el('i',undefined,'dot'),el('span',note));
+   next.append(description,controls);
+  }
+  if(p)p.replaceWith(next);else root.after(next);p=next;
+ };
+ draw();
+}
 function selectOverviewPage(name,persist=true){
   const quality=name==='quality';$('overviewMetrics').hidden=quality;$('syncStatusModule').hidden=quality;$('dnsStatusModule').hidden=quality;$('qualityStatusModule').hidden=!quality;
   for(const [id,current] of [['systemOverviewRefresh',!quality],['systemQualityTab',quality]]){const b=$(id);b.classList.toggle('active',current);b.setAttribute('aria-pressed',String(current));}

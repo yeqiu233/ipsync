@@ -119,6 +119,27 @@ assert.ok(ui.includes("await flushMigrationPreferences()"));
 assert.ok(ui.includes("migrationServerUIData(k,bundle.sections[k])"));
 assert.ok(ui.includes("response.authoritative===true"));
 assert.ok(terminal.includes("queueDisplayPreferences(terminalPreferenceParts(prefs))"));
+
+const pagerStart=ui.indexOf('function paginateRendered(root)'),pagerEnd=ui.indexOf('function selectOverviewPage(',pagerStart);
+assert.ok(pagerStart>=0&&pagerEnd>pagerStart);
+const simulatePager=new Function('note','count',`
+const make=(className='',text='')=>({className,textContent:text,childNodes:[],classList:{contains:k=>className.split(' ').includes(k),add:k=>className+=' '+k},append(...items){for(const i of items){if(i.parent)i.parent.childNodes.splice(i.parent.childNodes.indexOf(i),1);i.parent=this;this.childNodes.push(i);}},matches:()=>true});
+const root={id:'statusList',dataset:{pagerNote:note},children:Array.from({length:count},()=>make('stateRow')),nextElementSibling:null,after(p){this.nextElementSibling=p;p.replaceWith=n=>this.after(n);p.remove=()=>this.nextElementSibling=null;}};
+const state={page:1,size:5};
+const getSharedPageState=()=>state,pageSlice=(rows,s)=>rows.slice((s.page-1)*s.size,s.page*s.size),el=(tag,text,cls)=>make(cls,text),listPager=(total,s,redraw)=>{const p=make('listPager');p.append(make('control','共 '+total+' 条'));p.redraw=redraw;return p;};
+`+ui.slice(pagerStart,pagerEnd)+'return {root,state,draw:()=>paginateRendered(root)};');
+for(const [id,note] of [['statusList','手动同步强制读取源表格，仍执行全局去重。'],['dnsStatusList','筛选 IP 数为本次选中数量；无记录时保护原 DNS，具体原因见历史记录。']]){
+ assert.ok(updateHTML.includes('id="'+id+'" aria-live="polite" data-pager-note="'+note+'"'));
+ const m=simulatePager(note,6);m.draw();
+ assert.equal(m.root.nextElementSibling.childNodes[0].childNodes[1].textContent,note);
+ assert.equal(m.root.nextElementSibling.childNodes[1].childNodes[0].textContent,'共 6 条');
+ m.state.page=2;m.root.nextElementSibling.redraw();assert.equal(m.root.children.filter(r=>!r.hidden).length,1);
+ m.draw();assert.equal(m.root.nextElementSibling.childNodes.length,2);
+ const empty=simulatePager(note,0);empty.draw();assert.equal(empty.root.nextElementSibling.childNodes[1].childNodes[0].textContent,'共 0 条');
+}
+const plain=simulatePager(undefined,0);plain.draw();assert.equal(plain.root.nextElementSibling,null);
+assert.ok(css.includes('>.stateRow{min-height:52px;padding-block:7px}'));
+
 const firstStart=ui.indexOf('const fmConnectionOrder='),firstEnd=ui.indexOf('function createFileController(',firstStart);
 const openStart=ui.indexOf('async function openStorageManager(force=false)'),openEnd=ui.indexOf('async function fmSelectConnection(',openStart);
 assert.ok(firstStart>=0&&firstEnd>firstStart&&openStart>=0&&openEnd>openStart);
