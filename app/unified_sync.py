@@ -907,6 +907,8 @@ class Manager:
                                 self.plan_deadlines.pop(ident,None);planned_due=float('inf');j['next_plan']=None
                             if plan:self.drop_watch(ident)
                             else:self.monitor(ident,j)
+                            if not plan and j['enabled'] and j['mode']!='archive' and not self.failures.get(ident):
+                                self.next[ident]=min(self.next.get(ident,0),now+self.delay(ident,j))
                             remote=any(j[x]['service']!='local' for x in ('a','b'))
                             watch_ready=any(w.ready for w in self.watchers.get(ident,[]))
                             gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 2 if watch_ready or not remote else 30
@@ -955,7 +957,8 @@ class Manager:
                 if result['state']=='error':delay=60
             elif result['state']=='error':
                 self.failures[picked]=min(8,self.failures.get(picked,0)+1)
-                delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])
+                if j['mode']=='archive':delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])
+                else:delay=min(300,max(5,min(120,j['interval']))*2**self.failures[picked])
             else:
                 self.failures.pop(picked,None);delay=self.delay(picked,j)
                 # Fixed remote fallback interval; unstable files get a short recheck.
