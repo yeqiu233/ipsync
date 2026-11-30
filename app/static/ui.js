@@ -205,11 +205,11 @@ function initNavigation(){initFloatingNav();
   drawNavigation();
 }
 function setModuleExpanded(buttonId,panelId,expanded){const b=$(buttonId),p=$(panelId);p.hidden=!expanded;b.setAttribute('aria-expanded',String(expanded));b.querySelector('span').textContent=expanded?'▴':'▾';b.classList.toggle('active',expanded);}
-const settingModuleActions={webdav:['添加连接组',''],github:['添加连接组',''],cloudflare:['添加连接组',''],server:['添加服务器',''],monitor:['',''],editor:['',''],advanced:['全部展开','全部收起'],update:['检查更新','立即升级']};
+const settingModuleActions={webdav:['添加连接组',''],github:['添加连接组',''],cloudflare:['添加连接组',''],server:['添加服务器',''],monitor:['',''],editor:['',''],advanced:['全部展开','全部收起'],help:['全部展开','全部收起'],update:['检查更新','立即升级']};
 function settingActionTarget(key,index){if(['webdav','github','cloudflare'].includes(key))return document.querySelector('#globals>[data-profile-service="'+key+'"] .profileAdd');if(key==='server')return $('serverManage');if(key==='advanced')return $(index===0?'importConfig':'exportConfig');if(key==='update')return $(index===0?'updateCheck':'updateInstall');return null;}
-function drawSettingModule(){ $('settingsOverviewRefresh').textContent=settingTitles[activeSetting];const labels=settingModuleActions[activeSetting]||[];for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries()){const b=$(id);b.hidden=!labels[i];b.textContent=labels[i]||'';} $('settingsSaveAction').hidden=['editor','server','update','advanced','help'].includes(activeSetting);$('settingsActionsToggle').hidden=activeSetting==='help';if(activeSetting==='help')$('settingsPageActions').hidden=true;const toggle=$('settingsActionsToggle');toggle.firstChild.textContent=activeSetting==='advanced'?'模块管理 ':'配置管理 ';}
+function drawSettingModule(){ $('settingsOverviewRefresh').textContent=settingTitles[activeSetting];const labels=settingModuleActions[activeSetting]||[];for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries()){const b=$(id);b.hidden=!labels[i];b.textContent=labels[i]||'';} $('settingsSaveAction').hidden=['editor','server','update','advanced','help'].includes(activeSetting);$('settingsActionsToggle').hidden=false;const toggle=$('settingsActionsToggle');toggle.firstChild.textContent=['advanced','help'].includes(activeSetting)?'模块管理 ':'配置管理 ';}
 function selectSettingPage(key){
-  activeSetting=Object.hasOwn(settingTitles,key)?key:'webdav';$('settings').dataset.settingPage=activeSetting;sessionWrite('settingsPage',activeSetting);drawSettingModule();setModuleExpanded('settingsActionsToggle','settingsPageActions',uiPreference('panel.settings.'+activeSetting,false)===true);if(activeSetting==='help')$('settingsPageActions').hidden=true;$('systemPreferences').hidden=activeSetting!=='advanced';$('helpPreferences').hidden=activeSetting!=='help';if(activeSetting==='advanced')renderSystemPreferences();if(activeSetting==='help')renderHelpPreferences();
+  activeSetting=Object.hasOwn(settingTitles,key)?key:'webdav';$('settings').dataset.settingPage=activeSetting;sessionWrite('settingsPage',activeSetting);drawSettingModule();setModuleExpanded('settingsActionsToggle','settingsPageActions',uiPreference('panel.settings.'+activeSetting,false)===true);$('systemPreferences').hidden=activeSetting!=='advanced';$('helpPreferences').hidden=activeSetting!=='help';if(activeSetting==='advanced')renderSystemPreferences();if(activeSetting==='help')renderHelpPreferences();
   for(const b of document.querySelectorAll('[data-setting]')){const current=b.dataset.setting===activeSetting&&activeView==='settings';b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
   $('editorTool').hidden=activeSetting!=='editor';
   if(activeSetting==='editor')editorSettings().catch(fail);
@@ -656,18 +656,31 @@ function renderSystemPreferences(){
  runtime.grid.append(select('万物同源刷新间隔','仅刷新任务运行状态，不改变实时同步的远程检测间隔。',[3,5,10,15,30,60].map(x=>[x,x+' 秒']),p.unifiedRefreshSeconds,v=>saveSystemPreference('unifiedRefreshSeconds',Number(v))));
  
   const reset=card('恢复默认设置','仅恢复当前浏览器的界面偏好、窗口尺寸、列表分页及折叠状态，不删除任务、连接、认证信息或其他业务配置。','reset');
- const ra=el('div',undefined,'actions systemPrefActions');ra.append(button('一键恢复默认设置',async()=>{if(!await uiConfirm('恢复所有系统界面偏好并刷新页面？任务、账号、Token、文件、终端命令及业务配置不会被删除。',{title:'恢复默认设置',confirmText:'恢复默认',tone:'warning'}))return;await ensureSaved();await clearSystemLayout();for(const key of [systemPrefsKey,'ipsync.contextHelp.v1','ip-sync-theme','ipsync.themePalette','ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup'])localStorage.removeItem(key);for(const key of Object.keys(localStorage))if(key.startsWith('ipsync.pageSize.'))localStorage.removeItem(key);location.reload();},'danger'));reset.card.append(ra);
+ const ra=el('div',undefined,'actions systemPrefActions');ra.append(button('一键恢复默认设置',async()=>{if(!await uiConfirm('恢复所有系统界面偏好并刷新页面？任务、账号、Token、文件、终端命令及业务配置不会被删除。',{title:'恢复默认设置',confirmText:'恢复默认',tone:'warning'}))return;await ensureSaved();await window.ipHelp?.resetSettings();await clearSystemLayout();for(const key of [systemPrefsKey,'ipsync.contextHelp.v1','ip-sync-theme','ipsync.themePalette','ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup'])localStorage.removeItem(key);for(const key of Object.keys(localStorage))if(key.startsWith('ipsync.pageSize.'))localStorage.removeItem(key);location.reload();},'danger'));reset.card.append(ra);
 }
 
 
+let helpFoldAll=()=>{};
+window.addEventListener('ipHelpSettingsChanged',()=>{const mount=$('helpPreferences');if(activeView==='settings'&&activeSetting==='help'&&mount&&!mount.hidden&&!mount.inert)renderHelpPreferences(mount.querySelector('.systemPrefHelpSearch')?.value||'',mount.querySelector('.systemPrefHelpItemList')?.scrollTop||0);});
 function renderHelpPreferences(searchValue='',itemScroll=0){
- const mount=$('helpPreferences');if(!mount)return;mount.replaceChildren();
+ const mount=$('helpPreferences');if(!mount)return;
+ const oldScrolls=['.systemPrefHelpNavList','.systemPrefHelpModuleList'].map(sel=>mount.querySelector(sel)?.scrollTop||0);
+ mount.replaceChildren();helpFoldAll=()=>{};
  const helpApi=window.ipHelp;
  if(!helpApi){mount.append(el('p','帮助组件正在加载，请稍后刷新。','muted'));return;}
- let hp=helpApi.getSettings();
+ const status=helpApi.getStatus();
+ if(status.error){const error=el('div',undefined,'helpPrefStatus');error.append(el('span','服务器帮助设置读取或保存失败：'+status.error),button('重新读取',()=>helpApi.reloadSettings()));mount.append(error);}
+ if(!status.loaded){if(!status.error)mount.append(el('p','正在读取服务器帮助设置…','muted'));return;}
+ let hp=helpApi.getSettings();const foldKeys=[];
+ function fold(panel,heading,body,key){
+  foldKeys.push(key);const expanded=hp.folds[key]!==false;
+  body.hidden=!expanded;panel.classList.toggle('systemPrefCollapsed',!expanded);
+  const b=button(expanded?'收起':'展开',()=>updateHelp(p=>{p.folds[key]=!expanded;}),'secondary systemPrefFold');
+  b.setAttribute('aria-expanded',String(expanded));body.id='help-fold-'+key.replace(/[^a-zA-Z0-9._-]/g,'-');b.setAttribute('aria-controls',body.id);heading.append(b);
+ }
  function card(title,desc,key){
   const panel=el('section',undefined,'panel systemPrefCard helpPrefCard'),heading=el('div',undefined,'systemPrefHeading'),intro=el('div',undefined,'systemPrefIntro'),body=el('div',undefined,'systemPrefBody'),grid=el('div',undefined,'systemPrefGrid');
-  intro.append(el('h3',title),el('p',desc,'muted'));heading.append(intro);body.append(grid);panel.append(heading,body);mount.append(panel);return {card:body,grid};
+  intro.append(el('h3',title),el('p',desc,'muted'));heading.append(intro);body.append(grid);panel.append(heading,body);mount.append(panel);fold(panel,heading,body,key);return {card:body,grid};
  }
  function helpToggle(label,desc,value,change,disabled=false){
   const wrap=el('label',undefined,'systemPrefToggle helpPrefToggle'),info=el('div'),input=el('input');
@@ -680,19 +693,23 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
   input.type='checkbox';input.className='switchControl';input.setAttribute('role','switch');input.checked=!!value;input.disabled=!!disabled;
   wrap.append(name,input);input.addEventListener('change',()=>updateHelp(change));return wrap;
  }
- function updateHelp(change){
-  const search=mount.querySelector('.systemPrefHelpSearch')?.value||searchValue;
-  const scroll=mount.querySelector('.systemPrefHelpItemList')?.scrollTop||itemScroll;
-  const next=helpApi.getSettings();change(next);hp=helpApi.setSettings(next);
-  renderHelpPreferences(search,scroll);
+ async function updateHelp(change,reset=false){
+  if(mount.inert)return;
+  const search=mount.querySelector('.systemPrefHelpSearch')?.value??searchValue;
+  const scroll=mount.querySelector('.systemPrefHelpItemList')?.scrollTop??itemScroll;
+  mount.inert=true;
+  try{const next=helpApi.getSettings();if(reset)hp=await helpApi.resetSettings();else{change(next);hp=await helpApi.setSettings(next);}if(reset)notice('帮助设置已恢复默认，全部帮助重新开启。');}
+  catch(e){notice('帮助设置未保存：'+e.message,true);}
+  finally{mount.inert=false;renderHelpPreferences(search,scroll);}
  }
+ helpFoldAll=expanded=>updateHelp(p=>{for(const key of foldKeys)p.folds[key]=expanded;});
  const all=hp.enabled;
  const globalHelp=card('全局帮助开关','统一控制所有页面、模块导航、弹窗和独立编辑窗口的功能说明。关闭后所有子开关显示为关闭且暂不可单独启用；原有子项设置会保留，重新开启后恢复。','contextHelp');
  globalHelp.grid.append(helpToggle('启用全局帮助','关闭后整个程序不再显示任何帮助问号。',hp.enabled,p=>p.enabled=!p.enabled));
  const resetHelp=el('div',undefined,'actions systemPrefActions');
  resetHelp.append(button('恢复全部帮助默认设置',async()=>{
   if(!await uiConfirm('将所有帮助开关恢复为开启状态，并清除导航、模块及单项说明的自定义关闭设置？',{title:'恢复帮助默认设置',confirmText:'恢复默认'}))return;
-  helpApi.resetSettings();renderHelpPreferences();notice('帮助设置已恢复默认，全部帮助重新开启。');
+  await updateHelp(()=>{},true);
  }));
  globalHelp.card.append(resetHelp);
  const navHelp=card('左侧功能导航栏','单独控制左侧主导航及展开子项的帮助问号，不影响对应模块内部的顶部导航和页面说明。','contextHelpNav');
@@ -710,13 +727,13 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
  const helpModules=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.help','帮助设置'],['logsView','运行日志'],['externalEditor','独立文件编辑窗口']];
  const moduleList=el('div',undefined,'systemPrefHelpModuleList');
  for(const [key,label] of helpModules){
-  const row=el('div',undefined,'systemPrefHelpModuleRow'),head=el('strong',label),controls=el('div',undefined,'systemPrefHelpModuleControls'),state=hp.modules[key]||{},parentOn=all&&hp.modulesEnabled,enabled=parentOn&&state.enabled!==false;
+  const row=el('div',undefined,'systemPrefHelpModuleRow helpPrefModuleRow'),heading=el('div',undefined,'helpPrefModuleHeading'),head=el('strong',label),controls=el('div',undefined,'systemPrefHelpModuleControls'),state=hp.modules[key]||{},parentOn=all&&hp.modulesEnabled,enabled=parentOn&&state.enabled!==false;
   controls.append(
    compactHelpSwitch('模块',enabled,p=>{p.modules[key]={...(p.modules[key]||{}),enabled:!enabled};},!parentOn),
    compactHelpSwitch('顶部导航',enabled&&state.topNav!==false,p=>{p.modules[key]={...(p.modules[key]||{}),topNav:!(state.topNav!==false)};},!parentOn||!enabled),
    compactHelpSwitch('页面显示',enabled&&state.page!==false,p=>{p.modules[key]={...(p.modules[key]||{}),page:!(state.page!==false)};},!parentOn||!enabled)
   );
-  row.append(head,controls);moduleList.append(row);
+  heading.append(head);row.append(heading,controls);fold(row,heading,controls,'module.'+key);moduleList.append(row);
  }
  moduleHelp.card.append(moduleList);
  const dialogHelp=card('弹窗帮助','独立控制新增、编辑、确认、文件选择、记录组及其他弹窗中的功能说明。','contextHelpDialogs');
@@ -741,6 +758,7 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
  }
  itemSearch.addEventListener('input',()=>{const q=itemSearch.value.trim().toLocaleLowerCase();for(const row of itemList.children)row.hidden=!!q&&!row.dataset.search.includes(q);});
  itemHelp.card.append(itemList);const q=itemSearch.value.trim().toLocaleLowerCase();for(const row of itemList.children)row.hidden=!!q&&!row.dataset.search.includes(q);itemList.scrollTop=itemScroll;
+ for(const [i,sel] of ['.systemPrefHelpNavList','.systemPrefHelpModuleList'].entries()){const list=mount.querySelector(sel);if(list)list.scrollTop=oldScrolls[i];}
 }
 
 function uiPreference(key,fallback=null){try{const data=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');return Object.hasOwn(data,key)?data[key]:fallback;}catch(_){return fallback;}}
@@ -1464,7 +1482,7 @@ function theme(dark){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.5 0 0 1 9.7 3
 let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark');let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);applySystemPreferences();initNavigation();setupOverviewCollapse();selectOverviewPage(sessionRead('overviewGroup'),false);for(const id of ['tasks','dnsTasks','statusList','dnsStatusList']){const node=$(id);new MutationObserver(()=>paginateRendered(node)).observe(node,{childList:true});}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go)));
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
-on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='advanced'){renderSystemPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
+on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='advanced'){renderSystemPreferences();return;}if(key==='help'){await window.ipHelp?.reloadSettings();renderHelpPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}if(activeSetting==='help'){return helpFoldAll(i===0);}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
   const next=tab.dataset.logCategory;
   if(next==='unified'&&logCategory==='unified'){logUnifiedExpanded=!logUnifiedExpanded;drawLogs();return;}
   logCategory=next;logUnifiedExpanded=next==='unified';
