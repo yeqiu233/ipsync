@@ -290,4 +290,5 @@
  observer.observe(document.body,{childList:true,subtree:true,characterData:true});
  queue(document.body);
  window.ipHelp={refresh:()=>queue(document.body),close:hide,getSettings:copySettings,setSettings,getCatalog:catalogList,resetSettings:()=>setSettings(defaultSettings())};
+ window.dispatchEvent(new Event('ipHelpReady'));
 })();
