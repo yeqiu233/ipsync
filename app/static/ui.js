@@ -763,9 +763,12 @@ function uiFlushWindowLayouts(){
 async function uiLoadWindowLayouts(){
  try{
   const response=await api('/api/ui-layout'),remote=response&&response.windows&&typeof response.windows==='object'?response.windows:{};
-  const local=readSystemLayout(),migrate={};
-  for(const [key,value] of Object.entries(local))if(uiIsWindowLayoutKey(key)&&value&&typeof value==='object'&&!Object.hasOwn(remote,key))migrate[key]=value;
-  Object.assign(local,remote);
+  const local=readSystemLayout(),migrate={},deleted=new Set();
+  for(const [key,value] of Object.entries(local))if(uiIsWindowLayoutKey(key)){
+   if(value===null){deleted.add(key);if(Object.hasOwn(remote,key))uiWindowLayoutPending.set(key,null);delete local[key];}
+   else if(value&&typeof value==='object'&&!Object.hasOwn(remote,key))migrate[key]=value;
+  }
+  for(const [key,value] of Object.entries(remote))if(!deleted.has(key))local[key]=value;
   localStorage.setItem(uiPrefsKey,JSON.stringify(local));
   for(const [key,value] of Object.entries(migrate))uiWindowLayoutPending.set(key,value);
  }catch(_){}
