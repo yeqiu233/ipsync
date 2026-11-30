@@ -32,6 +32,7 @@ import share_links
 import command_library
 import editor_bridge
 import update_manager
+import ui_layout_store
 import mimetypes
 import secrets
 from http.cookies import SimpleCookie
@@ -1344,6 +1345,7 @@ class Console:
 def make_handler(console, username, password):
     expected = ('Basic ' + base64.b64encode((username + ':' + password).encode()).decode()).encode()
     session_path = Path(console.data)/'web-sessions.json'
+    window_layouts = ui_layout_store.WindowLayoutStore(Path(console.data)/'ui-window-layouts.json')
     def session_key(token):
         return hmac.new(expected, token.encode(), hashlib.sha256).hexdigest() if token else ''
     try:
@@ -1602,6 +1604,7 @@ def make_handler(console, username, password):
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
                     page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
                     self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8', csp=page_csp)
+                elif path == '/api/ui-layout': self.send(200, window_layouts.read())
                 elif path == '/api/status': self.send(200, console.snapshot())
                 elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary())
@@ -1660,6 +1663,7 @@ def make_handler(console, username, password):
                         if not valid():raise core.SyncError('请使用网页登录')
                         bridge.assets.ensure();self.send(200,bridge.assets.status())
                     else:self.send(200,terminals.handle(sid,obj,valid))
+                elif path == '/api/ui-layout': self.send(200, window_layouts.update(obj))
                 elif path == '/api/instances': self.send(200, instance_registry(console,obj))
                 elif path == '/api/config': self.send(200, console.save(obj))
                 elif path == '/api/system-update':
