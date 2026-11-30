@@ -227,7 +227,7 @@ async function view(name,setting){
   const unifiedMode=unifiedViewRoutes[name];
   for(const key of Object.keys(titles)){if(!Object.hasOwn(unifiedViewRoutes,key))$(key).hidden=key!==name;}
   $('unifiedView').hidden=!unifiedMode;
-  if(unifiedMode){toggleUnifiedNav(true);sessionWrite('unifiedTab',unifiedMode);$('unifiedPageTitle').textContent=titles[name];}
+  if(unifiedMode){toggleUnifiedNav(true);sessionWrite('unifiedTab',unifiedMode);}
   document.querySelectorAll('.nav[data-view]').forEach(b=>{const current=b.dataset.view===name;b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   if(name==='settings'){toggleSettingsNav(true);selectSettingPage(nextSetting);}else for(const b of document.querySelectorAll('[data-setting]')){b.classList.remove('active');b.removeAttribute('aria-current');}
   drawNavigation();dismissOverlay();window.scrollTo(0,0);
