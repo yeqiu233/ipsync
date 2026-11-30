@@ -39,6 +39,7 @@ assert.ok(taskEditor.indexOf("d.classList.add('modernTaskDialog'") < taskEditor.
 const editorModal = ui.slice(ui.indexOf('function editorModal('), ui.indexOf('function editorField(', ui.indexOf('function editorModal(')));
 assert.ok(editorModal.indexOf('d.classList.add(...classes)') < editorModal.indexOf('d.showModal()'), 'editor modal semantic classes are applied before opening');
 assert.ok(ui.includes("false,'groupManagerDialog'"), 'group manager uses a shared semantic type');
+assert.ok(ui.includes("false,'connectionTestDialog'"), 'WebDAV and GitHub connection tests share one semantic type');
 assert.ok(ui.includes("false,'fmShareDialog'"), 'file sharing uses a shared semantic type');
 assert.ok(ui.includes("false,'fmRemoteUploadDialog'"), 'remote upload uses a shared semantic type');
 assert.ok(server.includes("false,'serverEditDialog'"), 'server editor uses a shared semantic type');

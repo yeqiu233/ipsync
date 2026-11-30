@@ -111,7 +111,7 @@ function connectionPanel(service,panel,profileId='default',inlineActions=null){
   const pageStatus=el('span','未检测','tag connectionStatus'),test=button('检测连接',async()=>{
     let status=pageStatus,results=pageResults;
     if(inlineActions){
-      const {d,body,footer:dialogFooter}=editorModal(service==='webdav'?'WebDAV 连接检测':'GitHub 连接检测',service==='webdav'?'使用当前填写的地址及账号密码检测连接。':'使用当前配置执行只读检测，不修改仓库。');
+      const {d,body,footer:dialogFooter}=editorModal(service==='webdav'?'WebDAV 连接检测':'GitHub 连接检测',service==='webdav'?'使用当前填写的地址及账号密码检测连接。':'使用当前配置执行只读检测，不修改仓库。',false,'connectionTestDialog');
       status=el('span','未检测','tag connectionStatus');status.setAttribute('role','status');
       results=el('div',undefined,'connectionDialogResults');results.setAttribute('aria-live','polite');
       body.append(status,results);dialogFooter.append(button('关闭',()=>d.close(),'primary'));
