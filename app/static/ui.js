@@ -692,7 +692,7 @@ function renderSystemPreferences(){
   }
 
   const reset=card('恢复默认设置','仅恢复当前浏览器的界面偏好、窗口尺寸、列表分页及折叠状态，不删除任务、连接、认证信息或其他业务配置。','reset');
- const ra=el('div',undefined,'actions systemPrefActions');ra.append(button('一键恢复默认设置',async()=>{if(!await uiConfirm('恢复所有系统界面偏好并刷新页面？任务、账号、Token、文件、终端命令及业务配置不会被删除。',{title:'恢复默认设置',confirmText:'恢复默认',tone:'warning'}))return;await ensureSaved();clearSystemLayout();for(const key of [systemPrefsKey,'ip-sync-theme','ipsync.themePalette','ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup'])localStorage.removeItem(key);for(const key of Object.keys(localStorage))if(key.startsWith('ipsync.pageSize.'))localStorage.removeItem(key);location.reload();},'danger'));reset.card.append(ra);
+ const ra=el('div',undefined,'actions systemPrefActions');ra.append(button('一键恢复默认设置',async()=>{if(!await uiConfirm('恢复所有系统界面偏好并刷新页面？任务、账号、Token、文件、终端命令及业务配置不会被删除。',{title:'恢复默认设置',confirmText:'恢复默认',tone:'warning'}))return;await ensureSaved();clearSystemLayout();for(const key of [systemPrefsKey,'ipsync.contextHelp.v1','ip-sync-theme','ipsync.themePalette','ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup'])localStorage.removeItem(key);for(const key of Object.keys(localStorage))if(key.startsWith('ipsync.pageSize.'))localStorage.removeItem(key);location.reload();},'danger'));reset.card.append(ra);
 }
 
 function uiPreference(key,fallback=null){try{const data=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');return Object.hasOwn(data,key)?data[key]:fallback;}catch(_){return fallback;}}
