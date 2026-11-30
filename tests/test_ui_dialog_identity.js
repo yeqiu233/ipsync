@@ -167,8 +167,8 @@ const fmSelectConnection=async(service,connection)=>{if(fmState.busy)throw Error
  console.log('UI dialog and initial file storage selection regression tests passed');
 })().catch(err=>{console.error(err);process.exitCode=1;});
 
-assert.ok(css.includes('#dnsTasks{row-gap:max(3px,calc(var(--card-gap,8px)*.65 - 1px))}'));
-assert.ok(css.includes('#dnsTasks>.task .taskCardInfo{padding-block:5px;row-gap:4px}'));
-assert.ok(css.includes('#dnsTasks>.task .taskCardDetails{padding-block:6px;row-gap:5px}'));
-assert.ok(css.includes('#dnsTasks>.task .taskCardMetrics>.ipMetric{padding-block:4px;gap:2px}'));
-assert.ok(css.includes('#dnsTasks>.task .taskCardFooter{padding-block:7px;row-gap:4px}'));
+assert.ok(css.includes('#dnsTasks{row-gap:max(3.5px,calc(var(--card-gap,8px)*.65 - .5px))}'));
+assert.ok(css.includes('#dnsTasks>.task .taskCardInfo{padding-block:5.5px;row-gap:4.5px}'));
+assert.ok(css.includes('#dnsTasks>.task .taskCardDetails{padding-block:6.5px;row-gap:5.5px}'));
+assert.ok(css.includes('#dnsTasks>.task .taskCardMetrics>.ipMetric{padding-block:4.5px;gap:2.5px}'));
+assert.ok(css.includes('#dnsTasks>.task .taskCardFooter{padding-block:7.5px;row-gap:4.5px}'));
