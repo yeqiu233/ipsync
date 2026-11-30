@@ -171,7 +171,7 @@ function notice(msg,error=false){
 function fail(e){notice(e.message || String(e),true);}
 function on(id,fn){$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));}
 function button(text,fn,cls='secondary'){const b=el('button',text,cls);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));return b;}
-const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',advanced:'系统设置'};
+const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',advanced:'系统设置',help:'帮助设置'};
 let activeSetting='webdav';
 const navMedia=matchMedia('(min-width: 901px)');
 let navPinned=true,navDrawerOpen=false;
@@ -207,9 +207,9 @@ function initNavigation(){initFloatingNav();
 function setModuleExpanded(buttonId,panelId,expanded){const b=$(buttonId),p=$(panelId);p.hidden=!expanded;b.setAttribute('aria-expanded',String(expanded));b.querySelector('span').textContent=expanded?'▴':'▾';b.classList.toggle('active',expanded);}
 const settingModuleActions={webdav:['添加连接组',''],github:['添加连接组',''],cloudflare:['添加连接组',''],server:['添加服务器',''],monitor:['',''],editor:['',''],advanced:['全部展开','全部收起'],update:['检查更新','立即升级']};
 function settingActionTarget(key,index){if(['webdav','github','cloudflare'].includes(key))return document.querySelector('#globals>[data-profile-service="'+key+'"] .profileAdd');if(key==='server')return $('serverManage');if(key==='advanced')return $(index===0?'importConfig':'exportConfig');if(key==='update')return $(index===0?'updateCheck':'updateInstall');return null;}
-function drawSettingModule(){ $('settingsOverviewRefresh').textContent=settingTitles[activeSetting];const labels=settingModuleActions[activeSetting]||[];for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries()){const b=$(id);b.hidden=!labels[i];b.textContent=labels[i]||'';} $('settingsSaveAction').hidden=['editor','server','update','advanced'].includes(activeSetting);$('settingsActionsToggle').hidden=false;const toggle=$('settingsActionsToggle');toggle.firstChild.textContent=activeSetting==='advanced'?'模块管理 ':'配置管理 ';}
+function drawSettingModule(){ $('settingsOverviewRefresh').textContent=settingTitles[activeSetting];const labels=settingModuleActions[activeSetting]||[];for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries()){const b=$(id);b.hidden=!labels[i];b.textContent=labels[i]||'';} $('settingsSaveAction').hidden=['editor','server','update','advanced','help'].includes(activeSetting);$('settingsActionsToggle').hidden=activeSetting==='help';if(activeSetting==='help')$('settingsPageActions').hidden=true;const toggle=$('settingsActionsToggle');toggle.firstChild.textContent=activeSetting==='advanced'?'模块管理 ':'配置管理 ';}
 function selectSettingPage(key){
-  activeSetting=Object.hasOwn(settingTitles,key)?key:'webdav';$('settings').dataset.settingPage=activeSetting;sessionWrite('settingsPage',activeSetting);drawSettingModule();setModuleExpanded('settingsActionsToggle','settingsPageActions',uiPreference('panel.settings.'+activeSetting,false)===true);$('systemPreferences').hidden=activeSetting!=='advanced';if(activeSetting==='advanced')renderSystemPreferences();
+  activeSetting=Object.hasOwn(settingTitles,key)?key:'webdav';$('settings').dataset.settingPage=activeSetting;sessionWrite('settingsPage',activeSetting);drawSettingModule();setModuleExpanded('settingsActionsToggle','settingsPageActions',uiPreference('panel.settings.'+activeSetting,false)===true);if(activeSetting==='help')$('settingsPageActions').hidden=true;$('systemPreferences').hidden=activeSetting!=='advanced';$('helpPreferences').hidden=activeSetting!=='help';if(activeSetting==='advanced')renderSystemPreferences();if(activeSetting==='help')renderHelpPreferences();
   for(const b of document.querySelectorAll('[data-setting]')){const current=b.dataset.setting===activeSetting&&activeView==='settings';b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
   $('editorTool').hidden=activeSetting!=='editor';
   if(activeSetting==='editor')editorSettings().catch(fail);
@@ -699,8 +699,8 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
  const helpNavItems=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedSidebarNav','万物同源（分组入口）'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settingsNav','高级设置（分组入口）'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.help','帮助设置'],['logsView','运行日志']];
  const navList=el('div',undefined,'systemPrefHelpNavList');
  for(const [key,label] of helpNavItems){
-  const row=el('div',undefined,'systemPrefHelpNavRow');
-  row.append(el('span',label),compactHelpSwitch('显示帮助',all&&hp.leftNav&&hp.navItems[key]!==false,p=>{p.navItems[key]=!p.navItems[key];},!all||!hp.leftNav));
+  const row=el('div',undefined,'systemPrefHelpNavRow'),enabled=all&&hp.leftNav&&hp.navItems[key]!==false;
+  row.append(el('span',label),compactHelpSwitch('显示帮助',enabled,p=>{p.navItems[key]=!enabled;},!all||!hp.leftNav));
   navList.append(row);
  }
  navHelp.card.append(navList);
