@@ -2492,3 +2492,10 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace)>.decisionShell
  max-height:calc(var(--dialog-vh,100dvh) - 190px);
  overflow:auto;
 }
+
+
+/* V1.12.67 · SSH file manager restores clickable breadcrumbs and hover-to-copy. */
+#terminalView .termFileWorkspace .fmCopyPath{display:grid!important;opacity:0;transition:opacity .15s ease;pointer-events:none}
+#terminalView .termFileWorkspace .fmAddress:hover .fmCopyPath,
+#terminalView .termFileWorkspace .fmAddress:focus-within .fmCopyPath{opacity:1;pointer-events:auto}
+@media(hover:none){#terminalView .termFileWorkspace .fmCopyPath{opacity:1;pointer-events:auto}}

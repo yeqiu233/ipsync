@@ -50,4 +50,20 @@ const decisionFit = css.slice(css.lastIndexOf('/* V1.12.66 · confirmation dialo
 assert.ok(decisionFit.includes('>.decisionShell{') && decisionFit.includes('flex:0 0 auto;'), 'confirmation shell must not stretch to the dialog max height');
 assert.ok(decisionFit.includes('>.decisionShell>.decisionBody{') && decisionFit.includes('flex:0 1 auto;'), 'confirmation body must size to its content and only scroll when necessary');
 assert.ok(decisionFit.includes('max-height:calc(var(--dialog-vh,100dvh) - 190px)'), 'long confirmation messages remain scrollable within the viewport');
-console.log('UI dialog identity and intrinsic sizing regression tests passed');
+
+const crumbStart = ui.indexOf('function fmCrumbs()');
+const crumbEnd = ui.indexOf('function fmDrawConnections()', crumbStart);
+const crumbCode = ui.slice(crumbStart, crumbEnd);
+assert.ok(crumbCode.includes("$('fmAddressInput').hidden=true;nav.hidden=false;"), 'SSH file manager must show clickable breadcrumb navigation');
+assert.ok(crumbCode.includes("button(part,()=>fmNavigate(p),'fmCrumb')"), 'each path segment must navigate to its folder');
+const addressStart = ui.indexOf('function editAddress()');
+const addressEnd = ui.indexOf('fmBindContextGestures', addressStart);
+const addressCode = ui.slice(addressStart, addressEnd);
+assert.ok(addressCode.includes("function finishAddress(){ $('fmAddressInput').hidden=true;$('fmBreadcrumb').hidden=false;"), 'editing a path must return to breadcrumb mode on blur or Enter');
+assert.ok(addressCode.includes("address.insertBefore(history,$('fmCopyPath'))"), 'SSH path history stays before the copy control at the far right');
+const sshAddressCss = css.slice(css.lastIndexOf('/* V1.12.67 · SSH file manager restores clickable breadcrumbs'));
+assert.ok(sshAddressCss.includes('.fmCopyPath{display:grid!important;opacity:0;'), 'SSH copy button is available but hidden until hover');
+assert.ok(sshAddressCss.includes('.fmAddress:hover .fmCopyPath'), 'hovering the address reveals the copy button');
+assert.ok(sshAddressCss.includes('@media(hover:none)'), 'touch devices keep the copy button visible');
+
+console.log('UI dialog, intrinsic sizing, and SSH breadcrumb regression tests passed');
