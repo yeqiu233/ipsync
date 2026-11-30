@@ -22,7 +22,7 @@ class ArchiveSettingsDialogTests(unittest.TestCase):
         self.assertIn("openArchiveSettingsDialog('多目标上传（选填）'", SOURCE)
         self.assertIn("openArchiveSettingsDialog('VPS 备份执行命令（高级）'", SOURCE)
         self.assertIn("taskSettingButton(title,summary,open,icon)", SOURCE)
-        self.assertIn("body.append(archiveSettingsTiles)", SOURCE)
+        self.assertIn("body.append(archiveSettingsHeading,archiveSettingsTiles)", SOURCE)
         self.assertIn("if(!archiveSettingsTiles?.isConnected)return", SOURCE)
 
 
