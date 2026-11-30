@@ -24,6 +24,18 @@
   }
   return null;
  }
+ function inlineDescription(anchor){
+  const field=anchor.closest('.field,.systemPrefField,.systemPrefToggle,.taskRunSwitchInfo');
+  if(field)return field.querySelector('small:not(.ipHelpTrigger)');
+  if(anchor.matches('h2,h3,h4')){
+   const next=anchor.nextElementSibling;
+   if(next?.matches('p.muted'))return next;
+  }
+  return null;
+ }
+ function keepInline(text){
+  return /慎用|警告|风险|危险|不可恢复|确认|禁止|仅限|删除|覆盖|停止|失败|保护|密钥|凭据|Token|不会自动|不支持|不应|校验|原记录|保留原|清理|回滚/i.test(text||'');
+ }
  function nameOf(anchor){
   if(anchor.matches('.taskSettingTile'))return normalize(anchor.querySelector('.taskSettingInfo strong')?.textContent);
   if(anchor.matches('.nav,.navParent'))return normalize(anchor.querySelector('span')?.textContent);
@@ -134,9 +146,9 @@
   const extra=contextDescription(anchor)?.summary||'';
   const supplement=extra&&extra!==data.summary&&extra!==data.detail?extra:'';
   const info={anchor,trigger:q,name,data,wrapper:null,supplement,moved:null};
-  if(anchor.matches('.systemPrefField>strong,.systemPrefToggle strong')){
-   const description=anchor.closest('.systemPrefField,.systemPrefToggle')?.querySelector('small');
-   if(description&&extra){description.classList.add('ipHelpMoved');info.moved=description;}
+  const description=inlineDescription(anchor);
+  if(description&&extra&&!keepInline(description.textContent)){
+   description.classList.add('ipHelpMoved');info.moved=description;
   }
   anchors.set(anchor,info);byTrigger.set(q,info);attached.add(info);
   if(anchor.matches('button')){
@@ -173,6 +185,8 @@
  }
  close.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();hide();});
  panel.addEventListener('pointerenter',()=>clearTimers());
+ panel.addEventListener('focusin',()=>clearTimers());
+ panel.addEventListener('focusout',later);
  panel.addEventListener('pointerleave',later);
  panel.addEventListener('click',e=>e.stopPropagation());
  document.addEventListener('pointerdown',e=>{
@@ -185,6 +199,7 @@
  document.addEventListener('close',e=>{if(active&&active.trigger.closest('dialog')===e.target)hide();},true);
  window.addEventListener('resize',()=>{if(active)place();});
  window.visualViewport?.addEventListener('resize',()=>{if(active)place();});
+ window.visualViewport?.addEventListener('scroll',()=>{if(active)place();});
  const observer=new MutationObserver(records=>{
   for(const r of records){
    if(panel.contains(r.target)||r.target===panel||r.target.closest?.('.ipHelpTrigger'))continue;
