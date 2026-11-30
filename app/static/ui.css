@@ -2631,3 +2631,13 @@ dialog.updateConfirmDialog .decisionActions{padding:10px 20px}
 #updateReleaseNotes{grid-column:1/-1;min-width:0;padding:10px 12px;background:var(--surface2);border:1px solid var(--line);border-radius:8px}
 #updateReleaseNotes[hidden]{display:none!important}
 #updateReleaseNotes h3{margin:0}
+
+/* Task and DNS pagination matches the surrounding card surfaces. */
+#tasksView > #tasks + .listPager,
+#dnsView > #dnsTasks + .listPager {
+  margin-top: var(--card-gap, 12px);
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius, 10px);
+  box-shadow: var(--shadow);
+  box-sizing: border-box;
+}
