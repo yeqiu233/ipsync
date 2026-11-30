@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 import unified_sync as u
 import unified_stream as s
 
