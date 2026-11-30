@@ -2766,3 +2766,23 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 /* Global layout snapshots are distinct from per-page templates. */
 #layoutPreferences .spacingGlobalProfiles{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:var(--card-radius,10px);background:var(--surface2)}
 .spacingGlobalProfiles h3,.spacingGlobalProfiles p{margin:0}
+
+
+/* Module layout: responsive dimensions are scoped to the main page. */
+.spacingEditTabs{padding-bottom:4px;border-bottom:1px solid var(--line)}
+.spacingCanvasMetrics,.spacingCanvasBlock{width:var(--demo-moduleWidth,100%);max-width:100%;box-sizing:border-box;align-self:center}
+.spacingCanvasMetrics{grid-template-columns:repeat(auto-fill,minmax(min(100%,max(var(--demo-minCard,38px),calc(100% / var(--demo-columns,2) - 3px))),1fr))}
+.spacingCanvasMetrics>div{min-height:var(--demo-cardHeight,0px)}
+.spacingCanvasBlock{min-height:var(--demo-moduleHeight,0px)}
+.spacingCanvasRows>div{min-height:var(--demo-rowHeight,0px)}
+/* A narrow status module can become a card list even on a wide monitor. */
+@container spacing-status (max-width:880px){
+ #statusPanel .statusModule .tableHead{display:none!important}
+ #statusPanel .statusModule .stateRow{grid-template-columns:repeat(2,minmax(0,1fr))!important;align-items:start}
+ #statusPanel .statusModule .stateName,#statusPanel .statusModule .stateFinished,#statusPanel .statusModule .stateRow>.actions{grid-column:1/-1!important}
+ #statusPanel .statusModule .ipMetricLabel{display:block!important}
+ #statusPanel .statusModule .stateRow>.actions{flex-wrap:wrap;justify-content:flex-start}
+}
+
+@container spacing-editor (max-width:850px){.spacingEditorGrid{grid-template-columns:1fr!important}.spacingPreview{position:static;grid-row:1}}
+@container spacing-editor (max-width:480px){.spacingField{grid-template-columns:minmax(0,1fr) 58px auto!important;gap:5px}.spacingField>span{grid-column:1/-1}.spacingField input[type=number]{width:58px}}

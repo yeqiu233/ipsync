@@ -1316,8 +1316,8 @@ function renderQuality(){
   if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));
 }
 
-function rankCapacity(width,height,total,mobile=false,gap=0){
-  const columns=width>=680&&!mobile?2:1,rows=10,minRowHeight=mobile?46:54;
+function rankCapacity(width,height,total,mobile=false,gap=0,requestedColumns=0,requestedRowHeight=0){
+  const columns=width>=680&&!mobile&&requestedColumns!==1?2:1,rows=10,minRowHeight=Math.max(mobile?46:54,requestedRowHeight||0);
   const rowHeight=Math.max(minRowHeight,(height-(rows-1)*gap)/rows);
   return {columns,rows,size:columns*rows,rowHeight,gap};
 }
@@ -1338,10 +1338,12 @@ function drawQualityRank(){
   const bottomGap=spacingResolved(spacingRead(),mobile?'mobile':'desktop','quality','bottom').value??4;
   const rowGap=Math.max(0,parseFloat(getComputedStyle(x.rows).rowGap)||0);
   const h=Math.max(mobile?46:54,Math.floor(bottom-rowTop-pagerHeight-notes-bottomGap));
-  const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile,rowGap),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
+  const layout=spacingRead(),device=mobile?'mobile':'desktop',requestedHeight=spacingResolved(layout,device,'qualityRank','workHeight').value||0;
+  const actualHeight=requestedHeight>0?Math.min(h,requestedHeight):h;
+  const capacity=rankCapacity(x.listing.clientWidth,actualHeight,x.countries.length,mobile,rowGap,spacingResolved(layout,device,'qualityRank','rankColumns').value||0,spacingResolved(layout,device,'qualityRank','rowMinHeight').value||0),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
-  const {rowHeight,gridHeight}=rankSpacing(h,capacity);
+  const {rowHeight,gridHeight}=rankSpacing(actualHeight,capacity);
   const signature=[columns,rows,usedRows,rowHeight,gridHeight,rowGap,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   x.rows.style.setProperty('--rank-cols',String(columns));
   x.rows.style.setProperty('--rank-rows',String(Math.max(rows,usedRows)));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;

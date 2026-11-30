@@ -29,7 +29,26 @@ assert.deepEqual(profileFns.spacingPageProfile(all,'desktop','overviewSync',1),{
 assert.deepEqual(profileFns.spacingPageProfile(all,'desktop','overviewDns',1),{saved:{rowGap:9},legacy:false});
 assert.deepEqual(profileFns.spacingPageProfile(all,'desktop','qualityRank',1),{saved:{rowGap:5},legacy:true});
 assert.equal(profileFns.spacingPageProfile(all,'mobile','qualityRank',1),null);
-assert.deepEqual(profileFns.spacingPageApply('desktop','overviewSync',{saved:{rowGap:3},legacy:false}),{[b]:3,'spacing.desktop.overviewSync.rowPadding':null,'spacing.desktop.overviewSync.cardPadding':null});
+assert.deepEqual(profileFns.spacingPageApply('desktop','overviewSync',{saved:{rowGap:3},legacy:false}),{[b]:3,'spacing.desktop.overviewSync.rowPadding':null,'spacing.desktop.overviewSync.cardPadding':null,'spacing.desktop.overviewSync.moduleWidth':null,'spacing.desktop.overviewSync.moduleMinHeight':null,'spacing.desktop.overviewSync.rowMinHeight':null});
 assert.ok(!profileFns.spacingValid(p1,{navWidth:250}));
 assert.ok(!profileFns.spacingValid(p1,{rowGap:true}));
 console.log('global and page layout profiles regression passed');
+
+const geometryFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS,spacingGridTemplate,spacingGlobalSnapshot,spacingGlobalApply,spacingPageSnapshot};')(()=>({matches:false}));
+const geom={'spacing.desktop.global.moduleWidth':90,'spacing.desktop.tasksView.cardColumns':3,'spacing.desktop.tasksView.cardMinWidth':320,'spacing.desktop.tasksView.cardMinHeight':200,'spacing.mobile.tasksView.cardColumns':1,'spacing.desktop.overviewSync.moduleMinHeight':150};
+assert.ok(geometryFns.spacingValid('spacing.desktop.global.moduleWidth',90));
+assert.ok(!geometryFns.spacingValid('spacing.desktop.global.moduleWidth',101));
+assert.ok(!geometryFns.spacingValid('spacing.desktop.sidebar.cardColumns',2));
+assert.equal(geometryFns.spacingGridTemplate(3,320,300,8),'repeat(auto-fill,minmax(min(100%,max(320px,calc((100% - 16px) / 3))),1fr))');
+assert.equal(geometryFns.spacingGridTemplate(1,320,300,8),'minmax(0,1fr)');
+assert.equal(geometryFns.spacingGridTemplate(null,null,300,8),null);
+assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('max(320px,calc((100% - 16px) / 3))'));
+assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('90%'));
+assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('min-height:200px!important'));
+assert.ok(geometryFns.spacingCSS(geom,'mobile','tasksView').includes('grid-template-columns:minmax(0,1fr)'));
+assert.ok(!geometryFns.spacingCSS(geom,'desktop','dnsView').includes('min-height:200px'));
+assert.ok(geometryFns.spacingCSS(geom,'desktop','overview').includes('min-height:150px!important'));
+assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),geom);
+assert.equal(geometryFns.spacingGlobalApply(geom,{})['spacing.desktop.tasksView.cardColumns'],null);
+assert.equal(geometryFns.spacingPageSnapshot(geom,'desktop','tasksView').moduleWidth,90);
+console.log('module geometry regression passed');

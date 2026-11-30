@@ -147,6 +147,25 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             self.assertNotIn(g1, store.read()["settings"])
             self.assertEqual(store.read()["settings"][p2], {"rowGap": 9})
 
+    def test_module_geometry_is_validated_and_saved_with_layout_profiles(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = DisplayPreferencesStore(Path(root) / "prefs.json")
+            a = "spacing.desktop.global.moduleWidth"
+            b = "spacing.desktop.tasksView.cardColumns"
+            c = "spacing.mobile.qualityRank.workHeight"
+            g = "spacing.globalPreset.1"
+            p = "spacing.pagePreset.desktop.tasksView.1"
+            snapshot = {a: 90, b: 3, c: 450}
+            store.update({"action": "save", "changes": {**snapshot, g: snapshot, p: {"cardColumns": 3, "cardMinHeight": 120}}})
+            store.update({"action": "save", "changes": {a: 100, b: None}})
+            self.assertEqual(store.read()["settings"][g], snapshot)
+            self.assertEqual(store.read()["settings"][p]["cardColumns"], 3)
+            for invalid in ({a: 101}, {b: 7}, {c: -1}, {p: {"cardColumns": True}},
+                            {"spacing.desktop.sidebar.moduleWidth": 80}, {g: {b: 8}}):
+                with self.assertRaises(ValueError):
+                    store.update({"action": "save", "changes": invalid})
+            self.assertEqual(store.read()["settings"][g], snapshot)
+
     def test_invalid_values_do_not_overwrite_saved_preferences(self):
         with tempfile.TemporaryDirectory() as root:
             store = DisplayPreferencesStore(Path(root) / "prefs.json")
