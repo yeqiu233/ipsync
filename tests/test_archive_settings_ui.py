@@ -22,16 +22,17 @@ class ArchiveSettingsDialogTests(unittest.TestCase):
         self.assertIn("openArchiveSettingsDialog('多目标上传（选填）'", SOURCE)
         self.assertIn("openArchiveSettingsDialog('VPS 备份执行命令（高级）'", SOURCE)
         self.assertIn("taskSettingButton(title,summary,open,icon)", SOURCE)
-        self.assertIn("body.append(archiveSettingsHeading,archiveSettingsTiles)", SOURCE)
+        self.assertIn("body.append(taskConfigCard('备份设置',archiveSettingsTiles))", SOURCE)
         self.assertIn("if(!archiveSettingsTiles?.isConnected)return", SOURCE)
 
 
     def test_settings_tiles_are_mounted_before_the_initial_render(self):
-        mount = SOURCE.index("body.append(archiveSettingsHeading,archiveSettingsTiles);")
+        mount = SOURCE.index("body.append(taskConfigCard('备份设置',archiveSettingsTiles));")
         render = SOURCE.index("drawArchiveSettingsTiles();", mount)
         self.assertLess(mount, render, "the four settings buttons must be rendered only after their container is attached")
-        self.assertIn("archiveSettingsSectionHead", SOURCE)
-        self.assertIn("备份与上传设置", SOURCE)
+        self.assertIn("taskConfigCard('备份设置',archiveSettingsTiles)", SOURCE)
+        self.assertNotIn("备份与上传设置", SOURCE)
+        self.assertNotIn("点击下方卡片打开独立设置窗口", SOURCE)
 
     def test_original_options_and_multi_target_data_remain_connected_to_save(self):
         for token in (
@@ -62,7 +63,7 @@ class SyncSettingsDialogTests(unittest.TestCase):
         self.assertIn("gate(fields.file_workers,cap.workers,1",SOURCE)
         self.assertIn("gate(protectRecycle,cap.deleteProtection,false",SOURCE)
         self.assertIn("ep.onChange(()=>refreshSyncOptions())",SOURCE)
-        self.assertIn("body.append(heading,tiles)",SOURCE)
+        self.assertIn("body.append(taskConfigCard('同步设置',tiles))",SOURCE)
         self.assertNotIn("syncCapabilitySummary",SOURCE)
         self.assertIn("min-height:48px;height:auto",STYLE)
 

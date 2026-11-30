@@ -254,7 +254,7 @@
     ];
     archiveSettingsTiles.replaceChildren(...entries.map(([title,summary,open,icon])=>taskSettingButton(title,summary,open,icon)));
    };
-   const archiveSettingsHeading=el('div',undefined,'archiveSettingsSectionHead');archiveSettingsHeading.append(el('h3','备份与上传设置'),el('p','点击下方卡片打开独立设置窗口，点击完成后统一保存设置。','muted'));body.append(archiveSettingsHeading,archiveSettingsTiles);drawArchiveSettingsTiles();
+   body.append(taskConfigCard('备份设置',archiveSettingsTiles));drawArchiveSettingsTiles();
   }
   const syncOptions=existing?.sync_options||{},syncStable=editorField('文件最短稳定时间（秒，0关闭）','number',syncOptions.stable_seconds??2),syncExclude=multiline('排除规则（每行一个，如 *.log、cache）',(syncOptions.exclude||[]).join('\n')),remoteWatch=flag('SSH 远程实时监听（失败自动轮询）',syncOptions.remote_watch??true),syncResume=flag('SFTP 断点续传',syncOptions.resume??true),permissions=flag('传输时保留普通权限和修改时间',syncOptions.permissions??false);
   syncStable.i.min='0';syncStable.i.max='86400';syncStable.i.step='1';
@@ -271,9 +271,8 @@
    const monitoring=panel('监听与校验','SSH 监听需要 inotifywait；异常自动轮询。定时计划与事件监听互斥。检查间隔及执行方式在「定时设置」中调整。',remoteWatch.w,syncStable.w,...pick('full_seconds'));
    const exclusion=panel('文件排除规则','每行一条规则，所有同步端均生效：匹配项不参与同步或删除。',syncExclude.w);
    const commands=panel('SSH 执行命令','仅 A 端 SFTP/SSH、双端任务支持；仅手动或定时执行时运行。命令以连接用户权限执行，请使用幂等命令。',syncBefore.w,syncAfter.w,syncFailure.w,...pick('hook_timeout'));
-   const heading=el('div',undefined,'archiveSettingsSectionHead');heading.append(el('h3','同步设置'));
    const tiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles syncSettingsTiles');
-   body.append(heading,tiles);
+   body.append(taskConfigCard('同步设置',tiles));
    function protocol(ep){return ep.service==='server'?(connections.server?.find(x=>x.id===ep.profile_id)?.protocol||'unknown'):ep.service;}
    function capabilities(){
     const ref=planValue.plan_source||'legacy',scheduled=ref==='custom'||ref.startsWith('rule:')||(ref==='global'&&!!cfg?.task_plan);
