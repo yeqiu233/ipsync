@@ -677,7 +677,7 @@ function renderSystemPreferences(){
    itemHelp.grid.append(toggle('启用单项功能说明','关闭后所有单项问号隐藏；单项自定义设置会保留。',hp.itemsEnabled,v=>updateHelp(p=>p.itemsEnabled=v)));
    const itemTools=el('div',undefined,'systemPrefHelpItemTools'),itemSearch=el('input'),itemBulk=el('div',undefined,'actions systemPrefActions');
    itemSearch.type='search';itemSearch.placeholder='搜索功能名称或说明…';itemSearch.setAttribute('aria-label','搜索单项功能说明');itemSearch.className='systemPrefHelpSearch';
-   itemBulk.append(button('全部开启',()=>updateHelp(p=>{p.itemsEnabled=true;p.items={};})),button('全部关闭',()=>updateHelp(p=>{p.itemsEnabled=false;})));
+   itemBulk.append(button('全部开启',()=>{updateHelp(p=>{p.itemsEnabled=true;p.items={};});for(const row of itemList.children){const input=row.querySelector('input');if(input)input.checked=true;}}),button('全部关闭',()=>{updateHelp(p=>{p.itemsEnabled=true;p.items=Object.fromEntries(catalogItems.map(item=>[item.id,false]));});for(const row of itemList.children){const input=row.querySelector('input');if(input)input.checked=false;}}));
    itemTools.append(itemSearch,itemBulk);itemHelp.card.append(itemTools);
    const itemList=el('div',undefined,'systemPrefHelpItemList'),catalogItems=helpApi.getCatalog();
    for(const item of catalogItems){
