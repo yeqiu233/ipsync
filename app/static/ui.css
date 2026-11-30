@@ -2305,6 +2305,36 @@ dialog.windowedDialog>.dialogWindowBar>.dialogWindowFit[hidden]{display:none!imp
 .systemPrefSizeRow+.systemPrefSizeRow{border-top:1px solid var(--line)}
 .systemPrefSizeRow>div{display:grid;gap:4px;min-width:0}
 .systemPrefActions{margin-top:12px;justify-content:flex-start}
+
+.systemPrefHelpNavList,.systemPrefHelpModuleList,.systemPrefHelpItemList{display:grid;gap:0;margin-top:12px;border:1px solid var(--line);border-radius:9px;overflow:auto;max-height:420px;background:var(--surface)}
+.systemPrefHelpNavRow,.systemPrefHelpModuleRow{display:grid;grid-template-columns:minmax(120px,1fr) auto;gap:12px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);min-width:0}
+.systemPrefHelpNavRow:last-child,.systemPrefHelpModuleRow:last-child{border-bottom:0}
+.systemPrefHelpNavRow>span,.systemPrefHelpModuleRow>strong{min-width:0;overflow-wrap:anywhere;font-size:calc(12px * var(--system-font-scale,1))}
+.systemPrefHelpCheck{display:inline-flex;align-items:center;justify-content:space-between;gap:7px;min-width:0;color:var(--text);font-size:calc(11px * var(--system-font-scale,1));white-space:nowrap}
+.systemPrefHelpCheck input{flex:0 0 auto}
+.systemPrefHelpModuleControls{display:grid;grid-template-columns:repeat(3,minmax(82px,auto));gap:10px;align-items:center}
+.systemPrefHelpItemTools{display:grid;grid-template-columns:minmax(180px,1fr) auto;gap:10px;align-items:center;margin-top:12px}
+.systemPrefHelpSearch{width:100%;min-width:0;min-height:36px;border:1px solid var(--line);border-radius:7px;background:var(--surface2);color:var(--text);padding:8px 10px}
+.systemPrefHelpItemTools .systemPrefActions{margin:0}
+.systemPrefHelpItemRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);min-width:0;background:var(--surface)}
+.systemPrefHelpItemRow:last-child{border-bottom:0}
+.systemPrefHelpItemRow[hidden]{display:none!important}
+.systemPrefHelpItemText{display:grid;gap:4px;min-width:0}
+.systemPrefHelpItemText strong{font-size:calc(12px * var(--system-font-scale,1));overflow-wrap:anywhere}
+.systemPrefHelpItemText small{font-size:calc(11px * var(--system-font-scale,1));line-height:1.45;overflow-wrap:anywhere;color:var(--muted)}
+.systemPrefHelpItemText small+small{color:var(--muted)}
+
+
+@media(max-width:680px){
+ .systemPrefHelpNavRow,.systemPrefHelpModuleRow{grid-template-columns:minmax(0,1fr);gap:8px}
+ .systemPrefHelpModuleControls{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ .systemPrefHelpCheck{font-size:11px}
+ .systemPrefHelpItemTools{grid-template-columns:minmax(0,1fr)}
+ .systemPrefHelpItemTools .systemPrefActions{flex-wrap:wrap}
+ .systemPrefHelpItemRow{padding:9px}
+ .systemPrefHelpItemList{max-height:360px}
+}
+
 :root[data-system-density=compact] body{--card-gap:7px}
 :root[data-system-density=relaxed] body{--card-gap:18px}
 dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace){--system-window-width:var(--system-dialog-normal-width-custom,min(var(--system-dialog-normal-width,900px),var(--dialog-default-width,900px)));--system-window-height:var(--system-dialog-normal-height-custom,min(var(--system-dialog-normal-height,720px),var(--dialog-default-height,720px)));--dialog-fit-width:min(var(--system-window-width),var(--dialog-default-max-width,100vw),calc(100vw - 24px));--dialog-fit-height:min(var(--system-window-height),var(--dialog-default-max-height,100dvh),calc(var(--dialog-vh,100dvh) - 24px))}
