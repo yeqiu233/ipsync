@@ -2,8 +2,8 @@
 /* Contextual help for static pages and dynamic dialogs. No task API calls. */
 (()=>{
  const catalog=window.ipHelpContent||{};
- const normalize=value=>String(value||'').replace(/^[＋+]\s*/,'').replace(/\s*[▾▴›]\s*$/,'').replace(/\s+/g,' ').trim();
- const actionParents='.navlist,.navChildren,.taskPageNav,.taskPageActions,.modulePageNav,.modulePageActions,.actions,.unifiedActions,.fmPageHead,.fmDesktopActions,.termHostToolbar,.termTabBar,.logToolbar,.externalEditorFoot,.taskSettingTiles,.profileActions,.taskRunActions';
+ const normalize=value=>String(value||'').replace(/^[＋+]\s*/,'').replace(/\s*[▾▴›→]\s*$/,'').replace(/^[↑↓]\s*/,'').replace(/\s+/g,' ').trim();
+ const actionParents='.navlist,.navChildren,.taskPageNav,.taskPageActions,.modulePageNav,.modulePageActions,.actions,.unifiedActions,.fmPageHead,.fmDesktopActions,.fmToolbar,.fileManagerToolbar,.fmExchangeActions,.taskCardHeadActions,.moduleHeadingActions,.unifiedToolbar,.overviewActions,.dnsActions,.qualityToolbar,.logToolbar,.topActions,.updateActions,.editorPageActions,.terminalSettingsActions,.instanceManagerActions,.instanceFormActions,.shareRowActions,.termHostToolbar,.termTabBar,.externalEditorFoot,.taskSettingTiles,.profileActions,.taskRunActions,.mdTools,.mdViews,#moreMenu,#statusPanel>div';
  const candidate='h2,h3,h4,.field>span:first-child,.field>div:first-child>span:first-child,.check>span:not(.taskRunSwitchInfo),.taskRunSwitchInfo>strong,.systemPrefField>strong,.systemPrefToggle strong,.taskRunGroupLabel,.metricLabel,button,.taskSettingTile';
  const anchors=new WeakMap(),byTrigger=new WeakMap(),attached=new Set();
  const make=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
@@ -182,6 +182,7 @@
   if(active&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();hide();}
  },true);
  document.addEventListener('scroll',()=>{if(active)place();},true);
+ document.addEventListener('close',e=>{if(active&&active.trigger.closest('dialog')===e.target)hide();},true);
  window.addEventListener('resize',()=>{if(active)place();});
  window.visualViewport?.addEventListener('resize',()=>{if(active)place();});
  const observer=new MutationObserver(records=>{
