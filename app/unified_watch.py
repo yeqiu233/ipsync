@@ -94,3 +94,58 @@ class Watch:
             k.CancelIoEx(h,ctypes.byref(ov))
             count=t.DWORD();k.GetOverlappedResult(h,ctypes.byref(ov),ctypes.byref(count),True)
             k.CloseHandle(event);k.CloseHandle(h)
+
+
+class RemoteWatch:
+    """Optional SSH inotifywait watcher; failure leaves polling enabled."""
+    def __init__(self,cfg,data,path,recursive,callback):
+        self.cfg=cfg;self.data=data;self.path=path;self.recursive=recursive;self.callback=callback
+        self.stop=threading.Event();self.ready=False
+        self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
+    def close(self):self.stop.set()
+    def run(self):
+        import posixpath
+        import shlex
+        from server_storage import Remote
+        try:
+            with Remote(self.cfg,self.data) as remote:
+                if not remote.sftp:return
+                folder=self.path if self.recursive else self.path.rpartition('/')[0]
+                remote.verify(folder,directory=True)
+                absolute=remote.absolute(folder)
+                transport=remote.ssh.get_transport();transport.set_keepalive(15)
+                channel=transport.open_session(timeout=self.cfg['timeout'])
+                try:
+                    # No package installation or persistent agent. The remote command
+                    # only observes names; it never changes source data.
+                    command=['inotifywait','-m','-e','close_write,create,delete,moved_to,moved_from,attrib,delete_self,move_self','--format','%w%f']
+                    if self.recursive:command.append('-r')
+                    command+=['--',absolute]
+                    channel.exec_command('LC_ALL=C '+ ' '.join(shlex.quote(x) for x in command))
+                    errors=b'';pending=b''
+                    while not self.stop.is_set():
+                        if channel.recv_stderr_ready():
+                            errors=(errors+channel.recv_stderr(8192))[-16384:]
+                            if not self.ready and b'Watches established.' in errors:
+                                self.ready=True;self.callback(None)
+                        if channel.recv_ready():
+                            pending+=channel.recv(65536)
+                            if len(pending)>262144:pending=b'';self.callback(None)
+                            while b'\n' in pending:
+                                line,pending=pending.split(b'\n',1)
+                                try:
+                                    p=line.decode('utf-8')
+                                    if self.recursive:
+                                        prefix=absolute.rstrip('/')+'/'
+                                        if not p.startswith(prefix):self.callback(None);continue
+                                        rel=p[len(prefix):].rstrip('/')
+                                        self.callback(rel or None)
+                                    elif p==remote.absolute(self.path):self.callback('')
+                                except (ValueError,UnicodeError):self.callback(None)
+                        if channel.exit_status_ready() or channel.closed or not transport.is_active():break
+                        self.stop.wait(.15)
+                finally:channel.close()
+        except Exception:pass
+        finally:
+            was_ready=self.ready;self.ready=False
+            if was_ready and not self.stop.is_set():self.callback(None)
