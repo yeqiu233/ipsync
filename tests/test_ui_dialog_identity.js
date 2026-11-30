@@ -166,3 +166,9 @@ const fmSelectConnection=async(service,connection)=>{if(fmState.busy)throw Error
  const sshWindow=simulateOpen({webdav:[aSpace],server:[serverSpace]},true,{connections:null,scope:null,busy:false});await sshWindow.open();assert.equal(sshWindow.selected.length,0);
  console.log('UI dialog and initial file storage selection regression tests passed');
 })().catch(err=>{console.error(err);process.exitCode=1;});
+
+assert.ok(css.includes('#dnsTasks{row-gap:max(4px,calc(var(--card-gap,8px)*.65))}'));
+assert.ok(css.includes('#dnsTasks>.task .taskCardInfo{padding-block:6px;row-gap:5px}'));
+assert.ok(css.includes('#dnsTasks>.task .taskCardDetails{padding-block:7px;row-gap:6px}'));
+assert.ok(css.includes('#dnsTasks>.task .taskCardMetrics>.ipMetric{padding-block:5px;gap:3px}'));
+assert.ok(css.includes('#dnsTasks>.task .taskCardFooter{padding-block:8px;row-gap:5px}'));

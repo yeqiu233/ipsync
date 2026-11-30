@@ -2690,3 +2690,23 @@ dialog.windowedDialog.updateDialog>.dialogWindowResize{right:4px;bottom:4px;widt
 #statusPanel .statusPagerControls{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex:0 1 auto;flex-wrap:wrap;min-width:0;margin-left:auto}
 #statusPanel .statusPagerControls :is(select,input,button){min-height:28px;margin:0;padding-block:3px}
 @media(max-width:680px){#statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:8px 10px}#statusPanel :is(#statusList,#dnsStatusList)>.stateRow{padding-block:8px;row-gap:7px}#statusPanel .statusPagerNote{flex-basis:100%}#statusPanel .statusPagerControls{justify-content:flex-end;gap:4px}}
+
+/* Compact DNS management cards, leaving the task-management layout unchanged. */
+#dnsTasks{row-gap:max(4px,calc(var(--card-gap,8px)*.65))}
+#dnsTasks>.task .taskHead{padding-block:8px;gap:6px}
+#dnsTasks>.task .taskCardDetails{padding-block:7px;row-gap:6px}
+#dnsTasks>.task .taskCardInfo{padding-block:6px;row-gap:5px}
+#dnsTasks>.task .taskCardPair{gap:1px}
+#dnsTasks>.task .taskCardPair small{line-height:1.3}
+#dnsTasks>.task .taskCardPair span{line-height:1.35}
+#dnsTasks>.task .taskCardMetrics>.ipMetric{padding-block:5px;gap:3px}
+#dnsTasks>.task .taskCardFooter{padding-block:8px;row-gap:5px}
+@media(min-width:1360px){
+ #dnsTasks>.task .taskIdentity{flex:0 1 auto}
+ #dnsTasks>.task .taskHead{justify-content:space-between}
+ #dnsTasks>.task .taskCardDetails{align-content:center}
+}
+@media(max-width:680px){
+ #dnsTasks>.task .taskHead{padding-block:9px}
+ #dnsTasks>.task .taskCardFooter{padding-block:8px}
+}
