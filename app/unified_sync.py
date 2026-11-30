@@ -20,9 +20,10 @@ import file_manage as fm
 import task_plan
 import archive_backup
 import archive_restore
+import unified_stream
 import yaml
 from datetime import datetime
-from unified_watch import Watch
+from unified_watch import Watch, RemoteWatch
 
 LIMIT = 128 * 1024 * 1024
 MAX_ENTRIES = 1000
@@ -412,7 +413,6 @@ class Manager:
         se,p=self.endpoint_location(e);sg,q=self.endpoint_location(g)
         return se==sg and overlaps(p.casefold() if os.name=='nt' and e['service']=='local' else p,q.casefold() if os.name=='nt' and e['service']=='local' else q)
     def parallel_safe(self,a,b):
-        if a['mode']!='archive' or b['mode']!='archive':return False
         try:
             ae=self.job_endpoints(a);be=self.job_endpoints(b)
             # Local paths and VPS aliases are not provably disjoint across protocols.
@@ -507,6 +507,19 @@ class Manager:
                 if command.strip() and a['service']!='server':err('备份执行命令仅支持 VPS 源端')
                 extra[key]=command
 
+        if mode!='archive':
+            options=obj.get('sync_options',{})
+            if not isinstance(options,dict):err('实时同步设置无效')
+            result['sync_options']={}
+            for key,default in (('remote_watch',True),('resume',True),('permissions',False)):
+                value=options.get(key,default)
+                if type(value) is not bool:err('实时同步开关无效')
+                result['sync_options'][key]=value
+            seconds=options.get('stable_seconds',2)
+            if type(seconds) is not int or not 0<=seconds<=86400:err('文件稳定等待须为0至86400秒')
+            patterns=options.get('exclude',[])
+            if not isinstance(patterns,list) or len(patterns)>100 or any(not isinstance(x,str) or not x.strip() or len(x)>256 or any(ord(c)<32 for c in x) for x in patterns):err('排除规则无效，最多100项')
+            result['sync_options'].update(stable_seconds=seconds,exclude=patterns)
         if group is not None:result['group']=group
         return result
 
@@ -685,6 +698,8 @@ class Manager:
                             if self.endpoint_conflict(e,g):err('任务路径与其他万物同源任务重叠，请避免循环同步')
                 unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory'))
                 j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
+                if j['mode']!='archive' and unchanged:
+                    j['dir_baseline']=old.get('dir_baseline',{})
                 if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
                 self.jobs[ident]=j
@@ -773,6 +788,9 @@ class Manager:
                 for i,target in enumerate(targets):
                     if any(self.endpoint_conflict(target,e) for e in sources+targets[:i]):err('运行时检测到源端或目标路径重叠')
             a=connect(j['a']);b=connect(j['b'])
+            if j['mode']!='archive':
+                for endpoint in (a,b):
+                    if endpoint.kind!='local':endpoint.max_bytes=archive_backup.GITHUB_LIMIT if endpoint.kind=='github' else float('inf')
             ap,bp=j['a']['path'],j['b']['path']
             if self.same(a,b,j['a'],j['b']):err('源和目标重叠，禁止递归同步')
             mode=j['mode'];directory=j['directory']
@@ -786,39 +804,7 @@ class Manager:
                         targets.append((dest,ep['path']))
                     b=archive_backup.MultiTarget(targets,j.get('archive_mode')=='separate','.tar.gz' if a.kind=='server' else '.zip')
                 return archive_backup.execute(self,j,a,b)
-            if resolution is None:
-                result=self.targeted(j,a,b)
-                if result is not None:return result
-            ia,ib={},{}
-            full=time.time()-j.get('last_full',0)>=3600 or j.get('_force_full',False)
-            af,ad,ae=snapshot(a,ap,directory,allow_missing=mode=='twoway' or bool(j.get('baseline')) and not directory,cache=j.get('index_a'),index=ia,full=full)
-            bf,bd,be=snapshot(b,bp,directory,allow_missing=True,cache=j.get('index_b'),index=ib,full=full)
-            old=j.get('baseline',{})
-            if not ae and not be and not old:err('两端均不存在，未执行任何修改')
-            if old and directory and (not ae or not be):err('同步根目录消失，已停止以避免批量误删；请恢复目录或修改任务')
-            if directory:
-                for d in sorted(ad-bd,key=lambda x:(x.count('/'),x)):ensure_directory(b,join(bp,d))
-                if mode=='twoway':
-                    for d in sorted(bd-ad,key=lambda x:(x.count('/'),x)):ensure_directory(a,join(ap,d))
-            baseline={};conflicts=[];changed=0
-            for rel in sorted(set(af)|set(bf)|set(old)):
-                if self.console.stop.is_set():err('服务正在停止')
-                av,bv=af.get(rel),bf.get(rel)
-                ah,bh=av[0] if av else None,bv[0] if bv else None
-                direction=choose(mode,ah,bh,old.get(rel),j['initial'],j['mirror'],resolution)
-                pa,pb=join(ap,rel),join(bp,rel)
-                if direction=='a':put(b,pb,materialize(a,pa,av),bv);ib.pop(rel,None);bh=ah;changed+=1
-                elif direction=='b':put(a,pa,materialize(b,pb,bv),av);ia.pop(rel,None);ah=bh;changed+=1
-                elif direction=='delete-a':remove(a,pa,av);ia.pop(rel,None);ah=None;changed+=1
-                elif direction=='delete-b':remove(b,pb,bv);ib.pop(rel,None);bh=None;changed+=1
-                elif direction=='conflict':
-                    conflicts.append(rel or ap)
-                    if rel in old:baseline[rel]=old[rel]
-                    continue
-                if ah is not None or bh is not None:baseline[rel]=[ah,bh]
-            j['index_a']=ia;j['index_b']=ib
-            if full:j['last_full']=time.time()
-            return baseline,conflicts,changed,'本轮同步完成'
+            return unified_stream.execute(self,j,a,b,resolution)
 
     def drop_watch(self,ident):
         for w in self.watchers.pop(ident,[]):w.close()
@@ -827,6 +813,7 @@ class Manager:
     def event(self,ident,side,path):
         with self.lock:
             if ident in self.jobs and self.jobs[ident]['enabled']:
+                if path and unified_stream.excluded(path,[]):return
                 now=time.monotonic()
                 self.events[ident]=min(now+2,self.events.get(ident,now+2)+1)
                 pending=self.event_paths.setdefault(ident,set())
@@ -846,6 +833,13 @@ class Manager:
         for side in ('a','b'):
             if side=='b' and j['mode']=='oneway':continue
             ep=j[side]
+            if ep['service']=='server' and j.get('sync_options',{}).get('remote_watch',True):
+                try:
+                    cfg=sm.saved(self.console,ep,'server')
+                    if cfg['protocol']=='sftp':
+                        ws.append(RemoteWatch(cfg,self.console.data,ep['path'],j['directory'],lambda path,ident=ident,side=side:self.event(ident,side,path)))
+                except Exception:pass
+                continue
             if ep['service']!='local':continue
             try:
                 with self.open(ep) as s:
@@ -914,20 +908,19 @@ class Manager:
                             if plan:self.drop_watch(ident)
                             else:self.monitor(ident,j)
                             remote=any(j[x]['service']!='local' for x in ('a','b'))
-                            gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 30 if remote else 2
+                            watch_ready=any(w.ready for w in self.watchers.get(ident,[]))
+                            gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 2 if watch_ready or not remote else 30
                             due=self.events.get(ident,float('inf'))<=now and not self.failures.get(ident) and now>=self.last_run.get(ident,-1e9)+gap
                             if ident in self.queued or (j['enabled'] and ((plan is not None and now>=planned_due and now>=self.next.get(ident,0)) or (plan is None and j['mode']!='archive' and (now>=self.next.get(ident,0) or due)))):
                                 peers=[entry[1] for entry in active.values()]+[item[1] for item in batch]
                                 if peers and (len(peers)>=self.parallel_limit or not all(self.parallel_safe(j,peer) for peer in peers)):continue
                                 if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
                                 picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy.add(ident);self.last_run[ident]=now
-                                j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if due and not manual and now<self.next.get(ident,0) else []
+                                j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if not manual else []
                                 batch.append((picked,draft,resolution))
-                                if j['mode']!='archive' or len(active)+len(batch)>=self.parallel_limit:break
+                                if len(active)+len(batch)>=self.parallel_limit:break
                     if not batch:
                         self.wake.wait(1);self.wake.clear();continue
-                    if batch[0][1]['mode']!='archive':
-                        self.run_one(*batch[0]);continue
                     if not gate:
                         self.console.file_write_lock.acquire();gate=True
                     for item in batch:
@@ -945,7 +938,7 @@ class Manager:
         core.LOG.info('[万物同源][%s] %s：开始执行%s',mode_label,draft['name'],'（手动）' if draft.get('_force_full') else '（计划/监控）')
         try:
             baseline,conflicts,changed,message=self.execute(draft,resolution)
-            result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0))
+            result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0),dir_baseline=draft.get('dir_baseline',{}))
             if conflicts:
                 core.LOG.warning('[万物同源][%s] %s：检测到 %s 项冲突：%s',mode_label,draft['name'],len(conflicts),'、'.join(conflicts[:5]))
             else:
@@ -963,10 +956,9 @@ class Manager:
                 delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])
             else:
                 self.failures.pop(picked,None);delay=self.delay(picked,j)
-                if any(j[x]['service']!='local' for x in ('a','b')):
-                    idle=0 if changed else min(4,self.idle_rounds.get(picked,0)+1)
-                    self.idle_rounds[picked]=idle;delay=max(delay,min(600,delay*2**idle))
-            j['monitor_mode']='本地事件 + 定期校验' if self.watchers.get(picked) and all(w.ready for w in self.watchers[picked]) else '增量轮询'
+                # Fixed remote fallback interval.
+            ws=self.watchers.get(picked,[])
+            j['monitor_mode']='SSH 事件 + 增量轮询' if any(isinstance(w,RemoteWatch) and w.ready for w in ws) else '本地事件 + 定期校验' if any(w.ready for w in ws) else '增量轮询'
             deadline=time.monotonic()+delay
             self.next[picked]=min(self.next.get(picked,deadline),deadline) if draft.get('_events') and result['state']!='error' else deadline
             self.busy.discard(picked)
