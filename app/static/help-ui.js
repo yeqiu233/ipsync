@@ -4,7 +4,7 @@
  const catalog=window.ipHelpContent||{};
  const normalize=value=>String(value||'').replace(/^[＋+]\s*/,'').replace(/\s*[▾▴›→]\s*$/,'').replace(/^[↑↓]\s*/,'').replace(/\s+/g,' ').trim();
  const actionParents='.navlist,.navChildren,.taskPageNav,.taskPageActions,.modulePageNav,.modulePageActions,.actions,.unifiedActions,.fmPageHead,.fmDesktopActions,.fmToolbar,.fileManagerToolbar,.fmExchangeActions,.taskCardHeadActions,.moduleHeadingActions,.unifiedToolbar,.overviewActions,.dnsActions,.qualityToolbar,.logToolbar,.topActions,.updateActions,.editorPageActions,.terminalSettingsActions,.instanceManagerActions,.instanceFormActions,.shareRowActions,.termHostToolbar,.termTabBar,.externalEditorFoot,.taskSettingTiles,.profileActions,.taskRunActions,.mdTools,.mdViews,#moreMenu,#statusPanel>div';
- const candidate='h2,h3,h4,.field>span:first-child,.field>div:first-child>span:first-child,.check>span:not(.taskRunSwitchInfo),.taskRunSwitchInfo>strong,.systemPrefField>strong,.systemPrefToggle strong,.taskRunGroupLabel,.metricLabel,button,.taskSettingTile';
+ const candidate='h1,h2,h3,h4,.field>span:first-child,.field>div:first-child>span:first-child,.check>span:not(.taskRunSwitchInfo),.taskRunSwitchInfo>strong,.systemPrefField>strong,.systemPrefToggle strong,.taskRunGroupLabel,.metricLabel,button,.taskSettingTile';
  const anchors=new WeakMap(),byTrigger=new WeakMap(),attached=new Set();
  const make=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
  let active=null,pinned=false,closeTimer=0,showTimer=0,scheduled=false;
@@ -26,7 +26,7 @@
  }
  function nameOf(anchor){
   if(anchor.matches('.taskSettingTile'))return normalize(anchor.querySelector('.taskSettingInfo strong')?.textContent);
-  if(anchor.matches('.nav'))return normalize(anchor.querySelector('span')?.textContent);
+  if(anchor.matches('.nav,.navParent'))return normalize(anchor.querySelector('span')?.textContent);
   return normalize(anchor.textContent);
  }
  function lookup(name,anchor){
@@ -140,7 +140,7 @@
   }
   anchors.set(anchor,info);byTrigger.set(q,info);attached.add(info);
   if(anchor.matches('button')){
-   if(anchor.matches('.nav,.taskSettingTile')){
+   if(anchor.matches('.nav,.navParent,.taskSettingTile')){
     const wrapper=anchor.parentElement?.matches('.ipHelpPair')?anchor.parentElement:make('span','ipHelpPair '+(anchor.matches('.nav')?'ipHelpNavPair':'ipHelpTilePair'));
     if(anchor.parentElement!==wrapper){anchor.before(wrapper);wrapper.append(anchor);}
     wrapper.append(q);info.wrapper=wrapper;
