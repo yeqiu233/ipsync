@@ -1,11 +1,14 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const source = fs.readFileSync('app/static/ui.js', 'utf8');
-const start = source.indexOf('function uiLayoutHash(');
-const end = source.indexOf('function uiValidRect(', start);
+const ui = fs.readFileSync('app/static/ui.js', 'utf8');
+const terminal = fs.readFileSync('app/static/terminal.js', 'utf8');
+const server = fs.readFileSync('app/static/server-settings.js', 'utf8');
+const instances = fs.readFileSync('app/static/instances.js', 'utf8');
+const start = ui.indexOf('function uiLayoutHash(');
+const end = ui.indexOf('function uiValidRect(', start);
 assert.ok(start >= 0 && end > start, 'window identity helpers must exist');
-const helpers = new Function(source.slice(start, end) + '\nreturn {uiDialogKey, uiPreviousDialogKey};')();
+const helpers = new Function(ui.slice(start, end) + '\nreturn {uiDialogKey, uiPreviousDialogKey};')();
 const dialog = (classes, title, dialogKind = '') => ({
   classList: classes,
   dataset: dialogKind ? {dialogKind} : {},
@@ -29,13 +32,16 @@ assert.notEqual(helpers.uiDialogKey(schedule), helpers.uiDialogKey(output), 'dif
 const mediaVideo = dialog(['externalEditorDialog', 'fmMediaDialog'], '视频预览');
 const mediaAudio = dialog(['externalEditorDialog', 'fmMediaDialog'], '音频预览');
 assert.notEqual(helpers.uiDialogKey(mediaVideo), helpers.uiDialogKey(mediaAudio), 'media preview subtypes remain distinct');
-assert.ok(source.includes("layoutKey='contentFit.v5.'"), 'new shared keys use the current layout schema');
-assert.ok(source.includes("legacyLayoutKey='contentFit.v4.'"), 'old individual layouts can be migrated');
-const taskEditor = source.slice(source.indexOf('function openTaskEditor'), source.indexOf('function attachTaskBody'));
+assert.ok(ui.includes("layoutKey='contentFit.v5.'"), 'new shared keys use the current layout schema');
+assert.ok(ui.includes("legacyLayoutKey='contentFit.v4.'"), 'old individual layouts can be migrated');
+const taskEditor = ui.slice(ui.indexOf('function openTaskEditor'), ui.indexOf('function attachTaskBody'));
 assert.ok(taskEditor.indexOf("d.classList.add('modernTaskDialog'") < taskEditor.indexOf('showDialog(d)'), 'task subtype classes are set before the dialog is opened');
-for (const marker of [
-  "false,'groupManagerDialog'", "false,'fmShareDialog'", "false,'fmRemoteUploadDialog'",
-  "false,'serverEditDialog'", "false,'instanceManagerDialog'", "false,'terminalCommandDialog'"
-]) assert.ok(source.includes(marker) || [filesMarker(marker)].length === 0, 'semantic editor classes are passed before showModal');
-function filesMarker(marker) { return marker; }
+const editorModal = ui.slice(ui.indexOf('function editorModal('), ui.indexOf('function editorField(', ui.indexOf('function editorModal(')));
+assert.ok(editorModal.indexOf('d.classList.add(...classes)') < editorModal.indexOf('d.showModal()'), 'editor modal semantic classes are applied before opening');
+assert.ok(ui.includes("false,'groupManagerDialog'"), 'group manager uses a shared semantic type');
+assert.ok(ui.includes("false,'fmShareDialog'"), 'file sharing uses a shared semantic type');
+assert.ok(ui.includes("false,'fmRemoteUploadDialog'"), 'remote upload uses a shared semantic type');
+assert.ok(server.includes("false,'serverEditDialog'"), 'server editor uses a shared semantic type');
+assert.ok(instances.includes("false,'instanceManagerDialog'"), 'instance manager uses a shared semantic type');
+assert.ok(terminal.includes("false,'terminalCommandDialog'"), 'terminal command editor uses a shared semantic type');
 console.log('UI dialog identity regression tests passed');
