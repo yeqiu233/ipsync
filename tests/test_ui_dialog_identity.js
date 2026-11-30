@@ -88,4 +88,19 @@ assert.ok(css.includes('>:is(.taskSettingTiles,.taskRunSwitchGrid)>*{grid-column
 assert.ok(css.includes(':is(#help-category-appearance,#help-category-navigation) .systemPrefGrid{align-items:stretch;grid-auto-rows:1fr}'), 'appearance and navigation rows share equal heights');
 assert.ok(css.includes('#help-category-windows .systemPrefSizes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))'), 'desktop window size cards are arranged in three columns');
 assert.ok(crumbCode.includes("const home=button(ssh?'根目录'")&&crumbCode.includes("()=>fmNavigate(''),'fmCrumb'"), 'SSH root label is independent of server name and remains clickable');
+// Verify real preference normalization, including upgrading older stored defaults without discarding customized sizes.
+const prefStart=ui.indexOf('const systemDefaults=');
+const prefEnd=ui.indexOf('function readSystemPreferences()',prefStart);
+const normalize=new Function('const systemFonts={default:"default"};const titles={overview:""};const normalizeView=()=> "overview";'+ui.slice(prefStart,prefEnd)+';return normalizeSystemPreferences;')();
+const oldDefaults={largeWidth:1360,largeHeight:960,outputWidth:1360,outputHeight:1100,workspaceWidth:1200,workspaceHeight:850,mediumWidth:1060,mediumHeight:800,normalWidth:900,normalHeight:720,fileWidth:1800,fileHeight:2400};
+const compactDefaults={largeWidth:1060,largeHeight:800,outputWidth:1060,outputHeight:760,workspaceWidth:960,workspaceHeight:680,mediumWidth:880,mediumHeight:650,normalWidth:680,normalHeight:520,fileWidth:960,fileHeight:660};
+for(const [key,value] of Object.entries(compactDefaults)){
+  assert.equal(normalize({})[key],value,'new installs use compact dimensions');
+  assert.equal(normalize(oldDefaults)[key],value,'legacy built-in dimensions migrate');
+}
+assert.equal(normalize({...oldDefaults,largeWidth:1180}).largeWidth,1180,'custom sizes survive upgrade');
+assert.equal(normalize({windowDefaultsRevision:2,largeWidth:1360}).largeWidth,1360,'explicitly selected old size remains valid after migration');
+assert.equal(normalize(oldDefaults).windowDefaultsRevision,2);
+assert.ok(css.includes('var(--system-dialog-large-width,1060px)'));
+assert.ok(css.includes('var(--system-dialog-file-width,960px)'));
 console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');
