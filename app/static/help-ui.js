@@ -5,6 +5,83 @@
  const normalize=value=>String(value||'').replace(/^[＋+]\s*/,'').replace(/\s*[▾▴›→↑↓]\s*$/,'').replace(/^[↑↓←]\s*/,'').replace(/\s+/g,' ').trim();
  const actionParents='.navlist,.navChildren,.taskPageNav,.taskPageActions,.modulePageNav,.modulePageActions,.actions,.unifiedActions,.fmPageHead,.fmDesktopActions,.fmToolbar,.fileManagerToolbar,.fmExchangeActions,.taskCardHeadActions,.moduleHeadingActions,.unifiedToolbar,.overviewActions,.dnsActions,.dnsRowActions,.dnsReadActions,.dnsCreateActions,.dnsBulkActions,.qualityToolbar,.qualitySourceActions,.qualityDetailToolbar,.qualityRankActions,.qualityRuleButtons,.ipgGroupActions,.linkTableControls,.logToolbar,.topActions,.updateActions,.editorPageActions,.terminalSettingsActions,.instanceManagerActions,.instanceFormActions,.shareRowActions,.groupManagerToolbar,.planInlineActions,.outputFieldActions,.monitorRowActions,.systemPrefActions,.settingsBodyActions,.decisionActions,.termHostToolbar,.termTabBar,.terminalSettingsCard,.externalEditorFoot,.taskSettingTiles,.profileActions,.taskRunActions,.mdTools,.mdViews,#moreMenu,#statusPanel>div';
  const candidate='h1,h2,h3,h4,.field>span:first-child,.field>div:first-child>span:first-child,.terminalSettingRow>span:first-child,.check>span:not(.taskRunSwitchInfo),.taskRunSwitchInfo>strong,.systemPrefField>strong,.systemPrefToggle strong,.taskRunGroupLabel,.metricLabel,button,.taskSettingTile';
+
+ const settingsKey='ipsync.contextHelp.v1';
+ const defaultSettings=()=>({enabled:true,leftNav:true,navItems:{},modulesEnabled:true,modules:{},dialogsEnabled:true,itemsEnabled:true,items:{}});
+ function boolMap(raw){const out={};if(raw&&typeof raw==='object'&&!Array.isArray(raw))for(const [k,v] of Object.entries(raw))if(typeof v==='boolean')out[k]=v;return out;}
+ function normalizeSettings(raw){
+  const p=defaultSettings();if(!raw||typeof raw!=='object'||Array.isArray(raw))return p;
+  for(const k of ['enabled','leftNav','modulesEnabled','dialogsEnabled','itemsEnabled'])if(typeof raw[k]==='boolean')p[k]=raw[k];
+  p.navItems=boolMap(raw.navItems);p.items=boolMap(raw.items);
+  if(raw.modules&&typeof raw.modules==='object'&&!Array.isArray(raw.modules))for(const [id,value] of Object.entries(raw.modules)){
+   if(!value||typeof value!=='object'||Array.isArray(value))continue;
+   p.modules[id]={};for(const k of ['enabled','topNav','page'])if(typeof value[k]==='boolean')p.modules[id][k]=value[k];
+  }
+  return p;
+ }
+ function readSettings(){try{return normalizeSettings(JSON.parse(localStorage.getItem(settingsKey)||'{}'));}catch(_){return defaultSettings();}}
+ let helpSettings=readSettings();
+ function copySettings(){return JSON.parse(JSON.stringify(helpSettings));}
+ const catalogIds=new Map();for(const [key,value] of Object.entries(catalog))if(!catalogIds.has(value))catalogIds.set(value,key);
+ function catalogList(){
+  const grouped=new Map();
+  for(const [label,data] of Object.entries(catalog)){
+   let item=grouped.get(data);if(!item){item={id:catalogIds.get(data)||label,name:label,labels:[],summary:data.summary||''};grouped.set(data,item);}
+   item.labels.push(label);
+  }
+  return [...grouped.values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+ }
+ function moduleIdFor(anchor){
+  const view=anchor.closest('.view');
+  if(view){
+   if(view.id==='unifiedView'){
+    const active=document.querySelector('#unifiedNavChildren .navChild.active')?.dataset.view;
+    const tab=active||({archive:'unifiedArchiveView',oneway:'unifiedOnewayView',twoway:'unifiedTwowayView'}[sessionStorage.getItem('ipsync.unifiedTab')||localStorage.getItem('ipsync.unifiedTab')||'archive']);
+    return ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'].includes(tab)?tab:'unifiedArchiveView';
+   }
+   if(view.id==='settings')return 'settings.'+(view.dataset.settingPage||'webdav');
+   return view.id;
+  }
+  return 'externalEditor';
+ }
+ function classify(anchor){
+  if(anchor.closest('#appSidebar')&&anchor.matches('.nav,.navParent')){
+   const navKey=anchor.dataset.view||(anchor.dataset.setting?'settings.'+anchor.dataset.setting:(anchor.id||nameOf(anchor)));
+   return {kind:'nav',navKey};
+  }
+  if(anchor.closest('dialog'))return {kind:'dialog'};
+  const moduleId=moduleIdFor(anchor);
+  const topNav=!!anchor.closest('.pageHead,.modulePageActions,.taskPageActions,#workbar');
+  return {kind:'module',moduleId,part:topNav?'topNav':'page'};
+ }
+ function infoEnabled(info){
+  const p=helpSettings;
+  if(!p.enabled)return false;
+  if(!p.itemsEnabled||p.items[info.itemId]===false)return false;
+  if(info.kind==='nav')return p.leftNav&&p.navItems[info.navKey]!==false;
+  if(info.kind==='dialog')return p.dialogsEnabled;
+  if(info.kind==='module'){
+   if(!p.modulesEnabled)return false;
+   const module=p.modules[info.moduleId]||{};
+   return module.enabled!==false&&module[info.part]!==false;
+  }
+  return true;
+ }
+ function applyInfo(info){
+  const enabled=infoEnabled(info);
+  info.trigger.hidden=!enabled;
+  info.trigger.setAttribute('aria-hidden',String(!enabled));
+  if(info.moved)info.moved.classList.toggle('ipHelpMoved',enabled&&info.shouldMoveInline);
+  if(!enabled&&active===info)hide();
+ }
+ function applyAll(){for(const info of attached)applyInfo(info);if(active)place();}
+ function setSettings(next){
+  helpSettings=normalizeSettings(next);
+  try{localStorage.setItem(settingsKey,JSON.stringify(helpSettings));}catch(_){}
+  applyAll();window.dispatchEvent(new CustomEvent('ipHelpSettingsChanged',{detail:copySettings()}));return copySettings();
+ }
+ window.addEventListener('storage',e=>{if(e.key===settingsKey){helpSettings=readSettings();applyAll();}});
+
  const anchors=new WeakMap(),byTrigger=new WeakMap(),attached=new Set();
  const make=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
  let active=null,pinned=false,closeTimer=0,showTimer=0,scheduled=false;
@@ -41,6 +118,7 @@
   if(anchor.matches('.nav,.navParent'))return normalize(anchor.querySelector('span')?.textContent);
   return normalize(anchor.textContent);
  }
+ function scopeChanged(info){const scope=classify(info.anchor);return info.kind!==scope.kind||info.navKey!==scope.navKey||info.moduleId!==scope.moduleId||info.part!==scope.part;}
  function lookup(name,anchor){
   const exact=Object.hasOwn(catalog,name)?catalog[name]:null;
   if(exact)return exact;
@@ -145,11 +223,9 @@
   const q=make('span','ipHelpTrigger');q.tabIndex=0;q.setAttribute('role','button');q.setAttribute('aria-label',name+'：功能说明');q.setAttribute('aria-controls',panel.id);q.setAttribute('aria-expanded','false');
   const extra=contextDescription(anchor)?.summary||'';
   const supplement=extra&&extra!==data.summary&&extra!==data.detail?extra:'';
-  const info={anchor,trigger:q,name,data,wrapper:null,supplement,moved:null};
+  const scope=classify(anchor),info={anchor,trigger:q,name,data,itemId:catalogIds.get(data)||name,...scope,wrapper:null,supplement,moved:null,shouldMoveInline:false};
   const description=inlineDescription(anchor);
-  if(description&&extra&&!keepInline(description.textContent)){
-   description.classList.add('ipHelpMoved');info.moved=description;
-  }
+  if(description&&extra&&!keepInline(description.textContent)){info.moved=description;info.shouldMoveInline=true;}
   anchors.set(anchor,info);byTrigger.set(q,info);attached.add(info);
   if(anchor.matches('button')){
    if(anchor.matches('.nav,.navParent,.taskSettingTile')){
@@ -158,7 +234,7 @@
     wrapper.append(q);info.wrapper=wrapper;
    }else{q.classList.add('ipHelpAfterAction');anchor.after(q);}
   }else anchor.append(q);
-  connect(info);
+  connect(info);applyInfo(info);
  }
  const pending=new Set();
  function queue(node){
@@ -172,7 +248,7 @@
   for(const info of [...attached]){
    if(!info.anchor.isConnected||!info.trigger.isConnected){unbind(info);continue;}
    // Dynamic button labels may change when switching pages.
-   if(nameOf(info.anchor)!==info.name)decorate(info.anchor);
+   if(nameOf(info.anchor)!==info.name||scopeChanged(info))decorate(info.anchor);
   }
   const batch=[...pending];pending.clear();
   for(const node of batch){
@@ -211,5 +287,5 @@
  });
  observer.observe(document.body,{childList:true,subtree:true,characterData:true});
  queue(document.body);
- window.ipHelp={refresh:()=>queue(document.body),close:hide};
+ window.ipHelp={refresh:()=>queue(document.body),close:hide,getSettings:copySettings,setSettings,getCatalog:catalogList,resetSettings:()=>setSettings(defaultSettings())};
 })();
