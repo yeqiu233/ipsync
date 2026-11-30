@@ -34,7 +34,7 @@
   if(exact)return exact;
   const prefix=name.split(' · ')[0];
   if(prefix!==name&&Object.hasOwn(catalog,prefix))return catalog[prefix];
-  return contextDescription(anchor);
+  return anchor.matches('button')?null:contextDescription(anchor);
  }
  function clearTimers(){clearTimeout(closeTimer);clearTimeout(showTimer);closeTimer=showTimer=0;}
  function hide(){
@@ -65,6 +65,7 @@
   title.textContent=info.name;
   body.replaceChildren(make('p','ipHelpSummary',info.data.summary));
   if(info.data.detail)body.append(make('p','ipHelpDetail',info.data.detail));
+  if(info.supplement)body.append(make('p','ipHelpSupplement',info.supplement));
   if(info.data.example){const box=make('div','ipHelpExample');box.append(make('strong','','示例'),make('pre','',info.data.example));body.append(box);}
   if(info.data.flow?.length){
    const flow=make('ol','ipHelpFlow');flow.setAttribute('aria-label','配置流程图');
@@ -108,6 +109,7 @@
  function unbind(info){
   if(active===info)hide();
   info.trigger.remove();
+  if(info.moved)info.moved.classList.remove('ipHelpMoved');
   if(info.wrapper){
    const w=info.wrapper;
    if(info.anchor.parentElement===w&&w.parentNode)w.replaceWith(info.anchor);
@@ -129,12 +131,19 @@
   // Use a sibling for controls rather than nesting an interactive element in a button.
   // The span role=button avoids polluting existing native-button collections.
   const q=make('span','ipHelpTrigger');q.tabIndex=0;q.setAttribute('role','button');q.setAttribute('aria-label',name+'：功能说明');q.setAttribute('aria-controls',panel.id);q.setAttribute('aria-expanded','false');
-  const info={anchor,trigger:q,name,data,wrapper:null};
+  const extra=contextDescription(anchor)?.summary||'';
+  const supplement=extra&&extra!==data.summary&&extra!==data.detail?extra:'';
+  const info={anchor,trigger:q,name,data,wrapper:null,supplement,moved:null};
+  if(anchor.matches('.systemPrefField>strong,.systemPrefToggle strong')){
+   const description=anchor.closest('.systemPrefField,.systemPrefToggle')?.querySelector('small');
+   if(description&&extra){description.classList.add('ipHelpMoved');info.moved=description;}
+  }
   anchors.set(anchor,info);byTrigger.set(q,info);attached.add(info);
   if(anchor.matches('button')){
    if(anchor.matches('.nav,.taskSettingTile')){
-    const wrapper=make('span','ipHelpPair '+(anchor.matches('.nav')?'ipHelpNavPair':'ipHelpTilePair'));
-    anchor.before(wrapper);wrapper.append(anchor,q);info.wrapper=wrapper;
+    const wrapper=anchor.parentElement?.matches('.ipHelpPair')?anchor.parentElement:make('span','ipHelpPair '+(anchor.matches('.nav')?'ipHelpNavPair':'ipHelpTilePair'));
+    if(anchor.parentElement!==wrapper){anchor.before(wrapper);wrapper.append(anchor);}
+    wrapper.append(q);info.wrapper=wrapper;
    }else{q.classList.add('ipHelpAfterAction');anchor.after(q);}
   }else anchor.append(q);
   connect(info);
