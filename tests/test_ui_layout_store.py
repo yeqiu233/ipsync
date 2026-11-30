@@ -125,6 +125,28 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             store.update({"action": "reset"})
             self.assertEqual(store.read()["settings"], {})
 
+    def test_global_and_page_spacing_profiles_are_independent(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = DisplayPreferencesStore(Path(root) / "prefs.json")
+            a = "spacing.desktop.global.moduleGap"
+            b = "spacing.mobile.qualityRank.rowGap"
+            g1, g2 = "spacing.globalPreset.1", "spacing.globalPreset.2"
+            p1 = "spacing.pagePreset.desktop.overviewSync.1"
+            p2 = "spacing.pagePreset.desktop.overviewDns.1"
+            data = {a: 4, b: 0, g1: {a: 4, b: 0}, g2: {}, p1: {"rowGap": 3}, p2: {"rowGap": 9}}
+            store.update({"action": "save", "changes": data})
+            store.update({"action": "save", "changes": {a: 12, p1: {"rowGap": 2}}})
+            self.assertEqual(store.read()["settings"][g1], {a: 4, b: 0})
+            self.assertEqual(store.read()["settings"][g2], {})
+            self.assertEqual(store.read()["settings"][p2], {"rowGap": 9})
+            for invalid in ({g1: {g2: {}}}, {g1: {b: 25}}, {g1: {"spacing.desktop.preset1.rowGap": 4}},
+                            {p1: {"navWidth": 250}}, {p1: {"rowGap": True}}, {"spacing.globalPreset.4": {}}):
+                with self.assertRaises(ValueError):
+                    store.update({"action": "save", "changes": invalid})
+            store.update({"action": "save", "changes": {g1: None}})
+            self.assertNotIn(g1, store.read()["settings"])
+            self.assertEqual(store.read()["settings"][p2], {"rowGap": 9})
+
     def test_invalid_values_do_not_overwrite_saved_preferences(self):
         with tempfile.TemporaryDirectory() as root:
             store = DisplayPreferencesStore(Path(root) / "prefs.json")

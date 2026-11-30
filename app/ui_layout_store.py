@@ -326,15 +326,41 @@ _SPACING_SCOPES = {
 }
 
 
-def valid_spacing_preference(key, value):
+def _valid_spacing_scalar(key, value, active_only=False):
+    if not isinstance(key, str):
+        return False
     match = re.fullmatch(r"spacing\.(desktop|mobile)\.([A-Za-z0-9]+)\.([A-Za-z0-9]+)", key)
     if not match:
         return False
     _, scope, field = match.groups()
+    if active_only and scope.startswith("preset"):
+        return False
     if field not in _SPACING_SCOPES.get(scope, ()) or field not in _SPACING_BOUNDS:
         return False
     low, high = _SPACING_BOUNDS[field]
     return value is None or (type(value) is int and low <= value <= high)
+
+
+def valid_spacing_preference(key, value):
+    if not isinstance(key, str):
+        return False
+    if re.fullmatch(r"spacing\.globalPreset\.[123]", key):
+        return value is None or (
+            isinstance(value, dict) and len(value) <= 1000
+            and all(v is not None and _valid_spacing_scalar(k, v, True) for k, v in value.items())
+        )
+    page = re.fullmatch(r"spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])", key)
+    if page:
+        device, scope, _ = page.groups()
+        if scope not in _SPACING_SCOPES or scope.startswith("preset"):
+            return False
+        return value is None or (
+            isinstance(value, dict) and len(value) <= len(_SPACING_SCOPES[scope])
+            and all(isinstance(f, str) and v is not None
+                    and _valid_spacing_scalar(f"spacing.{device}.{scope}.{f}", v, True)
+                    for f, v in value.items())
+        )
+    return _valid_spacing_scalar(key, value)
 
 
 def validate_display_preferences(values):

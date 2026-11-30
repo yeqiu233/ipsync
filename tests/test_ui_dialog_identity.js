@@ -245,3 +245,5 @@ assert.equal(spacingFns.spacingResolved(spacingTestValues,'mobile','overviewSync
 assert.ok(!spacingFns.spacingValid('spacing.desktop.overviewSync.navWidth',200));
 assert.ok(spacingFns.spacingCSS(spacingTestValues,'desktop','overview').includes('--layout-overviewSync-rowGap:0px'));
 assert.ok(!spacingFns.spacingCSS(spacingTestValues,'desktop','tasksView').includes('overviewSync'));
+
+require('./test_spacing_preferences.js');

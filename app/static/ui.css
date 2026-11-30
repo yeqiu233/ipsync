@@ -2762,3 +2762,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .spacingCanvasMobile{max-width:250px}.spacingCanvasMobile .spacingCanvasNav{display:none}
 @media(max-width:950px){.spacingEditorGrid{grid-template-columns:1fr}.spacingPreview{position:static;grid-row:1}}
 @media(max-width:480px){#layoutPreferences .spacingPanel{padding:8px}.spacingField{grid-template-columns:minmax(0,1fr) 58px auto;gap:5px}.spacingField>span{grid-column:1/-1}.spacingField input[type=number]{width:58px}}
+
+/* Global layout snapshots are distinct from per-page templates. */
+#layoutPreferences .spacingGlobalProfiles{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--line);border-radius:var(--card-radius,10px);background:var(--surface2)}
+.spacingGlobalProfiles h3,.spacingGlobalProfiles p{margin:0}

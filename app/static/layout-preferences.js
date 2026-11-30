@@ -37,10 +37,48 @@ const spacingPages={
  preset1:{label:'自定义方案 1',fields:Object.keys(spacingFields)},preset2:{label:'自定义方案 2',fields:Object.keys(spacingFields)},preset3:{label:'自定义方案 3',fields:Object.keys(spacingFields)}
 };
 const spacingKey=(device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field;
-function spacingValid(key,value){
+const spacingGlobalProfileKey=slot=>'spacing.globalPreset.'+slot;
+const spacingPageProfileKey=(device,scope,slot)=>'spacing.pagePreset.'+device+'.'+scope+'.'+slot;
+const spacingObject=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const spacingIsPage=scope=>Object.hasOwn(spacingPages,scope)&&!scope.startsWith('preset');
+function spacingScalarValid(key,value,activeOnly=false){
  const m=/^spacing\.(desktop|mobile)\.([A-Za-z0-9]+)\.([A-Za-z0-9]+)$/.exec(key);
- if(!m||!Object.hasOwn(spacingPages,m[2])||!Object.hasOwn(spacingFields,m[3])||!spacingPages[m[2]].fields.includes(m[3]))return false;
- const [,lo,hi]=spacingFields[m[3]];return value===null||(Number.isInteger(value)&&value>=lo&&value<=hi);
+ if(!m||!Object.hasOwn(spacingPages,m[2])||activeOnly&&!spacingIsPage(m[2])||!Object.hasOwn(spacingFields,m[3])||!spacingPages[m[2]].fields.includes(m[3]))return false;
+ const [,lo,hi]=spacingFields[m[3]];
+ return value===null||(Number.isInteger(value)&&value>=lo&&value<=hi);
+}
+function spacingValid(key,value){
+ if(/^spacing\.globalPreset\.[123]$/.test(key))return value===null||(spacingObject(value)&&Object.keys(value).length<=1000&&Object.entries(value).every(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
+ const page=/^spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])$/.exec(key);
+ if(page){
+  const [,device,scope]=page;
+  return spacingIsPage(scope)&&(value===null||(spacingObject(value)&&Object.keys(value).length<=spacingPages[scope].fields.length&&Object.entries(value).every(([f,v])=>v!==null&&spacingScalarValid(spacingKey(device,scope,f),v,true))));
+ }
+ return spacingScalarValid(key,value);
+}
+function spacingGlobalSnapshot(values){
+ return Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
+}
+function spacingGlobalApply(values,snapshot){
+ if(!spacingValid(spacingGlobalProfileKey(1),snapshot)||snapshot===null)throw Error('全局布局方案无效');
+ // Restore the entire layout (both devices), including removing overrides absent from the snapshot.
+ return {...Object.fromEntries(Object.keys(spacingGlobalSnapshot(values)).map(k=>[k,null])),...snapshot};
+}
+function spacingPageSnapshot(values,device,scope){
+ return Object.fromEntries(spacingPages[scope].fields.map(f=>[f,spacingResolved(values,device,scope,f).value]).filter(([,v])=>v!==null));
+}
+function spacingPageProfile(values,device,scope,slot){
+ const saved=values[spacingPageProfileKey(device,scope,slot)];
+ if(spacingObject(saved)&&spacingValid(spacingPageProfileKey(device,scope,slot),saved))return {saved,legacy:false};
+ // Retain access to the old shared templates without writing to them or overwriting other pages.
+ const legacy=Object.fromEntries(spacingPages[scope].fields.map(f=>[f,values[spacingKey(device,'preset'+slot,f)]]).filter(([f,v])=>v!==undefined&&v!==null&&spacingScalarValid(spacingKey(device,scope,f),v,true)));
+ return Object.keys(legacy).length?{saved:legacy,legacy:true}:null;
+}
+function spacingPageApply(device,scope,profile){
+ if(!profile||!spacingValid(spacingPageProfileKey(device,scope,1),profile.saved))throw Error('页面布局方案无效');
+ const changes=profile.legacy?{}:Object.fromEntries(spacingPages[scope].fields.map(f=>[spacingKey(device,scope,f),null]));
+ for(const [f,v] of Object.entries(profile.saved))changes[spacingKey(device,scope,f)]=v;
+ return changes;
 }
 function spacingResolved(values,device,scope,field){
  for(let s=scope;s;s=spacingPages[s]?.parent||(s==='global'?null:'global')){
@@ -141,6 +179,23 @@ function renderSpacingPreferences(){
  const panel=el('section',undefined,'spacingPanel'),heading=el('div',undefined,'spacingHeading'),intro=el('div');
  intro.append(el('h2','界面布局'),el('p','全局默认 → 页面独立 → 模块独立。未指定的参数保留当前界面样式；修改后自动保存。','muted'));
  spacingSaveStatus=el('span',Object.keys(displayPending).some(k=>k.startsWith('spacing.'))?'等待同步':'服务端保存','muted');heading.append(intro,spacingSaveStatus);panel.append(heading);
+ const globalPanel=el('section',undefined,'spacingGlobalProfiles'),globalBar=el('div',undefined,'spacingControlBar'),globalSlots=el('select'),globalHint=el('small',undefined,'muted');
+ globalPanel.append(el('h3','全局布局方案'),el('p','每套保存所有页面、模块、侧边栏以及 PC / 移动端设置；应用后整体切换，未保存的当前布局会被替换。','muted'));
+ globalSlots.setAttribute('aria-label','全局布局方案');
+ for(let i=1;i<=3;i++){const o=el('option','全局方案 '+i+(Object.hasOwn(spacingRead(),spacingGlobalProfileKey(i))?' · 已保存':' · 未保存'));o.value=String(i);globalSlots.append(o);}
+ function showGlobal(){const saved=spacingRead()[spacingGlobalProfileKey(globalSlots.value)];globalHint.textContent=spacingObject(saved)?'已保存 '+Object.keys(saved).length+' 项自定义参数（含两种设备）':'尚未保存，可将当前整套布局保存到此方案。';}
+ globalSlots.onchange=showGlobal;showGlobal();
+ globalBar.append(globalSlots,button('保存整套布局',async()=>{
+  const slot=globalSlots.value,k=spacingGlobalProfileKey(slot);
+  if(!await uiConfirm('将当前全部页面、模块及 PC / 移动端布局保存到全局方案 '+slot+'？已有同名方案将被覆盖。',{title:'保存全局布局',confirmText:'保存'}))return;
+  spacingSave({[k]:spacingGlobalSnapshot(spacingRead())});globalSlots.selectedOptions[0].textContent='全局方案 '+slot+' · 已保存';showGlobal();
+ }),button('应用整套布局',async()=>{
+  const slot=globalSlots.value,saved=spacingRead()[spacingGlobalProfileKey(slot)];
+  if(!spacingObject(saved)){notice('请先保存该全局方案');return;}
+  if(!await uiConfirm('应用全局方案 '+slot+'？所有页面及两种设备的当前布局将被替换，其他已保存方案及业务配置不受影响。',{title:'切换全局布局',confirmText:'应用',tone:'warning'}))return;
+  spacingSave(spacingGlobalApply(spacingRead(),saved));renderSpacingPreferences();notice('已应用全局方案 '+slot);
+ },'primary'));
+ globalPanel.append(globalBar,globalHint);panel.append(globalPanel);
  const bar=el('div',undefined,'spacingControlBar'),device=el('select'),scope=el('select');
  function opt(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
  opt(device,'desktop','PC 端（宽度 > 680px）');opt(device,'mobile','移动端（宽度 ≤ 680px）');device.value=spacingDevice;device.setAttribute('aria-label','设备类型');
@@ -177,8 +232,17 @@ function renderSpacingPreferences(){
  const copies=el('div',undefined,'spacingControlBar'),dest=el('select');dest.setAttribute('aria-label','复制目标页面');
  for(const [v,p] of Object.entries(spacingPages))if(v!==spacingScope&&v!=='global'&&!v.startsWith('preset'))opt(dest,v,p.label);
  copies.append(el('span','复制到'),dest,button('复制',async()=>{const t=dest.value;if(!t||!await uiConfirm('复制到「'+spacingPages[t].label.trim()+'」？仅覆盖共同支持的自定义字段。',{title:'复制布局',confirmText:'复制'}))return;const values=spacingRead(),changes={};for(const f of fields)if(spacingPages[t].fields.includes(f)){const n=spacingResolved(values,spacingDevice,spacingScope,f).value;if(n!==null)changes[spacingKey(spacingDevice,t,f)]=n;}if(Object.keys(changes).length)update(changes);else notice('没有可复制的自定义参数');}));
- const slots=el('select');slots.setAttribute('aria-label','自定义方案');for(let i=1;i<=3;i++)opt(slots,'preset'+i,'自定义方案 '+i);
- copies.append(slots,button('保存为方案',async()=>{if(!await uiConfirm('覆盖当前自定义方案？',{title:'保存布局方案',confirmText:'保存'}))return;const values=spacingRead(),changes={};for(const f of Object.keys(spacingFields))changes[spacingKey(spacingDevice,slots.value,f)]=fields.includes(f)?spacingResolved(values,spacingDevice,spacingScope,f).value:null;spacingSave(changes);}),button('应用方案',()=>{const values=spacingRead(),changes={};for(const f of fields){const n=values[spacingKey(spacingDevice,slots.value,f)];if(n!==undefined&&n!==null)changes[key(f)]=n;}if(Object.keys(changes).length)update(changes);else notice('方案没有适用参数');}));
+ const slots=el('select');slots.setAttribute('aria-label','当前范围独立方案');
+ const pageSlotLabel=i=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,i);return '当前范围方案 '+i+(p?p.legacy?' · 旧版共享模板':' · 已保存':' · 未保存');};
+ for(let i=1;i<=3;i++)opt(slots,String(i),pageSlotLabel(i));
+ const localBar=el('div',undefined,'spacingControlBar');localBar.append(el('span','当前范围独立方案'),slots,button('保存当前范围',async()=>{
+  const slot=slots.value,k=spacingPageProfileKey(spacingDevice,spacingScope,slot);
+  if(!await uiConfirm('仅保存当前设备、当前设置范围到方案 '+slot+'？不会覆盖其他页面或全局方案。',{title:'保存独立布局',confirmText:'保存'}))return;
+  spacingSave({[k]:spacingPageSnapshot(spacingRead(),spacingDevice,spacingScope)});slots.selectedOptions[0].textContent=pageSlotLabel(slot);
+ }),button('应用当前范围',()=>{
+  const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);if(!p){notice('该范围尚未保存方案');return;}update(spacingPageApply(spacingDevice,spacingScope,p));
+ }));
+ panel.append(localBar);
  panel.append(copies);mount.append(panel);drawPreview();
 }
 window.addEventListener('ipSharedDisplayLoaded',()=>{spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
