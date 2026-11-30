@@ -1,0 +1,318 @@
+"""Memory-bounded file synchronization with verified staged writes."""
+import contextlib
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import tempfile
+import time
+from datetime import datetime, timezone
+
+import main as core
+import archive_backup as backup
+import storage_manager as sm
+
+CHUNK=backup.CHUNK
+MAX_ENTRIES=100000
+RESERVE=128*CHUNK
+
+def fail(msg):
+    raise core.SyncError(msg)
+
+def excluded(rel,patterns):
+    if not rel:return False
+    parts=rel.split('/')
+    if any(p.startswith(('.ipsync-sync-','.ipsync-archive-','.ipsync-restore-')) for p in parts):return True
+    for i in range(1,len(parts)+1):
+        prefix='/'.join(parts[:i])
+        if any(fnmatch.fnmatchcase(prefix,p.rstrip('/')) or fnmatch.fnmatchcase(parts[i-1],p.rstrip('/')) for p in patterns):return True
+    return False
+
+def entry(storage,p):
+    import unified_sync as u
+    if storage.kind=='local':
+        q=storage.locate(p)
+        if not q.exists():return None
+        v=q.stat()
+        if not (stat.S_ISREG(v.st_mode) or stat.S_ISDIR(v.st_mode)):fail('路径不是普通文件或目录')
+        return {'path':p,'directory':stat.S_ISDIR(v.st_mode),'size':v.st_size,'modified':v.st_mtime_ns,'mode':v.st_mode&0o777}
+    if storage.kind=='server' and storage.remote.sftp:
+        import errno
+        remote=storage.remote
+        parent=p.rpartition('/')[0]
+        # Every ancestor must be a real directory; never follow a symlink.
+        current=''
+        for name in parent.split('/') if parent else []:
+            current=(current+'/' if current else '')+name
+            try:v=remote.conn.lstat(remote.absolute(current))
+            except OSError as exc:
+                if exc.errno==errno.ENOENT:return None
+                raise
+            if not stat.S_ISDIR(v.st_mode):fail('路径祖先不是普通目录')
+        try:v=remote.conn.lstat(remote.absolute(p))
+        except OSError as exc:
+            if exc.errno==errno.ENOENT:return None
+            raise
+        if not (stat.S_ISREG(v.st_mode) or stat.S_ISDIR(v.st_mode)):fail('禁止同步符号链接或特殊文件')
+        return {'path':p,'directory':stat.S_ISDIR(v.st_mode),'size':v.st_size,'modified':v.st_mtime,'mode':v.st_mode&0o777}
+    return u.entry(storage,p)
+
+def token(storage,e):
+    import unified_sync as u
+    if e is None:return None
+    return u.fingerprint(storage,e)
+
+def stable(storage,e,seconds):
+    if not seconds:return True
+    value=e.get('modified')
+    if isinstance(value,(int,float)):
+        if storage.kind=='local':value/=1e9
+    elif isinstance(value,str):
+        try:
+            if re.fullmatch(r'\d{14}(?:\.\d+)?',value):value=datetime.strptime(value[:14],'%Y%m%d%H%M%S').replace(tzinfo=timezone.utc).timestamp()
+            else:
+                from email.utils import parsedate_to_datetime
+                value=parsedate_to_datetime(value).timestamp()
+        except (ValueError,TypeError,OverflowError):return True
+    else:return True # unknown time: still check content and metadata across the read
+    return time.time()-value>=seconds
+
+def stream(storage,p,write,stop):
+    before=entry(storage,p)
+    if not before or before['directory']:fail('文件不存在或类型已变化：'+p)
+    n=0
+    def add(data):
+        nonlocal n
+        if stop():fail('服务正在停止')
+        n+=len(data);write(data)
+    backup.stream_source(storage,p,add)
+    after=entry(storage,p)
+    if not after or after['directory'] or token(storage,before)!=token(storage,after) or (isinstance(before.get('size'),int) and n!=before['size']):
+        fail('文件在读取期间发生变化：'+p)
+    return after
+
+def digest(storage,p,stop):
+    h=hashlib.sha256()
+    stream(storage,p,h.update,stop)
+    return h.hexdigest()
+
+def snapshot(storage,root,directory,allow_missing,cache,full,patterns,seconds,stop,dirty=()):
+    import unified_sync as u
+    files={};dirs=set();index={};deferred=set()
+    def read(p,rel,e):
+        if excluded(rel or p.rsplit('/',1)[-1],patterns):
+            deferred.add(rel);return
+        if not stable(storage,e,seconds):
+            deferred.add(rel);return
+        key=token(storage,e);old=cache.get(rel)
+        if not full and rel not in dirty and key is not None and isinstance(old,list) and len(old)==2 and old[0]==key:
+            h=old[1]
+        else:h=digest(storage,p,stop)
+        files[rel]=h
+        if key is not None:index[rel]=[key,h]
+    root_entry=entry(storage,root)
+    if not root_entry:
+        if not allow_missing:fail('源文件或目录不存在')
+        return files,dirs,index,deferred,False
+    if root_entry['directory']!=directory:fail('同步路径类型错误')
+    if not directory:
+        read(root,'',root_entry);return files,dirs,index,deferred,True
+    dirs.add('');todo=[''];count=0
+    while todo:
+        if stop():fail('服务正在停止')
+        rel=todo.pop();parent=u.join(root,rel)
+        for e in u.children(storage,parent):
+            p=sm.path(e['path'])
+            if p.rpartition('/')[0]!=parent:fail('目录返回越界路径')
+            q=p[len(root)+1:] if root else p
+            count+=1
+            if count>MAX_ENTRIES:fail('单端扫描超过100000项，请拆分任务')
+            if excluded(q,patterns):continue
+            if e['directory']:
+                if q in dirs:fail('目录条目重复')
+                dirs.add(q);todo.append(q)
+            else:
+                if q in files:fail('文件条目重复')
+                read(p,q,e)
+    return files,dirs,index,deferred,True
+
+def current(storage,p,stop):
+    e=entry(storage,p)
+    if e is None:return None
+    if e['directory']:fail('目标是目录：'+p)
+    return digest(storage,p,stop)
+
+def expected(storage,p,h,stop):
+    if current(storage,p,stop)!=h:fail('目标在同步过程中发生变化：'+p)
+
+def metadata(source,p,target,q,enabled):
+    if not enabled or source.kind not in ('local','server') or target.kind not in ('local','server'):return
+    if source.kind=='server' and not source.remote.sftp:return
+    if target.kind=='server' and not target.remote.sftp:return
+    e=entry(source,p);mode=e.get('mode');mtime=e.get('modified')
+    if source.kind=='local' and isinstance(mtime,int):mtime=mtime/1e9
+    if target.kind=='local':
+        loc=target.locate(q)
+        if isinstance(mode,int):os.chmod(loc,mode&0o777)
+        if isinstance(mtime,(int,float)):os.utime(loc,(mtime,mtime))
+    else:
+        remote=target.remote;absolute=remote.absolute(q)
+        if isinstance(mode,int):remote.conn.chmod(absolute,mode&0o777)
+        if isinstance(mtime,(int,float)):remote.conn.utime(absolute,(int(mtime),int(mtime)))
+
+def put(source,p,target,q,h,previous,job,stop):
+    import unified_sync as u
+    u.ensure_directory(target,q.rpartition('/')[0])
+    expected(target,q,previous,stop)
+    opts=job.get('sync_options',{})
+    with tempfile.TemporaryFile() as spool:
+        checked=backup.CheckedSpool(spool,RESERVE)
+        hh=hashlib.sha256()
+        def add(chunk):checked.write(chunk);hh.update(chunk)
+        stream(source,p,add,stop)
+        if hh.hexdigest()!=h:fail('源文件已变化，请重新同步：'+p)
+        size=backup.size_of(spool)
+        if target.kind=='local':
+            loc=target.locate(q);fd,tmp=tempfile.mkstemp(prefix='.ipsync-sync-',dir=loc.parent)
+            try:
+                with os.fdopen(fd,'wb') as out:
+                    while data:=spool.read(CHUNK):
+                        if stop():fail('服务正在停止')
+                        out.write(data)
+                    out.flush();os.fsync(out.fileno())
+                with open(tmp,'rb') as out:
+                    if backup.digest_stream(out)!=h:fail('本地暂存校验失败')
+                expected(target,q,previous,stop)
+                if previous is None:
+                    if os.name=='nt':os.rename(tmp,loc)
+                    else:os.link(tmp,loc)
+                else:os.replace(tmp,loc)
+            finally:
+                with contextlib.suppress(FileNotFoundError):os.unlink(tmp)
+        elif target.kind=='server':
+            remote=target.remote
+            resume=remote.sftp and opts.get('resume',True)
+            ident=hashlib.sha256(json.dumps([job['id'],q,h]).encode()).hexdigest()[:40] if resume else secrets.token_hex(16)
+            tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+ident+'.part')
+            try:
+                reader=backup.ProgressReader(spool,lambda *a:None,size)
+                if resume:backup.resume_sftp(remote,tmp,spool,reader,size,lambda *a:None)
+                else:remote.stream_create(tmp,reader)
+                if digest(target,tmp,stop)!=h:fail('远程暂存文件校验失败')
+                expected(target,q,previous,stop)
+                if previous is None:remote.rename_entry(tmp,q)
+                elif remote.sftp:remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
+                else:remote.conn.rename(remote.absolute(tmp),remote.absolute(q))
+            finally:
+                if not resume:
+                    with contextlib.suppress(Exception):
+                        if remote.occupied(tmp):remote.remove_entry(tmp)
+        elif target.kind=='webdav':
+            c=target.cfg
+            version=backup.dav_version(target,q) if previous is not None else None
+            expected(target,q,previous,stop)
+            headers={'Content-Type':'application/octet-stream','Content-Length':str(size)}
+            headers.update({'If-Match':version} if version else {'If-None-Match':'*'})
+            with target.client.session.put(core.source_url(c['url'],q),headers=headers,data=spool,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as response:
+                if response.status_code not in (200,201,204):fail('WebDAV 同步写入失败 HTTP '+str(response.status_code))
+        else:
+            if size>backup.GITHUB_LIMIT:fail('GitHub 单文件超过100 MiB')
+            core.check_file_memory(size,multiplier=5)
+            raw,version=target.read(q,True)
+            if (core.digest(raw) if raw is not None else None)!=previous:fail('GitHub 目标已变化')
+            target.apply(q,spool.read(),version,create=raw is None)
+        expected(target,q,h,stop)
+        metadata(source,p,target,q,opts.get('permissions',False))
+
+def remove(storage,p,previous,stop):
+    if previous is None:return
+    if storage.kind=='webdav':
+        tag=backup.dav_version(storage,p)
+        expected(storage,p,previous,stop)
+        c=storage.cfg
+        with storage.client.session.delete(core.source_url(c['url'],p),headers={'If-Match':tag},timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as r:
+            if r.status_code not in (200,204):fail('WebDAV 删除失败')
+    elif storage.kind=='github':
+        raw,version=storage.read(p,True)
+        if raw is None:return
+        if core.digest(raw)!=previous:fail('删除前目标已变化')
+        storage.apply(p,None,version,delete=True)
+    else:
+        expected(storage,p,previous,stop)
+        if storage.kind=='local':storage.locate(p).unlink()
+        else:storage.remote.remove_entry(p)
+    expected(storage,p,None,stop)
+
+def remove_empty(storage,p):
+    import unified_sync as u
+    # WebDAV DELETE may recursively delete new children. Never use it here.
+    if storage.kind=='local':
+        loc=storage.locate(p)
+        if loc.is_dir() and not any(loc.iterdir()):loc.rmdir();return True
+    if storage.kind=='server' and storage.remote.sftp:
+        if not u.children(storage,p):storage.remote.remove_entry(p,directory=True);return True
+    return False
+
+def execute(manager,j,a,b,resolution):
+    import unified_sync as u
+    opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
+    stop=manager.console.stop.is_set
+    ap,bp=j['a']['path'],j['b']['path'];mode=j['mode'];directory=j['directory']
+    events=j.get('_events',[])
+    full=time.time()-j.get('last_full',0)>=3600 or j.get('_force_full',False) or any(rel is None for _,rel in events)
+    dirty={rel for _,rel in events if rel is not None}
+    seconds=opts.get('stable_seconds',2)
+    old=j.get('baseline',{})
+    af,ad,ia,da,ae=snapshot(a,ap,directory,mode=='twoway' or bool(old) and not directory,j.get('index_a',{}),full,patterns,seconds,stop,dirty)
+    bf,bd,ib,db,be=snapshot(b,bp,directory,True,j.get('index_b',{}),full,patterns,seconds,stop,dirty)
+    if not ae and not be and not old:fail('两端均不存在')
+    if (old or j.get('dir_baseline')) and directory and (not ae or not be):fail('同步根目录消失，已停止以避免批量误删')
+    deferred=da|db
+    baseline={};conflicts=[];changed=0
+    # Defer both sides of a file that is still being written.
+    for rel in sorted(set(af)|set(bf)|set(old)|deferred):
+        if stop():fail('服务正在停止')
+        if rel in deferred or excluded(rel or ap.rsplit('/',1)[-1],patterns):
+            if rel in old:baseline[rel]=old[rel]
+            if rel in deferred:
+                if rel in j.get('index_a',{}):ia[rel]=j['index_a'][rel]
+                if rel in j.get('index_b',{}):ib[rel]=j['index_b'][rel]
+            continue
+        ah,bh=af.get(rel),bf.get(rel)
+        direction=u.choose(mode,ah,bh,old.get(rel),j['initial'],j['mirror'],resolution)
+        pa,pb=u.join(ap,rel),u.join(bp,rel)
+        if direction=='a':put(a,pa,b,pb,ah,bh,j,stop);bh=ah;ib.pop(rel,None);changed+=1
+        elif direction=='b':put(b,pb,a,pa,bh,ah,j,stop);ah=bh;ia.pop(rel,None);changed+=1
+        elif direction=='delete-a':remove(a,pa,ah,stop);ah=None;ia.pop(rel,None);changed+=1
+        elif direction=='delete-b':remove(b,pb,bh,stop);bh=None;ib.pop(rel,None);changed+=1
+        elif direction=='conflict':
+            conflicts.append(rel or ap)
+            if rel in old:baseline[rel]=old[rel]
+            continue
+        if ah is not None or bh is not None:baseline[rel]=[ah,bh]
+    if directory:
+        prior=j.get('dir_baseline',{})
+        for rel in sorted(ad|bd|set(prior),key=lambda x:(-x.count('/'),x)):
+            if not rel or excluded(rel,patterns):continue
+            left,right=rel in ad,rel in bd
+            if left==right:continue
+            before=prior.get(rel)
+            if j['mirror'] and before==[True,True] and (not left or mode=='twoway' and not right):
+                # Only empty directories are removed; excluded/changed content blocks deletion.
+                if left and mode=='twoway' and remove_empty(a,u.join(ap,rel)):ad.discard(rel)
+                if right and not left and remove_empty(b,u.join(bp,rel)):bd.discard(rel)
+        for rel in sorted(ad-bd,key=lambda x:(x.count('/'),x)):
+            if j['mirror'] and mode=='twoway' and prior.get(rel)==[True,True]:continue
+            u.ensure_directory(b,u.join(bp,rel));bd.add(rel)
+        if mode=='twoway':
+            for rel in sorted(bd-ad,key=lambda x:(x.count('/'),x)):
+                if j['mirror'] and prior.get(rel)==[True,True]:continue
+                u.ensure_directory(a,u.join(ap,rel));ad.add(rel)
+        j['dir_baseline']={rel:[rel in ad,rel in bd] for rel in ad|bd}
+    j['index_a']=ia;j['index_b']=ib
+    if full:j['last_full']=time.time()
+    return baseline,conflicts,changed,'本轮同步完成'+('；'+str(len(deferred))+' 个文件等待稳定' if deferred else '')
