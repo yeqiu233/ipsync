@@ -166,6 +166,19 @@ class Agent:
                 raise RuntimeError('运行环境已变化，请使用该版本完整安装包升级')
         return sha, target
 
+    def release_notes(self, sha, target):
+        # Optional metadata: older releases remain installable.
+        try:
+            raw = self.git('show', sha+':app/release_notes.json')
+            if len(raw) > 8192:
+                return []
+            obj = json.loads(raw)
+            if isinstance(obj, dict) and obj.get('version') == target and isinstance(obj.get('notes'), list):
+                return [x.strip()[:80] for x in obj['notes'][:3] if isinstance(x, str) and x.strip()]
+        except (RuntimeError, ValueError):
+            pass
+        return []
+
     def compose(self, *args, timeout=120):
         return run(['docker', 'compose', *args], cwd=self.project, timeout=timeout)
 
@@ -279,7 +292,7 @@ class Agent:
         self.report(phase='checking',current=old,message='正在检查 GitHub 版本')
         try:
             sha,target=self.fetch()
-            self.report(last_check=int(time.time()),latest=target,sha=sha,current=old)
+            self.report(last_check=int(time.time()),latest=target,sha=sha,current=old,release_notes_version=target,release_notes=self.release_notes(sha,target))
             if req and req['action'] in ('install','bootstrap'):
                 if req['action']=='install' and req['sha']!=sha:
                     raise RuntimeError('仓库有新提交，请重新检查并确认升级')

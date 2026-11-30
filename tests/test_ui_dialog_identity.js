@@ -103,4 +103,10 @@ assert.equal(normalize({windowDefaultsRevision:2,largeWidth:1360}).largeWidth,13
 assert.equal(normalize(oldDefaults).windowDefaultsRevision,2);
 assert.ok(css.includes('var(--system-dialog-large-width,1060px)'));
 assert.ok(css.includes('var(--system-dialog-file-width,960px)'));
+const updateJS=fs.readFileSync('app/static/system-update.js','utf8');
+const updateHTML=fs.readFileSync('app/static/index.html','utf8');
+assert.ok(ui.includes("if(options.update)d.classList.add('updateConfirmDialog')"), 'upgrade confirmation has separate compact layout');
+assert.ok(css.includes('dialog.windowedDialog.updateConfirmDialog[open]:not(.dialogSized){width:min(480px'), 'compact upgrade geometry is explicit');
+assert.ok(updateJS.includes('notes:systemUpdate.release_notes'), 'confirmation receives latest release notes');
+assert.ok(updateHTML.includes('id="updateReleaseList"'), 'update panel includes release notes');
 console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');

@@ -21,6 +21,13 @@ class ReleaseVersionConsistencyTests(unittest.TestCase):
         self.assertIsNotNone(match, "app/update_manager.py must declare VERSION")
         self.assertEqual(match.group(1), manifest["version"])
 
+    def test_release_notes_match_version_and_stay_brief(self):
+        manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
+        notes = json.loads((ROOT / "app" / "release_notes.json").read_text(encoding="utf-8"))
+        self.assertEqual(notes["version"], manifest["version"])
+        self.assertTrue(1 <= len(notes["notes"]) <= 3)
+        self.assertTrue(all(isinstance(s, str) and 0 < len(s.strip()) <= 80 for s in notes["notes"]))
+
     def test_host_updater_checks_the_same_server_version_contract(self):
         source = (ROOT / "updater" / "agent.py").read_text(encoding="utf-8")
         self.assertIn("server_version", source)

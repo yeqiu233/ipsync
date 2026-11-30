@@ -14,6 +14,7 @@ function showUpdateState(s){
   $('updateCurrent').textContent='V'+s.current;
   $('updateLatest').textContent=s.latest?'V'+s.latest:'—';
   $('updateMessage').textContent=message;
+  const notes=$('updateReleaseNotes'),list=$('updateReleaseList');list.replaceChildren();const lines=Array.isArray(s.release_notes)?s.release_notes.filter(x=>typeof x==='string'&&x.trim()).slice(0,3):[];for(const line of lines)list.append(el('li',line.slice(0,80)));notes.hidden=!lines.length;
   $('updateLastCheck').textContent=s.last_check?new Date(s.last_check*1000).toLocaleString():'—';
   $('updateService').textContent=s.check_mode==='manual'&&!['offline','unconfigured'].includes(s.phase)?'就绪 · 手动模式':label;
   $('updateDetailMessage').textContent=[s.message,...(Array.isArray(s.steps)?s.steps:[])].filter(Boolean).join(' · ')||'—';if(['rolled_back','error'].includes(s.phase)){$('updateMessage').textContent=s.failure||s.message||message;}
@@ -52,7 +53,7 @@ async function sendUpdate(action){
   try{
     if(action==='install'){
       if(dirty||saving||saveFlight){notice('请先完成当前配置保存',true);return;}
-      if(!await uiConfirm('升级到 V'+systemUpdate.latest+'？请先关闭全部文件编辑窗口。服务会短暂重启。',{title:'在线更新',confirmText:'立即升级',tone:'warning'}))return;
+      if(!await uiConfirm('请先关闭文件编辑窗口，升级期间服务会短暂重启。',{title:'在线更新',confirmText:'立即升级',tone:'warning',update:{current:systemUpdate.current,latest:systemUpdate.latest,notes:systemUpdate.release_notes}}))return;
     }
     const payload={action,...(action==='install'?{sha:systemUpdate.sha}:{})};
     const r=await fetch('/api/system-update',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(payload)});

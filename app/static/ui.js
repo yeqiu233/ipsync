@@ -135,13 +135,24 @@ function uiDecision(message,options={},inputSpec=null){
   if(activeDecision)return Promise.resolve(inputSpec?null:false);
   const {title='确认操作',confirmText='确认',tone='info'}=options;
   const trigger=document.activeElement, id='decision-'+(++decisionSerial);
-  const d=el('dialog',undefined,'decisionDialog');d.dataset.tone=tone;if(inputSpec)d.dataset.decisionPrompt='true';d.setAttribute('aria-labelledby',id+'-title');
+  const d=el('dialog',undefined,'decisionDialog');if(options.update)d.classList.add('updateConfirmDialog');d.dataset.tone=tone;if(inputSpec)d.dataset.decisionPrompt='true';d.setAttribute('aria-labelledby',id+'-title');
   const shell=el('form',undefined,'decisionShell'),head=el('div',undefined,'decisionHead'),icon=el('span',undefined,'decisionIcon');
   icon.setAttribute('aria-hidden','true');icon.innerHTML=tone==='danger'?'<svg viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>':tone==='warning'?'<svg viewBox="0 0 24 24" fill="none"><path d="M12 3 2.8 19a1 1 0 0 0 .9 1.5h16.6a1 1 0 0 0 .9-1.5L12 3Z M12 9v4m0 3v.1"/></svg>':inputSpec?'<svg viewBox="0 0 24 24" fill="none"><path d="m14 5 5 5M4 20l5-1 11-11-5-5L4 14v6Z"/></svg>':'<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
   const heading=el('div',undefined,'decisionHeading'),h=el('h2',title);h.id=id+'-title';heading.append(el('small',inputSpec?'编辑信息':tone==='danger'?'危险操作':tone==='warning'?'请核对操作':'操作确认'),h);
   const x=el('button','×','decisionClose');x.type='button';x.setAttribute('aria-label','关闭确认框');head.append(icon,heading,x);
   const body=el('div',undefined,'decisionBody');let input,validation;
   if(message){const text=el('p',String(message),'decisionMessage');text.id=id+'-message';body.append(text);d.setAttribute('aria-describedby',text.id);}
+  if(options.update){
+    const {current,latest,notes}=options.update,versions=el('div',undefined,'updateConfirmVersions');
+    const versionBox=(label,value)=>{const box=el('div');box.append(el('small',label),el('strong','V'+value));return box;};
+    versions.append(versionBox('当前版本',current),el('span','→','updateConfirmArrow'),versionBox('最新版本',latest));
+    body.prepend(versions);
+    const changes=el('section',undefined,'updateConfirmNotes');changes.append(el('strong','本次更新'));
+    const lines=Array.isArray(notes)?notes.filter(x=>typeof x==='string'&&x.trim()).slice(0,3):[];
+    if(lines.length){const list=el('ul');for(const line of lines)list.append(el('li',line.slice(0,80)));changes.append(list);}
+    else changes.append(el('p','暂无更新简述。','muted'));
+    body.insertBefore(changes,body.querySelector('.decisionMessage'));
+  }
   if(inputSpec){const label=el('label',inputSpec.label,'decisionLabel');input=el('input');input.type='text';input.id=id+'-input';input.value=inputSpec.value??'';input.maxLength=options.maxLength??200;input.autocomplete='off';label.htmlFor=input.id;validation=el('p','','decisionValidation');validation.setAttribute('role','alert');validation.hidden=true;input.addEventListener('input',()=>{validation.hidden=true;input.removeAttribute('aria-invalid');});body.append(label,input,validation);}
   const actions=el('div',undefined,'decisionActions'),cancel=el('button','取消','decisionCancel'),ok=el('button',confirmText,'decisionOK');cancel.type='button';ok.type='submit';actions.append(cancel,ok);shell.append(head,body,actions);d.append(shell);
   return new Promise((resolve,reject)=>{

@@ -2343,7 +2343,7 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.outputLayo
 dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.sharedFilePicker,.planManagerDialog,.taskGroupsDialog){--system-window-width:var(--system-dialog-workspace-width-custom,min(var(--system-dialog-workspace-width,960px),var(--dialog-default-width,960px)));--system-window-height:var(--system-dialog-workspace-height-custom,min(var(--system-dialog-workspace-height,680px),var(--dialog-default-height,680px)))}
 dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGroupDialog,.dnsDataOptionDialog,.instanceManagerDialog,.serverEditDialog,.fmShareManagerDialog,.fmTransferDialog:not(.fmUploadDialog):not(.fmDualDialog),.fmLocalMoveDialog,.fmRemoteUploadDialog,.quickBatchDialog,.terminalNetworkDialog,.previewResultDialog){--system-window-width:var(--system-dialog-medium-width-custom,min(var(--system-dialog-medium-width,880px),var(--dialog-default-width,880px)));--system-window-height:var(--system-dialog-medium-height-custom,min(var(--system-dialog-medium-height,650px),var(--dialog-default-height,650px)))}
 @media(min-width:681px){
- :root[data-system-dialog-mode=fixed] dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace){width:var(--dialog-fit-width)!important;height:var(--dialog-fit-height)!important}
+ :root[data-system-dialog-mode=fixed] dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):not(.decisionDialog){width:var(--dialog-fit-width)!important;height:var(--dialog-fit-height)!important}
 }
 @media(max-width:680px){
  .systemPrefCard{padding:12px}
@@ -2608,3 +2608,26 @@ dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowMax>svg{display:block!
 #settings #systemPreferences #help-category-windows .systemPrefSizeRow>.systemPrefField{min-width:0}
 @media(max-width:900px){#settings #systemPreferences #help-category-windows .systemPrefSizes{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){#settings #systemPreferences #help-category-windows .systemPrefSizes{grid-template-columns:minmax(0,1fr)}}
+
+
+/* V1.12.77 — compact, purpose-built update confirmation. */
+:root[data-system-dialog-mode=fixed] dialog.windowedDialog.decisionDialog[open]:not(.dialogSized){width:min(470px,calc(100vw - 24px))!important;height:min(220px,calc(var(--dialog-vh,100dvh) - 24px))!important}
+:root[data-system-dialog-mode=fixed] dialog.windowedDialog.decisionDialog[data-decision-prompt=true][open]:not(.dialogSized){height:min(280px,calc(var(--dialog-vh,100dvh) - 24px))!important}
+:root[data-system-dialog-mode=fixed] dialog.windowedDialog.updateConfirmDialog[open]:not(.dialogSized){width:min(480px,calc(100vw - 24px))!important;height:min(350px,calc(var(--dialog-vh,100dvh) - 24px))!important;padding:0!important;gap:0!important}
+dialog.updateConfirmDialog .decisionHead{padding:16px 20px 12px}
+dialog.updateConfirmDialog .decisionBody{padding:0 20px 12px;display:flex;flex-direction:column;gap:10px}
+.updateConfirmVersions{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px;align-items:center;background:var(--surface2);border:1px solid var(--line);border-radius:9px;padding:10px 14px}
+.updateConfirmVersions>div{display:grid;gap:3px;min-width:0}
+.updateConfirmVersions small{color:var(--muted);font-size:12px}
+.updateConfirmVersions strong{font-size:18px;overflow-wrap:anywhere}
+.updateConfirmVersions>div:last-child strong{color:var(--accent)}
+.updateConfirmArrow{color:var(--muted)}
+.updateConfirmNotes{min-width:0}
+.updateConfirmNotes strong,#updateReleaseNotes h3{font-size:13px;font-weight:650}
+.updateConfirmNotes ul,#updateReleaseList{padding-inline-start:18px;margin:5px 0 0;line-height:1.55;overflow-wrap:anywhere}
+.updateConfirmNotes p{margin:5px 0 0}
+dialog.updateConfirmDialog .decisionMessage{color:var(--muted);font-size:12px;line-height:1.5;margin:0}
+dialog.updateConfirmDialog .decisionActions{padding:10px 20px}
+#updateReleaseNotes{grid-column:1/-1;min-width:0;padding:10px 12px;background:var(--surface2);border:1px solid var(--line);border-radius:8px}
+#updateReleaseNotes[hidden]{display:none!important}
+#updateReleaseNotes h3{margin:0}
