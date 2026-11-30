@@ -141,7 +141,7 @@
   }
   const a=endpoint(mode==='twoway'?'同步端 A':'源端',existing?.a,'a'),b=endpoint(mode==='twoway'?'同步端 B':'目标端',existing?.b,'b'),ends=el('div',undefined,'unifiedEndpointGrid');ends.append(a.card,b.card);const route=el('section',undefined,'taskConfigCard unifiedRouteCard');route.append(el('h3','存储连接与路径'),ends);body.append(route);
   const extras=[];
-  let extraTargetsPanel=null,extraTargetsList=null,addExtraTargetButton=null;
+  let extraTargetsPanel=null,extraTargetsList=null,addExtraTargetButton=null,archiveSettingsTiles=null;
   function addExtraTarget(old){
    if(extras.length>=4){notice('最多5个上传目标');return;}
    const item=endpoint('附加上传目标',old,'b'),remove=button('移除此目标',()=>{extras.splice(extras.indexOf(item),1);item.card.remove();if(addExtraTargetButton)addExtraTargetButton.disabled=false;drawArchiveSettingsTiles();},'danger');
@@ -180,9 +180,9 @@
     dialogBody.append(content);dialogFooter.append(button('完成',()=>d.close(),'primary'));
     d.addEventListener('close',()=>drawArchiveSettingsTiles(),{once:true});return d;
    }
-   const settingTiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles');
+   archiveSettingsTiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles');
    function drawArchiveSettingsTiles(){
-    if(!settingTiles.isConnected)return;
+    if(!archiveSettingsTiles?.isConnected)return;
     const policyName=policy.i.selectedOptions[0]?.textContent||policy.i.value;
     const commandCount=[before,afterCompress,after,failure].filter(x=>x.i.value.trim()).length;
     const summaries=[
@@ -197,9 +197,9 @@
      ['多目标上传（选填）',summaries[2],()=>openArchiveSettingsDialog('多目标上传（选填）','可添加最多 4 个附加目标；同一压缩包依次上传，全部校验成功后才执行源端自动清理。',extraTargetsPanel),'output'],
      ['VPS 备份执行命令（高级）',summaries[3],()=>openArchiveSettingsDialog('VPS 备份执行命令（高级）','配置压缩前、上传前、校验清理后及任务失败后的 SSH 命令。',commandPanel),'output']
     ];
-    settingTiles.replaceChildren(...entries.map(([title,summary,open,icon])=>taskSettingButton(title,summary,open,icon)));
+    archiveSettingsTiles.replaceChildren(...entries.map(([title,summary,open,icon])=>taskSettingButton(title,summary,open,icon)));
    }
-   drawArchiveSettingsTiles();body.append(settingTiles);
+   drawArchiveSettingsTiles();body.append(archiveSettingsTiles);
   }
   const syncOptions=existing?.sync_options||{},syncStable=editorField('文件最短稳定时间（秒，0关闭）','number',syncOptions.stable_seconds??2),syncExclude=multiline('排除规则（每行一个，如 *.log、cache）',(syncOptions.exclude||[]).join('\n')),remoteWatch=flag('SSH 远程实时监听（失败自动轮询）',syncOptions.remote_watch??true),syncResume=flag('SFTP 断点续传',syncOptions.resume??true),permissions=flag('传输时保留普通权限和修改时间',syncOptions.permissions??false);
   syncStable.i.min='0';syncStable.i.max='86400';syncStable.i.step='1';
