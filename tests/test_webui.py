@@ -63,6 +63,24 @@ class WebTests(unittest.TestCase):
         })
         self.assertEqual(bad.status_code, 400)
 
+    def test_help_settings_shared_across_independent_browser_sessions(self):
+        path = "/api/ui-help"
+        self.assertEqual(self.get(path).json(), {"settings": None})
+        with requests.Session() as browser_a, requests.Session() as browser_b:
+            a = browser_a.post(self.url + path, auth=self.auth, headers=self.headers, json={"action": "save", "changes": {"enabled": False, "folds": {"contextHelpNav": False}}}, timeout=5)
+            self.assertEqual(a.status_code, 200, a.text)
+            b = browser_b.get(self.url + path, auth=self.auth, timeout=5)
+            self.assertEqual(b.status_code, 200, b.text)
+            self.assertEqual(b.json(), a.json())
+            self.assertFalse(b.json()["settings"]["enabled"])
+            self.assertFalse(b.json()["settings"]["folds"]["contextHelpNav"])
+            self.assertTrue((self.data / "ui-help-settings.json").is_file())
+            denied = browser_b.get(self.url + path, timeout=5)
+            self.assertEqual(denied.status_code, 401)
+            changed = browser_b.post(self.url + path, auth=self.auth, headers=self.headers, json={"action": "save", "changes": {"leftNav": False}}, timeout=5)
+            self.assertEqual(changed.status_code, 200, changed.text)
+            self.assertFalse(browser_a.get(self.url + path, auth=self.auth, timeout=5).json()["settings"]["leftNav"])
+
     def test_save_revision_and_disabled_tasks(self):
         obj=self.get('/api/config').json(); self.assertFalse(obj['managed'])
         obj['config']['tasks'][0]['output_fields']=[{'column':'AA','suffix':'ms'}]

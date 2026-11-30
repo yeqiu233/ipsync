@@ -22,7 +22,7 @@
   return p;
  }
  function readSettings(){try{const raw=localStorage.getItem(settingsKey);return raw===null?null:normalizeSettings(JSON.parse(raw));}catch(_){return null;}}
- let helpSettings=readSettings()||defaultSettings(),helpLoaded=false,helpError='',helpFlight=Promise.resolve(),lastRead=0;
+ let helpSettings=readSettings()||defaultSettings(),helpLoaded=false,helpStored=false,helpError='',helpFlight=Promise.resolve(),lastRead=0,remoteRefreshPending=false;
  function copySettings(){return JSON.parse(JSON.stringify(helpSettings));}
  const catalogIds=new Map();for(const [key,value] of Object.entries(catalog))if(!catalogIds.has(value))catalogIds.set(value,typeof value.id==='string'&&value.id?value.id:key);
  function catalogList(){
@@ -72,21 +72,26 @@
   return true;
  }
  function anchorVisible(anchor){
-  if(!anchor.isConnected||anchor.closest('[hidden]')||!anchor.getClientRects().length)return false;
+  if(!anchor.isConnected||anchor.closest('[hidden],[aria-hidden="true"],[inert]')||!anchor.getClientRects().length)return false;
   const style=getComputedStyle(anchor);
   return style.display!=='none'&&style.visibility!=='hidden'&&style.visibility!=='collapse';
  }
+ function linked(info){
+  if(!info.anchor.isConnected||!info.trigger.isConnected)return false;
+  return info.wrapper?info.anchor.parentElement===info.wrapper&&info.trigger.parentElement===info.wrapper:
+   info.anchor.matches('button')?info.anchor.nextElementSibling===info.trigger:info.trigger.parentElement===info.anchor;
+ }
  function applyInfo(info){
-  const enabled=infoEnabled(info)&&anchorVisible(info.anchor);
+  const enabled=linked(info)&&infoEnabled(info)&&anchorVisible(info.anchor);
   if(info.trigger.hidden===enabled)info.trigger.hidden=!enabled;
   if(info.trigger.getAttribute('aria-hidden')!==String(!enabled))info.trigger.setAttribute('aria-hidden',String(!enabled));
   if(info.moved)info.moved.classList.toggle('ipHelpMoved',enabled&&info.shouldMoveInline);
   if(!enabled&&active===info)hide();
  }
  function applyAll(){for(const info of attached)applyInfo(info);if(active)place();}
- function publishSettings(raw){
-  const next=normalizeSettings(raw),changed=!helpLoaded||!!helpError||JSON.stringify(next)!==JSON.stringify(helpSettings);
-  helpSettings=next;helpLoaded=true;helpError='';lastRead=Date.now();
+ function publishSettings(raw,stored=raw!==null){
+  const next=normalizeSettings(raw),changed=!helpLoaded||helpStored!==stored||!!helpError||JSON.stringify(next)!==JSON.stringify(helpSettings);
+  helpSettings=next;helpLoaded=true;helpStored=stored;helpError='';lastRead=Date.now();
   // The server is authoritative; do not keep a stale browser copy for future migration.
   try{localStorage.removeItem(settingsKey);}catch(_){}
   applyAll();
@@ -95,7 +100,7 @@
  }
  async function helpRequest(payload){
   const opt=payload===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(payload),cache:'no-store'};
-  const response=await fetch('/api/ui-help',opt);
+  const response=await fetch('/api/ui-help',{...opt,credentials:'same-origin',headers:{...opt.headers,'Cache-Control':'no-cache'}});
   const result=await response.json();
   if(!response.ok)throw Error(result.error||'帮助设置请求失败（HTTP '+response.status+'）');
   if(!result||!Object.hasOwn(result,'settings')||(result.settings!==null&&typeof result.settings!=='object'))throw Error('帮助设置响应格式无效');
@@ -112,10 +117,23 @@
   }
   return out;
  }
+ function patchMatches(actual,patch){
+  return Object.entries(patch).every(([key,value])=>value===null?!Object.hasOwn(actual,key):
+   value&&typeof value==='object'?!!actual[key]&&typeof actual[key]==='object'&&patchMatches(actual[key],value):actual[key]===value);
+ }
  async function readRemote(){
   let raw=await helpRequest();
-  if(raw===null){const old=readSettings();if(old)raw=await helpRequest({action:'initialize',settings:old});}
-  return publishSettings(raw||defaultSettings());
+  if(raw===null){
+   const old=readSettings();
+   if(old){await helpRequest({action:'initialize',settings:old});raw=await helpRequest();if(raw===null)throw Error('旧帮助设置未写入服务器，请重试');}
+  }
+  return publishSettings(raw);
+ }
+ async function saveVerified(payload,check){
+  await helpRequest(payload);
+  const persisted=await helpRequest();
+  if(persisted===null||!check(normalizeSettings(persisted)))throw Error('服务器保存回读校验失败，请重新读取后重试');
+  return publishSettings(persisted);
  }
  function reloadSettings(){
   return serialHelp(async()=>{try{return await readRemote();}catch(e){helpError=e.message||'无法读取服务器帮助设置';window.dispatchEvent(new CustomEvent('ipHelpSettingsChanged',{detail:copySettings()}));throw e;}});
@@ -125,14 +143,18 @@
   return serialHelp(async()=>{
    if(!helpLoaded)await readRemote();
    if(!Object.keys(changes).length)return copySettings();
-   try{return publishSettings(await helpRequest({action:'save',changes}));}
+   try{return await saveVerified({action:'save',changes},value=>patchMatches(value,changes));}
    catch(e){helpError=e.message||'帮助设置保存失败';throw e;}
   });
  }
- function resetSettings(){return serialHelp(async()=>{try{return publishSettings(await helpRequest({action:'reset'}));}catch(e){helpError=e.message||'帮助设置恢复失败';throw e;}});}
- function refreshRemote(){if(Date.now()-lastRead>3000)reloadSettings().catch(()=>{});}
+ function resetSettings(){return serialHelp(async()=>{try{return await saveVerified({action:'reset'},value=>!Object.keys(diffHelp(defaultSettings(),value)).length);}catch(e){helpError=e.message||'帮助设置恢复失败';throw e;}});}
+ function refreshRemote(){
+  if(document.hidden||remoteRefreshPending||Date.now()-lastRead<3000)return;
+  remoteRefreshPending=true;reloadSettings().catch(()=>{}).finally(()=>{remoteRefreshPending=false;});
+ }
  window.addEventListener('focus',refreshRemote);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshRemote();});
+ setInterval(refreshRemote,15000);
 
  const anchors=new WeakMap(),byTrigger=new WeakMap(),attached=new Set();
  const make=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
@@ -216,7 +238,7 @@
   }
  }
  function show(info,lock=false){
-  if(!infoEnabled(info)||!anchorVisible(info.anchor)||!info.trigger.isConnected||!info.trigger.getClientRects().length)return;
+  if(!linked(info)||!infoEnabled(info)||!anchorVisible(info.anchor)||!info.trigger.getClientRects().length)return;
   if(pinned&&!lock&&active!==info)return;
   clearTimers();
   if(active!==info){hide();active=info;renderContent(info);}
@@ -264,15 +286,19 @@
   if(!anchor.isConnected||panel.contains(anchor)||anchor.closest('#helpPreferences,.ipHelpTrigger,[data-no-help]')||anchor.closest('button')!==null&&!anchor.matches('button')){
    if(old)unbind(old);return;
   }
+  // Do not decorate update actions, simple confirmation controls, or existing usage selectors.
+  if(anchor.closest('.updateActions,.separatorField')||anchor.matches('.helpLink,#updateCheck,#updateInstall,#sidebarUpdate')){
+   if(old)unbind(old);return;
+  }
   if(anchor.matches('button')){
    if(anchor.matches('.ipHelpClose,.navFloat,.drawerIcon')||(!anchor.matches('.nav,.navParent,.taskSettingTile')&&!anchor.parentElement?.matches(actionParents+',.ipHelpPair'))){
     if(old)unbind(old);return;
    }
   }
   const name=nameOf(anchor);
-  if(!name||name.length>130||(!anchor.matches('.nav,.navParent')&&/^(?:关闭|取消|知道了|确定|上一页|下一页|首页|末页|全部|展开|收起|全部展开|全部收起)$/.test(name))){if(old)unbind(old);return;}
+  if(!name||name.length>130||(!anchor.matches('.nav,.navParent')&&/^(?:关闭|取消|知道了|确定|保存|完成|返回|刷新|检查更新|立即升级|上一页|下一页|首页|末页|全部|展开|收起|全部展开|全部收起)$/.test(name))){if(old)unbind(old);return;}
   const data=lookup(name,anchor);
-  if(old&&old.name===name&&old.trigger.isConnected&&!scopeChanged(old)){applyInfo(old);return;}
+  if(old&&old.name===name&&linked(old)&&!scopeChanged(old)){applyInfo(old);return;}
   if(old)unbind(old);
   if(!data)return;
   const helpScope=anchor.closest('.field,.systemPrefField,.systemPrefToggle,.taskRunSwitchInfo,.taskSettingTile');
@@ -287,7 +313,7 @@
   if(description&&extra&&!keepInline(description.textContent)){info.moved=description;info.shouldMoveInline=true;}
   anchors.set(anchor,info);byTrigger.set(q,info);attached.add(info);
   if(anchor.matches('button')){
-   if(anchor.matches('.nav,.navParent,.taskSettingTile,#updateCheck,#updateInstall')){
+   if(anchor.matches('.nav,.navParent,.taskSettingTile')){
     const wrapper=anchor.parentElement?.matches('.ipHelpPair')?anchor.parentElement:make('span','ipHelpPair '+(anchor.matches('.nav,.navParent')?'ipHelpNavPair':anchor.matches('.taskSettingTile')?'ipHelpTilePair':'ipHelpUpdatePair'));
     if(anchor.parentElement!==wrapper){anchor.before(wrapper);wrapper.append(anchor);}
     wrapper.append(q);info.wrapper=wrapper;
@@ -305,7 +331,7 @@
  function flush(){
   scheduled=false;
   for(const info of [...attached]){
-   if(!info.anchor.isConnected||!info.trigger.isConnected){unbind(info);continue;}
+   if(!linked(info)){const anchor=info.anchor;unbind(info);if(anchor.isConnected)decorate(anchor);continue;}
    // Dynamic button labels may change when switching pages.
    if(nameOf(info.anchor)!==info.name||scopeChanged(info))decorate(info.anchor);else applyInfo(info);
   }
@@ -316,6 +342,9 @@
    // Ignore selection-table content and text rows with no actual help anchors.
    for(const child of node.querySelectorAll(candidate))decorate(child);
   }
+  // A component may move or replace its button without moving the old sibling.
+  // Only triggers owned by this live instance may remain in the document.
+  for(const q of document.querySelectorAll('.ipHelpTrigger'))if(!byTrigger.has(q))q.remove();
   if(active)place();
  }
  close.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();hide();});
@@ -340,7 +369,8 @@
    if(panel.contains(r.target)||r.target===panel||r.target.closest?.('.ipHelpTrigger'))continue;
    if(r.type==='attributes'){
     if(r.target.classList?.contains('ipHelpMoved')||r.target.closest?.('#ipContextHelp'))continue;
-    if(!anchors.has(r.target)&&!r.target.querySelector?.('.ipHelpTrigger'))continue;
+    if(!anchors.has(r.target)&&!r.target.querySelector?.('.ipHelpTrigger')&&!r.target.matches?.(candidate))continue;
+    if(r.target.matches?.(candidate))queue(r.target);
     if(!scheduled){scheduled=true;requestAnimationFrame(flush);}continue;
    }
    if(r.type==='characterData'){queue(r.target.parentElement?.closest(candidate));continue;}
@@ -349,9 +379,9 @@
    if(r.removedNodes.length&&!scheduled){scheduled=true;requestAnimationFrame(flush);}
   }
  });
- observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','class','style','open','data-setting-page']});
+ observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','class','style','open','inert','aria-hidden','data-setting-page']});
  queue(document.body);
- window.ipHelp={refresh:()=>queue(document.body),close:hide,getSettings:copySettings,setSettings,getCatalog:catalogList,resetSettings,reloadSettings,getStatus:()=>({loaded:helpLoaded,error:helpError})};
+ window.ipHelp={refresh:()=>{queue(document.body);refreshRemote();},close:hide,getSettings:copySettings,setSettings,getCatalog:catalogList,resetSettings,reloadSettings,getStatus:()=>({loaded:helpLoaded,stored:helpStored,error:helpError})};
  window.dispatchEvent(new Event('ipHelpReady'));
  reloadSettings().catch(()=>{});
 })();

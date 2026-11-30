@@ -80,6 +80,23 @@ class ContextualHelpAssetTests(unittest.TestCase):
         self.assertIn(">.decisionShell{flex:0 1 auto", layout_css)
         self.assertIn("grid-auto-rows:max-content;align-content:start", layout_css)
 
+    def test_no_orphan_update_help_and_server_verified_saves(self):
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        ui = (STATIC / "ui.js").read_text(encoding="utf-8")
+        source = (STATIC / "help-ui.js").read_text(encoding="utf-8")
+        css = (STATIC / "help-ui.css").read_text(encoding="utf-8")
+        self.assertIn('class="updateActions" data-no-help', html)
+        self.assertIn("anchor.closest('.updateActions,.separatorField')", source)
+        self.assertIn("info.anchor.nextElementSibling===info.trigger", source)
+        self.assertIn(".updateActions .ipHelpTrigger", css)
+        self.assertIn("saveVerified", source)
+        self.assertIn("const persisted=await helpRequest()", source)
+        self.assertIn("helpPrefSubNav", ui)
+        self.assertIn("helpPrefCategoryNav", ui)
+        self.assertIn("helpFoldAll(true)", ui)
+        self.assertIn("helpFoldAll(false)", ui)
+        self.assertIn("fold(row,heading,controls,'module.'+key)", ui)
+
     def test_interaction_supports_hover_click_keyboard_and_mobile(self):
         source = (STATIC / "help-ui.js").read_text(encoding="utf-8")
         css = (STATIC / "help-ui.css").read_text(encoding="utf-8")

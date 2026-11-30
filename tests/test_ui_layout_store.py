@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ui_layout_store import WindowLayoutStore
+from ui_layout_store import WindowLayoutStore, HelpSettingsStore
 
 
 class WindowLayoutStoreTests(unittest.TestCase):
@@ -46,6 +46,33 @@ class WindowLayoutStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.update({"action": "save", "key": "fm.window.1", "value": {"rect": [0, 0, 20, 400]}})
         self.assertEqual(store.read()["windows"], {})
+
+class HelpSettingsPersistenceTests(unittest.TestCase):
+    def test_browser_and_windows_clients_share_same_backend_data(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "data" / "ui-help-settings.json"
+            first = HelpSettingsStore(path)
+            self.assertIsNone(first.read()["settings"])
+            saved = first.update({"action": "save", "changes": {"enabled": False, "modules": {"tasksView": {"topNav": False}}, "folds": {"contextHelpModules": False, "module.tasksView": False}}})["settings"]
+            second = HelpSettingsStore(path)
+            self.assertEqual(second.read()["settings"], saved)
+            self.assertFalse(saved["enabled"])
+            self.assertFalse(saved["folds"]["module.tasksView"])
+            self.assertEqual(second.update({"action": "initialize", "settings": {"enabled": True}})["settings"], saved)
+            second.update({"action": "save", "changes": {"leftNav": False}})
+            self.assertFalse(first.read()["settings"]["leftNav"])
+            self.assertFalse(first.read()["settings"]["modules"]["tasksView"]["topNav"])
+            self.assertTrue(first.update({"action": "reset"})["settings"]["enabled"])
+            self.assertEqual(second.read()["settings"]["folds"], {})
+
+    def test_invalid_patch_does_not_replace_persisted_preferences(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "ui-help-settings.json"
+            store = HelpSettingsStore(path)
+            old = store.update({"action": "save", "changes": {"enabled": False}})
+            with self.assertRaises(ValueError):
+                store.update({"action": "save", "changes": {"enabled": "true"}})
+            self.assertEqual(HelpSettingsStore(path).read(), old)
 
 
 if __name__ == "__main__":

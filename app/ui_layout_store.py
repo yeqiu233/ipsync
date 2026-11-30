@@ -200,6 +200,8 @@ class HelpSettingsStore:
         with tempfile.NamedTemporaryFile(dir=self.path.parent, mode="w", encoding="utf-8", delete=False) as stream:
             temporary = Path(stream.name)
             json.dump(settings, stream, ensure_ascii=False, separators=(",", ":"))
+            stream.flush()
+            os.fsync(stream.fileno())
         try:
             os.chmod(temporary, 0o600)
             os.replace(temporary, self.path)
