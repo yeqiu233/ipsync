@@ -1316,14 +1316,15 @@ function renderQuality(){
 }
 
 function rankCapacity(width,height,total,mobile=false){
-  const columns=width>=680&&!mobile?2:1,rowHeight=mobile?46:60.4;
-  const rows=Math.max(1,Math.floor(height/rowHeight));
+  const columns=width>=680&&!mobile?2:1,rows=10,minRowHeight=mobile?46:54;
+  const rowHeight=Math.max(minRowHeight,height/rows);
   return {columns,rows,size:columns*rows,rowHeight};
 }
 function rankPageSize(mode,capacity){return mode==='auto'?capacity.size:Number(mode);}
-function rankSpacing(height,capacity,usedRows,mobile=false){
-  const base=capacity.rowHeight,available=Math.max(base,Math.floor(height)),required=Math.max(1,usedRows)*base;
-  return {rowHeight:base,gridHeight:usedRows>=4?available:Math.min(available,required)};
+function rankSpacing(height,capacity){
+  const rowHeight=capacity.rowHeight,available=Math.max(rowHeight,Math.floor(height));
+  // 固定保留10个等分位置；未使用的位置留空，不拉伸已有数据行。
+  return {rowHeight,gridHeight:Math.max(available,rowHeight*capacity.rows)};
 }
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
@@ -1337,7 +1338,7 @@ function drawQualityRank(){
   const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
-  const {rowHeight,gridHeight}=rankSpacing(h,capacity,usedRows,mobile);
+  const {rowHeight,gridHeight}=rankSpacing(h,capacity);
   const signature=[columns,rows,rowHeight,gridHeight,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   x.rows.style.setProperty('--rank-cols',String(columns));
   x.rows.style.setProperty('--rank-rows',String(usedRows));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;
