@@ -1,5 +1,8 @@
 {
-  "version": "1.13.0",
+  "version": "1.13.1",
   "channel": "stable",
-  "updater_protocol": 1
+  "updater_protocol": 1,
+  "notes": [
+    "首页任务管理状态与 DNS 管理状态的任务卡片间距由 2px 调整为 3px。"
+  ]
 }

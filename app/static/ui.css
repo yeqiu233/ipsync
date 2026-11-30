@@ -2681,7 +2681,7 @@ dialog.windowedDialog.updateDialog>.dialogWindowResize{right:4px;bottom:4px;widt
 #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:5px 14px;gap:4px}
 #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading p{margin-top:1px}
 #statusPanel :is(#syncStatusGroup,#dnsStatusGroup) .tableHead{padding-block:6px}
-#statusPanel :is(#statusList,#dnsStatusList){gap:2px;padding:3px 6px}
+#statusPanel :is(#statusList,#dnsStatusList){gap:3px;padding:3px 6px}
 #statusPanel :is(#statusList,#dnsStatusList)>.stateRow{min-height:48px;padding-block:5px}
 #statusPanel :is(#statusList,#dnsStatusList) .stateName p.muted{margin-top:1px;line-height:1.35}
 #statusPanel :is(#syncStatusGroup,#dnsStatusGroup)>.statusPager{justify-content:space-between;gap:6px 12px;padding:5px 10px}
