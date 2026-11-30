@@ -5,6 +5,7 @@ const ui = fs.readFileSync('app/static/ui.js', 'utf8');
 const terminal = fs.readFileSync('app/static/terminal.js', 'utf8');
 const server = fs.readFileSync('app/static/server-settings.js', 'utf8');
 const instances = fs.readFileSync('app/static/instances.js', 'utf8');
+const css = fs.readFileSync('app/static/ui.css', 'utf8');
 const start = ui.indexOf('function uiLayoutHash(');
 const end = ui.indexOf('function uiValidRect(', start);
 assert.ok(start >= 0 && end > start, 'window identity helpers must exist');
@@ -45,4 +46,8 @@ assert.ok(ui.includes("false,'fmRemoteUploadDialog'"), 'remote upload uses a sha
 assert.ok(server.includes("false,'serverEditDialog'"), 'server editor uses a shared semantic type');
 assert.ok(instances.includes("false,'instanceManagerDialog'"), 'instance manager uses a shared semantic type');
 assert.ok(terminal.includes("false,'terminalCommandDialog'"), 'terminal command editor uses a shared semantic type');
-console.log('UI dialog identity regression tests passed');
+const decisionFit = css.slice(css.lastIndexOf('/* V1.12.66 · confirmation dialogs must size to their content'));
+assert.ok(decisionFit.includes('>.decisionShell{') && decisionFit.includes('flex:0 0 auto;'), 'confirmation shell must not stretch to the dialog max height');
+assert.ok(decisionFit.includes('>.decisionShell>.decisionBody{') && decisionFit.includes('flex:0 1 auto;'), 'confirmation body must size to its content and only scroll when necessary');
+assert.ok(decisionFit.includes('max-height:calc(var(--dialog-vh,100dvh) - 190px)'), 'long confirmation messages remain scrollable within the viewport');
+console.log('UI dialog identity and intrinsic sizing regression tests passed');

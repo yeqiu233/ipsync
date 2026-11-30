@@ -2478,3 +2478,17 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
 .modernUnifiedDialog .archiveSettingsTiles .taskSettingTile{min-height:66px}
 .modernUnifiedDialog .archiveSettingsTiles .taskSettingInfo small{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 @media(max-width:650px){.modernUnifiedDialog .archiveSettingsTiles{grid-template-columns:1fr}}
+
+
+/* V1.12.66 · confirmation dialogs must size to their content, not stretch empty space. */
+dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace)>.decisionShell{
+ flex:0 0 auto;
+ height:auto;
+ min-height:0;
+}
+dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace)>.decisionShell>.decisionBody{
+ flex:0 1 auto;
+ min-height:0;
+ max-height:calc(var(--dialog-vh,100dvh) - 190px);
+ overflow:auto;
+}
