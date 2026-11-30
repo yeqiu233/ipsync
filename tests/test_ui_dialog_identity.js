@@ -80,4 +80,17 @@ const moveStart = ui.indexOf('function move(e)', toggleEnd);
 const moveEnd = ui.indexOf('function finish(e,apply)', moveStart);
 assert.ok(ui.slice(moveStart, moveEnd).includes("d.classList.contains('decisionDialog'))boundsAuto"), 'resizing a confirmation may change width but must keep height content-driven');
 
-console.log('UI dialog sizing, archive settings, and SSH breadcrumb regression tests passed');
+
+const chromeStart = ui.indexOf('function enhanceDialogWindow(');
+const chromeEnd = ui.indexOf('const baseLayoutKey=uiDialogKey(d)', chromeStart);
+const chromeCode = ui.slice(chromeStart, chromeEnd);
+assert.ok(chromeCode.includes("grip.title='拖动窗口'"), 'drag grip keeps a hover hint instead of occupying the caption');
+assert.ok(chromeCode.includes("classList.add('dialogWindowMax','dialogWindowClose')"), 'existing header close buttons move into the shared window controls');
+assert.ok(chromeCode.includes('bar.append(closeControl)'), 'close button is placed beside maximize and content-fit controls');
+assert.ok(chromeCode.includes("d.classList.contains('modernTaskDialog')"), 'task settings use the compact title bar');
+assert.ok(chromeCode.includes('caption.append(heading.firstChild)'), 'task title and subtitle move into the title bar');
+assert.ok(chromeCode.includes('originalHead.remove()'), 'the oversized task header is removed after moving its title');
+assert.ok(css.includes('.dialogWindowTaskCaption h2') && css.includes('.dialogWindowTaskCaption p'), 'task title and subtitle have compact title-bar typography');
+assert.ok(css.includes('dialog.windowedDialog>.dialogWindowBar{display:flex;min-height:32px'), 'mobile dialogs keep the close control visible in the title bar');
+
+console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');
