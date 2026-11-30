@@ -1,0 +1,54 @@
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / "app" / "static"
+
+
+class ContextualHelpAssetTests(unittest.TestCase):
+    def test_help_assets_are_served(self):
+        webui = (ROOT / "app" / "webui.py").read_text(encoding="utf-8")
+        for route, filename in (
+            ("/help-content.js", "help-content.js"),
+            ("/help-ui.js", "help-ui.js"),
+            ("/help-ui.css", "help-ui.css"),
+        ):
+            with self.subTest(route=route):
+                self.assertIn(f"'{route}':('{filename}'", webui)
+                self.assertTrue((STATIC / filename).is_file())
+
+    def test_console_loads_help_after_feature_scripts(self):
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        for asset in ("help-ui.css", "help-content.js", "help-ui.js"):
+            self.assertIn(asset, html)
+        self.assertLess(html.index("unified-sync.js"), html.index("help-content.js"))
+        self.assertLess(html.index("help-content.js"), html.index("help-ui.js"))
+
+    def test_standalone_editor_also_loads_help(self):
+        html = (STATIC / "external-editor.html").read_text(encoding="utf-8")
+        for asset in ("help-ui.css", "help-content.js", "help-ui.js"):
+            self.assertIn(asset, html)
+
+    def test_catalog_covers_major_modules_with_examples_and_flows(self):
+        source = (STATIC / "help-content.js").read_text(encoding="utf-8")
+        self.assertIn("window.ipHelpContent=Object.freeze(entries)", source)
+        self.assertGreaterEqual(len(re.findall(r"\badd\(", source)), 180)
+        self.assertGreaterEqual(len(re.findall(r"\['[^']*','[^']*'", source)), 50)
+        for feature in ("压缩上传", "单向同步", "双向同步", "一键恢复", "DNS 管理", "万物互传", "WebDAV 配置", "GitHub 配置", "Cloudflare 配置", "在线终端", "文件管理"):
+            with self.subTest(feature=feature):
+                self.assertIn(feature, source)
+
+    def test_interaction_supports_hover_click_keyboard_and_mobile(self):
+        source = (STATIC / "help-ui.js").read_text(encoding="utf-8")
+        css = (STATIC / "help-ui.css").read_text(encoding="utf-8")
+        for token in ("pointerenter", "pointerleave", "keydown", "MutationObserver", "showPopover", "aria-expanded", "Escape"):
+            with self.subTest(token=token):
+                self.assertIn(token, source)
+        self.assertIn("@media(max-width:680px)", css)
+        self.assertIn(".ipHelpFlow", css)
+        self.assertIn(".ipHelpExample", css)
+
+
+if __name__ == "__main__":
+    unittest.main()
