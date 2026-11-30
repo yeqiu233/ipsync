@@ -627,7 +627,7 @@ async function clearSystemLayout(onlyWindows=false){
 }
 function syncSystemPreferenceControls(){const root=$('systemPreferences');if(!root||root.hidden)return;const themeControl=root.querySelector('[data-system-pref="theme"]'),paletteControl=root.querySelector('[data-system-pref="palette"]');if(themeControl)themeControl.value=document.documentElement.dataset.theme||'light';if(paletteControl)paletteControl.value=document.documentElement.dataset.palette||'aurora';}
 let systemPreferenceSections=[];
-window.addEventListener('ipHelpReady',()=>{if(activeView==='settings'&&activeSetting==='advanced'&&!$('systemPreferences').hidden)renderSystemPreferences();});
+window.addEventListener('ipHelpReady',()=>{if(activeView==='settings'&&activeSetting==='advanced'&&!$('systemPreferences').hidden)renderSystemPreferences();if(activeView==='settings'&&activeSetting==='help'&&!$('helpPreferences').hidden)renderHelpPreferences();});
 function renderSystemPreferences(){
  const mount=$('systemPreferences'),p=readSystemPreferences();mount.replaceChildren();const sections=[];systemPreferenceSections=sections;
  function fold(panel,heading,body,key){const id='system-pref-'+key;body.id=id;const b=button('',()=>set(body.hidden),'secondary systemPrefFold'),label=el('span','','systemPrefFoldLabel'),arrow=el('span','','systemPrefFoldArrow');b.type='button';arrow.setAttribute('aria-hidden','true');b.append(label,arrow);b.setAttribute('aria-controls',id);heading.append(b);function set(expanded,remember=true){body.hidden=!expanded;panel.classList.toggle('systemPrefCollapsed',!expanded);label.textContent=expanded?'收起':'展开';b.setAttribute('aria-expanded',String(expanded));if(remember)uiRemember('systemPrefs.fold.'+key,expanded);}set(uiPreference('systemPrefs.fold.'+key,true)!==false,false);sections.push(set);}
@@ -654,52 +654,92 @@ function renderSystemPreferences(){
  runtime.grid.append(select('界面刷新间隔','状态面板及当前运行日志自动刷新。',[3,5,10,15,30,60].map(x=>[x,x+' 秒']),p.refreshSeconds,v=>saveSystemPreference('refreshSeconds',Number(v))));
  runtime.grid.append(select('万物同源刷新间隔','仅刷新任务运行状态，不改变实时同步的远程检测间隔。',[3,5,10,15,30,60].map(x=>[x,x+' 秒']),p.unifiedRefreshSeconds,v=>saveSystemPreference('unifiedRefreshSeconds',Number(v))));
  
-  const helpApi=window.ipHelp;
-  if(helpApi){
-   let hp=helpApi.getSettings();
-   const updateHelp=change=>{const next=helpApi.getSettings();change(next);hp=helpApi.setSettings(next);};
-   const compactHelpSwitch=(label,value,change)=>{const wrap=el('label',undefined,'systemPrefHelpCheck'),name=el('span',label),input=el('input');input.type='checkbox';input.className='switchControl';input.setAttribute('role','switch');input.checked=value;input.addEventListener('change',()=>change(input.checked));wrap.append(name,input);return wrap;};
-   const globalHelp=card('全局帮助开关','统一控制 IP Sync 所有页面、独立编辑窗口和弹窗中的功能问号；关闭后不显示任何帮助入口。','contextHelp');
-   globalHelp.grid.append(toggle('启用全局帮助','关闭后所有帮助问号立即隐藏；各模块及单项设置会保留，重新开启后恢复原来的配置。',hp.enabled,v=>updateHelp(p=>p.enabled=v)));
-   const resetHelp=el('div',undefined,'actions systemPrefActions');resetHelp.append(button('恢复全部帮助默认设置',async()=>{if(!await uiConfirm('将所有帮助开关恢复为开启状态，并清除左侧导航、模块及单项说明的自定义关闭设置？',{title:'恢复帮助默认设置',confirmText:'恢复默认'}))return;helpApi.resetSettings();renderSystemPreferences();notice('帮助设置已恢复默认，全部帮助重新开启。');}));globalHelp.card.append(resetHelp);
-   const navHelp=card('左侧功能导航栏','单独控制左侧主导航及其展开子项的帮助问号，不影响对应模块内部的顶部导航和页面说明。','contextHelpNav');
-   navHelp.grid.append(toggle('左侧导航帮助总开关','关闭后左侧所有导航项的问号隐藏。',hp.leftNav,v=>updateHelp(p=>p.leftNav=v)));
-   const helpNavItems=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedSidebarNav','万物同源（分组入口）'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settingsNav','高级设置（分组入口）'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['logsView','运行日志']];
-   const navList=el('div',undefined,'systemPrefHelpNavList');
-   for(const [key,label] of helpNavItems){const row=el('div',undefined,'systemPrefHelpNavRow');row.append(el('span',label),compactHelpSwitch('显示帮助',hp.navItems[key]!==false,v=>updateHelp(p=>{p.navItems[key]=v;})));navList.append(row);}
-   navHelp.card.append(navList);
-   const moduleHelp=card('模块帮助设置','每个模块可以独立控制模块总开关、顶部导航栏帮助和页面内容帮助；三项互不覆盖，模块总开关关闭时该模块全部隐藏。','contextHelpModules');
-   moduleHelp.grid.append(toggle('所有模块帮助总开关','关闭后所有模块的顶部导航及页面内容帮助隐藏；左侧导航和弹窗由各自开关控制。',hp.modulesEnabled,v=>updateHelp(p=>p.modulesEnabled=v)));
-   const helpModules=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['logsView','运行日志'],['externalEditor','独立文件编辑窗口']];
-   const moduleList=el('div',undefined,'systemPrefHelpModuleList');
-   for(const [key,label] of helpModules){
-    const row=el('div',undefined,'systemPrefHelpModuleRow'),head=el('strong',label),controls=el('div',undefined,'systemPrefHelpModuleControls'),state=hp.modules[key]||{};
-    controls.append(compactHelpSwitch('模块',state.enabled!==false,v=>updateHelp(p=>{p.modules[key]={...(p.modules[key]||{}),enabled:v};})),compactHelpSwitch('顶部导航',state.topNav!==false,v=>updateHelp(p=>{p.modules[key]={...(p.modules[key]||{}),topNav:v};})),compactHelpSwitch('页面显示',state.page!==false,v=>updateHelp(p=>{p.modules[key]={...(p.modules[key]||{}),page:v};})));
-    row.append(head,controls);moduleList.append(row);
-   }
-   moduleHelp.card.append(moduleList);
-   const dialogHelp=card('弹窗帮助','独立控制新增、编辑、确认、文件选择、记录组及其他弹窗中的功能说明；关闭后不影响普通页面。','contextHelpDialogs');
-   dialogHelp.grid.append(toggle('启用弹窗帮助','关闭后所有弹窗内部的帮助问号隐藏；页面及模块导航的帮助设置不受影响。',hp.dialogsEnabled,v=>updateHelp(p=>p.dialogsEnabled=v)));
-   const itemHelp=card('单项功能说明','可以针对某一个功能说明单独关闭或重新开启；搜索名称后修改对应开关，别名相同的说明会作为一项统一控制。','contextHelpItems');
-   itemHelp.grid.append(toggle('启用单项功能说明','关闭后所有单项问号隐藏；单项自定义设置会保留。',hp.itemsEnabled,v=>updateHelp(p=>p.itemsEnabled=v)));
-   const itemTools=el('div',undefined,'systemPrefHelpItemTools'),itemSearch=el('input'),itemBulk=el('div',undefined,'actions systemPrefActions');
-   itemSearch.type='search';itemSearch.placeholder='搜索功能名称或说明…';itemSearch.setAttribute('aria-label','搜索单项功能说明');itemSearch.className='systemPrefHelpSearch';
-   itemBulk.append(button('全部开启',()=>{updateHelp(p=>{p.itemsEnabled=true;p.items={};});for(const row of itemList.children){const input=row.querySelector('input');if(input)input.checked=true;}}),button('全部关闭',()=>{updateHelp(p=>{p.itemsEnabled=true;p.items=Object.fromEntries(catalogItems.map(item=>[item.id,false]));});for(const row of itemList.children){const input=row.querySelector('input');if(input)input.checked=false;}}));
-   itemTools.append(itemSearch,itemBulk);itemHelp.card.append(itemTools);
-   const itemList=el('div',undefined,'systemPrefHelpItemList'),catalogItems=helpApi.getCatalog();
-   for(const item of catalogItems){
-    const row=el('label',undefined,'systemPrefHelpItemRow'),textBox=el('span',undefined,'systemPrefHelpItemText'),name=el('strong',item.name),summary=el('small',item.summary||''),aliases=el('small',item.labels.length>1?'其他名称：'+item.labels.filter(x=>x!==item.name).join('、'):'','muted'),input=el('input');
-    input.type='checkbox';input.className='switchControl';input.setAttribute('role','switch');input.checked=hp.items[item.id]!==false;
-    input.addEventListener('change',()=>updateHelp(p=>{p.items[item.id]=input.checked;}));
-    textBox.append(name,summary);if(item.labels.length>1)textBox.append(aliases);row.append(textBox,input);
-    row.dataset.search=(item.name+' '+item.labels.join(' ')+' '+(item.summary||'')).toLocaleLowerCase();itemList.append(row);
-   }
-   itemSearch.addEventListener('input',()=>{const q=itemSearch.value.trim().toLocaleLowerCase();for(const row of itemList.children)row.hidden=!!q&&!row.dataset.search.includes(q);});
-   itemHelp.card.append(itemList);
-  }
-
   const reset=card('恢复默认设置','仅恢复当前浏览器的界面偏好、窗口尺寸、列表分页及折叠状态，不删除任务、连接、认证信息或其他业务配置。','reset');
  const ra=el('div',undefined,'actions systemPrefActions');ra.append(button('一键恢复默认设置',async()=>{if(!await uiConfirm('恢复所有系统界面偏好并刷新页面？任务、账号、Token、文件、终端命令及业务配置不会被删除。',{title:'恢复默认设置',confirmText:'恢复默认',tone:'warning'}))return;await ensureSaved();await clearSystemLayout();for(const key of [systemPrefsKey,'ipsync.contextHelp.v1','ip-sync-theme','ipsync.themePalette','ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup'])localStorage.removeItem(key);for(const key of Object.keys(localStorage))if(key.startsWith('ipsync.pageSize.'))localStorage.removeItem(key);location.reload();},'danger'));reset.card.append(ra);
+}
+
+
+function renderHelpPreferences(searchValue='',itemScroll=0){
+ const mount=$('helpPreferences');if(!mount)return;mount.replaceChildren();
+ const helpApi=window.ipHelp;
+ if(!helpApi){mount.append(el('p','帮助组件正在加载，请稍后刷新。','muted'));return;}
+ let hp=helpApi.getSettings();
+ function card(title,desc,key){
+  const panel=el('section',undefined,'panel systemPrefCard helpPrefCard'),heading=el('div',undefined,'systemPrefHeading'),intro=el('div',undefined,'systemPrefIntro'),body=el('div',undefined,'systemPrefBody'),grid=el('div',undefined,'systemPrefGrid');
+  intro.append(el('h3',title),el('p',desc,'muted'));heading.append(intro);body.append(grid);panel.append(heading,body);mount.append(panel);return {card:body,grid};
+ }
+ function helpToggle(label,desc,value,change,disabled=false){
+  const wrap=el('label',undefined,'systemPrefToggle helpPrefToggle'),info=el('div'),input=el('input');
+  input.type='checkbox';input.className='switchControl';input.setAttribute('role','switch');input.checked=!!value;input.disabled=!!disabled;
+  info.append(el('strong',label),el('small',desc,'muted'));wrap.append(info,input);
+  input.addEventListener('change',()=>updateHelp(change));return wrap;
+ }
+ function compactHelpSwitch(label,value,change,disabled=false){
+  const wrap=el('label',undefined,'systemPrefHelpCheck'),name=el('span',label),input=el('input');
+  input.type='checkbox';input.className='switchControl';input.setAttribute('role','switch');input.checked=!!value;input.disabled=!!disabled;
+  wrap.append(name,input);input.addEventListener('change',()=>updateHelp(change));return wrap;
+ }
+ function updateHelp(change){
+  const search=mount.querySelector('.systemPrefHelpSearch')?.value||searchValue;
+  const scroll=mount.querySelector('.systemPrefHelpItemList')?.scrollTop||itemScroll;
+  const next=helpApi.getSettings();change(next);hp=helpApi.setSettings(next);
+  renderHelpPreferences(search,scroll);
+ }
+ const all=hp.enabled;
+ const globalHelp=card('全局帮助开关','统一控制所有页面、模块导航、弹窗和独立编辑窗口的功能说明。关闭后所有子开关显示为关闭且暂不可单独启用；原有子项设置会保留，重新开启后恢复。','contextHelp');
+ globalHelp.grid.append(helpToggle('启用全局帮助','关闭后整个程序不再显示任何帮助问号。',hp.enabled,p=>p.enabled=!p.enabled));
+ const resetHelp=el('div',undefined,'actions systemPrefActions');
+ resetHelp.append(button('恢复全部帮助默认设置',async()=>{
+  if(!await uiConfirm('将所有帮助开关恢复为开启状态，并清除导航、模块及单项说明的自定义关闭设置？',{title:'恢复帮助默认设置',confirmText:'恢复默认'}))return;
+  helpApi.resetSettings();renderHelpPreferences();notice('帮助设置已恢复默认，全部帮助重新开启。');
+ }));
+ globalHelp.card.append(resetHelp);
+ const navHelp=card('左侧功能导航栏','单独控制左侧主导航及展开子项的帮助问号，不影响对应模块内部的顶部导航和页面说明。','contextHelpNav');
+ navHelp.grid.append(helpToggle('左侧导航帮助总开关','关闭后左侧所有导航项的帮助问号隐藏。',all&&hp.leftNav,p=>p.leftNav=!p.leftNav,!all));
+ const helpNavItems=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedSidebarNav','万物同源（分组入口）'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settingsNav','高级设置（分组入口）'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.help','帮助设置'],['logsView','运行日志']];
+ const navList=el('div',undefined,'systemPrefHelpNavList');
+ for(const [key,label] of helpNavItems){
+  const row=el('div',undefined,'systemPrefHelpNavRow');
+  row.append(el('span',label),compactHelpSwitch('显示帮助',all&&hp.leftNav&&hp.navItems[key]!==false,p=>{p.navItems[key]=!p.navItems[key];},!all||!hp.leftNav));
+  navList.append(row);
+ }
+ navHelp.card.append(navList);
+ const moduleHelp=card('模块帮助设置','每个模块可以独立控制模块总开关、顶部导航栏帮助和页面内容帮助。上级总开关关闭时，下级开关显示为关闭并暂不可操作。','contextHelpModules');
+ moduleHelp.grid.append(helpToggle('所有模块帮助总开关','关闭后所有模块的顶部导航及页面内容帮助隐藏。',all&&hp.modulesEnabled,p=>p.modulesEnabled=!p.modulesEnabled,!all));
+ const helpModules=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.help','帮助设置'],['logsView','运行日志'],['externalEditor','独立文件编辑窗口']];
+ const moduleList=el('div',undefined,'systemPrefHelpModuleList');
+ for(const [key,label] of helpModules){
+  const row=el('div',undefined,'systemPrefHelpModuleRow'),head=el('strong',label),controls=el('div',undefined,'systemPrefHelpModuleControls'),state=hp.modules[key]||{},parentOn=all&&hp.modulesEnabled,enabled=parentOn&&state.enabled!==false;
+  controls.append(
+   compactHelpSwitch('模块',enabled,p=>{p.modules[key]={...(p.modules[key]||{}),enabled:!enabled};},!parentOn),
+   compactHelpSwitch('顶部导航',enabled&&state.topNav!==false,p=>{p.modules[key]={...(p.modules[key]||{}),topNav:!(state.topNav!==false)};},!parentOn||!enabled),
+   compactHelpSwitch('页面显示',enabled&&state.page!==false,p=>{p.modules[key]={...(p.modules[key]||{}),page:!(state.page!==false)};},!parentOn||!enabled)
+  );
+  row.append(head,controls);moduleList.append(row);
+ }
+ moduleHelp.card.append(moduleList);
+ const dialogHelp=card('弹窗帮助','独立控制新增、编辑、确认、文件选择、记录组及其他弹窗中的功能说明。','contextHelpDialogs');
+ dialogHelp.grid.append(helpToggle('启用弹窗帮助','关闭后所有弹窗内部的帮助问号隐藏。',all&&hp.dialogsEnabled,p=>p.dialogsEnabled=!p.dialogsEnabled,!all));
+ const itemHelp=card('单项功能说明','针对某个功能说明单独关闭或重新开启。相同说明的别名会作为一项统一控制。','contextHelpItems');
+ itemHelp.grid.append(helpToggle('启用单项功能说明','关闭后所有单项问号隐藏；单项设置保留。',all&&hp.itemsEnabled,p=>p.itemsEnabled=!p.itemsEnabled,!all));
+ const itemTools=el('div',undefined,'systemPrefHelpItemTools'),itemSearch=el('input'),itemBulk=el('div',undefined,'actions systemPrefActions');
+ itemSearch.type='search';itemSearch.placeholder='搜索功能名称或说明…';itemSearch.setAttribute('aria-label','搜索单项功能说明');itemSearch.className='systemPrefHelpSearch';itemSearch.value=searchValue;
+ const catalogItems=helpApi.getCatalog();
+ itemBulk.append(
+  button('全部开启',()=>updateHelp(p=>{p.itemsEnabled=true;p.items={};})),
+  button('全部关闭',()=>updateHelp(p=>{p.itemsEnabled=false;}))
+ );
+ itemTools.append(itemSearch,itemBulk);itemHelp.card.append(itemTools);
+ const itemList=el('div',undefined,'systemPrefHelpItemList');
+ for(const item of catalogItems){
+  const row=el('label',undefined,'systemPrefHelpItemRow'),textBox=el('span',undefined,'systemPrefHelpItemText'),name=el('strong',item.name),summary=el('small',item.summary||''),aliases=el('small',item.labels.length>1?'其他名称：'+item.labels.filter(x=>x!==item.name).join('、'):'','muted'),input=el('input');
+  input.type='checkbox';input.className='switchControl';input.setAttribute('role','switch');input.checked=all&&hp.itemsEnabled&&hp.items[item.id]!==false;input.disabled=!all||!hp.itemsEnabled;
+  input.addEventListener('change',()=>updateHelp(p=>{p.items[item.id]=input.checked;}));
+  textBox.append(name,summary);if(item.labels.length>1)textBox.append(aliases);row.append(textBox,input);
+  row.dataset.search=(item.name+' '+item.labels.join(' ')+' '+(item.summary||'')).toLocaleLowerCase();itemList.append(row);
+ }
+ itemSearch.addEventListener('input',()=>{const q=itemSearch.value.trim().toLocaleLowerCase();for(const row of itemList.children)row.hidden=!!q&&!row.dataset.search.includes(q);});
+ itemHelp.card.append(itemList);const q=itemSearch.value.trim().toLocaleLowerCase();for(const row of itemList.children)row.hidden=!!q&&!row.dataset.search.includes(q);itemList.scrollTop=itemScroll;
 }
 
 function uiPreference(key,fallback=null){try{const data=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');return Object.hasOwn(data,key)?data[key]:fallback;}catch(_){return fallback;}}
