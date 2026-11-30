@@ -103,6 +103,11 @@ def stream(storage,p,write,stop):
     return after
 
 def digest(storage,p,stop):
+    if getattr(storage,'_sync_remote_hash',False) and storage.kind=='server' and storage.remote.sftp:
+        e=entry(storage,p)
+        if e and not e['directory'] and type(e.get('size')) is int and e['size']>=8*sync_delta.MIB:
+            result=sync_delta.manifest(storage.remote,p,e['size'],0,stop)
+            if result is not None:return result[0]
     h=hashlib.sha256()
     stream(storage,p,h.update,stop)
     return h.hexdigest()
@@ -195,11 +200,63 @@ class SyncReader(backup.ProgressReader):
         report(self.job,'正在写入',self.path,self.stream.tell(),self.size)
         return data
 
+def delta_from_remote(source,p,target,q,h,previous,job,stop):
+    """SFTP source -> local/SFTP existing target, without full-file network reads."""
+    import unified_sync as u
+    if source.kind!='server' or not source.remote.sftp or previous is None or target.kind not in ('local','server'):return False
+    if target.kind=='server' and not target.remote.sftp:return False
+    se,te=entry(source,p),entry(target,q)
+    if not se or not te or se['directory'] or te['directory']:return False
+    size,old_size=se.get('size'),te.get('size')
+    if type(size) is not int or type(old_size) is not int or size<8*sync_delta.MIB:return False
+    block=sync_delta.block_size(old_size,size)
+    if block>16*sync_delta.MIB:return False
+    if target.kind=='server' and not sync_delta.available(target.remote):return False
+    info=sync_delta.manifest(source.remote,p,size,block,stop)
+    if info is None:return False
+    if info[0]!=h:fail('源文件已变化，请重新同步：'+p)
+    opts=protection.settings(job)
+    progress=lambda stage,done,total:report(job,stage,q,done,total)
+    report(job,'正在准备增量暂存文件',q)
+    if target.kind=='local':
+        loc=target.locate(q);fd,tmp=tempfile.mkstemp(prefix='.ipsync-sync-',dir=loc.parent)
+        try:
+            with os.fdopen(fd,'w+b') as out:
+                hashes=sync_delta.local_stage(loc,out,old_size,previous,block,stop)
+                sync_delta.patch_from_remote(source.remote,p,out,info[1],hashes,size,block,stop,progress,opts['download_kib'],opts['upload_kib'])
+                os.fsync(out.fileno());out.seek(0)
+                if backup.digest_stream(out)!=h:fail('块级暂存文件校验失败')
+            expected(source,p,h,stop);expected(target,q,previous,stop)
+            os.replace(tmp,loc)
+        finally:
+            with contextlib.suppress(FileNotFoundError):os.unlink(tmp)
+    else:
+        remote=target.remote;tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+secrets.token_hex(16)+'.delta')
+        try:
+            hashes=sync_delta.remote_stage(remote,q,tmp,old_size,previous,block,stop)
+            with remote.conn.open(remote.absolute(tmp),'r+b') as out:
+                sync_delta.patch_from_remote(source.remote,p,out,info[1],hashes,size,block,stop,progress,opts['download_kib'],opts['upload_kib'])
+            actual=sync_delta.manifest(remote,tmp,size,0,stop)
+            if actual is None or actual[0]!=h:fail('块级暂存文件校验失败')
+            expected(source,p,h,stop);expected(target,q,previous,stop)
+            remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
+        finally:
+            with contextlib.suppress(Exception):
+                if remote.occupied(tmp):remote.remove_entry(tmp)
+    expected(target,q,h,stop)
+    try:metadata(source,p,target,q,opts.get('permissions',False))
+    except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
+    return True
+
 def put(source,p,target,q,h,previous,job,stop):
     import unified_sync as u
+    opts=job.get('sync_options',{})
+    if opts.get('block_delta',False):
+        for storage in (source,target):
+            if storage.kind=='server':storage._sync_remote_hash=True
     u.ensure_directory(target,q.rpartition('/')[0])
     expected(target,q,previous,stop)
-    opts=job.get('sync_options',{})
+    if opts.get('block_delta',False) and delta_from_remote(source,p,target,q,h,previous,job,stop):return
     with tempfile.TemporaryFile() as spool:
         checked=backup.CheckedSpool(spool,RESERVE)
         hh=hashlib.sha256()
@@ -468,6 +525,9 @@ def targeted(manager,j,a,b):
 
 def execute(manager,j,a,b,resolution):
     import unified_sync as u
+    if j.get('sync_options',{}).get('block_delta',False):
+        for storage in (a,b):
+            if storage.kind=='server':storage._sync_remote_hash=True
     if resolution is None:
         result=targeted(manager,j,a,b)
         if result is not None:return result

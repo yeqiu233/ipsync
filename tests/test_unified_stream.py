@@ -316,4 +316,75 @@ class StreamSyncTests(unittest.TestCase):
         with patch.object(delta.backup,'ssh_command',side_effect=ssh):
             self.assertFalse(delta.upload(remote,'old','staged',io.BytesIO(),8*delta.MIB,8*delta.MIB,'0'*64,lambda:False,lambda *a:None))
 
+    def test_remote_source_delta_sends_only_changed_block(self):
+        import hashlib,subprocess
+        import sync_delta as delta
+        from unittest.mock import patch
+        root=self.manager.console.data/'remote'
+        root.mkdir()
+        old=b'a'*(8*delta.MIB)
+        new=old[:2*delta.MIB]+b'b'*delta.MIB+old[3*delta.MIB:]
+        (root/'x').write_bytes(new)
+        target=self.b.locate('dst/x');target.write_bytes(old)
+        reads=[]
+        class Reader:
+            def __init__(self,f):self.f=f
+            def __enter__(self):return self
+            def __exit__(self,*args):self.f.close()
+            def seek(self,n):return self.f.seek(n)
+            def read(self,n):
+                data=self.f.read(n);reads.append(len(data));return data
+        conn=SimpleNamespace(lstat=os.lstat,open=lambda p,m:Reader(open(p,m)))
+        remote=SimpleNamespace(sftp=True,conn=conn,absolute=lambda p:str(root/p),verify=lambda *a,**kw:True)
+        source=SimpleNamespace(kind='server',remote=remote)
+        def ssh(remote,command,write,**kwargs):
+            result=subprocess.run(command,shell=True,capture_output=True,check=True)
+            write(result.stdout)
+        self.job['sync_options']['block_delta']=True
+        with patch.object(delta.backup,'ssh_command',side_effect=ssh):
+            s.put(source,'x',self.b,'dst/x',hashlib.sha256(new).hexdigest(),hashlib.sha256(old).hexdigest(),self.job,lambda:False)
+        self.assertEqual(target.read_bytes(),new)
+        self.assertEqual(sum(reads),delta.MIB)
+
+    def test_group_three_peers_conflict_and_recovery(self):
+        import sync_group as g
+        root=self.manager.console.data
+        c=u.Local(root,'unified-files');c.mkdir('third')
+        job={**self.job,'mirror':False,'extra_peers':[{'path':'third'}],'baseline':{}}
+        stores=[self.a,self.b,c]
+        paths=['src','dst','third']
+        def execute(prefer=None):
+            baseline,conflicts,changed,message=g.execute(self.manager,job,stores,prefer)
+            job.update(baseline=baseline,conflicts=conflicts)
+            return conflicts
+        self.a.locate('src/x').write_text('first')
+        c.locate('third/y').write_text('another')
+        self.assertFalse(execute())
+        for storage,path in zip(stores,paths):
+            self.assertEqual(storage.locate(path+'/x').read_text(),'first')
+            self.assertEqual(storage.locate(path+'/y').read_text(),'another')
+        c.locate('third/x').write_text('changed')
+        job['_force_full']=True
+        self.assertFalse(execute())
+        for storage,path in zip(stores,paths):self.assertEqual(storage.locate(path+'/x').read_text(),'changed')
+        self.a.locate('src/x').write_text('left')
+        c.locate('third/x').write_text('right')
+        self.assertEqual(execute(),['x'])
+        self.assertEqual(self.a.locate('src/x').read_text(),'left')
+        self.assertEqual(c.locate('third/x').read_text(),'right')
+        self.assertFalse(execute('c'))
+        for storage,path in zip(stores,paths):self.assertEqual(storage.locate(path+'/x').read_text(),'right')
+        c.locate('third/x').unlink()
+        self.assertFalse(execute())
+        self.assertEqual(c.locate('third/x').read_text(),'right')
+        c.locate('third/x').unlink();c.locate('third/y').unlink();c.locate('third').rmdir()
+        with self.assertRaises(Exception):execute()
+        self.assertTrue(self.a.locate('src/x').exists())
+
+    def test_group_resolution_only_resolves_real_conflict(self):
+        import sync_group as g
+        self.assertEqual(g.select(['old','new','old'],'old','a'),('new',False))
+        self.assertEqual(g.select(['a','b','old'],'old'),(None,True))
+        self.assertEqual(g.select(['a','b','old'],'old','b'),('b',False))
+
 if __name__=='__main__':unittest.main()

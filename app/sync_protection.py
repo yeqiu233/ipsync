@@ -64,7 +64,7 @@ def records(data,job_id):
         try:
             if meta.stat().st_size>65536:raise ValueError()
             r=json.loads(meta.read_bytes())
-            if (not isinstance(r,dict) or r.get('id')!=d.name or r.get('side') not in ('a','b')
+            if (not isinstance(r,dict) or r.get('id')!=d.name or r.get('side') not in ('a','b','c','d','e','f')
                 or r.get('reason') not in ('overwrite','delete','conflict')
                 or not isinstance(r.get('path'),str) or not isinstance(r.get('endpoint'),dict)
                 or type(r.get('time')) is not int or type(r.get('created_ns')) is not int

@@ -21,6 +21,7 @@ import task_plan
 import archive_backup
 import archive_restore
 import unified_stream
+import sync_group
 import sync_protection as protection
 import yaml
 from datetime import datetime
@@ -398,7 +399,7 @@ class Manager:
 
     def job_endpoints(self,j):
         sources=[{**j['a'],'path':x['path']} for x in j.get('selections',[])] or [j['a']]
-        return sources+[j['b'],*j.get('extra_targets',[])]
+        return sources+[j['b'],*j.get('extra_targets',[]),*j.get('extra_peers',[])]
     def endpoint_location(self,e):
         service=e['service'];p=e['path']
         if service=='local':
@@ -425,7 +426,7 @@ class Manager:
             if self.endpoint_location(a['a'])[0]==self.endpoint_location(b['a'])[0]:return False
             # Custom commands may touch arbitrary paths on their source VPS.
             for j,other in ((a,be),(b,ae)):
-                if any(j.get('archive_options',{}).get(k) for k in ('before_command','after_compress_command','after_command','failure_command')):
+                if any(j.get('archive_options',{}).get(k) or j.get('sync_options',{}).get(k) for k in ('before_command','after_compress_command','after_command','failure_command')):
                     if any(self.endpoint_location(j['a'])[0]==self.endpoint_location(e)[0] for e in other):return False
             return not any(self.endpoint_conflict(x,y) for x in ae for y in be)
         except Exception:return False
@@ -525,6 +526,18 @@ class Manager:
             if not isinstance(patterns,list) or len(patterns)>100 or any(not isinstance(x,str) or not x.strip() or len(x)>256 or any(ord(c)<32 for c in x) for x in patterns):err('排除规则无效，最多100项')
             result['sync_options'].update(stable_seconds=seconds,exclude=patterns)
             result['sync_options'].update(protection.validate(options,mode))
+            peers=obj.get('extra_peers',[])
+            if not isinstance(peers,list) or len(peers)>4:err('最多6个同步端')
+            if peers:
+                if mode!='twoway' or not directory or result['mirror']:err('多端同步仅支持文件夹，暂不传播删除')
+                if initial!='safe' or result['sync_options']['conflict_policy']!='manual' or not result['sync_options']['conflict_copy']:err('多端同步必须手动解决冲突并启用冲突副本')
+                if any(result['sync_options'][k].strip() for k in ('before_command','after_command','failure_command')):err('多端同步暂不支持 SSH 钩子')
+                result['extra_peers']=[self.endpoint(e) for e in peers]
+                all_peers=sync_group.endpoints(result)
+                for i,e in enumerate(all_peers):
+                    if not e['path'] or unified_stream.excluded(e['path'],[]):err('同步端路径无效')
+                    if any(self.endpoint_conflict(e,g) for g in all_peers[:i]):err('多端同步目录重叠')
+                result['interval']=max(result['interval'],120 if any(e['service']=='github' for e in all_peers) else 30 if any(e['service']!='local' for e in all_peers) else 15)
             if any(result['sync_options'][k].strip() for k in ('before_command','after_command','failure_command')):
                 if a['service']!='server' or sm.saved(self.console,a,'server').get('protocol')!='sftp':err('同步执行命令仅支持 A 端 SFTP/SSH')
             for ep in (a,b):
@@ -539,11 +552,12 @@ class Manager:
         return self.plan_config
 
     def public(self,j):
-        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history')}
+        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes')}
         if j['mode']!='archive':
             watches={getattr(w,'side',''):w.ready and w.thread.is_alive() for w in self.watchers.get(j['id'],[])}
             reasons={getattr(w,'side',''):getattr(w,'error','') for w in self.watchers.get(j['id'],[])}
             result['watch_status']={side:('实时监听' if watches.get(side) else reasons.get(side) or '未监听 / 轮询或计划') for side in ('a','b') if side=='a' or j['mode']=='twoway'}
+        if j.get('extra_peers'):result['watch_status']={side:'多端增量轮询' for side in sync_group.SIDES[:2+len(j['extra_peers'])]}
         return result
 
     def persist_restores(self):
@@ -669,10 +683,11 @@ class Manager:
             r=next((r for r in records if r['id']==obj.get('record')),None)
             if not r:err('找不到历史记录')
             side=obj.get('side')
-            if side not in ('a','b'):err('请选择恢复端')
+            peers=sync_group.endpoints(j)
+            if not isinstance(side,str) or side not in list(sync_group.SIDES[:len(peers)]):err('请选择恢复端')
             relative=sm.path(obj.get('path',''))
             if not relative or unified_stream.excluded(relative,[]):err('恢复路径无效')
-            ep=j[side]
+            ep=peers[sync_group.SIDES.index(side)]
             root=ep['path'] if j['directory'] else ep['path'].rpartition('/')[0]
             dest=join(root,relative)
             with self.open(ep) as target:
@@ -789,10 +804,11 @@ class Manager:
                     for e in self.job_endpoints(j):
                         for g in self.job_endpoints(other):
                             if self.endpoint_conflict(e,g):err('任务路径与其他万物同源任务重叠，请避免循环同步')
-                unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory'))
+                unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory')) and old.get('extra_peers',[])==j.get('extra_peers',[])
                 j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
                 if j['mode']!='archive' and unchanged:
                     j['dir_baseline']=old.get('dir_baseline',{})
+                    if j.get('extra_peers'):j['group_indexes']=old.get('group_indexes',[])
                 if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
                 self.jobs[ident]=j
@@ -815,7 +831,7 @@ class Manager:
             elif action=='run' or action=='resolve':
                 if ident in self.busy:err('任务执行中')
                 resolution=obj.get('prefer') if action=='resolve' else None
-                if action=='resolve' and (resolution not in ('a','b') or (j['mode']=='oneway' and resolution!='a')):err('请选择冲突处理方向')
+                if action=='resolve' and (resolution not in list(sync_group.SIDES[:2+len(j.get('extra_peers',[]))]) or (j['mode']=='oneway' and resolution!='a')):err('请选择冲突处理方向')
                 if action=='resolve' and obj.get('confirm') is not True:err('请确认冲突处理')
                 self.delete_approvals.pop(ident,None);self.queued[ident]=resolution
                 self.wake.set()
@@ -905,6 +921,15 @@ class Manager:
                         targets.append((dest,ep['path']))
                     b=archive_backup.MultiTarget(targets,j.get('archive_mode')=='separate','.tar.gz' if a.kind=='server' else '.zip')
                 return archive_backup.execute(self,j,a,b)
+            if j.get('extra_peers'):
+                peers=sync_group.endpoints(j);stores=[a,b]
+                for ep in peers[2:]:stores.append(connect(ep))
+                for i,(storage,ep) in enumerate(zip(stores,peers)):
+                    if unified_stream.excluded(ep['path'],[]) or storage.kind=='local' and storage.locate(ep['path']).is_relative_to(Path(self.console.data).resolve()/protection.PREFIX):err('禁止同步保护历史目录')
+                    if storage.kind!='local':storage.max_bytes=archive_backup.GITHUB_LIMIT if storage.kind=='github' else float('inf')
+                    for other,other_ep in zip(stores[:i],peers[:i]):
+                        if self.same(storage,other,ep,other_ep) or self.endpoint_conflict(ep,other_ep):err('多端同步目录重叠')
+                return sync_group.execute(self,j,stores,resolution)
             options=protection.settings(j)
             # Hooks are explicit-run/plan only; watcher events must never create command loops.
             hooks=j.get('_force_full') or j.get('_scheduled')
@@ -936,7 +961,7 @@ class Manager:
                 if len(pending)>1000:pending.clear();pending.add((side,None))
                 self.wake.set()
     def monitor(self,ident,j):
-        if not j['enabled'] or j['mode']=='archive':
+        if not j['enabled'] or j['mode']=='archive' or j.get('extra_peers'):
             self.drop_watch(ident);return
         now=time.monotonic()
         existing=self.watchers.get(ident)
@@ -971,8 +996,9 @@ class Manager:
             except Exception:pass
         self.watchers[ident]=ws
     def delay(self,ident,j):
-        services=[j['a']['service'],j['b']['service']]
+        services=[e['service'] for e in sync_group.endpoints(j)]
         full=protection.settings(j)['full_seconds'] if j['mode']!='archive' else max(3600,j['interval'])
+        if j.get('extra_peers'):return min(full,max(120 if 'github' in services else 30 if any(s!='local' for s in services) else 15,j['interval']))
         if 'github' in services:return min(full,max(120,j['interval']))
         if any(s!='local' for s in services):return min(full,max(30,j['interval']))
         ws=self.watchers.get(ident,[])
@@ -1068,6 +1094,7 @@ class Manager:
                 draft['_queue']=lambda path,state,error:self.sync_queue_event(picked,path,state,error)
             baseline,conflicts,changed,message=self.execute(draft,resolution)
             result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0),dir_baseline=draft.get('dir_baseline',{}))
+            if draft.get('extra_peers'):result['group_indexes']=draft.get('group_indexes',[])
             if conflicts:
                 core.LOG.warning('[万物同源][%s] %s：检测到 %s 项冲突：%s',mode_label,draft['name'],len(conflicts),'、'.join(conflicts[:5]))
             else:
@@ -1077,6 +1104,7 @@ class Manager:
             if draft.get('_blocked_delete'):result.update(state='blocked',enabled=False,delete_guard={**draft['_blocked_delete'],'prefer':resolution})
             if '_partial_baseline' in draft:
                 result.update(baseline=draft['_partial_baseline'],index_a={},index_b={},last_full=0)
+                if draft.get('extra_peers'):result['group_indexes']=[]
             core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
         with self.lock:
             j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None)
