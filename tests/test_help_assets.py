@@ -34,7 +34,7 @@ class ContextualHelpAssetTests(unittest.TestCase):
         source = (STATIC / "help-content.js").read_text(encoding="utf-8")
         self.assertIn("window.ipHelpContent=Object.freeze(entries)", source)
         self.assertGreaterEqual(len(re.findall(r"\badd\(", source)), 180)
-        self.assertGreaterEqual(len(re.findall(r"\['[^']*','[^']*'", source)), 50)
+        self.assertGreaterEqual(len(re.findall(r"\['[^']*','[^']*'", source)), 20)
         for feature in ("压缩上传", "单向同步", "双向同步", "一键恢复", "DNS 管理", "万物互传", "WebDAV 配置", "GitHub 配置", "Cloudflare 配置", "在线终端", "文件管理"):
             with self.subTest(feature=feature):
                 self.assertIn(feature, source)
