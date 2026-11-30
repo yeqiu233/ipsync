@@ -2472,10 +2472,3 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace):is(.dnsReadGro
 #helpPreferences .helpPrefStatus>span{flex:1;min-width:0;overflow-wrap:anywhere}
 @media(max-width:480px){#helpPreferences .systemPrefHelpModuleControls{grid-template-columns:1fr;justify-items:stretch}}
 
-/* Help settings: dedicated category navigation and always-visible bulk fold actions. */
-#helpPreferences .helpPrefSubNav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius,10px)}
-#helpPreferences .helpPrefCategoryNav,#helpPreferences .helpPrefFoldActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
-#helpPreferences .helpPrefSubNav button{min-height:32px;padding:5px 10px;font-size:calc(12px * var(--system-font-scale,1));white-space:normal}
-#helpPreferences .helpPrefSavedStatus{margin:0;padding:2px 8px;color:var(--muted);font-size:calc(12px * var(--system-font-scale,1));overflow-wrap:anywhere}
-#helpPreferences .helpPrefCard{scroll-margin-top:12px}
-@media(max-width:680px){#helpPreferences .helpPrefSubNav{align-items:stretch;gap:8px}#helpPreferences .helpPrefCategoryNav,#helpPreferences .helpPrefFoldActions{width:100%}#helpPreferences .helpPrefCategoryNav button{flex:1 1 auto}#helpPreferences .helpPrefFoldActions button{flex:1}}

@@ -91,10 +91,14 @@ class ContextualHelpAssetTests(unittest.TestCase):
         self.assertIn(".updateActions .ipHelpTrigger", css)
         self.assertIn("saveVerified", source)
         self.assertIn("const persisted=await helpRequest()", source)
-        self.assertIn("helpPrefSubNav", ui)
-        self.assertIn("helpPrefCategoryNav", ui)
-        self.assertIn("helpFoldAll(true)", ui)
-        self.assertIn("helpFoldAll(false)", ui)
+        self.assertNotIn("helpPrefSubNav", ui)
+        self.assertNotIn("helpPrefCategoryNav", ui)
+        self.assertNotIn("helpPrefFoldActions", ui)
+        self.assertNotIn("helpPrefSavedStatus", ui)
+        self.assertIn("helpFoldAll=expanded=>updateHelp", ui)
+        self.assertIn("helpFoldToolbar=expanded=>updateHelp", ui)
+        self.assertIn("settingModuleActions={", ui)
+        self.assertIn("help:['全部展开','全部收起']", ui)
         self.assertIn("fold(row,heading,controls,'module.'+key)", ui)
 
     def test_interaction_supports_hover_click_keyboard_and_mobile(self):

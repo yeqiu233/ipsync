@@ -633,8 +633,7 @@ function renderSystemPreferences(){
  const mount=$('systemPreferences'),p=readSystemPreferences();mount.replaceChildren();const sections=[];systemPreferenceSections=sections;
  function fold(panel,heading,body,key){const id='system-pref-'+key;body.id=id;const b=button('',()=>set(body.hidden),'secondary systemPrefFold'),label=el('span','','systemPrefFoldLabel'),arrow=el('span','','systemPrefFoldArrow');b.type='button';arrow.setAttribute('aria-hidden','true');b.append(label,arrow);b.setAttribute('aria-controls',id);heading.append(b);function set(expanded,remember=true){body.hidden=!expanded;panel.classList.toggle('systemPrefCollapsed',!expanded);label.textContent=expanded?'收起':'展开';b.setAttribute('aria-expanded',String(expanded));if(remember)uiRemember('systemPrefs.fold.'+key,expanded);}set(uiPreference('systemPrefs.fold.'+key,true)!==false,false);sections.push(set);}
  function card(title,desc,key){const panel=el('section',undefined,'panel systemPrefCard'),heading=el('div',undefined,'systemPrefHeading'),intro=el('div',undefined,'systemPrefIntro'),body=el('div',undefined,'systemPrefBody'),grid=el('div',undefined,'systemPrefGrid');intro.append(el('h3',title),el('p',desc,'muted'));heading.append(intro);body.append(grid);panel.append(heading,body);panel.id='help-category-'+key;mount.append(panel);fold(panel,heading,body,key);
-  const tab=button(title,async()=>{if(helpApi.getSettings().folds[key]===false)await updateHelp(p=>{p.folds[key]=true;});document.getElementById('help-category-'+key)?.scrollIntoView({block:'start',behavior:'smooth'});},'secondary helpPrefCategoryButton');
-  tab.setAttribute('aria-controls',panel.id);categories.append(tab);return {card:body,grid};}
+  return {card:body,grid};}
  const backup=$('advancedPanel');backup.querySelector('.systemPrefBackupHeading')?.remove();const backupBody=backup.querySelector('.systemPrefBackupBody')||el('div',undefined,'systemPrefBackupBody');if(!backupBody.isConnected){backupBody.append(...backup.children);backup.append(backupBody);}const backupHead=el('div',undefined,'systemPrefHeading systemPrefBackupHeading'),backupIntro=el('div',undefined,'systemPrefIntro');backupIntro.append(el('h3','配置备份与 JSON 编辑'),el('p','导入、导出和原始配置管理。','muted'));backupHead.append(backupIntro);backup.prepend(backupHead);fold(backup,backupHead,backupBody,'backup');
  function select(label,desc,options,value,change){const w=el('label',undefined,'systemPrefField'),s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=String(v);s.append(o);}s.value=String(value);if(label==='明暗模式')s.dataset.systemPref='theme';if(label==='主题配色')s.dataset.systemPref='palette';s.addEventListener('change',()=>{try{change(s.value);}catch(e){fail(e);renderSystemPreferences();}});w.append(el('strong',label),s,el('small',desc,'muted'));return w;}
  function toggle(label,desc,value,change){const w=el('label',undefined,'systemPrefToggle'),info=el('div'),x=el('input');x.type='checkbox';x.className='switchControl';x.setAttribute('role','switch');x.checked=value;info.append(el('strong',label),el('small',desc,'muted'));w.append(info,x);x.addEventListener('change',()=>{try{change(x.checked);}catch(e){fail(e);renderSystemPreferences();}});return w;}
@@ -674,9 +673,6 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
  if(status.error){const error=el('div',undefined,'helpPrefStatus');error.append(el('span','服务器帮助设置读取或保存失败：'+status.error),button('重新读取',()=>helpApi.reloadSettings()));mount.append(error);}
  if(!status.loaded){if(!status.error)mount.append(el('p','正在读取服务器帮助设置…','muted'));return;}
  let hp=helpApi.getSettings();const foldKeys=[];
- const subnav=el('nav',undefined,'helpPrefSubNav');subnav.setAttribute('aria-label','帮助设置子导航');mount.append(subnav);
- const categories=el('div',undefined,'helpPrefCategoryNav'),foldActions=el('div',undefined,'helpPrefFoldActions');subnav.append(categories,foldActions);
- const savedStatus=el('p',status.stored?'服务器已保存 · 同一后端的浏览器和 Windows 客户端共用':'当前使用默认设置 · 修改后保存到服务器','helpPrefSavedStatus');mount.append(savedStatus);
  if(activeView==='settings'&&activeSetting==='help')setModuleExpanded('settingsActionsToggle','settingsPageActions',hp.folds.toolbar===true);
  function fold(panel,heading,body,key){
   foldKeys.push(key);const expanded=hp.folds[key]!==false;
@@ -710,7 +706,6 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
  }
  helpFoldAll=expanded=>updateHelp(p=>{for(const key of foldKeys)p.folds[key]=expanded;});
  helpFoldToolbar=expanded=>updateHelp(p=>{p.folds.toolbar=expanded;});
- foldActions.append(button('全部展开',()=>helpFoldAll(true),'secondary'),button('全部收起',()=>helpFoldAll(false),'secondary'));
  const all=hp.enabled;
  const globalHelp=card('全局帮助开关','统一控制所有页面、模块导航、弹窗和独立编辑窗口的功能说明。关闭后所有子开关显示为关闭且暂不可单独启用；原有子项设置会保留，重新开启后恢复。','contextHelp');
  globalHelp.grid.append(helpToggle('启用全局帮助','关闭后整个程序不再显示自动生成的帮助问号；设置保存至当前后端数据目录。',hp.enabled,p=>p.enabled=!p.enabled));
