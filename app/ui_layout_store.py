@@ -71,13 +71,20 @@ class WindowLayoutStore:
                 continue
         return dict(list(result.items())[-_MAX_ENTRIES:])
 
-    def _write_unlocked(self, windows):
+    def _authoritative_unlocked(self):
+        try:
+            obj = json.loads(self.path.read_bytes())
+            return isinstance(obj, dict) and obj.get("authoritative") is True
+        except (OSError, ValueError):
+            return False
+
+    def _write_unlocked(self, windows, authoritative=False):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             dir=self.path.parent, mode="w", encoding="utf-8", delete=False
         ) as stream:
             temporary = Path(stream.name)
-            json.dump({"windows": windows}, stream, ensure_ascii=False, separators=(",", ":"))
+            json.dump({"windows": windows, "authoritative": authoritative}, stream, ensure_ascii=False, separators=(",", ":"))
         try:
             os.chmod(temporary, 0o600)
             os.replace(temporary, self.path)
@@ -86,7 +93,10 @@ class WindowLayoutStore:
 
     def read(self):
         with self.lock:
-            return {"windows": self._read_unlocked()}
+            result = {"windows": self._read_unlocked()}
+            if self._authoritative_unlocked():
+                result["authoritative"] = True
+            return result
 
     def update(self, obj):
         if not isinstance(obj, dict):
@@ -117,7 +127,7 @@ class WindowLayoutStore:
             else:
                 raise ValueError("未知窗口布局操作")
             windows = dict(list(windows.items())[-_MAX_ENTRIES:])
-            self._write_unlocked(windows)
+            self._write_unlocked(windows, self._authoritative_unlocked() or action == "clear")
             return {"windows": windows}
 
 
@@ -246,9 +256,13 @@ _SYSTEM_CHOICES = {
                   "unifiedArchiveView", "unifiedOnewayView", "unifiedTwowayView", "settings", "logsView"),
     "theme": ("light", "dark"),
     "palette": ("aurora", "lavender", "mint", "peach", "classic"),
+    "qualityRankSize": ("auto", "5", "10", "20", "50", "100"),
+    "terminal.page": ("main", "hosts", "commands", "settings"),
+    "audioQueue.mode": ("sequence", "shuffle"),
 }
 _SYSTEM_BOOL = {"rememberWindows", "rememberTextarea", "rememberPage", "rememberView",
-                "editorWrap", "editorLineNumbers", "navPinned"}
+                "editorWrap", "editorLineNumbers", "navPinned", "collapseSync", "collapseDns", "extrasInitialized",
+                "terminal.actions", "terminal.moreKeys", "terminal.filesHidden.mobile", "terminal.filesHidden.desktop", "fm.actions"}
 _SYSTEM_SIZES = {group + axis for group in ("large", "output", "workspace", "medium", "normal", "file")
                  for axis in ("Width", "Height")}
 _DISPLAY_KEY = re.compile(r"^(?:pageSize|page|textarea|systemPrefs\.fold|panel\.tasks|panel\.settings)\.[A-Za-z0-9._-]{1,180}$")
@@ -268,8 +282,17 @@ def validate_display_preferences(values):
         elif key in ("fontSize", "editorFontSize"):
             low, high = (12, 20) if key == "fontSize" else (11, 22)
             valid = type(value) is int and low <= value <= high
+        elif key in ("terminalPrefs", "terminalFunctions"):
+            value = validate_terminal_preferences(key, value)
+            valid = True
         elif key == "navFloatPosition":
             valid = isinstance(value, dict) and set(value) == {"x", "y"} and all(_number(v) and abs(v) <= 16000 for v in value.values())
+        elif key == "quality.detailPageSize":
+            valid = type(value) is int and value in (5, 10, 20, 50, 100)
+        elif isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,180}\.sort", key):
+            valid = isinstance(value, dict) and set(value) == {"sort", "asc"} and isinstance(value["sort"], str) and len(value["sort"]) <= 100 and type(value["asc"]) is bool
+        elif isinstance(key, str) and re.fullmatch(r"fm\.[A-Za-z0-9._-]{1,180}\.expanded", key):
+            valid = type(value) is bool
         elif isinstance(key, str) and _DISPLAY_KEY.fullmatch(key):
             if key.startswith("pageSize."):
                 valid = type(value) is int and value in _SYSTEM_CHOICES["pageSize"]
@@ -313,11 +336,90 @@ class DisplayPreferencesStore(HelpSettingsStore):
             elif action == "save":
                 changes = validate_display_preferences(obj.get("changes"))
                 settings = validate_display_preferences({**(current or {}), **changes})
+            elif action == "initialize_extras":
+                changes = validate_display_preferences(obj.get("changes"))
+                if any(not (k in ("qualityRankSize", "collapseSync", "collapseDns", "quality.detailPageSize", "audioQueue.mode", "fm.actions")
+                            or k.startswith(("panel.", "terminal.")) or k.endswith((".sort", ".expanded"))) for k in changes):
+                    raise ValueError("扩展界面偏好无效")
+                settings = dict(current or {})
+                if settings.get("extrasInitialized") or not changes:
+                    return {"settings": current}
+                for key, value in changes.items():
+                    settings.setdefault(key, value)
+                settings["extrasInitialized"] = True
+            elif action == "initialize_terminal":
+                changes = validate_display_preferences(obj.get("changes"))
+                if set(changes) - {"terminalPrefs", "terminalFunctions"}:
+                    raise ValueError("终端偏好无效")
+                settings = dict(current or {})
+                for key, value in changes.items():
+                    settings.setdefault(key, value)
             elif action == "clear_pages":
                 settings = {k: v for k, v in (current or {}).items() if not k.startswith(("page.", "pageSize."))}
             elif action == "reset":
-                settings = {}
+                settings = {k: v for k, v in (current or {}).items() if k in ("terminalPrefs", "terminalFunctions")}
+                if (current or {}).get("extrasInitialized"):
+                    settings["extrasInitialized"] = True
             else:
                 raise ValueError("未知界面偏好操作")
             self._write(settings)
             return {"settings": settings}
+
+
+_TERMINAL_FUNCTIONS = {"ratio", "defaultHost", "autoConnect", "shortcut"}
+_TERMINAL_CHOICES = {"cursorStyle": ("block", "underline", "bar"),
+                     "theme": ("black", "white", "tango", "solarized", "dracula", "nord", "monokai", "custom")}
+_TERMINAL_BOUNDS = {"fontSize": (10, 24), "scrollback": (100, 50000),
+                    "ratio": (30, 80), "lineHeight": (1, 2),
+                    "letterSpacing": (-1, 5), "scrollSensitivity": (1, 20)}
+
+
+def validate_terminal_preferences(section, values):
+    if not isinstance(values, dict) or len(values) > 30:
+        raise ValueError("终端偏好格式无效")
+    result = {}
+    for key, value in values.items():
+        if (key in _TERMINAL_FUNCTIONS) != (section == "terminalFunctions"):
+            raise ValueError("终端偏好分组无效")
+        if key in _TERMINAL_CHOICES:
+            valid = isinstance(value, str) and value in _TERMINAL_CHOICES[key]
+        elif key in _TERMINAL_BOUNDS:
+            low, high = _TERMINAL_BOUNDS[key]
+            valid = _number(value) and low <= value <= high
+            if key in ("fontSize", "scrollback"):
+                valid = valid and type(value) is int
+        elif key in ("light", "cursorBlink", "autoConnect", "shortcut"):
+            valid = type(value) is bool
+        elif key in ("background", "foreground", "cursorColor"):
+            valid = isinstance(value, str) and bool(re.fullmatch(r"#[0-9a-fA-F]{6}", value))
+        elif key == "fontFamily":
+            valid = isinstance(value, str) and len(value) <= 160
+        elif key == "defaultHost":
+            valid = isinstance(value, str) and len(value) <= 128
+        else:
+            valid = False
+        if not valid:
+            raise ValueError("终端偏好项目无效")
+        result[key] = value
+    return result
+
+
+def validate_window_bundle(windows):
+    if not isinstance(windows, dict) or len(windows) > _MAX_ENTRIES:
+        raise ValueError("窗口布局格式无效")
+    return {_validate_key(key): _validate_value(key, value) for key, value in windows.items()}
+
+
+def validate_ui_bundle(bundle):
+    if not isinstance(bundle, dict) or not bundle or set(bundle) - {"display", "windows", "help"}:
+        raise ValueError("界面迁移格式无效")
+    result = {}
+    if "display" in bundle:
+        result["display"] = validate_display_preferences(bundle["display"])
+        if set(result["display"]) & {"terminalPrefs", "terminalFunctions"}:
+            raise ValueError("终端设置应单独迁移")
+    if "windows" in bundle:
+        result["windows"] = validate_window_bundle(bundle["windows"])
+    if "help" in bundle:
+        result["help"] = validate_help_settings(bundle["help"])
+    return result

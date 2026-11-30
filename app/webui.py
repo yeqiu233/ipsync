@@ -132,15 +132,18 @@ def now():
 
 
 # Selective configuration migration; never exports runtime sessions or histories.
-MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office'}
+MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','terminalPrefs','terminalFunctions'}
 HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links'}
 HOST_SECRETS={'password','private_key','passphrase'}
 
-def migrate_settings(console,bridge,obj):
+def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=None,help_settings=None):
+    display_preferences = display_preferences or ui_layout_store.DisplayPreferencesStore(Path(console.data)/'ui-display-preferences.json')
+    window_layouts = window_layouts or ui_layout_store.WindowLayoutStore(Path(console.data)/'ui-window-layouts.json')
+    help_settings = help_settings or ui_layout_store.HelpSettingsStore(Path(console.data)/'ui-help-settings.json')
     keys=obj.get('sections')
     if not isinstance(keys,list) or not keys or any(not isinstance(k,str) or k not in MIGRATION_KEYS for k in keys) or len(set(keys))!=len(keys):raise core.SyncError('迁移模块无效')
     sensitive=obj.get('include_secrets') is True
-    with console.dns_write_lock,console.quality_lock,bridge.lock,console.lock:
+    with console.dns_write_lock,console.quality_lock,bridge.lock,console.lock,display_preferences.lock,window_layouts.lock,help_settings.lock:
         raw=console.path().read_bytes();stored=yaml.safe_load(raw);cfg=copy.deepcopy(stored)
         items=server_storage.profiles(console.data)
         def cf_entries():return [('default',cfg.get('cloudflare',{})),*cfg.get('profiles',{}).get('cloudflare',{}).items()]
@@ -168,6 +171,13 @@ def migrate_settings(console,bridge,obj):
                     p=console.data/'dns-ip-groups.json';out[k]=json.loads(p.read_text()) if p.exists() else []
                 elif k=='office':
                     old=bridge.settings();out[k]={x:old.get(x,'') for x in ('office_url','sync_url')+(('secret',) if sensitive else ())}
+                elif k=='uiPrefs':
+                    display=display_preferences.read()['settings'] or {}
+                    out[k]={'display':{n:v for n,v in display.items() if n not in ('terminalPrefs','terminalFunctions')},
+                            'windows':window_layouts.read()['windows'],
+                            'help':help_settings.read()['settings'] or ui_layout_store.default_help_settings()}
+                elif k in ('terminalPrefs','terminalFunctions'):
+                    out[k]=(display_preferences.read()['settings'] or {}).get(k,{})
                 elif k=='quality':
                     cache=quality_summary.read_cache(console.quality_path);out[k]={x:cache.get(x,[] if x=='manual_sources' else {}) for x in ('manual_sources','layouts','table_layouts')}
             return {'sections':out}
@@ -175,6 +185,22 @@ def migrate_settings(console,bridge,obj):
         if obj.get('action')!='import' or obj.get('confirm') is not True or not isinstance(data,dict) or any(k not in data for k in keys):raise core.SyncError('请确认迁移操作')
         if obj.get('revision')!=core.digest(raw):raise core.SyncError('配置已变化，请重新加载')
         writes={};messages=[]
+        if set(keys)&{'uiPrefs','terminalPrefs','terminalFunctions'}:
+            display=display_preferences.read()['settings'] or {}
+            if 'uiPrefs' in keys:
+                bundle=ui_layout_store.validate_ui_bundle(data['uiPrefs'])
+                if 'display' in bundle:
+                    display={k:v for k,v in display.items() if k in ('terminalPrefs','terminalFunctions')}
+                    display.update(bundle['display'])
+                    display['extrasInitialized']=True
+                if 'windows' in bundle:
+                    writes[window_layouts.path]=json.dumps({'windows':bundle['windows'],'authoritative':True},ensure_ascii=False).encode()
+                if 'help' in bundle:
+                    writes[help_settings.path]=json.dumps(bundle['help'],ensure_ascii=False).encode()
+            for k in ('terminalPrefs','terminalFunctions'):
+                if k in keys:
+                    display[k]=ui_layout_store.validate_terminal_preferences(k,data[k])
+            writes[display_preferences.path]=json.dumps(ui_layout_store.validate_display_preferences(display),ensure_ascii=False).encode()
         if 'hosts' in keys:
             b=data['hosts']
             if not isinstance(b,dict) or not isinstance(b.get('entries'),dict) or not isinstance(b.get('groups'),list):raise core.SyncError('主机配置格式无效')
@@ -1375,7 +1401,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.12.78'
+        server_version = 'SyncConsole/1.12.79'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1687,7 +1713,7 @@ def make_handler(console, username, password):
                 elif path == '/api/dns/preview': self.send(200, console.dns_preview(obj))
                 elif path == '/api/dns/run': self.send(202, console.trigger_dns(obj))
                 elif path == '/api/config/import': self.send(200, console.import_config(obj))
-                elif path == '/api/config/migrate': self.send(200,migrate_settings(console,bridge,obj))
+                elif path == '/api/config/migrate': self.send(200,migrate_settings(console,bridge,obj,display_preferences,window_layouts,help_settings))
                 elif path == '/api/test-connection': self.send(200, console.test_connection(obj))
                 elif path == '/api/github/discover': self.send(200, console.github_discover(obj))
                 elif path == '/api/logs/clear': self.send(200, console.clear_logs(obj))

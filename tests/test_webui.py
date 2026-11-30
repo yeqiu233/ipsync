@@ -81,6 +81,40 @@ class WebTests(unittest.TestCase):
             self.assertEqual(changed.status_code, 200, changed.text)
             self.assertFalse(browser_a.get(self.url + path, auth=self.auth, timeout=5).json()["settings"]["leftNav"])
 
+    def test_ui_migration_exports_and_imports_server_preferences(self):
+        sections = ["uiPrefs", "terminalPrefs", "terminalFunctions"]
+        prefs = {"theme": "dark", "fontSize": 17, "largeWidth": 1040,
+                 "pageSize.tasks": 50, "terminalPrefs": {"fontSize": 18},
+                 "terminalFunctions": {"ratio": 60, "autoConnect": False}}
+        self.assertEqual(self.post("/api/ui-preferences", {"action": "save", "changes": prefs}).status_code, 200)
+        geometry = {"rect": [20, 30, 800, 600], "maximized": False}
+        self.assertEqual(self.post("/api/ui-layout", {"action": "save", "key": "fm.window.1", "value": geometry}).status_code, 200)
+        self.assertEqual(self.post("/api/ui-help", {"action": "save", "changes": {"enabled": False}}).status_code, 200)
+        response = self.post("/api/config/migrate", {"action": "export", "sections": sections})
+        self.assertEqual(response.status_code, 200, response.text)
+        bundle = response.json()["sections"]
+        self.assertEqual(bundle["uiPrefs"]["display"]["theme"], "dark")
+        self.assertEqual(bundle["uiPrefs"]["windows"]["fm.window.1"], geometry)
+        self.assertFalse(bundle["uiPrefs"]["help"]["enabled"])
+        self.assertEqual(bundle["terminalPrefs"], {"fontSize": 18})
+        self.assertNotIn("terminalPrefs", bundle["uiPrefs"]["display"])
+        self.post("/api/ui-preferences", {"action": "save", "changes": {"theme": "light", "terminalPrefs": {"fontSize": 12}}})
+        self.post("/api/ui-layout", {"action": "clear"})
+        self.post("/api/ui-help", {"action": "reset"})
+        payload = {"action": "import", "sections": sections, "data": bundle,
+                   "revision": self.get("/api/config").json()["revision"], "confirm": True}
+        response = self.post("/api/config/migrate", payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.get("/api/ui-preferences").json()["settings"]["theme"], "dark")
+        self.assertEqual(self.get("/api/ui-preferences").json()["settings"]["terminalPrefs"], {"fontSize": 18})
+        self.assertEqual(self.get("/api/ui-layout").json()["windows"]["fm.window.1"], geometry)
+        self.assertTrue(self.get("/api/ui-layout").json()["authoritative"])
+        self.assertFalse(self.get("/api/ui-help").json()["settings"]["enabled"])
+        bundle["uiPrefs"]["display"]["fontSize"] = 100
+        bad = self.post("/api/config/migrate", payload)
+        self.assertEqual(bad.status_code, 400, bad.text)
+        self.assertEqual(self.get("/api/ui-preferences").json()["settings"]["fontSize"], 17)
+
     def test_save_revision_and_disabled_tasks(self):
         obj=self.get('/api/config').json(); self.assertFalse(obj['managed'])
         obj['config']['tasks'][0]['output_fields']=[{'column':'AA','suffix':'ms'}]

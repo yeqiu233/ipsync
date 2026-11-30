@@ -117,5 +117,31 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             self.assertEqual(store.read()["settings"], {"fontSize": 16})
 
 
+class UiMigrationValidationTests(unittest.TestCase):
+    def test_bundle_validates_geometry_help_and_display(self):
+        from ui_layout_store import validate_ui_bundle, validate_terminal_preferences
+        bundle = {"display": {"theme": "dark", "largeWidth": 980},
+                  "windows": {"fm.window.1": {"rect": [20, 30, 700, 500]}},
+                  "help": {"enabled": False}}
+        clean = validate_ui_bundle(bundle)
+        self.assertEqual(clean["display"], bundle["display"])
+        self.assertFalse(clean["help"]["enabled"])
+        self.assertEqual(clean["windows"]["fm.window.1"]["rect"], [20, 30, 700, 500])
+        self.assertEqual(validate_terminal_preferences("terminalPrefs", {"fontSize": 16}), {"fontSize": 16})
+        with self.assertRaises(ValueError):
+            validate_ui_bundle({"windows": {"../bad": {"rect": [0, 0, 700, 500]}}})
+        with self.assertRaises(ValueError):
+            validate_terminal_preferences("terminalPrefs", {"autoConnect": True})
+
+    def test_terminal_legacy_fill_does_not_overwrite_imported_values(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = DisplayPreferencesStore(Path(root) / "prefs.json")
+            store.update({"action": "save", "changes": {"theme": "dark", "terminalPrefs": {"fontSize": 18}}})
+            values = store.update({"action": "initialize_terminal", "changes": {"terminalPrefs": {"fontSize": 12}, "terminalFunctions": {"ratio": 60}}})["settings"]
+            self.assertEqual(values["terminalPrefs"]["fontSize"], 18)
+            self.assertEqual(values["terminalFunctions"]["ratio"], 60)
+            self.assertEqual(values["theme"], "dark")
+
+
 if __name__ == "__main__":
     unittest.main()
