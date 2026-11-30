@@ -5,7 +5,8 @@ const layoutPreviewSizes={
  desktop:{fhd:[1920,1080,'1080P · 1920 × 1080'],qhd:[2560,1440,'2K · 2560 × 1440'],uhd:[3840,2160,'4K · 3840 × 2160']},
  mobile:{small:[360,800,'小屏 · 360 × 800'],normal:[390,844,'标准屏 · 390 × 844'],large:[430,932,'大屏 · 430 × 932']}
 };
-const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,zoom:'auto'},mobile:{size:'normal',width:390,height:844,zoom:'auto'}};
+const layoutPreviewScales=[100,125,150,175,200,225,250,300];
+const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,systemScale:125,zoom:'auto'},mobile:{size:'normal',width:390,height:844,systemScale:100,zoom:'auto'}};
 const layoutPreviewStorage='ipsync.layoutPreview.v1';
 function layoutPreviewNormalize(device,value={}){
  const base=layoutPreviewDefaults[device],v=value&&typeof value==='object'?value:{};
@@ -13,11 +14,24 @@ function layoutPreviewNormalize(device,value={}){
  const integer=(n,lo,hi,fallback)=>Number.isInteger(n)&&n>=lo&&n<=hi?n:fallback;
  const width=integer(v.width,device==='mobile'?300:681,device==='mobile'?680:7680,base.width);
  const height=integer(v.height,480,4320,base.height);
- return {size,width,height,zoom:['auto','25','50','75','100'].includes(v.zoom)?v.zoom:'auto'};
+ const systemScale=device==='mobile'?100:layoutPreviewScales.includes(Number(v.systemScale))?Number(v.systemScale):base.systemScale;
+ return {size,width,height,systemScale,zoom:['auto','25','50','75','100'].includes(v.zoom)?v.zoom:'auto'};
 }
 function layoutPreviewResolution(device,state){
  const p=layoutPreviewNormalize(device,state);
  return p.size==='custom'?[p.width,p.height]:layoutPreviewSizes[device][p.size].slice(0,2);
+}
+// Physical monitor pixels are distinct from CSS layout pixels and preview magnification.
+function layoutPreviewViewport(device,state){
+ const p=layoutPreviewNormalize(device,state),[physicalWidth,physicalHeight]=layoutPreviewResolution(device,p);
+ const width=Math.max(1,Math.round(physicalWidth*100/p.systemScale)),height=Math.max(1,Math.round(physicalHeight*100/p.systemScale));
+ return {physicalWidth,physicalHeight,width,height,systemScale:p.systemScale,layoutDevice:width<=680?'mobile':'desktop'};
+}
+function layoutPreviewGeometry(device,state,availableWidth,availableHeight=Infinity){
+ const p=layoutPreviewNormalize(device,state),v=layoutPreviewViewport(device,p);
+ const previewScale=p.zoom==='auto'?Math.min(1,availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):Number(p.zoom)/100;
+ // Keep the displayed monitor size constant when DPI changes, but reflow its contents.
+ return {...v,previewScale,transformX:v.physicalWidth/v.width*previewScale,transformY:v.physicalHeight/v.height*previewScale,displayWidth:Math.ceil(v.physicalWidth*previewScale),displayHeight:Math.ceil(v.physicalHeight*previewScale)};
 }
 function layoutPreviewTarget(scope,chosen){
  if(scope==='global'||scope==='sidebar')return layoutPreviewPages.includes(chosen)?chosen:'overview';
@@ -168,7 +182,7 @@ function layoutPreviewRank(doc,win,values,device,height){
 function createLayoutRealPreview(container,scope,device){
  if(layoutPreviewDispose)layoutPreviewDispose();
  let state=layoutPreviewState(device),target=layoutPreviewTarget(scope,layoutPreviewLastPage),values=spacingRead(),loaded=false,revision=0,disposed=false,observer=null,raf=0;
- const box=el('div',undefined,'layoutRealPreview'),bar=el('div',undefined,'layoutPreviewControls'),size=el('select'),zoom=el('select'),stage=el('div',undefined,'layoutPreviewStage'),holder=el('div',undefined,'layoutPreviewScaled'),iframe=el('iframe'),status=el('p','正在加载页面模板…','muted layoutPreviewMessage'),dimension=el('small','','muted layoutPreviewDimensions');
+ const box=el('div',undefined,'layoutRealPreview'),bar=el('div',undefined,'layoutPreviewControls'),size=el('select'),systemScale=el('select'),zoom=el('select'),stage=el('div',undefined,'layoutPreviewStage'),holder=el('div',undefined,'layoutPreviewScaled'),iframe=el('iframe'),status=el('p','正在加载页面模板…','muted layoutPreviewMessage'),dimension=el('small','','muted layoutPreviewDimensions');
  function option(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
  iframe.title='只读真实页面样式预览';iframe.setAttribute('sandbox','allow-same-origin');iframe.setAttribute('referrerpolicy','no-referrer');iframe.setAttribute('tabindex','-1');iframe.setAttribute('aria-hidden','true');
  iframe.hidden=true;holder.append(iframe);stage.append(holder);box.append(bar,dimension,stage,status);
@@ -178,14 +192,16 @@ function createLayoutRealPreview(container,scope,device){
  if(scope==='settings'||scope==='terminalView')for(const o of pageSelect.options)o.disabled=scope==='settings'?!o.value.startsWith('setting'):!o.value.startsWith('terminal');
  pageSelect.onchange=()=>{target=pageSelect.value;layoutPreviewLastPage=target;build();};
  if(!pageSelect.disabled)bar.append(pageSelect);
- for(const [k,v] of Object.entries(layoutPreviewSizes[device]))option(size,k,v[2]);option(size,'custom','自定义宽高');size.value=state.size;size.setAttribute('aria-label','模拟分辨率');
- for(const [v,n] of [['auto','自适应'],['25','25%'],['50','50%'],['75','75%'],['100','100%']])option(zoom,v,n);zoom.value=state.zoom;zoom.setAttribute('aria-label','预览缩放比例');
+ for(const [k,v] of Object.entries(layoutPreviewSizes[device]))option(size,k,v[2]);option(size,'custom','自定义宽高');size.value=state.size;size.setAttribute('aria-label','显示器分辨率');
+ for(const value of layoutPreviewScales)option(systemScale,String(value),value+'%'+(value===100?' · 原始大小':value===125?' · 放大 25%':''));systemScale.value=String(state.systemScale);systemScale.setAttribute('aria-label','系统显示缩放');
+ for(const [v,n] of [['auto','自适应'],['25','25%'],['50','50%'],['75','75%'],['100','100%']])option(zoom,v,n);zoom.value=state.zoom;zoom.setAttribute('aria-label','预览显示缩放');
  const custom=el('div',undefined,'layoutPreviewCustom'),width=el('input'),height=el('input');
  width.type=height.type='number';width.min=device==='mobile'?300:681;width.max=device==='mobile'?680:7680;height.min=480;height.max=4320;width.value=state.width;height.value=state.height;width.setAttribute('aria-label','自定义宽度');height.setAttribute('aria-label','自定义高度');custom.append(width,el('span','×'),height,el('span','px'));custom.hidden=state.size!=='custom';
  function remember(){layoutPreviewRemember(device,state);}
  function syncCustom(){const w=Number(width.value),h=Number(height.value);if(!Number.isInteger(w)||!Number.isInteger(h)||w<Number(width.min)||w>Number(width.max)||h<480||h>4320){width.value=state.width;height.value=state.height;return;}state={...state,width:w,height:h};remember();resize();}
  width.onchange=height.onchange=syncCustom;
  size.onchange=()=>{state.size=size.value;custom.hidden=state.size!=='custom';remember();resize();};
+ systemScale.onchange=()=>{state=layoutPreviewNormalize(device,{...state,systemScale:Number(systemScale.value)});remember();resize();};
  zoom.onchange=()=>{state.zoom=zoom.value;remember();resize();};
  let portal=null;
  function closeFull(){
@@ -198,21 +214,25 @@ function createLayoutRealPreview(container,scope,device){
  },'secondary');
  const esc=e=>{if(e.key==='Escape'&&portal)closeFull();};
  document.addEventListener('keydown',esc);
- bar.append(size,zoom,full);box.insertBefore(custom,dimension);container.append(box);
+ function labeled(label,control){const wrap=el('label',undefined,'layoutPreviewControl');wrap.append(el('span',label,'layoutPreviewControlLabel'),control);return wrap;}
+ bar.append(labeled(device==='desktop'?'显示器分辨率':'移动端逻辑尺寸',size));if(device==='desktop')bar.append(labeled('系统显示缩放（DPI）',systemScale));bar.append(labeled('预览显示缩放',zoom),full);box.insertBefore(custom,dimension);container.append(box);
  function resize(){
   if(disposed)return;
-  const [w,h]=layoutPreviewResolution(device,state),available=stage.clientWidth||320;
-  const scale=state.zoom==='auto'?Math.min(1,available/w,portal&&stage.clientHeight?stage.clientHeight/h:1):Number(state.zoom)/100;
-  iframe.style.width=w+'px';iframe.style.height=h+'px';iframe.style.transform='scale('+scale+')';
-  holder.style.width=Math.ceil(w*scale)+'px';holder.style.height=Math.ceil(h*scale)+'px';
-  dimension.textContent=w+' × '+h+' CSS 像素 · '+Math.round(scale*1000)/10+'% · '+spacingPages[target].label.trim();
+  const g=layoutPreviewGeometry(device,state,stage.clientWidth||320,portal&&stage.clientHeight?stage.clientHeight:Infinity);
+  iframe.style.width=g.width+'px';iframe.style.height=g.height+'px';iframe.style.transform='scale('+g.transformX+','+g.transformY+')';
+  holder.style.width=g.displayWidth+'px';holder.style.height=g.displayHeight+'px';
+  dimension.textContent=(device==='desktop'?'物理分辨率 '+g.physicalWidth+' × '+g.physicalHeight+' · 系统 '+g.systemScale+'% · ':'')+'逻辑视口 '+g.width+' × '+g.height+' CSS px · 预览 '+Math.round(g.previewScale*1000)/10+'%'+(device!==g.layoutDevice?' · 已进入移动端断点':'');
+  dimension.title='按全屏网页可用区域估算，不扣除浏览器标题栏、工具栏或系统任务栏。';
   if(loaded)apply();
  }
  function apply(){
   if(disposed||!loaded)return;
   const doc=iframe.contentDocument;if(!doc||!doc.getElementById('layoutPreviewRules'))return;
-  doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,device,target);
-  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(!disposed&&loaded&&target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,device,layoutPreviewResolution(device,state)[1]);});
+  const viewport=layoutPreviewViewport(device,state);
+  // The actual console chooses layout settings by the CSS viewport breakpoint, not monitor pixels.
+  doc.body.className=viewport.layoutDevice==='desktop'?'navPinned':'';
+  doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,viewport.layoutDevice,target);
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(!disposed&&loaded&&target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height);});
  }
  iframe.onload=()=>{
   if(disposed||iframe.contentDocument?.documentElement?.dataset.layoutPreview!==target)return;
@@ -222,7 +242,7 @@ function createLayoutRealPreview(container,scope,device){
  };
  async function build(){
   const serial=++revision;loaded=false;iframe.hidden=true;status.textContent='正在加载页面模板…';resize();
-  try{const html=await layoutPreviewTemplate();if(disposed||serial!==revision||!container.isConnected)return;iframe.srcdoc=layoutPreviewDocument(html,target,device,layoutPreviewAppearance());}
+  try{const html=await layoutPreviewTemplate();if(disposed||serial!==revision||!container.isConnected)return;iframe.srcdoc=layoutPreviewDocument(html,target,layoutPreviewViewport(device,state).layoutDevice,layoutPreviewAppearance());}
   catch(e){if(!disposed&&serial===revision)status.textContent='预览加载失败：'+e.message+'。可使用「查看实际页面」。';}
  }
  if(typeof ResizeObserver==='function'){observer=new ResizeObserver(resize);observer.observe(stage);}

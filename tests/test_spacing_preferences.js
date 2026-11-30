@@ -110,7 +110,7 @@ studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
 
 // The iframe gets real CSS pixel dimensions; visual zoom never changes them.
 const previewSource=fs.readFileSync(path.join(__dirname,'../app/static/layout-preview.js'),'utf8');
-const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewTarget,layoutPreviewPages,lpQualityRows};')(f.spacingPages);
+const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewTarget,layoutPreviewPages,lpQualityRows};')(f.spacingPages);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{}),[2560,1440]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'fhd',zoom:'25'}),[1920,1080]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'uhd',zoom:'100'}),[3840,2160]);
@@ -134,3 +134,32 @@ assert.ok(previewSource.includes("script-src 'none'"));
 assert.ok(previewSource.includes("connect-src 'none'"));
 assert.ok(!previewSource.includes("fetch('/api/"));
 console.log('real page preview resolution and isolation regression passed');
+
+
+// DPI scaling must change the iframe's logical viewport, not merely magnify it.
+const vp=previewFns.layoutPreviewViewport,geo=previewFns.layoutPreviewGeometry;
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).systemScale,125);
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{size:'qhd',zoom:'25'}).systemScale,125);
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{systemScale:25}).systemScale,125);
+assert.equal(previewFns.layoutPreviewNormalize('mobile',{systemScale:150}).systemScale,100);
+assert.deepEqual(vp('desktop',{size:'qhd',systemScale:125}),{physicalWidth:2560,physicalHeight:1440,width:2048,height:1152,systemScale:125,layoutDevice:'desktop'});
+assert.deepEqual([vp('desktop',{size:'qhd',systemScale:150}).width,vp('desktop',{size:'qhd',systemScale:150}).height],[1707,960]);
+assert.deepEqual([vp('desktop',{size:'qhd',systemScale:175}).width,vp('desktop',{size:'qhd',systemScale:175}).height],[1463,823]);
+assert.deepEqual([vp('desktop',{size:'qhd',systemScale:200}).width,vp('desktop',{size:'qhd',systemScale:200}).height],[1280,720]);
+assert.deepEqual([vp('desktop',{size:'fhd',systemScale:125}).width,vp('desktop',{size:'fhd',systemScale:125}).height],[1536,864]);
+assert.deepEqual([vp('desktop',{size:'uhd',systemScale:150}).width,vp('desktop',{size:'uhd',systemScale:150}).height],[2560,1440]);
+assert.equal(vp('desktop',{size:'fhd',systemScale:300}).layoutDevice,'mobile');
+assert.equal(vp('mobile',{size:'normal'}).width,390);
+const one=geo('desktop',{size:'qhd',systemScale:100,zoom:'25'},320),two=geo('desktop',{size:'qhd',systemScale:125,zoom:'25'},320);
+assert.equal(one.displayWidth,two.displayWidth);
+assert.equal(two.displayWidth,640);
+assert.equal(two.displayHeight,360);
+assert.equal(two.width,2048);
+assert.equal(two.transformX,.3125);
+const fit=geo('desktop',{size:'qhd',systemScale:125,zoom:'auto'},512,144);
+assert.equal(fit.width,2048);
+assert.equal(fit.displayWidth,256);
+assert.equal(fit.displayHeight,144);
+assert.equal(fit.previewScale,.1);
+assert.equal(geo('desktop',{size:'qhd',systemScale:125,zoom:'100'},320).width,2048);
+console.log('system DPI and independent preview zoom regression passed');

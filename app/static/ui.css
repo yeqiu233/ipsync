@@ -2975,3 +2975,11 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 
 .spacingStudio.layoutPreviewPortal{position:fixed;inset:0;z-index:9999;background:var(--surface);color:var(--text)}
 .spacingStudio.layoutPreviewPortal .layoutRealPreview.layoutPreviewExpanded{position:absolute;inset:0;z-index:auto}
+
+
+/* DPI and preview zoom are separate controls; the iframe uses logical CSS pixels. */
+.spacingStudio .layoutPreviewControls .layoutPreviewControl{display:grid;gap:4px;flex:1 1 130px;min-width:0;margin:0}
+.spacingStudio .layoutPreviewControls .layoutPreviewControlLabel{font-size:11px;color:var(--muted);font-weight:600}
+.spacingStudio .layoutPreviewControls .layoutPreviewControl select{width:100%;min-width:0}
+.spacingStudio .layoutPreviewControls{align-items:end}
+.spacingStudio .layoutPreviewDimensions{line-height:1.6}
