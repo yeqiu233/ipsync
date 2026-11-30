@@ -29,9 +29,9 @@ const spacingPages={
  settingCloudflare:{label:'　高级设置 · CloudFlare 配置',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
  settingMonitor:{label:'　高级设置 · 定时监控配置',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
  settingEditor:{label:'　高级设置 · 编辑器配置',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
- settingAdvanced:{label:'　高级设置 · 系统设置',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
  settingLayout:{label:'　高级设置 · 界面布局',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
  settingHelp:{label:'　高级设置 · 帮助设置',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
+ settingAdvanced:{label:'　高级设置 · 系统设置',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
  logsView:{label:'运行日志',root:'#logsView',fields:[...spacingBase,'rowPadding']},
  sidebar:{label:'左侧导航栏',fields:['menuGap','menuHeight','navWidth']},
  preset1:{label:'自定义方案 1',fields:Object.keys(spacingFields)},preset2:{label:'自定义方案 2',fields:Object.keys(spacingFields)},preset3:{label:'自定义方案 3',fields:Object.keys(spacingFields)}

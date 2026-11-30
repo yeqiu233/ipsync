@@ -182,7 +182,7 @@ function notice(msg,error=false){
 function fail(e){notice(e.message || String(e),true);}
 function on(id,fn){$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));}
 function button(text,fn,cls='secondary'){const b=el('button',text,cls);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));return b;}
-const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',advanced:'系统设置',layout:'界面布局',help:'帮助设置'};
+const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',layout:'界面布局',help:'帮助设置',advanced:'系统设置'};
 let activeSetting='webdav';
 const navMedia=matchMedia('(min-width: 901px)');
 let navPinned=true,navDrawerOpen=false;
