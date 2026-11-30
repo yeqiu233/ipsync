@@ -1323,18 +1323,17 @@ function rankCapacity(width,height,total,mobile=false){
 function rankPageSize(mode,capacity){return mode==='auto'?capacity.size:Number(mode);}
 function rankSpacing(height,capacity,usedRows,mobile=false){
   const base=capacity.rowHeight,available=Math.max(base,Math.floor(height)),required=Math.max(1,usedRows)*base;
-  if(mobile)return {rowHeight:base,gridHeight:capacity.rows*base};
   return {rowHeight:base,gridHeight:usedRows>=4?available:Math.min(available,required)};
 }
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
   const x=qualityRankLayout;if(!x||!x.listing.isConnected||!x.listing.clientWidth||$('overview').hidden||$('qualityStatusModule').hidden)return;
-  const box=x.listing.getBoundingClientRect(),workspace=document.querySelector('.workspace'),viewport=workspace.getBoundingClientRect(),mobile=qualityMobile.matches;
-  // Budget includes the heading, pagination and any genuine warning notes below the list.
+  const workspace=document.querySelector('.workspace'),viewport=workspace.getBoundingClientRect(),mobile=qualityMobile.matches;
+  // Measure from the list itself so scrolling and page chrome cannot skew the viewport budget.
   const notes=[...$('qualityResults').children].filter(n=>n!==x.listing&&!n.classList.contains('qualityMetrics')).reduce((sum,n)=>sum+n.getBoundingClientRect().height+8,0);
-  const top=box.top+Math.max(0,workspace.scrollTop)+Math.max(0,window.scrollY);
+  const rowTop=x.rows.getBoundingClientRect().top,bottom=Math.min(innerHeight,viewport.bottom);
   const pagerHeight=x.pager.childElementCount?Math.ceil(x.pager.getBoundingClientRect().height):(mobile?80:48);
-  const h=Math.max(mobile?46:54,Math.floor(Math.min(innerHeight,viewport.bottom)-top-x.listing.firstElementChild.offsetHeight-pagerHeight-notes-2));
+  const h=Math.max(mobile?46:54,Math.floor(bottom-rowTop-pagerHeight-notes-4));
   const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
@@ -2806,9 +2805,10 @@ function fmBindContextGestures(wrap,resolveItem,openMenu,ready){
 }
 
 const fmConnectionOrder=['webdav','github','server'];
-function fmFirstConnection(connections){
- for(const service of fmConnectionOrder){const connection=connections?.[service]?.[0];if(connection)return {service,connection};}
- return null;
+function fmStoredConnection(connections,saved){
+ if(!saved||!['webdav','github','server'].includes(saved.service)||saved.profile_id==null)return null;
+ const connection=(connections?.[saved.service]||[]).find(c=>String(c.id)===String(saved.profile_id));
+ return connection?{service:saved.service,connection,preferred:saved}:null;
 }
 function createFileController(root,updateCaption,ssh=null){
   const storagePanel=root.querySelector('.fmStoragePanel');
@@ -2927,21 +2927,22 @@ function fmDrawConnections(){const root=$('fmConnections'),controls=$('fmGithubC
 function fmSetSide(expanded,persist=true){root.classList.toggle('fmSideCollapsed',!expanded);if(persist&&!ssh)uiRemember(fmLayoutKey+'.expanded',expanded);fmSyncStoragePanel();}
 function fmClearSearch(){const s=fmState;s.searchResults=null;s.searchTerm='';s.searchWarning='';s.searchStop=false;s.selected.clear();$('fmSearch').value='';}
 function fmReset(){fmClearSearch();const s=fmState;s.ready=false;s.entries=[];s.selected.clear();s.folder='';s.history=[''];s.index=0;s.cap=0;s.warning='';s.last='';$('fmSearch').value='';$('fmLimit').textContent='';fmCrumbs();fmRenderRows();}
+function fmRememberStorage(){if(!ssh&&fmState.scope)uiRemember('fm.lastStorage',{...fmState.scope});}
 async function fmWorking(fn){const s=fmState;if(s.busy)return;s.busy=true;fmButtons();try{await fn();}catch(e){s.last=e.message;fmMessage(e.message,true);fail(e);}finally{s.busy=false;fmRenderRows();if(s.last)fmMessage(s.last,true);}}
 async function openStorageManager(force=false){
  if(fmState.busy||(fmState.connections&&!force))return;
- let first=null;
+ let preferred=null;
  await fmWorking(async()=>{
   fmMessage('正在读取已保存连接…');fmState.connections=await fmCall('connections',{});fmState.scope=null;fmSetSide(ssh||uiPreference(fmLayoutKey+'.expanded',true)!==false,false);$('fmGithubControls').hidden=true;$('fmSourceTitle').textContent='选择连接';$('fmSourceType').textContent='远程存储';fmReset();fmDrawConnections();
-  // SSH workspaces select their own host explicitly. Regular file windows use the first displayed space.
-  first=ssh?null:fmFirstConnection(fmState.connections);
-  fmMessage(first?'正在打开默认存储空间…':ssh?'请选择顶部存储连接':'暂无已配置的存储空间，请先在系统设置中添加连接。');
+  preferred=ssh?null:fmStoredConnection(fmState.connections,uiPreference('fm.lastStorage'));
+  const available=Object.values(fmState.connections||{}).some(items=>Array.isArray(items)&&items.length);
+  fmMessage(preferred?'正在打开上次使用的存储空间…':ssh?'请选择顶部存储连接':available?'请选择要打开的存储空间。':'暂无已配置的存储空间，请先在系统设置中添加连接。');
  });
- if(first&&!fmState.scope)await fmSelectConnection(first.service,first.connection);
+ if(preferred&&!fmState.scope)await fmSelectConnection(preferred.service,preferred.connection,preferred.preferred);
 }
-async function fmSelectConnection(service,c){await fmWorking(async()=>{const s=fmState;s.scope={service,profile_id:c.id};fmReset();fmDrawConnections();$('fmSourceTitle').textContent=c.label;$('fmSourceType').textContent=service==='github'?'GitHub 仓库':service==='server'?'服务器文件空间':'WebDAV 文件空间';$('fmGithubControls').hidden=service!=='github';if(service!=='github'){await fmLoad('');return;}
-  $('fmRepo').replaceChildren();$('fmBranch').replaceChildren();fmMessage('正在读取 GitHub 仓库…');const r=await fmCall('repos',s.scope);const repos=r.repositories||[];for(const repo of repos){const option=el('option',repo.owner+'/'+repo.name+(repo.archived?' · 已归档':'')+(repo.private?' · 私有':''));option.value=repo.owner+'/'+repo.name;option.dataset.branch=repo.default_branch||'main';$('fmRepo').append(option);}if(!repos.length)throw new Error('未发现可访问的仓库，请检查 Token 权限');const preferred=c.owner+'/'+c.repo;if(repos.some(r=>r.owner+'/'+r.name===preferred))$('fmRepo').value=preferred;await fmLoadBranches($('fmRepo').value, $('fmRepo').value===preferred?c.branch:null);});}
-async function fmLoadBranches(repo,preferred){const s=fmState,[owner,name]=repo.split('/');s.scope={service:'github',profile_id:s.scope.profile_id,owner,repo:name};fmReset();$('fmBranch').replaceChildren();fmMessage('正在读取分支…');const result=await fmCall('branches',s.scope);for(const b of result.branches||[]){const o=el('option',b.name+(b.protected?' · 受保护':''));o.value=b.name;$('fmBranch').append(o);}if(!$('fmBranch').options.length)throw new Error('仓库没有可访问的分支（空仓库需先初始化）');const def=preferred||$('fmRepo').selectedOptions[0]?.dataset.branch;if([...$('fmBranch').options].some(o=>o.value===def))$('fmBranch').value=def;s.scope.branch=$('fmBranch').value;await fmLoad('');}
+async function fmSelectConnection(service,c,preferredScope=null){await fmWorking(async()=>{const s=fmState;s.scope={service,profile_id:c.id};fmReset();fmDrawConnections();$('fmSourceTitle').textContent=c.label;$('fmSourceType').textContent=service==='github'?'GitHub 仓库':service==='server'?'服务器文件空间':'WebDAV 文件空间';$('fmGithubControls').hidden=service!=='github';if(service!=='github'){await fmLoad('');fmRememberStorage();return;}
+  $('fmRepo').replaceChildren();$('fmBranch').replaceChildren();fmMessage('正在读取 GitHub 仓库…');const r=await fmCall('repos',s.scope);const repos=r.repositories||[];for(const repo of repos){const option=el('option',repo.owner+'/'+repo.name+(repo.archived?' · 已归档':'')+(repo.private?' · 私有':''));option.value=repo.owner+'/'+repo.name;option.dataset.branch=repo.default_branch||'main';$('fmRepo').append(option);}if(!repos.length)throw new Error('未发现可访问的仓库，请检查 Token 权限');const preferredRepo=preferredScope?.owner&&preferredScope?.repo?preferredScope.owner+'/'+preferredScope.repo:(c.owner&&c.repo?c.owner+'/'+c.repo:'');if(preferredRepo&&repos.some(r=>r.owner+'/'+r.name===preferredRepo))$('fmRepo').value=preferredRepo;const preferredBranch=preferredScope?.branch||(c.branch||null);await fmLoadBranches($('fmRepo').value,preferredBranch);});}
+async function fmLoadBranches(repo,preferred){const s=fmState,[owner,name]=repo.split('/');s.scope={service:'github',profile_id:s.scope.profile_id,owner,repo:name};fmReset();$('fmBranch').replaceChildren();fmMessage('正在读取分支…');const result=await fmCall('branches',s.scope);for(const b of result.branches||[]){const o=el('option',b.name+(b.protected?' · 受保护':''));o.value=b.name;$('fmBranch').append(o);}if(!$('fmBranch').options.length)throw new Error('仓库没有可访问的分支（空仓库需先初始化）');const def=preferred||$('fmRepo').selectedOptions[0]?.dataset.branch;if([...$('fmBranch').options].some(o=>o.value===def))$('fmBranch').value=def;s.scope.branch=$('fmBranch').value;await fmLoad('');fmRememberStorage();}
 async function fmLoad(path){fmPagerState.page=1;fmClearSearch();const s=fmState;s.ready=false;s.entries=[];s.selected.clear();s.folder=path;s.last='';$('fmSearch').value='';fmCrumbs();fmRenderRows();fmMessage('正在读取目录…');const r=await fmCall('list',s.scope,{path});s.folder=r.path;s.entries=r.entries||[];s.cap=r.max_bytes;s.warning=r.truncated||r.github_limit?'目录可能仅显示部分项目':'';s.ready=true;$('fmLimit').textContent='';fmCrumbs();rememberSshPath(fmCopyablePath());if(sshTree&&!sshTree.hidden){sshTreeCache.set(s.folder,s.entries);sshTreeDraw();}}
 async function fmNavigate(path,mode='push'){if(fmState.busy||!fmState.scope)return;await fmWorking(async()=>{const s=fmState;const oldIndex=s.index;try{await fmLoad(path);if(mode==='push'&&s.history[s.index]!==path){s.history=s.history.slice(0,s.index+1);s.history.push(path);s.index=s.history.length-1;}else if(mode==='back')s.index=oldIndex-1;else if(mode==='forward')s.index=oldIndex+1;}finally{fmRenderRows();}});fmRenderRows();}
 async function fmReload(){if(fmState.busy||!fmState.scope)return;if(fmState.searchResults!==null)return fmRunSearch();await fmWorking(()=>fmLoad(fmState.folder));fmRenderRows();}

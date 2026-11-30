@@ -140,31 +140,36 @@ for(const [id,note] of [['statusList','手动同步强制读取源表格，仍�
 const plain=simulatePager(undefined,0);plain.draw();assert.equal(plain.root.nextElementSibling,null);
 assert.ok(css.includes('>.stateRow{min-height:52px;padding-block:7px}'));
 
-const firstStart=ui.indexOf('const fmConnectionOrder='),firstEnd=ui.indexOf('function createFileController(',firstStart);
+const storageStart=ui.indexOf('function fmStoredConnection('),storageEnd=ui.indexOf('function createFileController(',storageStart);
 const openStart=ui.indexOf('async function openStorageManager(force=false)'),openEnd=ui.indexOf('async function fmSelectConnection(',openStart);
-assert.ok(firstStart>=0&&firstEnd>firstStart&&openStart>=0&&openEnd>openStart);
-const firstCode=ui.slice(firstStart,firstEnd),openCode=ui.slice(openStart,openEnd);
-const firstConnection=new Function(firstCode+'return fmFirstConnection;')();
+assert.ok(storageStart>=0&&storageEnd>storageStart&&openStart>=0&&openEnd>openStart);
+const storageCode=ui.slice(storageStart,storageEnd),openCode=ui.slice(openStart,openEnd);
+const storedConnection=new Function(storageCode+'return fmStoredConnection;')();
 const aSpace={id:'first'},bSpace={id:'second'},gitSpace={id:'git'},serverSpace={id:'server'};
-assert.equal(firstConnection({webdav:[aSpace,bSpace],github:[gitSpace],server:[serverSpace]}).connection,aSpace);
-assert.equal(firstConnection({webdav:[],github:[gitSpace],server:[serverSpace]}).service,'github');
-assert.equal(firstConnection({server:[serverSpace]}).service,'server');
-assert.equal(firstConnection({webdav:[],github:[],server:[]}),null);
-assert.ok(ui.includes('root.replaceChildren();for(const service of fmConnectionOrder)'), 'default selection uses the visible order');
-const simulateOpen=new Function('connections','ssh','state',firstCode+`
-const fmState=state,selected=[],nodes={},fmLayoutKey='test';
+const allSpaces={webdav:[aSpace,bSpace],github:[gitSpace],server:[serverSpace]};
+const savedGit={service:'github',profile_id:'git',owner:'owner',repo:'repo',branch:'main'};
+assert.equal(storedConnection(allSpaces,savedGit).connection,gitSpace);
+assert.equal(storedConnection(allSpaces,savedGit).preferred,savedGit);
+assert.equal(storedConnection(allSpaces,{service:'webdav',profile_id:'missing'}),null);
+assert.equal(storedConnection(allSpaces,null),null);
+const simulateOpen=new Function('connections','ssh','state','savedPreference',storageCode+`
+const fmState=state,selected=[],messages=[],nodes={},fmLayoutKey='test',fmConnectionOrder=['webdav','github','server'];
 const $=id=>nodes[id]||(nodes[id]={});
-const fmMessage=()=>{},fmSetSide=()=>{},uiPreference=()=>true,fmReset=()=>{},fmDrawConnections=()=>{};
+const fmMessage=value=>messages.push(value),fmSetSide=()=>{},uiPreference=()=>savedPreference,fmReset=()=>{},fmDrawConnections=()=>{};
 const fmCall=async()=>connections;
 const fmWorking=async fn=>{if(fmState.busy)return;fmState.busy=true;try{await fn();}finally{fmState.busy=false;}};
-const fmSelectConnection=async(service,connection)=>{if(fmState.busy)throw Error('nested busy guard');selected.push([service,connection.id]);fmState.scope={service,profile_id:connection.id};};
-`+openCode+'return {open:openStorageManager,selected};');
+const fmSelectConnection=async(service,connection,preferred)=>{if(fmState.busy)throw Error('nested busy guard');selected.push([service,connection.id,preferred]);fmState.scope={service,profile_id:connection.id};};
+`+openCode+`return {open:openStorageManager,selected,messages};`);
 (async()=>{
- const regular=simulateOpen({webdav:[aSpace,bSpace]},null,{connections:null,scope:null,busy:false});
- await regular.open();await regular.open();assert.equal(JSON.stringify(regular.selected),JSON.stringify([['webdav','first']]));
- const empty=simulateOpen({},null,{connections:null,scope:null,busy:false});await empty.open();assert.equal(empty.selected.length,0);
- const sshWindow=simulateOpen({webdav:[aSpace],server:[serverSpace]},true,{connections:null,scope:null,busy:false});await sshWindow.open();assert.equal(sshWindow.selected.length,0);
- console.log('UI dialog and initial file storage selection regression tests passed');
+ const firstUse=simulateOpen({webdav:[aSpace,bSpace]},false,{connections:null,scope:null,busy:false},null);
+ await firstUse.open();assert.equal(firstUse.selected.length,0);assert.ok(firstUse.messages.some(x=>x.includes('请选择要打开的存储空间')));
+ const remembered=simulateOpen(allSpaces,false,{connections:null,scope:null,busy:false},savedGit);
+ await remembered.open();assert.equal(remembered.selected.length,1);assert.equal(remembered.selected[0][0],'github');assert.equal(remembered.selected[0][1],'git');assert.equal(remembered.selected[0][2],savedGit);
+ const stale=simulateOpen(allSpaces,false,{connections:null,scope:null,busy:false},{service:'webdav',profile_id:'deleted'});
+ await stale.open();assert.equal(stale.selected.length,0);
+ const sshWindow=simulateOpen(allSpaces,true,{connections:null,scope:null,busy:false},savedGit);
+ await sshWindow.open();assert.equal(sshWindow.selected.length,0);
+ console.log('File storage selection and last-used-space regression tests passed');
 })().catch(err=>{console.error(err);process.exitCode=1;});
 
 assert.ok(css.includes('#dnsTasks{row-gap:max(3.5px,calc(var(--card-gap,8px)*.65 - .5px))}'));
@@ -198,11 +203,13 @@ assert.equal(rankFns.rankCapacity(1600,535,20,false).size,16);
 const mobileCap=rankFns.rankCapacity(390,500,20,true);
 const mobileSpacing=rankFns.rankSpacing(500,mobileCap,10,true);
 assert.equal(mobileSpacing.rowHeight,46);
-assert.equal(mobileSpacing.gridHeight,460);
+assert.equal(mobileSpacing.gridHeight,500);
 assert.ok(ui.includes("x.rows.style.height=gridHeight+'px'"));
+assert.ok(ui.includes('x.rows.getBoundingClientRect().top'));
+assert.ok(ui.includes('bottom-rowTop-pagerHeight-notes-4'));
 assert.ok(css.includes('height:var(--rank-row-height,54px);min-height:var(--rank-row-height,54px)'));
 assert.ok(css.includes('align-content:space-between'));
-assert.ok(css.includes('main{padding-bottom:2px}'));
+assert.ok(css.includes('main{padding-bottom:4px!important}'));
 
 
 const qualityNoteStart=ui.indexOf('function qualityPagerNote()'),qualityNoteEnd=ui.indexOf('function renderQuality()',qualityNoteStart);
@@ -218,5 +225,11 @@ assert.ok(css.includes('#qualityStatusModule .qualityAutoPager>.qualityPagerNote
 
 assert.ok(css.includes('.moduleHeading{padding:5px 14px;gap:4px}'), 'overview status headings use compact vertical spacing');
 assert.ok(css.includes('.tableHead{padding-block:6px}'), 'overview status table headers are compact');
-assert.ok(css.includes('{gap:3px;padding:3px 6px}'), 'overview status cards use 3px outer spacing');
+assert.ok(css.includes('{gap:4px;padding:3px 6px}'), 'overview status cards use 4px outer spacing');
 assert.ok(css.includes('>.stateRow{min-height:48px;padding-block:5px}'), 'overview status cards use reduced vertical padding');
+
+assert.ok(css.includes('padding-bottom:max(4px,env(safe-area-inset-bottom,0px))!important'));
+assert.ok(css.includes('#terminalView #serverContent>.termHostTableWrap'));
+assert.ok(css.includes('#terminalView .terminalCommandsPage>.termHostTableWrap{flex:1 1 0;min-height:0;overflow:auto}'));
+assert.ok(css.includes('#logsView .logTableWrap{overflow:auto}'));
+assert.ok(ui.includes("uiRemember('fm.lastStorage',{...fmState.scope})"));
