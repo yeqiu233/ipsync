@@ -420,38 +420,13 @@ function renderSpacingPreferences(){
  }else density.append(el('p','0 表示自动；目标列数随可用宽度自适应。','muted'));
  const reset=button(spacingEditMode==='module'?'恢复模块布局':'恢复当前间距',()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),null]))),'spacingQuietButton');reset.prepend(spacingGlyph('reset'));reset.disabled=!visibleFields.length;
  toolbar.append(density,reset);
- const editor=el('div',undefined,'spacingEditorGrid'),left=el('div',undefined,'spacingEditorControls'),list=el('div',undefined,'spacingFields'),preview=el('aside',undefined,'spacingPreview'),canvas=el('div',undefined,'spacingCanvas'),aside=el('div',undefined,'spacingCanvasNav'),main=el('div',undefined,'spacingCanvasMain'),head=el('div',undefined,'spacingCanvasHead'),metrics=el('div',undefined,'spacingCanvasMetrics');
+ const editor=el('div',undefined,'spacingEditorGrid'),left=el('div',undefined,'spacingEditorControls'),list=el('div',undefined,'spacingFields'),preview=el('aside',undefined,'spacingPreview');
  left.append(toolbar,list);
- const navLogo=el('strong','IP Sync','spacingCanvasLogo');aside.append(navLogo);
- for(const [i,n] of ['系统状态','任务管理','DNS 管理','文件管理'].entries()){const item=el('div',n);if(i===0)item.classList.add('selected');aside.append(item);}
- const currentLabel=spacingPages[spacingScope].label.trim();
- head.append(el('strong',currentLabel),el('span','布局示例','spacingCanvasLabel'));
- for(const [label,value] of [['监控状态','运行中'],['启用任务','12'],['异常任务','0'],['最近轮询','12:30']]){
-  const tile=el('div',undefined,'spacingCanvasMetric');tile.append(el('small',label),el('strong',value));metrics.append(tile);
- }
- main.append(head,metrics);
- const blocks=el('div',undefined,'spacingCanvasBlocks');
- for(const [n,title] of ['任务管理状态','DNS 管理状态'].entries()){
-  const block=el('div',undefined,'spacingCanvasBlock'),rows=el('div',undefined,'spacingCanvasRows');block.append(el('strong',title));
-  for(let i=0;i<2;i++){const item=el('div',undefined,'spacingCanvasRow'),line=el('i',undefined,'spacingCanvasLine');item.append(el('span',String(n*2+i+1).padStart(2,'0')),line,el('i',undefined,'spacingCanvasDot'));rows.append(item);}block.append(rows);blocks.append(block);
- }
- main.append(blocks);canvas.append(aside,main);
  let draft={};
- function drawPreview(){
-  const values={...spacingRead(),...draft},resolved=f=>spacingResolved(values,spacingDevice,spacingScope,f).value;
-  for(const [f,meta] of Object.entries(spacingFields))if(!Object.hasOwn(moduleFields,f)){const n=resolved(f)??meta[3];canvas.style.setProperty('--demo-'+f,n*.55+'px');}
-  canvas.style.setProperty('--demo-moduleWidth',(resolved('moduleWidth')??100)+'%');
-  canvas.style.setProperty('--demo-moduleHeight',Math.min(95,(resolved('moduleMinHeight')||resolved('workHeight')||0)*.20)+'px');
-  canvas.style.setProperty('--demo-cardHeight',Math.min(90,(resolved('cardMinHeight')||0)*.25)+'px');
-  canvas.style.setProperty('--demo-rowHeight',Math.min(50,(resolved('rowMinHeight')||0)*.30)+'px');
-  canvas.style.setProperty('--demo-columns',String(Math.max(1,Math.min(6,resolved('cardColumns')||resolved('rankColumns')||(spacingDevice==='mobile'?2:3)))));
-  canvas.style.setProperty('--demo-minCard',Math.max(24,Math.min(110,(resolved('cardMinWidth')||150)*.25))+'px');
-  canvas.style.setProperty('--demo-moduleColumns',String(Math.max(1,resolved('moduleColumns')||1)));
-  canvas.classList.toggle('spacingCanvasMobile',spacingDevice==='mobile');
- }
- const previewHeader=sectionHead('实时预览','示意布局 · 非实际页面截图',spacingDevice==='mobile'?'mobile':'desktop'),frame=el('div',undefined,'spacingPreviewFrame'),chrome=el('div',undefined,'spacingPreviewChrome');
- chrome.append(el('i'),el('i'),el('i'),el('span',spacingDevice==='mobile'?'移动端':'PC 端'));frame.append(chrome,canvas);
- preview.append(previewHeader,frame,el('p','调整滑块即可预览变化。实际页面还会根据内容和屏幕宽度自适应。','muted'));
+ preview.append(sectionHead('实时预览','真实页面结构 · 独立模拟分辨率',spacingDevice==='mobile'?'mobile':'desktop'));
+ const realPreview=createLayoutRealPreview(preview,spacingScope,spacingDevice);
+ function drawPreview(){realPreview.update({...spacingRead(),...draft});}
+ preview.append(el('p','使用示例数据，不执行真实任务。缩放只改变显示大小，不改变模拟视口。','muted'));
  const page=spacingPages[spacingScope],target=page.root?spacingScope:page.parent;
  if(target&&target!=='global'){
   const open=button('查看实际页面',async()=>{

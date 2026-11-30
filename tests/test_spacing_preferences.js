@@ -67,7 +67,7 @@ class StudioNode{
 const studioWalk=n=>[n,...n.children.flatMap(studioWalk)],studioMount=new StudioNode('section');
 const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElement:tag=>new StudioNode(tag),body:new StudioNode('body'),head:new StudioNode('head'),getElementById:()=>({hidden:true})};
 const studioStorage={},studioQueued=[];
-const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,notice(){}};
+const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},createLayoutRealPreview(){return {update(){}}},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,notice(){}};
 const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingRead,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
 const builtinFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingBuiltinSnapshot,spacingBuiltinMatches,spacingValid,spacingGlobalApply};')(()=>({matches:false}));
 for(const mode of ['compact','standard','relaxed']){
@@ -106,3 +106,31 @@ async function studioRegression(){
  console.log('layout studio render and interactions passed: '+renders+' combinations');
 }
 studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
+
+
+// The iframe gets real CSS pixel dimensions; visual zoom never changes them.
+const previewSource=fs.readFileSync(path.join(__dirname,'../app/static/layout-preview.js'),'utf8');
+const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewTarget,layoutPreviewPages,lpQualityRows};')(f.spacingPages);
+assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{}),[2560,1440]);
+assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'fhd',zoom:'25'}),[1920,1080]);
+assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'uhd',zoom:'100'}),[3840,2160]);
+assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{}),[390,844]);
+assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'large'}),[430,932]);
+assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'custom',width:1680,height:1050}),[1680,1050]);
+assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'custom',width:999,height:800}),[390,800]);
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'auto');
+assert.equal(previewFns.layoutPreviewTarget('overviewSync'),'overview');
+assert.equal(previewFns.layoutPreviewTarget('qualityRank'),'quality');
+assert.equal(previewFns.layoutPreviewTarget('global','dnsView'),'dnsView');
+assert.equal(previewFns.layoutPreviewTarget('sidebar','settingEditor'),'settingEditor');
+assert.equal(previewFns.layoutPreviewTarget('terminalView'),'terminalMain');
+assert.equal(previewFns.layoutPreviewTarget('settings'),'settingWebdav');
+assert.equal(previewFns.layoutPreviewPages.length,21);
+for(const page of previewFns.layoutPreviewPages)assert.ok(f.spacingPages[page].root);
+assert.equal((previewFns.lpQualityRows({size:20,columns:2}).match(/class="qualityRankRow"/g)||[]).length,13);
+assert.equal((previewFns.lpQualityRows({size:10,columns:1}).match(/class="qualityRankRow"/g)||[]).length,10);
+assert.ok(previewSource.includes("setAttribute('sandbox','allow-same-origin')"));
+assert.ok(previewSource.includes("script-src 'none'"));
+assert.ok(previewSource.includes("connect-src 'none'"));
+assert.ok(!previewSource.includes("fetch('/api/"));
+console.log('real page preview resolution and isolation regression passed');
