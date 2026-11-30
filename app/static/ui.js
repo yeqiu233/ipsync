@@ -585,7 +585,7 @@ updateMobileDialogViewport();window.addEventListener('resize',updateMobileDialog
 // Store only validated display settings, never form contents or command drafts.
 const uiPrefsKey='ipsync.uiLayout.v1';
 const systemPrefsKey='ipsync.systemPreferences.v1';
-let uiWindowLayoutsLoaded=false,uiWindowLayoutsReady=Promise.resolve(),uiWindowLayoutFlushBusy=false;
+let uiWindowLayoutsLoaded=false,uiWindowLayoutsReady=Promise.resolve(),uiWindowLayoutFlushBusy=false,uiWindowLayoutFlushPromise=Promise.resolve();
 const uiWindowLayoutPending=new Map();
 const uiIsWindowLayoutKey=key=>/^(?:contentFit\.v\d+\.|viewportFit\.v\d+\.|dialog\.|fm\.window\.)/.test(String(key));
 const systemFonts={default:'Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif',yahei:'"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif',system:'system-ui,-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif',heiti:'"SimHei","Heiti SC","Noto Sans CJK SC",sans-serif',serif:'"Songti SC","SimSun","Noto Serif CJK SC",serif'};
@@ -619,11 +619,12 @@ function applySystemPreferences(){
 function saveSystemPreference(key,value){const p=normalizeSystemPreferences({...readSystemPreferences(),[key]:value});localStorage.setItem(systemPrefsKey,JSON.stringify(p));applySystemPreferences();}
 function readSystemLayout(){try{const old=JSON.parse(localStorage.getItem(uiPrefsKey)||'{}');return old&&typeof old==='object'&&!Array.isArray(old)?old:{};}catch(_){return {};}}
 async function clearSystemLayout(onlyWindows=false){
+ try{if(!uiWindowLayoutsLoaded)await uiWindowLayoutsReady;await uiWindowLayoutFlushPromise;}catch(_){}
+ uiWindowLayoutPending.clear();
  const old=readSystemLayout();
  if(onlyWindows){for(const k of Object.keys(old))if(uiIsWindowLayoutKey(k))delete old[k];localStorage.setItem(uiPrefsKey,JSON.stringify(old));}
  else localStorage.removeItem(uiPrefsKey);
- uiWindowLayoutPending.clear();
- try{if(!uiWindowLayoutsLoaded)await uiWindowLayoutsReady;await api('/api/ui-layout',{action:'clear'});}catch(_){}
+ try{await api('/api/ui-layout',{action:'clear'});}catch(_){}
 }
 function syncSystemPreferenceControls(){const root=$('systemPreferences');if(!root||root.hidden)return;const themeControl=root.querySelector('[data-system-pref="theme"]'),paletteControl=root.querySelector('[data-system-pref="palette"]');if(themeControl)themeControl.value=document.documentElement.dataset.theme||'light';if(paletteControl)paletteControl.value=document.documentElement.dataset.palette||'aurora';}
 let systemPreferenceSections=[];
@@ -749,9 +750,9 @@ function uiQueueWindowLayout(key,value){
  if(uiWindowLayoutsLoaded)uiFlushWindowLayouts();
 }
 function uiFlushWindowLayouts(){
- if(!uiWindowLayoutsLoaded||uiWindowLayoutFlushBusy||!uiWindowLayoutPending.size)return;
+ if(!uiWindowLayoutsLoaded||uiWindowLayoutFlushBusy||!uiWindowLayoutPending.size)return uiWindowLayoutFlushPromise;
  uiWindowLayoutFlushBusy=true;let failed=false;
- (async()=>{
+ uiWindowLayoutFlushPromise=(async()=>{
   while(uiWindowLayoutPending.size){
    const [key,value]=uiWindowLayoutPending.entries().next().value;
    uiWindowLayoutPending.delete(key);
@@ -759,6 +760,7 @@ function uiFlushWindowLayouts(){
    catch(_){uiWindowLayoutPending.set(key,value);failed=true;setTimeout(uiFlushWindowLayouts,5000);break;}
   }
  })().finally(()=>{uiWindowLayoutFlushBusy=false;if(!failed&&uiWindowLayoutPending.size&&uiWindowLayoutsLoaded)setTimeout(uiFlushWindowLayouts,100);});
+ return uiWindowLayoutFlushPromise;
 }
 async function uiLoadWindowLayouts(){
  try{
