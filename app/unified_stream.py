@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import main as core
 import archive_backup as backup
 import storage_manager as sm
+import sync_protection as protection
 
 CHUNK=backup.CHUNK
 MAX_ENTRIES=100000
@@ -168,6 +169,29 @@ def metadata(source,p,target,q,enabled):
         if isinstance(mode,int):remote.conn.chmod(absolute,mode&0o777)
         if isinstance(mtime,(int,float)):remote.conn.utime(absolute,(int(mtime),int(mtime)))
 
+def report(job,stage,path='',done=0,total=0):
+    callback=job.get('_report')
+    if callback:callback(stage,path,done,total)
+
+def throttle(start,done,rate,stop):
+    if not rate:return
+    until=start+done/(rate*1024)
+    while time.monotonic()<until:
+        if stop():fail('服务正在停止')
+        time.sleep(min(.2,max(0,until-time.monotonic())))
+
+class SyncReader(backup.ProgressReader):
+    def __init__(self,stream,job,path,size,stop):
+        super().__init__(stream,lambda *args:None,size)
+        self.job=job;self.path=path;self.stop=stop
+        self.limit=protection.settings(job)['upload_kib']
+    def read(self,n=-1):
+        if self.stop():fail('服务正在停止')
+        data=self.stream.read(n);self.sent+=len(data)
+        throttle(self.started,self.sent,self.limit,self.stop)
+        report(self.job,'正在写入',self.path,self.stream.tell(),self.size)
+        return data
+
 def put(source,p,target,q,h,previous,job,stop):
     import unified_sync as u
     u.ensure_directory(target,q.rpartition('/')[0])
@@ -176,15 +200,19 @@ def put(source,p,target,q,h,previous,job,stop):
     with tempfile.TemporaryFile() as spool:
         checked=backup.CheckedSpool(spool,RESERVE)
         hh=hashlib.sha256()
-        def add(chunk):checked.write(chunk);hh.update(chunk)
+        started=time.monotonic();total=(entry(source,p) or {}).get('size') or 0;rate=protection.settings(job)['download_kib']
+        def add(chunk):
+            checked.write(chunk);hh.update(chunk)
+            throttle(started,spool.tell(),rate,stop)
+            report(job,'正在读取',p,spool.tell(),total)
         stream(source,p,add,stop)
         if hh.hexdigest()!=h:fail('源文件已变化，请重新同步：'+p)
-        size=backup.size_of(spool)
+        size=backup.size_of(spool);reader=SyncReader(spool,job,q,size,stop)
         if target.kind=='local':
             loc=target.locate(q);fd,tmp=tempfile.mkstemp(prefix='.ipsync-sync-',dir=loc.parent)
             try:
                 with os.fdopen(fd,'wb') as out:
-                    while data:=spool.read(CHUNK):
+                    while data:=reader.read(CHUNK):
                         if stop():fail('服务正在停止')
                         out.write(data)
                     out.flush();os.fsync(out.fileno())
@@ -203,7 +231,6 @@ def put(source,p,target,q,h,previous,job,stop):
             ident=hashlib.sha256(json.dumps([job['id'],q,h]).encode()).hexdigest()[:40] if resume else secrets.token_hex(16)
             tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+ident+'.part')
             try:
-                reader=backup.ProgressReader(spool,lambda *a:None,size)
                 if resume:backup.resume_sftp(remote,tmp,spool,reader,size,lambda *a:None)
                 else:remote.stream_create(tmp,reader)
                 if digest(target,tmp,stop)!=h:fail('远程暂存文件校验失败')
@@ -221,7 +248,7 @@ def put(source,p,target,q,h,previous,job,stop):
             expected(target,q,previous,stop)
             headers={'Content-Type':'application/octet-stream','Content-Length':str(size)}
             headers.update({'If-Match':version} if version else {'If-None-Match':'*'})
-            with target.client.session.put(core.source_url(c['url'],q),headers=headers,data=spool,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as response:
+            with target.client.session.put(core.source_url(c['url'],q),headers=headers,data=reader,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as response:
                 if response.status_code not in (200,201,204):fail('WebDAV 同步写入失败 HTTP '+str(response.status_code))
         else:
             if size>backup.GITHUB_LIMIT:fail('GitHub 单文件超过100 MiB')
@@ -229,6 +256,7 @@ def put(source,p,target,q,h,previous,job,stop):
             raw,version=target.read(q,True)
             if (core.digest(raw) if raw is not None else None)!=previous:fail('GitHub 目标已变化')
             target.apply(q,spool.read(),version,create=raw is None)
+        report(job,'正在校验',q,size,size)
         expected(target,q,h,stop)
         try:metadata(source,p,target,q,opts.get('permissions',False))
         except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
@@ -262,10 +290,37 @@ def remove_empty(storage,p):
         if not u.children(storage,p):storage.remote.remove_entry(p,directory=True);return True
     return False
 
+def direction_for(j,ah,bh,old,resolution=None):
+    import unified_sync as u
+    direction=u.choose(j['mode'],ah,bh,old,j['initial'],j['mirror'],resolution)
+    policy=protection.settings(j)['conflict_policy']
+    if resolution is None and direction=='conflict' and old is not None and ah is not None and bh is not None and policy in ('a','b'):
+        return policy
+    return direction
+
+def save_protection(manager,j,a,b,rel,ah,bh,direction,old,stop):
+    import unified_sync as u
+    opts=protection.settings(j)
+    original=u.choose(j['mode'],ah,bh,old,j['initial'],j['mirror'])
+    requests=[]
+    if (original=='conflict' or (old is None and ah is not None and bh is not None and ah!=bh)) and opts['conflict_copy']:
+        requests.extend([('a',a,ah,'conflict'),('b',b,bh,'conflict')])
+    if direction in ('a','b'):
+        side='b' if direction=='a' else 'a'
+        requests.append((side,b if side=='b' else a,bh if side=='b' else ah,'overwrite'))
+    elif direction in ('delete-a','delete-b'):
+        side=direction[-1]
+        requests.append((side,a if side=='a' else b,ah if side=='a' else bh,'delete'))
+    for side,storage,h,reason in requests:
+        if h is None or not opts[{'overwrite':'history','delete':'recycle','conflict':'conflict_copy'}[reason]]:continue
+        report(j,'正在保存保护副本',rel)
+        protection.archive(manager.console.data,j,side,rel,reason,storage,u.join(j[side]['path'],rel),h,stop,stream)
+
 def targeted(manager,j,a,b):
     """Read only changed file paths for a pure event-triggered run."""
     import unified_sync as u
-    if not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=3600:return None
+    # Mirror operations always preflight both directory indexes, even when triggered by one event.
+    if j['mirror'] or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
     events=j.get('_events',[])
     if not events or any(rel is None for _,rel in events):return None
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
@@ -294,7 +349,8 @@ def targeted(manager,j,a,b):
         if any(e and not stable(storage,e,opts.get('stable_seconds',2)) for storage,e in ((a,ea),(b,eb))):
             deferred+=1;continue
         ah=digest(a,pa,stop) if ea else None;bh=digest(b,pb,stop) if eb else None
-        direction=u.choose(j['mode'],ah,bh,old.get(rel),j['initial'],j['mirror'])
+        direction=direction_for(j,ah,bh,old.get(rel))
+        save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
         if direction=='a':put(a,pa,b,pb,ah,bh,j,stop);bh=ah;changed+=1
         elif direction=='b':put(b,pb,a,pa,bh,ah,j,stop);ah=bh;changed+=1
         elif direction=='delete-a':
@@ -319,22 +375,43 @@ def execute(manager,j,a,b,resolution):
     stop=manager.console.stop.is_set
     ap,bp=j['a']['path'],j['b']['path'];mode=j['mode'];directory=j['directory']
     events=j.get('_events',[])
-    full=time.time()-j.get('last_full',0)>=3600 or j.get('_force_full',False) or any(rel is None for _,rel in events)
+    full=time.time()-j.get('last_full',0)>=protection.settings(j)['full_seconds'] or j.get('_force_full',False) or any(rel is None for _,rel in events)
     dirty={rel for _,rel in events if rel is not None}
     seconds=opts.get('stable_seconds',2)
     old=j.get('baseline',{})
+    report(j,'正在扫描 A 端')
     af,ad,ia,da,ae=snapshot(a,ap,directory,mode=='twoway' or bool(old) and not directory,j.get('index_a',{}),full,patterns,seconds,stop,dirty)
+    report(j,'正在扫描 B 端')
     bf,bd,ib,db,be=snapshot(b,bp,directory,True,j.get('index_b',{}),full,patterns,seconds,stop,dirty)
     if not ae and not be and not old:fail('两端均不存在')
     if (old or j.get('dir_baseline')) and directory and (not ae or not be):fail('同步根目录消失，已停止以避免批量误删')
     deferred=da|db
     j['_deferred']=len(deferred)
     baseline={};conflicts=[];changed=0
+    # Preflight all planned removals before making any changes.
+    candidates=[];prior=j.get('dir_baseline',{});planned_dirs=set()
+    for rel in sorted(set(af)|set(bf)|set(old)):
+        if rel in deferred or excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not directory and excluded(bp.rsplit('/',1)[-1],patterns)):continue
+        direction=direction_for(j,af.get(rel),bf.get(rel),old.get(rel),resolution)
+        if direction.startswith('delete-'):
+            side=direction[-1];storage,root,files=(a,ap,af) if side=='a' else (b,bp,bf)
+            e=entry(storage,u.join(root,rel));size=(e or {}).get('size')
+            if not e or e['directory']:fail('删除候选已变化，请重新扫描')
+            candidates.append(dict(side=side,path=rel,kind='file',digest=files.get(rel),size=size if type(size) is int and size>=0 else 0))
+    if directory and j['mirror']:
+        for rel in sorted(ad|bd):
+            if not rel or excluded(rel,patterns) or prior.get(rel)!=[True,True]:continue
+            left,right=rel in ad,rel in bd
+            if left and not right and mode=='twoway':planned_dirs.add(('a',rel))
+            if right and not left:planned_dirs.add(('b',rel))
+        candidates.extend(dict(side=side,path=rel,kind='directory',digest=None,size=0) for side,rel in sorted(planned_dirs))
+    totals={'a':sum(v[0] is not None for v in old.values())+sum(bool(v[0]) for v in prior.values()),'b':sum(v[1] is not None for v in old.values())+sum(bool(v[1]) for v in prior.values())}
+    protection.check_deletions(j,candidates,totals)
     # Preserve verified progress even if a later unrelated transfer fails.
     partial=dict(old);j['_partial_baseline']=partial
     # Defer both sides of a file that is still being written.
     def order(rel):
-        direction=u.choose(mode,af.get(rel),bf.get(rel),old.get(rel),j['initial'],j['mirror'],resolution)
+        direction=direction_for(j,af.get(rel),bf.get(rel),old.get(rel),resolution)
         return (direction.startswith('delete-'),rel)
     # Publish new/changed files before propagating removals (including renames).
     for rel in sorted(set(af)|set(bf)|set(old)|deferred,key=order):
@@ -347,8 +424,9 @@ def execute(manager,j,a,b,resolution):
             if rel in j.get('index_b',{}):ib[rel]=j['index_b'][rel]
             continue
         ah,bh=af.get(rel),bf.get(rel)
-        direction=u.choose(mode,ah,bh,old.get(rel),j['initial'],j['mirror'],resolution)
+        direction=direction_for(j,ah,bh,old.get(rel),resolution)
         pa,pb=u.join(ap,rel),u.join(bp,rel)
+        save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
         if direction=='a':put(a,pa,b,pb,ah,bh,j,stop);bh=ah;ib.pop(rel,None);changed+=1
         elif direction=='b':put(b,pb,a,pa,bh,ah,j,stop);ah=bh;ia.pop(rel,None);changed+=1
         elif direction=='delete-a':
@@ -380,9 +458,11 @@ def execute(manager,j,a,b,resolution):
             before=prior.get(rel)
             if j['mirror'] and before==[True,True] and (not left or mode=='twoway' and not right):
                 if left and mode=='twoway':
+                    if ('a',rel) not in planned_dirs or entry(b,u.join(bp,rel)):fail('目录删除计划已变化，请重新扫描')
                     if remove_empty(a,u.join(ap,rel)):ad.discard(rel);changed+=1
                     else:blocked.add(rel)
                 if right and not left:
+                    if ('b',rel) not in planned_dirs or entry(a,u.join(ap,rel)):fail('目录删除计划已变化，请重新扫描')
                     if remove_empty(b,u.join(bp,rel)):bd.discard(rel);changed+=1
                     else:blocked.add(rel)
         for rel in sorted(ad-bd,key=lambda x:(x.count('/'),x)):

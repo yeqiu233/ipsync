@@ -21,6 +21,7 @@ import task_plan
 import archive_backup
 import archive_restore
 import unified_stream
+import sync_protection as protection
 import yaml
 from datetime import datetime
 from unified_watch import Watch, RemoteWatch
@@ -325,6 +326,7 @@ class Manager:
         try:self.parallel_limit=max(1,min(4,int(json.loads(self.parallel_path.read_text(encoding='utf-8')).get('limit',2))))
         except (OSError,ValueError,TypeError,AttributeError):self.parallel_limit=2
         self.queued={}
+        self.delete_approvals={}
         self.restore_path=console.data/'archive-restores.json'
         try:self.restores=json.loads(self.restore_path.read_text(encoding='utf-8'))
         except (OSError,ValueError):self.restores={}
@@ -339,7 +341,7 @@ class Manager:
         for j in self.jobs.values():
             if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
             if j.get('state')=='running':j['state']='waiting'
-            j.pop('archive_progress',None)
+            j.pop('archive_progress',None);j.pop('sync_progress',None)
         self.next={}
         self.plan_deadlines={}
         self.plan_config={}
@@ -520,6 +522,9 @@ class Manager:
             patterns=options.get('exclude',[])
             if not isinstance(patterns,list) or len(patterns)>100 or any(not isinstance(x,str) or not x.strip() or len(x)>256 or any(ord(c)<32 for c in x) for x in patterns):err('排除规则无效，最多100项')
             result['sync_options'].update(stable_seconds=seconds,exclude=patterns)
+            result['sync_options'].update(protection.validate(options,mode))
+            for ep in (a,b):
+                if unified_stream.excluded(ep['path'],[]):err('不能选择同步临时或历史保护目录')
         if group is not None:result['group']=group
         return result
 
@@ -530,7 +535,11 @@ class Manager:
         return self.plan_config
 
     def public(self,j):
-        return {k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history')}
+        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history')}
+        if j['mode']!='archive':
+            watches={getattr(w,'side',''):w.ready and w.thread.is_alive() for w in self.watchers.get(j['id'],[])}
+            result['watch_status']={side:('实时监听' if watches.get(side) else '未监听 / 轮询或计划') for side in ('a','b') if side=='a' or j['mode']=='twoway'}
+        return result
 
     def persist_restores(self):
         core.atomic_write(self.restore_path,json.dumps(self.restores,ensure_ascii=False).encode())
@@ -593,6 +602,43 @@ class Manager:
             self.persist_restores()
         core.LOG.info('[备份恢复] %s：%s',job['name'],final['message'])
 
+    def sync_report(self,ident,stage,path,done,total):
+        with self.lock:
+            j=self.jobs.get(ident)
+            if j and ident in self.busy:j['sync_progress']={'stage':stage,'path':path,'done':done,'total':total}
+
+    def sync_history(self,obj):
+        ident=obj.get('id')
+        if not isinstance(ident,str):err('请选择任务')
+        with self.console.file_write_lock,self.lock:
+            j=self.jobs.get(ident)
+            if not j or j['mode']=='archive':err('找不到同步任务')
+            records=protection.records(self.console.data,ident)
+            action=obj['action']
+            if action=='sync_history':
+                return {'history':records[:500],'total':len(records),'bytes':sum(r['size'] for r in records)}
+            if j['enabled'] or ident in self.busy or ident in self.queued:err('请先暂停同步任务并等待执行结束')
+            if obj.get('confirm') is not True:err('请确认历史操作')
+            if action=='sync_history_clear':
+                for r in records:protection.erase(self.console.data,ident,r)
+                return {'ok':True}
+            r=next((r for r in records if r['id']==obj.get('record')),None)
+            if not r:err('找不到历史记录')
+            side=obj.get('side')
+            if side not in ('a','b'):err('请选择恢复端')
+            relative=sm.path(obj.get('path',''))
+            if not relative or unified_stream.excluded(relative,[]):err('恢复路径无效')
+            ep=j[side]
+            root=ep['path'] if j['directory'] else ep['path'].rpartition('/')[0]
+            dest=join(root,relative)
+            with self.open(ep) as target:
+                if target.kind=='local' and target.locate(dest).is_relative_to(Path(self.console.data).resolve()/protection.PREFIX):err('恢复路径不能位于保护目录')
+                if any(other_id!=ident and other.get('enabled') and any(self.endpoint_conflict({**ep,'path':dest},x) for x in self.job_endpoints(other)) for other_id,other in self.jobs.items()):err('恢复路径与其他运行任务重叠')
+                if unified_stream.entry(target,dest):err('恢复目标已存在，请使用新文件名')
+                source=Local.__new__(Local);source.root=protection.folder(self.console.data,ident)/r['id']
+                unified_stream.put(source,'content',target,dest,r['digest'],None,j,self.console.stop.is_set)
+            return {'ok':True,'path':dest}
+
     def handle(self,obj):
         action=obj.get('action')
         if action=='connections':return self.connections()
@@ -612,6 +658,7 @@ class Manager:
                     if not result:err('找不到恢复记录')
                     return {'restore':copy.deepcopy(result)}
                 return {'restores':copy.deepcopy(list(self.restores.values())[::-1])}
+        if action in ('sync_history','sync_history_restore','sync_history_clear'):return self.sync_history(obj)
         if action=='archive_history':
             with self.lock:
                 job=self.jobs.get(obj.get('id'))
@@ -649,9 +696,9 @@ class Manager:
                     ident=change['id'];j=self.jobs[ident]
                     if op=='group':j['group']=change['group'].strip()
                     elif op=='enabled':
-                        j['enabled']=change['enabled'];self.next[ident]=0
+                        j['enabled']=change['enabled'];self.next[ident]=0;self.delete_approvals.pop(ident,None)
                         if not j['enabled']:self.queued.pop(ident,None)
-                    elif j.get('enabled',True) and ident not in self.busy:self.queued[ident]=None
+                    elif j.get('enabled',True) and ident not in self.busy:self.delete_approvals.pop(ident,None);self.queued[ident]=None
                 if groups is not None:
                     self.groups[mode]=list(dict.fromkeys(groups))
                     core.atomic_write(self.group_path,json.dumps(self.groups,ensure_ascii=False).encode())
@@ -703,6 +750,7 @@ class Manager:
                 if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
                 self.jobs[ident]=j
+                self.delete_approvals.pop(ident,None)
                 self.next[ident]=0
                 self.plan_deadlines.pop(ident,None)
                 self.drop_watch(ident)
@@ -714,22 +762,26 @@ class Manager:
         with self.lock:
             j=self.jobs.get(ident)
             if not j:err('任务不存在')
-            if action=='run' or action=='resolve':
+            if action=='approve_delete':
+                guard=j.get('delete_guard') or {}
+                if j['enabled'] or ident in self.busy or obj.get('confirm') is not True or not guard.get('token') or obj.get('token')!=guard['token']:err('任务须暂停且删除计划必须一致，请重新核对')
+                self.delete_approvals[ident]=guard['token'];self.queued[ident]=guard.get('prefer');self.wake.set()
+            elif action=='run' or action=='resolve':
                 if ident in self.busy:err('任务执行中')
                 resolution=obj.get('prefer') if action=='resolve' else None
                 if action=='resolve' and (resolution not in ('a','b') or (j['mode']=='oneway' and resolution!='a')):err('请选择冲突处理方向')
                 if action=='resolve' and obj.get('confirm') is not True:err('请确认冲突处理')
-                self.queued[ident]=resolution
+                self.delete_approvals.pop(ident,None);self.queued[ident]=resolution
                 self.wake.set()
             elif action=='toggle':
                 if type(obj.get('enabled')) is not bool:err('任务开关无效')
-                j['enabled']=obj['enabled'];self.next[ident]=0
+                j['enabled']=obj['enabled'];self.next[ident]=0;self.delete_approvals.pop(ident,None)
                 if not j['enabled']:self.queued.pop(ident,None)
                 self.persist();self.wake.set()
             elif action=='delete':
                 if ident in self.busy:err('任务执行中，不能删除')
                 if obj.get('confirm') is not True:err('请确认删除任务')
-                self.jobs.pop(ident);self.queued.pop(ident,None);self.next.pop(ident,None);self.drop_watch(ident);self.persist()
+                self.jobs.pop(ident);self.delete_approvals.pop(ident,None);self.queued.pop(ident,None);self.next.pop(ident,None);self.drop_watch(ident);self.persist()
             else:err('未知操作')
         return {'ok':True}
 
@@ -789,6 +841,9 @@ class Manager:
                     if any(self.endpoint_conflict(target,e) for e in sources+targets[:i]):err('运行时检测到源端或目标路径重叠')
             a=connect(j['a']);b=connect(j['b'])
             if j['mode']!='archive':
+                for storage,ep in ((a,j['a']),(b,j['b'])):
+                    if unified_stream.excluded(ep['path'],[]) or storage.kind=='local' and storage.locate(ep['path']).is_relative_to(Path(self.console.data).resolve()/protection.PREFIX):err('禁止同步保护历史目录')
+            if j['mode']!='archive':
                 for endpoint in (a,b):
                     if endpoint.kind!='local':endpoint.max_bytes=archive_backup.GITHUB_LIMIT if endpoint.kind=='github' else float('inf')
             ap,bp=j['a']['path'],j['b']['path']
@@ -837,7 +892,7 @@ class Manager:
                 try:
                     cfg=sm.saved(self.console,ep,'server')
                     if cfg['protocol']=='sftp':
-                        ws.append(RemoteWatch(cfg,self.console.data,ep['path'],j['directory'],lambda path,ident=ident,side=side:self.event(ident,side,path)))
+                        ws.append(RemoteWatch(cfg,self.console.data,ep['path'],j['directory'],lambda path,ident=ident,side=side:self.event(ident,side,path)));ws[-1].side=side
                 except Exception:pass
                 continue
             if ep['service']!='local':continue
@@ -852,15 +907,16 @@ class Manager:
                                 if directory:rel=path.relative_to(p).as_posix();self.event(ident,side,None if rel=='.' else rel)
                                 elif path==p:self.event(ident,side,'')
                             except ValueError:pass
-                        ws.append(Watch(folder,j['directory'],notify))
+                        ws.append(Watch(folder,j['directory'],notify));ws[-1].side=side
             except Exception:pass
         self.watchers[ident]=ws
     def delay(self,ident,j):
         services=[j['a']['service'],j['b']['service']]
-        if 'github' in services:return max(120,j['interval'])
-        if any(s!='local' for s in services):return max(30,j['interval'])
+        full=protection.settings(j)['full_seconds'] if j['mode']!='archive' else max(3600,j['interval'])
+        if 'github' in services:return min(full,max(120,j['interval']))
+        if any(s!='local' for s in services):return min(full,max(30,j['interval']))
         ws=self.watchers.get(ident,[])
-        return 3600 if len(ws)==(1 if j['mode']=='oneway' else 2) and all(w.ready for w in ws) else max(15,j['interval'])
+        return full if len(ws)==(1 if j['mode']=='oneway' else 2) and all(w.ready for w in ws) else min(full,max(15,j['interval']))
 
     def loop(self):
         # Only the scheduler owns the shared writer gate. Archive workers may
@@ -918,7 +974,7 @@ class Manager:
                                 if peers and (len(peers)>=self.parallel_limit or not all(self.parallel_safe(j,peer) for peer in peers)):continue
                                 if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
                                 picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy.add(ident);self.last_run[ident]=now
-                                j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if not manual else [];draft['_events_only']=bool(due and not manual and plan is None and now<self.next.get(ident,0))
+                                j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_delete_approval']=self.delete_approvals.pop(ident,None) if manual else None;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if not manual else [];draft['_events_only']=bool(due and not manual and plan is None and now<self.next.get(ident,0))
                                 batch.append((picked,draft,resolution))
                                 if len(active)+len(batch)>=self.parallel_limit:break
                     if not batch:
@@ -939,6 +995,13 @@ class Manager:
         mode_label=MODE_LABELS.get(draft.get('mode'), '万物同源')
         core.LOG.info('[万物同源][%s] %s：开始执行%s',mode_label,draft['name'],'（手动）' if draft.get('_force_full') else '（计划/监控）')
         try:
+            if draft['mode']!='archive':
+                last=[0.0]
+                def progress(stage,path,done,total):
+                    now=time.monotonic()
+                    if now-last[0]>=.5 or done==total:
+                        last[0]=now;self.sync_report(picked,stage,path,done,total)
+                draft['_report']=progress
             baseline,conflicts,changed,message=self.execute(draft,resolution)
             result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0),dir_baseline=draft.get('dir_baseline',{}))
             if conflicts:
@@ -947,12 +1010,16 @@ class Manager:
                 core.LOG.info('[万物同源][%s] %s：执行完成，%s，变更 %s 项',mode_label,draft['name'],message,changed)
         except Exception as exc:
             result=dict(state='error',message=core.safe_error(exc))
+            if draft.get('_blocked_delete'):result.update(state='blocked',enabled=False,delete_guard={**draft['_blocked_delete'],'prefer':resolution})
             if '_partial_baseline' in draft:
                 result.update(baseline=draft['_partial_baseline'],index_a={},index_b={},last_full=0)
             core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
         with self.lock:
-            j=self.jobs[picked];j.update(result,last=int(time.time()))
-            if draft.get('plan_source','legacy')!='legacy':
+            j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None)
+            if result['state']!='blocked':j.pop('delete_guard',None)
+            if result['state']=='blocked':
+                self.drop_watch(picked);self.failures.pop(picked,None);delay=0
+            elif draft.get('plan_source','legacy')!='legacy':
                 delay=0
                 if result['state']=='error':delay=60
             elif result['state']=='error':
