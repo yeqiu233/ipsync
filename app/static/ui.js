@@ -1316,7 +1316,7 @@ function renderQuality(){
 }
 
 function rankCapacity(width,height,total,mobile=false){
-  const columns=width>=680&&!mobile?2:1,rowHeight=mobile?46:54;
+  const columns=width>=680&&!mobile?2:1,rowHeight=mobile?46:53.4;
   const rows=Math.max(1,Math.floor(height/rowHeight));
   return {columns,rows,size:columns*rows,rowHeight};
 }
@@ -1324,10 +1324,8 @@ function rankPageSize(mode,capacity){return mode==='auto'?capacity.size:Number(m
 function rankSpacing(height,capacity,usedRows,mobile=false){
   const base=capacity.rowHeight;
   if(mobile)return {rowHeight:base,gridHeight:capacity.rows*base};
-  // Fill the available desktop height without stretching sparse pages excessively.
-  const gridHeight=Math.max(base,Math.min(Math.floor(height),usedRows*76));
-  const rowHeight=Math.max(base,gridHeight/usedRows)-0.6;
-  return {rowHeight,gridHeight:Math.min(gridHeight,rowHeight*usedRows)};
+  // Fixed desktop row height; only the scroll viewport and automatic page capacity may adapt.
+  return {rowHeight:base,gridHeight:Math.min(Math.max(base,Math.floor(height)),Math.max(1,usedRows)*base)};
 }
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
