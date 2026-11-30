@@ -2511,3 +2511,13 @@ dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace)>.decisionShell
 .dialogWindowClose{border-radius:5px;cursor:pointer}.dialogWindowClose:hover{background:var(--bad,#d92d20)!important;color:#fff!important}
 .modernTaskDialog .dialogWindowTaskCaption{flex:1 1 auto}
 @media(max-width:680px){.modernTaskDialog>.dialogWindowBar{min-height:36px;padding:3px 7px 3px 10px}.dialogWindowTaskCaption h2{font-size:calc(13px * var(--system-font-scale,1))}.dialogWindowTaskCaption p{font-size:calc(9px * var(--system-font-scale,1))}}
+
+
+/* V1.12.70 · cleaner dialog title bars and larger window controls. */
+dialog.windowedDialog>.dialogWindowBar{gap:8px;min-height:33px;padding:4px 10px 4px 14px}
+.modernTaskDialog>.dialogWindowBar{min-height:44px;padding:5px 10px 5px 14px;gap:9px}
+.dialogWindowMax{display:grid;place-items:center;width:34px;min-width:34px;height:30px;min-height:30px;font-size:18px;line-height:1;border-radius:8px}
+.dialogWindowClose{width:36px;min-width:36px;font-size:23px;font-weight:500}
+.dialogWindowTaskCaption h2{font-size:15px;line-height:1.25}
+.dialogWindowTaskCaption p{font-size:11px;line-height:1.35}
+@media(max-width:680px){dialog.windowedDialog>.dialogWindowBar{min-height:34px;padding:4px 8px 4px 11px}.dialogWindowClose{width:34px;min-width:34px;font-size:23px}}

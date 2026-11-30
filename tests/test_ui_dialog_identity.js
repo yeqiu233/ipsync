@@ -71,6 +71,12 @@ const enhanceStart = ui.indexOf('function enhanceDialogWindow(');
 const restoreStart = ui.indexOf('d.uiRestoreLayout=()=>', enhanceStart);
 const restoreEnd = ui.indexOf('function autoFit()', restoreStart);
 const restoreLogic = ui.slice(restoreStart, restoreEnd);
+const boundsAutoStart = ui.indexOf('function boundsAuto(');
+const boundsAutoEnd = ui.indexOf('function reset()', boundsAutoStart);
+const boundsAutoCode = ui.slice(boundsAutoStart, boundsAutoEnd);
+assert.ok(boundsAutoCode.includes('const actualHeight=Math.min(d.getBoundingClientRect().height,maxH)'), 'content-fit dialogs must measure their rendered height before clamping vertical position');
+assert.ok(boundsAutoCode.includes('vh-actualHeight-8'), 'content-fit dialogs must remain vertically draggable when max-height spans the viewport');
+assert.ok(boundsAutoCode.includes('maxHeight:maxH'), 'content-fit dialogs must retain their max-height separately from rendered height');
 assert.ok(restoreLogic.includes("if(d.classList.contains('decisionDialog'))"), 'confirmation dialogs must ignore stale fixed-height window layouts');
 assert.ok(restoreLogic.includes('boundsAuto(saved.maximized?natural.x:r.x'), 'confirmation dialogs must restore using content-driven height even after an old maximized layout');
 const toggleStart = ui.indexOf('function toggle(){', restoreEnd);
@@ -79,18 +85,26 @@ assert.ok(ui.slice(toggleStart, toggleEnd).includes("boundsAuto(old.x,old.y,old.
 const moveStart = ui.indexOf('function move(e)', toggleEnd);
 const moveEnd = ui.indexOf('function finish(e,apply)', moveStart);
 assert.ok(ui.slice(moveStart, moveEnd).includes("d.classList.contains('decisionDialog'))boundsAuto"), 'resizing a confirmation may change width but must keep height content-driven');
+assert.ok(ui.slice(moveStart, moveEnd).includes('applied?.maxHeight||r.height'), 'dragging an auto-fit dialog must reuse its maximum height, not its viewport-sized clamp height');
+const resizeStart = ui.indexOf('const onResize=()=>', moveEnd);
+const resizeEnd = ui.indexOf('const finishOutside=', resizeStart);
+assert.ok(ui.slice(resizeStart, resizeEnd).includes('applied.maxHeight||applied.height'), 'auto-fit dialogs must preserve their max-height after viewport resize');
 
 
 const chromeStart = ui.indexOf('function enhanceDialogWindow(');
 const chromeEnd = ui.indexOf('const baseLayoutKey=uiDialogKey(d)', chromeStart);
 const chromeCode = ui.slice(chromeStart, chromeEnd);
-assert.ok(chromeCode.includes("grip.title='拖动窗口'"), 'drag grip keeps a hover hint instead of occupying the caption');
+assert.ok(chromeCode.includes("const bar=el('div',undefined,'dialogWindowBar'),caption=el('div',undefined,'dialogWindowCaption')"), 'dialog title bar omits visible drag text and grip icon');
+assert.ok(!chromeCode.includes('dialogWindowDrag')&&!chromeCode.includes('拖动窗口'), 'drag affordance is communicated by the title-bar cursor rather than extra text or an icon');
+assert.ok(chromeCode.includes("d.classList.contains('updateDialog')"), 'system update title is consolidated into the shared title bar');
+assert.ok(chromeCode.includes('bar.append(caption,fit,maximize)'), 'title remains on the left and window controls remain on the right');
 assert.ok(chromeCode.includes("classList.add('dialogWindowMax','dialogWindowClose')"), 'existing header close buttons move into the shared window controls');
 assert.ok(chromeCode.includes('bar.append(closeControl)'), 'close button is placed beside maximize and content-fit controls');
 assert.ok(chromeCode.includes("d.classList.contains('modernTaskDialog')"), 'task settings use the compact title bar');
 assert.ok(chromeCode.includes('caption.append(heading.firstChild)'), 'task title and subtitle move into the title bar');
 assert.ok(chromeCode.includes('originalHead.remove()'), 'the oversized task header is removed after moving its title');
 assert.ok(css.includes('.dialogWindowTaskCaption h2') && css.includes('.dialogWindowTaskCaption p'), 'task title and subtitle have compact title-bar typography');
+assert.ok(css.includes('.dialogWindowMax{display:grid;place-items:center;width:34px'), 'window controls use larger, aligned hit areas');
 assert.ok(css.includes('dialog.windowedDialog>.dialogWindowBar{display:flex;min-height:32px'), 'mobile dialogs keep the close control visible in the title bar');
 
 console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');
