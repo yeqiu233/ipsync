@@ -22,11 +22,12 @@
  function readSettings(){try{return normalizeSettings(JSON.parse(localStorage.getItem(settingsKey)||'{}'));}catch(_){return defaultSettings();}}
  let helpSettings=readSettings();
  function copySettings(){return JSON.parse(JSON.stringify(helpSettings));}
- const catalogIds=new Map();for(const [key,value] of Object.entries(catalog))if(!catalogIds.has(value))catalogIds.set(value,key);
+ const catalogIds=new Map();for(const [key,value] of Object.entries(catalog))if(!catalogIds.has(value))catalogIds.set(value,typeof value.id==='string'&&value.id?value.id:key);
  function catalogList(){
   const grouped=new Map();
   for(const [label,data] of Object.entries(catalog)){
-   let item=grouped.get(data);if(!item){item={id:catalogIds.get(data)||label,name:label,labels:[],summary:data.summary||''};grouped.set(data,item);}
+   const id=typeof data.id==='string'&&data.id?data.id:label;
+   let item=grouped.get(id);if(!item){item={id,name:id,labels:[],summary:data.summary||''};grouped.set(id,item);}
    item.labels.push(label);
   }
   return [...grouped.values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
