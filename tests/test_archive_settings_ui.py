@@ -50,5 +50,49 @@ class ArchiveSettingsDialogTests(unittest.TestCase):
         self.assertIn("@media(max-width:650px){.modernUnifiedDialog .archiveSettingsTiles{grid-template-columns:1fr}}", STYLE)
 
 
+class SyncSettingsDialogTests(unittest.TestCase):
+    def test_all_sync_options_are_classified(self):
+        for title in ('同步规则','监听与校验','传输与重试','历史与恢复','批量删除保护','文件排除规则','多端同步组（选填）','VPS 同步执行命令（高级）'):
+            self.assertIn("['"+title+"'", SOURCE)
+        self.assertIn("inside.append(content)",SOURCE)
+        self.assertIn("i.disabled=!allow",SOURCE)
+        self.assertIn("gate(remoteWatch,cap.remoteWatch,false",SOURCE)
+        self.assertIn("gate(syncResume,cap.resume,false",SOURCE)
+        self.assertIn("gate(blockDelta,cap.delta,false",SOURCE)
+        self.assertIn("gate(fields.file_workers,cap.workers,1",SOURCE)
+        self.assertIn("gate(protectRecycle,cap.deleteProtection,false",SOURCE)
+        self.assertIn("ep.onChange(()=>refreshSyncOptions())",SOURCE)
+        self.assertIn("body.append(heading,status,tiles)",SOURCE)
+
+    def test_frontend_capability_matrix(self):
+        import subprocess
+        start=SOURCE.index(' function syncCapabilities(')
+        end=SOURCE.index(' const states=',start)
+        code=SOURCE[start:end]+"""
+const assert=require('node:assert/strict');
+let c=syncCapabilities('oneway',['local','sftp'],true,true,false);
+assert.equal(c.remoteWatch,false);
+assert.equal(c.resume,true);
+assert.equal(c.hooks,false);
+c=syncCapabilities('oneway',['sftp','local'],true,true,false);
+assert.equal(c.remoteWatch,true);
+assert.equal(c.resume,false);
+assert.equal(c.delta,true);
+c=syncCapabilities('twoway',['sftp','local','sftp'],true,false,false);
+assert.equal(c.group,true);
+assert.equal(c.remoteWatch,false);
+assert.equal(c.workers,false);
+assert.equal(c.hooks,false);
+c=syncCapabilities('twoway',['sftp','sftp'],true,true,true);
+assert.equal(c.remoteWatch,false);
+assert.equal(c.moves,true);
+c=syncCapabilities('oneway',['local','github'],true,false,false);
+assert.equal(c.writeRate,false);
+assert.equal(c.delta,false);
+assert.equal(c.resume,false);
+"""
+        subprocess.run(['node','-e',code],check=True)
+
+
 if __name__ == "__main__":
     unittest.main()

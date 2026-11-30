@@ -6,7 +6,7 @@ import re
 import tempfile
 import time
 
-VERSION = '1.12.83'
+VERSION = '1.12.84'
 
 
 def clean_release_notes(value):

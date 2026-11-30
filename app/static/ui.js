@@ -476,7 +476,7 @@ function scheduleSummary(task,kind){
  if(ref.startsWith('rule:'))return '系统共享规则 · '+ref.slice(5)+' · '+planSummary(cfg?.task_plans?.[ref.slice(5)]);
  if(kind==='sync')return '系统基础策略 · 轮询 '+minuteValue(task.monitor?.interval??cfg?.monitor?.interval??60)+' 分钟';
  if(kind==='dns')return '系统基础策略 · '+(task.linked_task?'跟随 '+task.linked_task:'仅手动');
- return '系统基础策略 · '+(task.mode==='archive'?'仅手动':'实时监听 · 远程 '+(task.interval||30)+' 秒');
+ return '系统基础策略 · '+(task.mode==='archive'?'仅手动':task.extra_peers?.length?'多端轮询 · '+(task.interval||30)+' 秒':'实时监听 / 轮询 · '+(task.interval||30)+' 秒');
 }
 function taskRunIcon(kind){
  const paths={clock:'M12 7v5l3 2 M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18',output:'M4 6h16M4 12h16M4 18h16 M8 4v4m8 2v4m-6 2v4',conflict:'M7 4v5a3 3 0 0 0 3 3h4a3 3 0 0 1 3 3v5 M17 4v5a3 3 0 0 1-3 3 M7 20v-5a3 3 0 0 1 3-3 M5 6l2-2 2 2m6 12 2 2 2-2'};
@@ -498,7 +498,7 @@ function scheduleDialog(task,kind,commit){
   const box=card('监控与重试','留空继承系统设置；使用计划时仍保留重试设置。',grid);const reset=button('恢复全局默认',()=>{for(const x of inputs)x.input.value='';select.value='inherit';});box.append(reset);body.append(box);
   draft.readMonitor=()=>{const result={};for(const x of inputs){if(x.input.value==='')continue;if(!x.input.checkValidity())throw Error('监控参数无效');result[x.key]=x.minutes?minuteSeconds(x.input.value):Number(x.input.value);}if(select.value!=='inherit')result.process_on_start=select.value==='true';return result;};
  }else if(kind==='unified'&&draft.mode!=='archive'){
-  const x=editorField('远程增量检查间隔（秒）','number',draft.interval||30);x.i.min='2';x.i.max='86400';grid.append(x.w);body.append(card('实时监控','远程连接仍遵守最小检查间隔及异常退避保护。',grid));draft.readInterval=()=>{if(!x.i.checkValidity()||!x.i.value)throw Error('检查间隔无效');return Number(x.i.value);};
+  const x=editorField(draft.extra_peers?.length?'多端增量检查间隔（秒）':'增量检查间隔（秒）','number',draft.interval||30);x.i.min='2';x.i.max='86400';grid.append(x.w);body.append(card('实时监控','远程连接仍遵守最小检查间隔及异常退避保护。',grid));draft.readInterval=()=>{if(!x.i.checkValidity()||!x.i.value)throw Error('检查间隔无效');return Number(x.i.value);};
  }else if(kind==='dns')body.append(card('关联执行','使用系统基础策略时，继续按关联任务及延迟设置执行。',el('span',draft.linked_task||'未关联任务','muted')));
  const save=button('保存设置',async()=>{save.disabled=true;try{const value=source.read();if(value.plan_source==='global'&&!cfg.task_plan){cfg.task_plan=defaultSystemPlan();changed(true);}if(draft.readMonitor)value.monitor=draft.readMonitor();if(draft.readInterval)value.interval=draft.readInterval();await commit(value);d.close();}finally{save.disabled=false;}},'primary');footer.append(button('取消',()=>d.close()),save);
 }

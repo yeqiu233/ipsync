@@ -21,6 +21,31 @@ DEFAULTS=dict(history=True,recycle=True,conflict_copy=True,conflict_policy='manu
 def settings(job):
     return {**DEFAULTS,**job.get('sync_options',{})}
 
+def capabilities(mode,protocols,directory,mirror,scheduled):
+    group=len(protocols)>2
+    source,target=protocols[:2]
+    native=('local','sftp')
+    destinations=[target] if mode=='oneway' else protocols
+    watched=[source] if mode=='oneway' else protocols
+    return dict(group=group,remote_watch=not group and not scheduled and 'sftp' in watched,
+                resume='sftp' in destinations,block_delta='sftp' in destinations or (source=='sftp' and target=='local'),
+                permissions=(source in native and target in native) if mode=='oneway' else sum(p in native for p in protocols)>=2,
+                file_workers=not group and all(p in native for p in protocols),
+                detect_moves=not group and directory and mirror and any(p in native for p in destinations),
+                hooks=not group and source=='sftp',recycle=not group and mirror,
+                upload_kib=any(p!='github' for p in destinations))
+
+
+def applicable_options(options,cap):
+    """Keep supported settings; no ineffective enabled switches in new saves."""
+    result=dict(options)
+    for key in ('remote_watch','resume','block_delta','permissions','detect_moves','recycle'):
+        if not cap[key]:result[key]=False
+    if not cap['file_workers']:result['file_workers']=1
+    if not cap['upload_kib']:result['upload_kib']=0
+    return result
+
+
 def validate(options,mode):
     out={}
     for key in ('history','recycle','conflict_copy','detect_moves','block_delta'):

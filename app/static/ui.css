@@ -2641,3 +2641,14 @@ dialog.updateConfirmDialog .decisionActions{padding:10px 20px}
   box-shadow: var(--shadow);
   box-sizing: border-box;
 }
+
+/* V1.12.84: compact settings modules shared by one-way and two-way sync. */
+.modernUnifiedDialog .syncCapabilitySummary{margin:4px 0 8px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.modernUnifiedDialog .syncSettingsTiles{align-items:stretch}
+.modernUnifiedDialog .syncSettingsTiles .taskSettingTile{height:100%;min-width:0}
+.syncOptionDialog .syncOptionUnavailable{opacity:.7}
+.syncOptionDialog .syncOptionUnavailable.check{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;align-items:center}
+.syncOptionDialog .syncUnavailableHint{display:block;font-size:11px;line-height:1.4;color:var(--muted);font-weight:400;white-space:normal}
+.syncOptionDialog .check>.syncUnavailableHint{grid-column:2}
+.syncOptionDialog textarea{min-height:72px}
+.syncOptionDialog .unifiedFormGrid>label:has(textarea){grid-column:1/-1}

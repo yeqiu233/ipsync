@@ -387,4 +387,48 @@ class StreamSyncTests(unittest.TestCase):
         self.assertEqual(g.select(['a','b','old'],'old'),(None,True))
         self.assertEqual(g.select(['a','b','old'],'old','b'),('b',False))
 
+    def test_sync_capability_matrix(self):
+        import sync_protection as p
+        cases=[
+            ('oneway',['local','webdav'],True,False,False,dict(remote_watch=False,resume=False,block_delta=False,permissions=False,file_workers=False,detect_moves=False,hooks=False,recycle=False,upload_kib=True)),
+            ('oneway',['sftp','local'],True,True,False,dict(remote_watch=True,resume=False,block_delta=True,permissions=True,file_workers=True,detect_moves=True,hooks=True,recycle=True)),
+            ('oneway',['local','sftp'],True,True,False,dict(remote_watch=False,resume=True,block_delta=True,hooks=False,detect_moves=True)),
+            ('twoway',['ftp','webdav'],True,True,False,dict(remote_watch=False,resume=False,block_delta=False,file_workers=False,detect_moves=False)),
+            ('twoway',['sftp','sftp'],False,True,True,dict(remote_watch=False,resume=True,detect_moves=False,hooks=True)),
+            ('twoway',['sftp','local','sftp'],True,False,False,dict(group=True,remote_watch=False,resume=True,block_delta=True,file_workers=False,hooks=False,recycle=False)),
+            ('oneway',['local','github'],True,False,False,dict(upload_kib=False,block_delta=False)),
+        ]
+        for mode,protocols,directory,mirror,scheduled,expected in cases:
+            with self.subTest(protocols=protocols,mode=mode,scheduled=scheduled):
+                cap=p.capabilities(mode,protocols,directory,mirror,scheduled)
+                for k,v in expected.items():self.assertEqual(cap[k],v,k)
+        opts={**p.DEFAULTS,'remote_watch':True,'resume':True,'permissions':True,'block_delta':True,'file_workers':4,'upload_kib':123}
+        result=p.applicable_options(opts,p.capabilities('oneway',['local','github'],True,False,False))
+        for k in ('remote_watch','resume','permissions','block_delta','detect_moves','recycle'):self.assertFalse(result[k],k)
+        self.assertEqual(result['file_workers'],1)
+        self.assertEqual(result['upload_kib'],0)
+        self.assertTrue(result['history'])
+        self.assertEqual(opts['file_workers'],4)
+
+    def test_draft_normalizes_unsupported_protocol_options(self):
+        from unittest.mock import patch
+        manager=u.Manager.__new__(u.Manager)
+        manager.console=self.manager.console
+        manager.endpoint=lambda ep:ep
+        manager.read_plans=lambda:{}
+        a={'service':'local','profile_id':'local-tables','path':'src'}
+        b={'service':'server','profile_id':'test','path':'dst'}
+        job=dict(mode='oneway',name='capabilities',a=a,b=b,directory=True,mirror=False,
+                 sync_options=dict(remote_watch=True,resume=True,permissions=True,block_delta=True,file_workers=4))
+        with patch.object(u.sm,'saved',return_value={'protocol':'ftp'}):
+            opts=manager.draft(job)['sync_options']
+            for key in ('remote_watch','resume','permissions','block_delta','detect_moves','recycle'):self.assertFalse(opts[key],key)
+            self.assertEqual(opts['file_workers'],1)
+        with patch.object(u.sm,'saved',return_value={'protocol':'sftp'}):
+            opts=manager.draft(job)['sync_options']
+            self.assertFalse(opts['remote_watch'])
+            self.assertTrue(opts['resume'])
+            self.assertTrue(opts['block_delta'])
+            self.assertEqual(opts['file_workers'],4)
+
 if __name__=='__main__':unittest.main()

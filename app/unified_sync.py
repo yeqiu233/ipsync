@@ -465,7 +465,7 @@ class Manager:
             if not isinstance(group,str) or len(group)>60 or any(ord(ch)<32 for ch in group):err('任务分组无效')
             group=group.strip()
         spec={k:obj[k] for k in ('plan_source','plan') if k in obj}
-        task_plan.resolve(spec,self.read_plans())
+        resolved_plan=task_plan.resolve(spec,self.read_plans())
         result=dict(**spec,name=name.strip(),mode=mode,a=a,b=b,selections=selections,archive_mode=archive_mode,directory=directory,interval=interval,
                     initial=initial,mirror=(not obj['incremental'] if mode=='oneway' and 'incremental' in obj else obj.get('mirror',False)),enabled=obj.get('enabled',True))
         if mode=='archive':
@@ -540,6 +540,9 @@ class Manager:
                 result['interval']=max(result['interval'],120 if any(e['service']=='github' for e in all_peers) else 30 if any(e['service']!='local' for e in all_peers) else 15)
             if any(result['sync_options'][k].strip() for k in ('before_command','after_command','failure_command')):
                 if a['service']!='server' or sm.saved(self.console,a,'server').get('protocol')!='sftp':err('同步执行命令仅支持 A 端 SFTP/SSH')
+            protocols=[sm.saved(self.console,e,'server').get('protocol') if e['service']=='server' else e['service'] for e in sync_group.endpoints(result)]
+            cap=protection.capabilities(mode,protocols,directory,result['mirror'],resolved_plan is not None)
+            result['sync_options']=protection.applicable_options(result['sync_options'],cap)
             for ep in (a,b):
                 if unified_stream.excluded(ep['path'],[]):err('不能选择同步临时或历史保护目录')
         if group is not None:result['group']=group
@@ -651,6 +654,7 @@ class Manager:
         with self.lock:
             j=self.jobs.get(ident)
             if not j or j['mode']=='archive':err('找不到同步任务')
+            if j.get('extra_peers') or (j['mode']=='oneway' and side=='b'):err('当前同步端不使用 SSH 实时监听')
             ep=copy.deepcopy(j[side])
             if obj['action']=='watch_install' and (j['enabled'] or ident in self.busy or ident in self.queued):err('安装前请暂停任务并等待执行结束')
         if ep['service']!='server' or sm.saved(self.console,ep,'server').get('protocol')!='sftp':err('远程监听组件仅支持 SFTP/SSH')
