@@ -109,4 +109,9 @@ assert.ok(ui.includes("if(options.update)d.classList.add('updateConfirmDialog')"
 assert.ok(css.includes('dialog.windowedDialog.updateConfirmDialog[open]:not(.dialogSized){width:min(480px'), 'compact upgrade geometry is explicit');
 assert.ok(updateJS.includes('notes:systemUpdate.release_notes'), 'confirmation receives latest release notes');
 assert.ok(updateHTML.includes('id="updateReleaseList"'), 'update panel includes release notes');
+assert.ok(ui.includes("api('/api/ui-preferences',{action:'save',changes:batch})"), 'display changes persist on the authenticated server');
+assert.ok(ui.includes("response.settings===null&&Object.keys(legacy).length"), 'empty browser does not overwrite migrated preferences');
+assert.ok(ui.includes("applySharedDisplayPreferences({...response.settings,...displayPending})"), 'server preferences win over stale local caches');
+assert.ok(ui.includes("Promise.all([displayPreferencesReady,uiWindowLayoutsReady]).then(()=>load(true))"), 'preferences load before initial task rendering');
+assert.ok(ui.includes("await resetSharedDisplay('reset')")&&ui.includes("await resetSharedDisplay('clear_pages')"), 'reset actions update the server');
 console.log('UI dialog sizing, title-bar controls, archive settings, and SSH breadcrumb regression tests passed');

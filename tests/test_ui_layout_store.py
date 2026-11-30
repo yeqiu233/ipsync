@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ui_layout_store import WindowLayoutStore, HelpSettingsStore
+from ui_layout_store import WindowLayoutStore, HelpSettingsStore, DisplayPreferencesStore
 
 
 class WindowLayoutStoreTests(unittest.TestCase):
@@ -84,6 +84,37 @@ class HelpSettingsPersistenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.update({"action": "save", "changes": {"enabled": "true"}})
             self.assertEqual(HelpSettingsStore(path).read(), old)
+
+
+class DisplayPreferencesPersistenceTests(unittest.TestCase):
+    def test_two_origins_share_preferences_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "ui-display-preferences.json"
+            domain, ip = DisplayPreferencesStore(path), DisplayPreferencesStore(path)
+            self.assertIsNone(ip.update({"action": "initialize", "settings": {}})["settings"])
+            settings = {"fontSize": 16, "largeWidth": 980, "theme": "dark", "navPinned": False,
+                        "pageSize.tasks": 50, "textarea.abc": {"height": 200}}
+            domain.update({"action": "initialize", "settings": settings})
+            self.assertEqual(ip.read()["settings"], settings)
+            self.assertEqual(ip.update({"action": "initialize", "settings": {"fontSize": 12}})["settings"], settings)
+            ip.update({"action": "save", "changes": {"palette": "mint"}})
+            domain.update({"action": "save", "changes": {"largeHeight": 700}})
+            self.assertEqual(ip.read()["settings"]["palette"], "mint")
+            self.assertEqual(ip.read()["settings"]["largeHeight"], 700)
+            ip.update({"action": "clear_pages"})
+            self.assertNotIn("pageSize.tasks", domain.read()["settings"])
+            self.assertEqual(domain.read()["settings"]["fontSize"], 16)
+            domain.update({"action": "reset"})
+            self.assertEqual(ip.update({"action": "initialize", "settings": settings})["settings"], {})
+
+    def test_invalid_values_do_not_overwrite_saved_preferences(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = DisplayPreferencesStore(Path(root) / "prefs.json")
+            store.update({"action": "save", "changes": {"fontSize": 16}})
+            for bad in ({"fontSize": True}, {"largeWidth": 10000}, {"token": "secret"}):
+                with self.assertRaises(ValueError):
+                    store.update({"action": "save", "changes": bad})
+            self.assertEqual(store.read()["settings"], {"fontSize": 16})
 
 
 if __name__ == "__main__":

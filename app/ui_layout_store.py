@@ -231,3 +231,93 @@ class HelpSettingsStore:
                 raise ValueError("未知帮助设置操作")
             self._write(settings)
             return {"settings": settings}
+
+
+# Shared display preferences, not session state, credentials or business settings.
+_SYSTEM_CHOICES = {
+    "font": ("default", "yahei", "system", "heiti", "serif"),
+    "gap": ("default", "compact", "relaxed"),
+    "radius": (0, 6, 10, 14, 18),
+    "navWidth": (0, 218, 240, 260, 280, 300),
+    "pageSize": (5, 10, 20, 50, 100),
+    "refreshSeconds": (3, 5, 10, 15, 30, 60),
+    "unifiedRefreshSeconds": (3, 5, 10, 15, 30, 60),
+    "startView": ("overview", "tasksView", "dnsView", "filesView", "terminalView",
+                  "unifiedArchiveView", "unifiedOnewayView", "unifiedTwowayView", "settings", "logsView"),
+    "theme": ("light", "dark"),
+    "palette": ("aurora", "lavender", "mint", "peach", "classic"),
+}
+_SYSTEM_BOOL = {"rememberWindows", "rememberTextarea", "rememberPage", "rememberView",
+                "editorWrap", "editorLineNumbers", "navPinned"}
+_SYSTEM_SIZES = {group + axis for group in ("large", "output", "workspace", "medium", "normal", "file")
+                 for axis in ("Width", "Height")}
+_DISPLAY_KEY = re.compile(r"^(?:pageSize|page|textarea|systemPrefs\.fold|panel\.tasks|panel\.settings)\.[A-Za-z0-9._-]{1,180}$")
+
+
+def validate_display_preferences(values):
+    if not isinstance(values, dict) or len(values) > 1000:
+        raise ValueError("界面偏好格式无效")
+    clean = {}
+    for key, value in values.items():
+        if key in _SYSTEM_CHOICES:
+            valid = type(value) in (str, int) and value in _SYSTEM_CHOICES[key]
+        elif key in _SYSTEM_BOOL:
+            valid = type(value) is bool
+        elif key in _SYSTEM_SIZES:
+            valid = type(value) is int and 320 <= value <= 2400
+        elif key in ("fontSize", "editorFontSize"):
+            low, high = (12, 20) if key == "fontSize" else (11, 22)
+            valid = type(value) is int and low <= value <= high
+        elif key == "navFloatPosition":
+            valid = isinstance(value, dict) and set(value) == {"x", "y"} and all(_number(v) and abs(v) <= 16000 for v in value.values())
+        elif isinstance(key, str) and _DISPLAY_KEY.fullmatch(key):
+            if key.startswith("pageSize."):
+                valid = type(value) is int and value in _SYSTEM_CHOICES["pageSize"]
+            elif key.startswith("page."):
+                valid = type(value) is int and 1 <= value <= 1000000
+            elif key.startswith("textarea."):
+                valid = isinstance(value, dict) and set(value) == {"height"} and _number(value["height"]) and 40 <= value["height"] <= 16000
+            else:
+                valid = type(value) is bool
+        else:
+            valid = False
+        if not valid:
+            raise ValueError("界面偏好项目无效")
+        clean[key] = value
+    return clean
+
+
+class DisplayPreferencesStore(HelpSettingsStore):
+    def _read(self):
+        try:
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            return None
+        if len(raw) > _HELP_MAX:
+            raise ValueError("界面偏好文件过大")
+        return validate_display_preferences(json.loads(raw))
+
+    def update(self, obj):
+        if not isinstance(obj, dict):
+            raise ValueError("界面偏好请求无效")
+        with self.lock:
+            current = self._read()
+            action = obj.get("action")
+            if action == "initialize":
+                if current is not None:
+                    return {"settings": current}
+                settings = validate_display_preferences(obj.get("settings"))
+                # A fresh origin must not prevent a configured legacy origin migrating later.
+                if not settings:
+                    return {"settings": None}
+            elif action == "save":
+                changes = validate_display_preferences(obj.get("changes"))
+                settings = validate_display_preferences({**(current or {}), **changes})
+            elif action == "clear_pages":
+                settings = {k: v for k, v in (current or {}).items() if not k.startswith(("page.", "pageSize."))}
+            elif action == "reset":
+                settings = {}
+            else:
+                raise ValueError("未知界面偏好操作")
+            self._write(settings)
+            return {"settings": settings}

@@ -1347,6 +1347,7 @@ def make_handler(console, username, password):
     session_path = Path(console.data)/'web-sessions.json'
     window_layouts = ui_layout_store.WindowLayoutStore(Path(console.data)/'ui-window-layouts.json')
     help_settings = ui_layout_store.HelpSettingsStore(Path(console.data)/'ui-help-settings.json')
+    display_preferences = ui_layout_store.DisplayPreferencesStore(Path(console.data)/'ui-display-preferences.json')
     def session_key(token):
         return hmac.new(expected, token.encode(), hashlib.sha256).hexdigest() if token else ''
     try:
@@ -1374,7 +1375,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.12.77'
+        server_version = 'SyncConsole/1.12.78'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1607,6 +1608,7 @@ def make_handler(console, username, password):
                     self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8', csp=page_csp)
                 elif path == '/api/ui-layout': self.send(200, window_layouts.read())
                 elif path == '/api/ui-help': self.send(200, help_settings.read())
+                elif path == '/api/ui-preferences': self.send(200, display_preferences.read())
                 elif path == '/api/status': self.send(200, console.snapshot())
                 elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary())
@@ -1667,6 +1669,7 @@ def make_handler(console, username, password):
                     else:self.send(200,terminals.handle(sid,obj,valid))
                 elif path == '/api/ui-layout': self.send(200, window_layouts.update(obj))
                 elif path == '/api/ui-help': self.send(200, help_settings.update(obj))
+                elif path == '/api/ui-preferences': self.send(200, display_preferences.update(obj))
                 elif path == '/api/instances': self.send(200, instance_registry(console,obj))
                 elif path == '/api/config': self.send(200, console.save(obj))
                 elif path == '/api/system-update':
