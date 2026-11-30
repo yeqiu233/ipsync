@@ -1326,7 +1326,7 @@ function rankSpacing(height,capacity,usedRows,mobile=false){
   if(mobile)return {rowHeight:base,gridHeight:capacity.rows*base};
   // Fill the available desktop height without stretching sparse pages excessively.
   const gridHeight=Math.max(base,Math.min(Math.floor(height),usedRows*76));
-  const rowHeight=Math.max(base,gridHeight/usedRows)-0.3;
+  const rowHeight=Math.max(base,gridHeight/usedRows)-0.6;
   return {rowHeight,gridHeight:Math.min(gridHeight,rowHeight*usedRows)};
 }
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
