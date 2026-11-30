@@ -660,18 +660,19 @@ function renderSystemPreferences(){
 }
 
 
-let helpFoldAll=()=>{};
+let helpFoldAll=()=>{},helpFoldToolbar=()=>{};
 window.addEventListener('ipHelpSettingsChanged',()=>{const mount=$('helpPreferences');if(activeView==='settings'&&activeSetting==='help'&&mount&&!mount.hidden&&!mount.inert)renderHelpPreferences(mount.querySelector('.systemPrefHelpSearch')?.value||'',mount.querySelector('.systemPrefHelpItemList')?.scrollTop||0);});
 function renderHelpPreferences(searchValue='',itemScroll=0){
  const mount=$('helpPreferences');if(!mount)return;
  const oldScrolls=['.systemPrefHelpNavList','.systemPrefHelpModuleList'].map(sel=>mount.querySelector(sel)?.scrollTop||0);
- mount.replaceChildren();helpFoldAll=()=>{};
+ mount.replaceChildren();helpFoldAll=()=>{};helpFoldToolbar=()=>{};
  const helpApi=window.ipHelp;
  if(!helpApi){mount.append(el('p','帮助组件正在加载，请稍后刷新。','muted'));return;}
  const status=helpApi.getStatus();
  if(status.error){const error=el('div',undefined,'helpPrefStatus');error.append(el('span','服务器帮助设置读取或保存失败：'+status.error),button('重新读取',()=>helpApi.reloadSettings()));mount.append(error);}
  if(!status.loaded){if(!status.error)mount.append(el('p','正在读取服务器帮助设置…','muted'));return;}
  let hp=helpApi.getSettings();const foldKeys=[];
+ if(activeView==='settings'&&activeSetting==='help')setModuleExpanded('settingsActionsToggle','settingsPageActions',hp.folds.toolbar===true);
  function fold(panel,heading,body,key){
   foldKeys.push(key);const expanded=hp.folds[key]!==false;
   body.hidden=!expanded;panel.classList.toggle('systemPrefCollapsed',!expanded);
@@ -703,6 +704,7 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
   finally{mount.inert=false;renderHelpPreferences(search,scroll);}
  }
  helpFoldAll=expanded=>updateHelp(p=>{for(const key of foldKeys)p.folds[key]=expanded;});
+ helpFoldToolbar=expanded=>updateHelp(p=>{p.folds.toolbar=expanded;});
  const all=hp.enabled;
  const globalHelp=card('全局帮助开关','统一控制所有页面、模块导航、弹窗和独立编辑窗口的功能说明。关闭后所有子开关显示为关闭且暂不可单独启用；原有子项设置会保留，重新开启后恢复。','contextHelp');
  globalHelp.grid.append(helpToggle('启用全局帮助','关闭后整个程序不再显示任何帮助问号。',hp.enabled,p=>p.enabled=!p.enabled));
@@ -1482,7 +1484,7 @@ function theme(dark){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.5 0 0 1 9.7 3
 let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark');let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);applySystemPreferences();initNavigation();setupOverviewCollapse();selectOverviewPage(sessionRead('overviewGroup'),false);for(const id of ['tasks','dnsTasks','statusList','dnsStatusList']){const node=$(id);new MutationObserver(()=>paginateRendered(node)).observe(node,{childList:true});}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go)));
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
-on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='advanced'){renderSystemPreferences();return;}if(key==='help'){await window.ipHelp?.reloadSettings();renderHelpPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}if(activeSetting==='help'){return helpFoldAll(i===0);}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
+on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='advanced'){renderSystemPreferences();return;}if(key==='help'){await window.ipHelp?.reloadSettings();renderHelpPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;if(activeSetting==='help')return helpFoldToolbar(expanded);setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}if(activeSetting==='help'){return helpFoldAll(i===0);}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
   const next=tab.dataset.logCategory;
   if(next==='unified'&&logCategory==='unified'){logUnifiedExpanded=!logUnifiedExpanded;drawLogs();return;}
   logCategory=next;logUnifiedExpanded=next==='unified';
