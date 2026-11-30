@@ -260,8 +260,59 @@ def remove_empty(storage,p):
         if not u.children(storage,p):storage.remote.remove_entry(p,directory=True);return True
     return False
 
+def targeted(manager,j,a,b):
+    """Read only changed file paths for a pure event-triggered run."""
+    import unified_sync as u
+    if not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=3600:return None
+    events=j.get('_events',[])
+    if not events or any(rel is None for _,rel in events):return None
+    opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
+    stop=manager.console.stop.is_set
+    ap,bp=j['a']['path'],j['b']['path']
+    old=j.get('baseline',{});directories=j.get('dir_baseline',{})
+    pending=[]
+    for rel in sorted({rel for _,rel in events}):
+        if j['directory']:
+            rel=sm.path(rel)
+            if rel in directories or any(k.startswith(rel+'/') for k in old):return None
+        pa,pb=u.join(ap,rel),u.join(bp,rel)
+        if excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not j['directory'] and excluded(bp.rsplit('/',1)[-1],patterns)):continue
+        if j['directory']:
+            for storage,p in ((a,pa),(b,pb)):
+                parent=entry(storage,p.rpartition('/')[0])
+                if not parent or not parent['directory']:return None
+        ea,eb=entry(a,pa),entry(b,pb)
+        if (ea and ea['directory']) or (eb and eb['directory']):return None
+        pending.append((rel,pa,pb,ea,eb))
+    baseline=dict(old);j['_partial_baseline']=baseline
+    ia=dict(j.get('index_a',{}));ib=dict(j.get('index_b',{}))
+    conflicts=set(j.get('conflicts',[]));changed=0;deferred=0
+    for rel,pa,pb,ea,eb in pending:
+        if stop():fail('服务正在停止')
+        if any(e and not stable(storage,e,opts.get('stable_seconds',2)) for storage,e in ((a,ea),(b,eb))):
+            deferred+=1;continue
+        ah=digest(a,pa,stop) if ea else None;bh=digest(b,pb,stop) if eb else None
+        direction=u.choose(j['mode'],ah,bh,old.get(rel),j['initial'],j['mirror'])
+        if direction=='a':put(a,pa,b,pb,ah,bh,j,stop);bh=ah;changed+=1
+        elif direction=='b':put(b,pb,a,pa,bh,ah,j,stop);ah=bh;changed+=1
+        elif direction=='delete-a':
+            if entry(b,pb):fail('删除来源已重新出现，请重试')
+            remove(a,pa,ah,stop);ah=None;changed+=1
+        elif direction=='delete-b':
+            if entry(a,pa):fail('删除来源已重新出现，请重试')
+            remove(b,pb,bh,stop);bh=None;changed+=1
+        elif direction=='conflict':conflicts.add(rel or ap);continue
+        conflicts.discard(rel or ap);ia.pop(rel,None);ib.pop(rel,None)
+        if ah is not None or bh is not None:baseline[rel]=[ah,bh]
+        else:baseline.pop(rel,None)
+    j['index_a']=ia;j['index_b']=ib;j['_deferred']=deferred
+    return baseline,sorted(conflicts),changed,'文件事件同步完成'+('；'+str(deferred)+' 个文件等待稳定' if deferred else '')
+
 def execute(manager,j,a,b,resolution):
     import unified_sync as u
+    if resolution is None:
+        result=targeted(manager,j,a,b)
+        if result is not None:return result
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
     stop=manager.console.stop.is_set
     ap,bp=j['a']['path'],j['b']['path'];mode=j['mode'];directory=j['directory']
@@ -294,8 +345,12 @@ def execute(manager,j,a,b,resolution):
         pa,pb=u.join(ap,rel),u.join(bp,rel)
         if direction=='a':put(a,pa,b,pb,ah,bh,j,stop);bh=ah;ib.pop(rel,None);changed+=1
         elif direction=='b':put(b,pb,a,pa,bh,ah,j,stop);ah=bh;ia.pop(rel,None);changed+=1
-        elif direction=='delete-a':remove(a,pa,ah,stop);ah=None;ia.pop(rel,None);changed+=1
-        elif direction=='delete-b':remove(b,pb,bh,stop);bh=None;ib.pop(rel,None);changed+=1
+        elif direction=='delete-a':
+            if entry(b,pb):fail('删除来源已重新出现，请重试')
+            remove(a,pa,ah,stop);ah=None;ia.pop(rel,None);changed+=1
+        elif direction=='delete-b':
+            if entry(a,pa):fail('删除来源已重新出现，请重试')
+            remove(b,pb,bh,stop);bh=None;ib.pop(rel,None);changed+=1
         elif direction=='conflict':
             conflicts.append(rel or ap)
             if rel in old:baseline[rel]=old[rel]
@@ -307,8 +362,11 @@ def execute(manager,j,a,b,resolution):
         # File writes may have created directories after the metadata scan.
         for rel in ad|bd|set(prior):
             if excluded(rel,patterns):continue
-            if rel not in ad and entry(a,u.join(ap,rel)):ad.add(rel)
-            if rel not in bd and entry(b,u.join(bp,rel)):bd.add(rel)
+            for storage,root,dirs in ((a,ap,ad),(b,bp,bd)):
+                if rel in dirs:continue
+                e=entry(storage,u.join(root,rel))
+                if e and e['directory']:dirs.add(rel)
+                elif e:fail('目录与普通文件路径冲突：'+rel)
         for rel in sorted(ad|bd|set(prior),key=lambda x:(-x.count('/'),x)):
             if not rel or excluded(rel,patterns):continue
             left,right=rel in ad,rel in bd
