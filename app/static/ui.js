@@ -1274,6 +1274,15 @@ function qualityMetricIcon(kind){
 
 function closeQualitySourceMenu(){const menu=$('qualitySourceActions'),toggle=$('qualitySourceMenu');menu.classList.remove('mobileOpen');toggle.setAttribute('aria-expanded','false');}
 function drawQualitySourceLabels(){const select=$('qualitySource');for(const o of select.options){if(o.dataset.full)o.textContent=qualityMobile.matches?o.dataset.short:o.dataset.full;}select.title=select.selectedOptions[0]?.dataset.full||'';}
+function qualityPagerNote(){
+  const note=el('div',undefined,'statusPagerNote qualityPagerNote');
+  note.append(el('i',undefined,'dot'),el('span','表格按日期统计，TXT 按全量统计。结果仅在手动读取或删除成功后更新。'));
+  return note;
+}
+function qualityNoteOnly(){
+  const pager=el('div',undefined,'listPager qualityAutoPager');
+  pager.append(qualityPagerNote());return pager;
+}
 function renderQuality(){
   const select=$('qualitySource'),results=$('qualityResults'),sources=qualityData?.sources||[];
   if(!sources.some(s=>s.id===qualitySource))qualitySource=sources.find(s=>s.id===qualityData?.last_source)?.id||sources.find(s=>s.target.split('/').at(-1)==='优质IP保留电信.xlsx')?.id||sources[0]?.id||'';
@@ -1294,13 +1303,13 @@ function renderQuality(){
     valueLine.append(el('strong',value),el('small',desc,'qualityMetricCaption'));info.append(label,valueLine);card.append(qualityMetricIcon(kind),info);metrics.append(card);
   }results.append(metrics);
   const listing=el('div',undefined,'qualityListing'),head=el('div',undefined,'qualityListHead');head.append(el('h3','国家 / 地区分布'),el('span',(isText?'全部':snap.days+' 天')+' · '+snap.total+' 个 IP','muted'));listing.append(head);
-  if(!snap.countries.length)listing.append(el('p','该时间范围内没有符合条件的 IP。','qualityEmpty'));
+  if(!snap.countries.length)listing.append(el('p','该时间范围内没有符合条件的 IP。','qualityEmpty'),qualityNoteOnly());
   else {
     const key=qualitySource+'|'+(isText?'all':snap.days);
     if(key!==qualityRankKey){qualityRankKey=key;qualityRankPage=1;}
     const countries=[...snap.countries].sort((a,b)=>b.count-a.count),rows=el('div',undefined,'qualityRankGrid'),pager=el('div',undefined,'listPager qualityAutoPager');
     listing.append(rows,pager);qualityRankLayout={listing,rows,pager,countries,total:snap.total,source:qualitySource,signature:''};
-  }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);scheduleQualityRank();}
+  }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);qualityRankObserver.observe(qualityRankLayout.pager);scheduleQualityRank();}
   if(snap.needs_country_refresh)results.append(el('p','旧统计含国家连接符，请重新读取统计后再查看、删除。','qualityHint'));
   if(snap.unparsed)results.append(el('p',`有 ${snap.unparsed} 行无法按 TXT 字段规则识别，已跳过并保护这些行不被删除。`,'muted qualityNotes'));
   if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));
@@ -1325,10 +1334,9 @@ function drawQualityRank(){
   const box=x.listing.getBoundingClientRect(),workspace=document.querySelector('.workspace'),viewport=workspace.getBoundingClientRect(),mobile=qualityMobile.matches;
   // Budget includes the heading, pagination and any genuine warning notes below the list.
   const notes=[...$('qualityResults').children].filter(n=>n!==x.listing&&!n.classList.contains('qualityMetrics')).reduce((sum,n)=>sum+n.getBoundingClientRect().height+8,0);
-  const foot=$('qualityStatusGroup').querySelector('.panelFoot'),footHeight=foot?.getBoundingClientRect().height||0;
   const top=box.top+Math.max(0,workspace.scrollTop)+Math.max(0,window.scrollY);
-  const pagerHeight=mobile?44:48;
-  const h=Math.max(mobile?46:54,Math.floor(Math.min(innerHeight,viewport.bottom)-top-x.listing.firstElementChild.offsetHeight-pagerHeight-notes-footHeight-10));
+  const pagerHeight=x.pager.childElementCount?Math.ceil(x.pager.getBoundingClientRect().height):(mobile?80:48);
+  const h=Math.max(mobile?46:54,Math.floor(Math.min(innerHeight,viewport.bottom)-top-x.listing.firstElementChild.offsetHeight-pagerHeight-notes-10));
   const capacity=rankCapacity(x.listing.clientWidth,h,x.countries.length,mobile),{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
@@ -1352,7 +1360,8 @@ function drawQualityRank(){
   for(const value of qualityPageSizes){const option=el('option',value==='auto'?'自动 · '+capacity.size+' 项/页':value+' 项/页');option.value=value;sizeSelect.append(option);}
   sizeSelect.value=qualityRankSize;sizeSelect.onchange=()=>{qualityRankSize=sizeSelect.value;qualityRankPage=1;try{localStorage.setItem('ipsync.qualityRankSize',qualityRankSize);}catch(_){}queueDisplayPreferences({qualityRankSize});drawQualityRank();};
   const count=el('span','共 '+x.countries.length+' 项','muted qualityPagerCount'),desktopPage=el('strong',qualityRankPage+' / '+pages,'qualityPagerDesktopPage'),jumpLabel=el('span','前往','muted qualityPagerJumpLabel'),jumpUnit=el('span','页','muted qualityPagerJumpLabel'),mobileTotal=el('span','/ '+pages,'qualityPagerMobileTotal');
-  x.pager.replaceChildren(count,sizeSelect,prev,desktopPage,next,jumpLabel,jump,jumpUnit,mobileTotal);
+  const controls=el('div',undefined,'qualityPagerControls');controls.append(count,sizeSelect,prev,desktopPage,next,jumpLabel,jump,jumpUnit,mobileTotal);
+  x.pager.replaceChildren(qualityPagerNote(),controls);
 }
 window.addEventListener('resize',scheduleQualityRank);qualityMobile.addEventListener('change',()=>{closeQualitySourceMenu();drawQualitySourceLabels();scheduleQualityRank();});
 

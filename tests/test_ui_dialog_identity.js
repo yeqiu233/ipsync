@@ -196,3 +196,15 @@ assert.equal(mobileSpacing.rowHeight,46);
 assert.equal(mobileSpacing.gridHeight,460);
 assert.ok(ui.includes("x.rows.style.height=gridHeight+'px'"));
 assert.ok(css.includes('height:var(--rank-row-height,54px);min-height:var(--rank-row-height,54px)'));
+
+
+const qualityNoteStart=ui.indexOf('function qualityPagerNote()'),qualityNoteEnd=ui.indexOf('function renderQuality()',qualityNoteStart);
+const qualityNoteFns=new Function('el',ui.slice(qualityNoteStart,qualityNoteEnd)+'return {qualityPagerNote,qualityNoteOnly};')((tag,text,cls)=>({tag,text,cls,children:[],append(...nodes){this.children.push(...nodes);}}));
+const qualityNoteText='表格按日期统计，TXT 按全量统计。结果仅在手动读取或删除成功后更新。';
+assert.equal(qualityNoteFns.qualityPagerNote().children[1].text,qualityNoteText);
+assert.equal(qualityNoteFns.qualityNoteOnly().children[0].children[1].text,qualityNoteText);
+assert.ok(!updateHTML.includes(qualityNoteText));
+assert.ok(ui.includes('x.pager.replaceChildren(qualityPagerNote(),controls)'));
+assert.ok(ui.includes('qualityRankObserver.observe(qualityRankLayout.pager)'));
+assert.ok(ui.includes('Math.ceil(x.pager.getBoundingClientRect().height)'));
+assert.ok(css.includes('#qualityStatusModule .qualityAutoPager>.qualityPagerNote{flex-basis:100%}'));

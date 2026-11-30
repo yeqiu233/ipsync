@@ -2710,3 +2710,14 @@ dialog.windowedDialog.updateDialog>.dialogWindowResize{right:4px;bottom:4px;widt
  #dnsTasks>.task .taskHead{padding-block:8.5px}
  #dnsTasks>.task .taskCardFooter{padding-block:7.5px}
 }
+
+/* Quality statistics: explanatory note and pagination share one footer. */
+#qualityStatusModule .qualityAutoPager{justify-content:space-between;flex-wrap:wrap;gap:5px 12px}
+#qualityStatusModule .qualityAutoPager>.qualityPagerNote{flex:1 1 260px}
+#qualityStatusModule .qualityPagerControls{display:flex;align-items:center;justify-content:flex-end;flex:0 1 auto;flex-wrap:wrap;gap:6px;min-width:0;margin-left:auto}
+@media(max-width:680px){
+ #qualityStatusModule .qualityAutoPager{gap:5px}
+ #qualityStatusModule .qualityAutoPager>.qualityPagerNote{flex-basis:100%}
+ #qualityStatusModule .qualityPagerControls{flex:1 1 100%;justify-content:space-between;flex-wrap:nowrap;gap:4px}
+}
+@media(max-width:360px){#qualityStatusModule .qualityPagerControls{gap:3px;flex-wrap:wrap}}
