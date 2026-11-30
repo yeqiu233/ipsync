@@ -44,6 +44,8 @@ permissions:
 jobs:
   help-and-layout-regression:
     runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: app
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
