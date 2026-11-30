@@ -107,8 +107,7 @@ def snapshot(storage,root,directory,allow_missing,cache,full,patterns,seconds,st
     import unified_sync as u
     files={};dirs=set();index={};deferred=set()
     def read(p,rel,e):
-        if excluded(rel or p.rsplit('/',1)[-1],patterns):
-            deferred.add(rel);return
+        if excluded(rel or p.rsplit('/',1)[-1],patterns):return
         if not stable(storage,e,seconds):
             deferred.add(rel);return
         key=token(storage,e);old=cache.get(rel)
