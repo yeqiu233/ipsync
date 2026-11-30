@@ -530,7 +530,7 @@ class Manager:
         return self.plan_config
 
     def public(self,j):
-        return {k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','archive_history')}
+        return {k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history')}
 
     def persist_restores(self):
         core.atomic_write(self.restore_path,json.dumps(self.restores,ensure_ascii=False).encode())
@@ -945,6 +945,8 @@ class Manager:
                 core.LOG.info('[万物同源][%s] %s：执行完成，%s，变更 %s 项',mode_label,draft['name'],message,changed)
         except Exception as exc:
             result=dict(state='error',message=core.safe_error(exc))
+            if '_partial_baseline' in draft:
+                result.update(baseline=draft['_partial_baseline'],index_a={},index_b={},last_full=0)
             core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
         with self.lock:
             j=self.jobs[picked];j.update(result,last=int(time.time()))
@@ -956,7 +958,9 @@ class Manager:
                 delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])
             else:
                 self.failures.pop(picked,None);delay=self.delay(picked,j)
-                # Fixed remote fallback interval.
+                # Fixed remote fallback interval; unstable files get a short recheck.
+                if draft.get('_deferred'):
+                    delay=min(delay,max(2,min(30,draft.get('sync_options',{}).get('stable_seconds',2))))
             ws=self.watchers.get(picked,[])
             j['monitor_mode']='SSH 事件 + 增量轮询' if any(isinstance(w,RemoteWatch) and w.ready for w in ws) else '本地事件 + 定期校验' if any(w.ready for w in ws) else '增量轮询'
             deadline=time.monotonic()+delay
