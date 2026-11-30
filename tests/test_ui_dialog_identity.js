@@ -233,3 +233,5 @@ assert.ok(css.includes('#terminalView #serverContent>.termHostTableWrap'));
 assert.ok(css.includes('#terminalView .terminalCommandsPage>.termHostTableWrap{flex:1 1 0;min-height:0;overflow:auto}'));
 assert.ok(css.includes('#logsView .logTableWrap{overflow:auto}'));
 assert.ok(ui.includes("uiRemember('fm.lastStorage',{...fmState.scope})"));
+
+assert.ok(ui.includes("fmState.scope.branch=$('fmBranch').value;fmReset();await fmLoad('');fmRememberStorage();"));
