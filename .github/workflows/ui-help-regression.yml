@@ -21,6 +21,8 @@ on:
       - 'app/static/help-content.js'
       - 'app/static/help-ui.js'
       - 'app/static/help-ui.css'
+      - 'app/static/ui.css'
+      - 'app/static/ui.js'
       - 'app/static/index.html'
       - 'app/static/external-editor.html'
       - 'app/static/external-editor.css'
