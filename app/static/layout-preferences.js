@@ -252,8 +252,10 @@ function spacingCSS(values,device,scope){
    put(' '+id,'row-gap','rowGap',owner);
    put(' '+id+' > .stateRow','padding-block','rowPadding',owner);
    put(' '+id+' > .stateRow','padding-inline','cardPadding',owner);
-   rule(' '+id+' > .stateRow .stateName > div','display:grid;align-content:center;min-width:0');
-   put(' '+id+' > .stateRow .stateName > div','row-gap','rowGap',owner);
+   if(spacingResolved(values,device,owner,'rowGap').value!==null){
+    rule(' '+id+' > .stateRow .stateName > div','display:grid;align-content:center;min-width:0');
+    put(' '+id+' > .stateRow .stateName > div','row-gap','rowGap',owner);
+   }
    put(' '+id,'padding','cardPadding',owner);
   }
   put(' #statusPanel .moduleHeading','padding','cardPadding','overview');

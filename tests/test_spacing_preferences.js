@@ -14,7 +14,7 @@ assert.ok(!f.spacingValid('spacing.desktop.global.top',8.55));
 assert.ok(!f.spacingValid('spacing.desktop.global.moduleWidth',80.5));
 assert.ok(f.spacingCSS(values,'desktop','overview').includes('--layout-overviewSync-rowGap:0px'));
 assert.ok(!f.spacingCSS(values,'desktop','tasksView').includes('overviewSync'));
-const adaptive=f.spacingCSS({'spacing.desktop.overviewDns.cardPadding':8,'spacing.desktop.overviewDns.rowPadding':5},'desktop','overview');
+const adaptive=f.spacingCSS({'spacing.desktop.overviewDns.cardPadding':8,'spacing.desktop.overviewDns.rowPadding':5,'spacing.desktop.overviewDns.rowGap':3},'desktop','overview');
 assert.ok(adaptive.includes('clamp(var(--layout-overviewDns-cardPadding),calc(var(--layout-overviewDns-cardPadding) + 0.45cqi),calc(var(--layout-overviewDns-cardPadding) + 8px))'));
 assert.ok(adaptive.includes('clamp(var(--layout-overviewDns-rowPadding),calc(var(--layout-overviewDns-rowPadding) + 0.35cqi),calc(var(--layout-overviewDns-rowPadding) + 6px))'));
 assert.ok(adaptive.includes('stateName > div'));
