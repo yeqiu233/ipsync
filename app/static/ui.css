@@ -3057,39 +3057,5 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 /* Fixed logical viewport; only the outer preview is scaled. */
 .spacingStudio .layoutPreviewScaled iframe{box-sizing:content-box!important;min-width:0!important;min-height:0!important;padding:0!important;margin:0!important;border:0!important}
 .spacingStudio .layoutPreviewControls button[aria-pressed=true]{border-color:var(--primary);color:var(--primary)}
-
-/* V1.13.25：所有模块卡片统一采用容器宽度驱动的四边自适应留白。 */
-:where(
- .view,.metrics,#statusPanel,#statusList,#dnsStatusList,.qualityBody,.qualityMetrics,.qualityListing,
- #tasks,#dnsTasks,.task,.taskCardMetrics,
- .configCardGrid,.monitorTopGrid,.monitorManagementGrid,.editorSettingsStudio,.terminalSettingsGrid,.unifiedContent,
- .serverOverview,.settingsPanel,.settingsBody,#systemPreferences,#helpPreferences,#monitorTool,#layoutPreferences,
- .settingsStudio,.spacingManagementBody,.formgrid,.systemPrefGrid,.spacingEditorGrid,#fmStorageHost,
- .termAux,.termHostPanel,.logPanel,.taskConfigCard,.taskRunProtectionCard,.taskOptionCard
-){container-type:inline-size}
-body :is(
- .metric,.moduleHeading,.stateRow,.qualityMetric,.qualityToolbar,.qualityMeta,.qualityListing,.qualityList,
- .taskHead,.taskCardDetails,.taskCardFooter,
- .configCard,.systemPrefCard,.monitorSettingsCard,.helpPrefCard,.spacingPanel,.externalEditorCard,
- .unifiedPanel,.unifiedCard,.termHostPanel,.termAux,.terminalSettingsCard,.serverFormCard,
- .monitorAssignmentsCard,.monitorRulesCard,.monitorPlanCard,.webdavOptionsCard,.webdavAuthCard,
- .editorStudioCard,.studioCard,.themePreviewCard,.spacingManagementCard,.spacingProfileCard,
- .dnsAuditCard,.dnsDataCard,.dnsManagementCard,.linkConfigCard,.shareConfigCard,.syncOptionsCard,
- .unifiedBehaviorCard,.unifiedConflictCard,.unifiedPolicyCard,
- .outputFieldCard,.outputPreviewCard,.outputSourceCard,.planEditCard,.planRuleCard,.planTargetCard,
- .taskConfigCard,.taskOptionCard,.taskRunProtectionCard,
- .fmPageHead,.fmStoragePanel,.fmDock,.logToolbar,
- .serverEmpty,.serverControls,.serverDep,.settingsPanel>.heading,
- .updateVersions>div
-){
- padding-block:clamp(12px,1.1cqi,20px)!important;
- padding-inline:clamp(14px,1.8cqi,28px)!important;
- min-width:0;
- box-sizing:border-box;
-}
-body :is(.taskCardInfo,.ipMetric,.taskSettingTile,.taskRunSwitch,.taskRunSelectTile,.serverOverviewItem){
- padding-block:clamp(8px,.75cqi,12px)!important;
- padding-inline:clamp(9px,1.1cqi,16px)!important;
- min-width:0;
- box-sizing:border-box;
-}
+/* V1.13.26：方案管理保留功能卡片，移除重复的外层标题区域。 */
+.spacingStudio .spacingManagement{gap:0;padding:0;border:0;background:transparent}

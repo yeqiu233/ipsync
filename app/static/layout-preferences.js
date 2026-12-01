@@ -23,7 +23,7 @@ const spacingPages={
  overviewDns:{label:'　概览 · DNS 管理状态',parent:'overview',fields:[...spacingRows,'cardPadding']},
  quality:{label:'系统状态 · 优选统计',root:'#overview',fields:[...spacingBase,...spacingCards,'rowGap']},
  qualityMetrics:{label:'　优选统计 · 指标卡片',parent:'quality',fields:spacingCards},
- qualityRank:{label:'　优选统计 · 国家/地区分布',parent:'quality',fields:['cardX','rowGap']},
+ qualityRank:{label:'　优选统计 · 国家/地区分布',parent:'quality',fields:['cardX','cardPadding','rowGap','rowPadding']},
  qualityToolbar:{label:'　优选统计 · 数据来源工具栏',parent:'quality',fields:['toolbarGap','cardPadding']},
  tasksView:{label:'任务管理',root:'#tasksView',fields:[...spacingBase,...spacingCards,'fieldGap']},
  dnsView:{label:'DNS 管理',root:'#dnsView',fields:[...spacingBase,...spacingCards,'fieldGap']},
@@ -83,8 +83,9 @@ const spacingIsPage=scope=>Object.hasOwn(spacingPages,scope)&&!scope.startsWith(
 function spacingScalarValid(key,value,activeOnly=false){
  const m=/^spacing\.(desktop|mobile)\.([A-Za-z0-9]+)\.([A-Za-z0-9]+)$/.exec(key);
  if(!m||!Object.hasOwn(spacingPages,m[2])||activeOnly&&!spacingIsPage(m[2])||!Object.hasOwn(spacingFields,m[3])||!spacingPages[m[2]].fields.includes(m[3]))return false;
- const [,lo,hi]=spacingFields[m[3]];
- return value===null||(Number.isInteger(value)&&value>=lo&&value<=hi);
+ const [,lo,hi]=spacingFields[m[3]],integer=Object.hasOwn(moduleFields,m[3]);
+ const validNumber=integer?Number.isInteger(value):Number.isFinite(value)&&Math.abs(value*10-Math.round(value*10))<1e-7;
+ return value===null||(validNumber&&value>=lo&&value<=hi);
 }
 function spacingValid(key,value){
  if(/^spacing\.globalPreset\.[123]$/.test(key))return value===null||(spacingObject(value)&&Object.keys(value).length<=1001&&(!Object.hasOwn(value,'name')||spacingProfileNameValid(value.name))&&Object.entries(value).filter(([k])=>k!=='name').length<=1000&&Object.entries(value).filter(([k])=>k!=='name').every(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
@@ -169,20 +170,43 @@ function spacingActiveScope(){
 function spacingCSS(values,device,scope){
  const root=spacingPages[scope]?.root;if(!root)return '';
  const prefix='body[data-spacing-active]:has('+root+':not([hidden]))',scoped=prefix+' '+root,declarations=[],rules=[];
+ function selector(sel){return sel==='main'?prefix+' main':sel.startsWith('@')?prefix+' '+sel.slice(1):scoped+sel;}
  function put(sel,prop,field,owner=scope){
   const {value}=spacingResolved(values,device,owner,field);if(value===null)return;
   const variable='--layout-'+owner+'-'+field;
   declarations.push(variable+':'+value+'px');
-  let val='var('+variable+')';
+  const val='var('+variable+')',target=selector(sel);
   if(prop==='padding'&&field==='cardPadding'){
-   const block='max('+val+',clamp(12px,1.1cqi,20px))',inline='max('+val+',clamp(14px,1.8cqi,28px))';
-   rules.push((sel==='main'?prefix+' main':sel.startsWith('@')?prefix+' '+sel.slice(1):scoped+sel)+'{padding:'+block+' '+inline+'!important;min-width:0;box-sizing:border-box}');
+   const block=value===0?val:'clamp('+val+',calc('+val+' + 0.45cqi),calc('+val+' + 8px))';
+   const inline=value===0?val:'clamp('+val+',calc('+val+' + 0.75cqi),calc('+val+' + 12px))';
+   rules.push(target+'{padding-block:'+block+'!important;padding-inline:'+inline+'!important;min-width:0;box-sizing:border-box}');
    return;
   }
-  if(prop==='padding-bottom'&&sel==='main'&&device==='mobile')val='max('+val+',env(safe-area-inset-bottom,0px))';
-  rules.push((sel==='main'?prefix+' main':sel.startsWith('@')?prefix+' '+sel.slice(1):scoped+sel)+'{'+prop+':'+val+'!important}');
+  if(prop==='padding-inline'&&field==='cardPadding'){
+   const inline=value===0?val:'clamp('+val+',calc('+val+' + 0.75cqi),calc('+val+' + 12px))';
+   rules.push(target+'{padding-inline:'+inline+'!important;min-width:0;box-sizing:border-box}');
+   return;
+  }
+  if(prop==='padding-block'&&field==='rowPadding'){
+   const block=value===0?val:'clamp('+val+',calc('+val+' + 0.35cqi),calc('+val+' + 6px))';
+   rules.push(target+'{padding-block:'+block+'!important;min-width:0;box-sizing:border-box}');
+   return;
+  }
+  if(prop==='row-gap'&&field==='rowGap'){
+   const gap=value===0?val:'clamp('+val+',calc('+val+' + 0.2cqi),calc('+val+' + 4px))';
+   rules.push(target+'{row-gap:'+gap+'!important}');
+   return;
+  }
+  let applied=val;
+  if(prop==='padding-bottom'&&sel==='main'&&device==='mobile')applied='max('+applied+',env(safe-area-inset-bottom,0px))';
+  rules.push(target+'{'+prop+':'+applied+'!important}');
  }
- function cards(sel,owner=scope){put(sel,'column-gap','cardX',owner);put(sel,'row-gap','cardY',owner);}
+ function container(sel='',owner=scope){
+  if(['cardPadding','rowPadding','rowGap'].every(field=>spacingResolved(values,device,owner,field).value===null))return;
+  rule(sel,'container-type:inline-size;min-width:0');
+ }
+ function cards(sel,owner=scope){container(sel,owner);put(sel,'column-gap','cardX',owner);put(sel,'row-gap','cardY',owner);}
+ container('');
  function layoutValue(field,owner=scope){return spacingResolved(values,device,owner,field).value;}
  function rule(sel,style){rules.push(scoped+sel+'{'+style+'}');}
  function geometry(sel,owner=scope,work=false){
@@ -222,25 +246,44 @@ function spacingCSS(values,device,scope){
  if(scope==='overview'){
   cards(' > .metrics','overviewMetrics');put(' > .metrics > .metric','padding','cardPadding','overviewMetrics');
   put(' > .metrics','margin-bottom','moduleGap');put(' #statusPanel','gap','moduleGap');
+  container(' #statusPanel','overview');
   for(const [id,owner] of [['#statusList','overviewSync'],['#dnsStatusList','overviewDns']]){
-   put(' '+id,'row-gap','rowGap',owner);put(' '+id+' > .stateRow','padding-block','rowPadding',owner);put(' '+id,'padding','cardPadding',owner);
+   container(' '+id,owner);
+   put(' '+id,'row-gap','rowGap',owner);
+   put(' '+id+' > .stateRow','padding-block','rowPadding',owner);
+   put(' '+id+' > .stateRow','padding-inline','cardPadding',owner);
+   rule(' '+id+' > .stateRow .stateName > div','display:grid;align-content:center;min-width:0');
+   put(' '+id+' > .stateRow .stateName > div','row-gap','rowGap',owner);
+   put(' '+id,'padding','cardPadding',owner);
   }
   put(' #statusPanel .moduleHeading','padding','cardPadding','overview');
  }else if(scope==='quality'){
+  container(' #qualityStatusModule .qualityBody');
+  container(' #qualityStatusModule .qualityListing');
+  container(' #qualityStatusModule .qualityRankGrid','qualityRank');
   put(' #qualityStatusModule .qualityBody','gap','moduleGap');put(' #qualityResults','gap','moduleGap');
   cards(' #qualityStatusModule .qualityMetrics','qualityMetrics');put(' #qualityStatusModule .qualityMetric','padding','cardPadding','qualityMetrics');
   put(' #qualityStatusModule .qualityToolbar','gap','toolbarGap','qualityToolbar');put(' #qualityStatusModule .qualityToolbar','padding','cardPadding','qualityToolbar');
   put(' #qualityStatusModule .qualityListing','padding','cardPadding','quality');
   put(' #qualityStatusModule .qualityRankGrid','column-gap','cardX','qualityRank');put(' #qualityStatusModule .qualityRankGrid','row-gap','rowGap','qualityRank');
+  put(' #qualityStatusModule .qualityRankDetail','row-gap','rowGap','qualityRank');
+  put(' #qualityStatusModule .qualityRankRow','padding-block','rowPadding','qualityRank');
+  put(' #qualityStatusModule .qualityRankRow','padding-inline','cardPadding','qualityRank');
  }else if(scope==='tasksView'||scope==='dnsView'){
-  const list=scope==='tasksView'?' #tasks':' #dnsTasks';cards(list);
+  const list=scope==='tasksView'?' #tasks':' #dnsTasks';cards(list);container(list+' > .task');
   put(list+' > .task :is(.taskHead,.taskCardDetails,.taskCardFooter)','padding','cardPadding');
+  container(list+' > .task .taskCardDetails');container(list+' > .task .taskCardMetrics');
+  put(list+' .taskCardInfo','padding','cardPadding');put(list+' .ipMetric','padding','cardPadding');
+  put(list+' .taskSettingTile','padding','cardPadding');put(list+' .taskRunSwitch','padding','cardPadding');put(list+' .taskRunSelectTile','padding','cardPadding');
   put(list+' > .task .taskCardDetails','gap','fieldGap');put(' > .taskPageActions','gap','toolbarGap');
  }else if(scope==='filesView'){
+  container(' #fmStorageHost');container(' #fmDock');
   put(' > :is(#fmStorageHost,#fmWindowActions)','margin-bottom','moduleGap');put(' > #fmDock','margin-top','moduleGap');
   put(' > .pageHead','padding','cardPadding');put(' #fmStorageHost .fmStoragePanel','padding','cardPadding');put(' #fmDock','padding','cardPadding');
   put(' :is(.fmPageHead,.fmToolbar,.fmDesktopActions,.fmStoragePanel)','gap','toolbarGap');put(' .fmWindow .fmTable td','padding-block','rowPadding');
  }else if(scope.startsWith('terminal')){
+  container(' #termAux');container(' #serverPanel');container(' .serverOverview');
+  put(' #serverPanel .serverOverviewItem','padding','cardPadding');
   put(' #termMain','gap','moduleGap');put(' :is(#termAux,#serverPanel)','margin-top','moduleGap');
   put(' :is(.termTabBar,.termCommandBar,.termHostToolbar,.terminalSettingsActions)','gap','toolbarGap');
   cards(' .terminalSettingsGrid');put(' .terminalSettingsForm','gap','fieldGap');put(' .terminalSettingsCard','padding','cardPadding');
@@ -248,14 +291,16 @@ function spacingCSS(values,device,scope){
   else if(scope==='terminalCommands')put(' #termAux','padding','cardPadding');
   put(' .termHostTableWrap td','padding-block','rowPadding');
  }else if(scope.startsWith('unified')){
-  put(' .unifiedContent','margin-top','moduleGap');cards(' .unifiedContent');put(' .unifiedPanel','padding','cardPadding');put(' .unifiedCard','padding','cardPadding');put(' > .taskPageActions','gap','toolbarGap');
+  put(' .unifiedContent','margin-top','moduleGap');cards(' .unifiedContent');container(' .unifiedPanel');put(' .unifiedPanel','padding','cardPadding');put(' .unifiedCard','padding','cardPadding');put(' > .taskPageActions','gap','toolbarGap');
  }else if(scope.startsWith('setting')){
+  for(const sel of [' .settingsBody',' #systemPreferences',' #helpPreferences',' #monitorTool',' #layoutPreferences',' .spacingManagementBody',' .spacingProfileCards'])container(sel);
   put(' :is(.settingsBody,#systemPreferences,#helpPreferences,#monitorTool,#layoutPreferences)','gap','moduleGap');
   put(' :is(.settingsPanel>.heading,#advancedPanel)','margin-bottom','moduleGap');
   cards(' :is(.configCardGrid,.monitorManagementGrid,.spacingEditorGrid)');
-  put(' :is(.systemPrefCard,.configCard,.monitorSettingsCard,.helpPrefCard,.spacingPanel,.externalEditorCard,.webdavOptionsCard,.webdavAuthCard,.monitorAssignmentsCard,.monitorRulesCard,.monitorPlanCard,.serverFormCard,.editorStudioCard,.studioCard,.themePreviewCard,.spacingManagementCard,.spacingProfileCard)','padding','cardPadding');
+  put(' :is(.systemPrefCard,.configCard,.monitorSettingsCard,.helpPrefCard,.externalEditorCard,.webdavOptionsCard,.webdavAuthCard,.monitorAssignmentsCard,.monitorRulesCard,.monitorPlanCard,.serverFormCard,.editorStudioCard,.studioCard,.themePreviewCard,.spacingManagementCard,.spacingProfileCard)','padding','cardPadding');
   put(' :is(.formgrid,.configCardFields,.systemPrefGrid,.spacingFields)','gap','fieldGap');put(' > .modulePageActions','gap','toolbarGap');
  }else if(scope==='logsView'){
+  container(' .logToolbar');
   put(' > .logSubNav','margin-bottom','moduleGap');put(' .logToolbar','padding','cardPadding');put(' :is(.logToolbar,.logFilters)','gap','toolbarGap');put(' .logDataTable td','padding-block','rowPadding');
  }
  // Geometry is scoped to the active main page, never dialogs.
@@ -467,15 +512,15 @@ function renderSpacingPreferences(){
  function drawPreview(){realPreview.update({...spacingRead(),...draft});}
  function addField(f,container){
   const [name,min,max,ref]=spacingFields[f],row=el('div',undefined,'spacingField'),meta=el('div',undefined,'spacingFieldMeta'),label=el('span',name,'spacingFieldName'),range=el('input'),number=el('input'),hint=el('small',undefined,'spacingFieldHint'),valueBox=el('div',undefined,'spacingValueBox'),unit=moduleFields[f]?.[4]||'px';
-  range.type='range';range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=1;number.setAttribute('aria-label',name+' '+unit);valueBox.append(number,el('span',unit));
+  range.type='range';range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=Object.hasOwn(moduleFields,f)?1:0.1;number.setAttribute('aria-label',name+' '+unit);valueBox.append(number,el('span',unit));
   function paintRange(){range.style.setProperty('--range-fill',((Number(range.value)-min)/(max-min)*100)+'%');}
   const inherit=button('继承',()=>{delete draft[key(f)];spacingSave({[key(f)]:null});show();drawPreview();},'spacingInheritButton');inherit.title='取消独立设置并继承上级或原样式';
   function show(){
    const values=spacingRead(),own=values[key(f)],r=spacingResolved(values,spacingDevice,spacingScope,f),custom=own!==null&&own!==undefined;
-   range.value=number.value=r.value??ref;paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
+   const current=r.value??ref;range.value=String(Math.round(current));number.value=String(Number(Number(current).toFixed(1)));paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
    hint.textContent=custom?'独立设置':r.value!==null?'继承 '+spacingPages[r.source].label.trim():'原样式 · 参考值';
   }
-  function save(n){if(!Number.isInteger(n)||n<min||n>max){delete draft[key(f)];show();spacingRefresh(draft);drawPreview();notice('请输入 '+min+' 至 '+max+' 的整数',true);return;}delete draft[key(f)];spacingSave({[key(f)]:n});show();drawPreview();}
+  function save(n){const integer=Object.hasOwn(moduleFields,f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){delete draft[key(f)];show();spacingRefresh(draft);drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}delete draft[key(f)];spacingSave({[key(f)]:n});show();drawPreview();}
   range.oninput=()=>{draft[key(f)]=Number(range.value);number.value=range.value;paintRange();hint.textContent='预览 · '+spacingFormat(f,Number(range.value));spacingRefresh(draft);drawPreview();};
   range.onchange=()=>save(Number(range.value));number.onchange=()=>save(number.value===''?NaN:Number(number.value));
   meta.append(label,hint);row.append(meta,range,valueBox,inherit);show();container.append(row);
@@ -488,8 +533,8 @@ function renderSpacingPreferences(){
  }
  const remaining=visibleFields.filter(f=>!grouped.has(f));if(remaining.length){const group=el('section',undefined,'spacingFieldGroup'),head=sectionHead('其他参数'),body=el('div',undefined,'spacingFieldGroupBody');group.append(head,fold(group,'group.other',head,body));for(const f of remaining)addField(f,body);list.append(group);}
  editor.append(preview,left);workBody.append(editor);
- const tools=el('section',undefined,'spacingManagement'),managementHead=sectionHead('方案管理与复用'),managementBody=el('div',undefined,'spacingManagementBody');
- tools.append(managementHead,fold(tools,'management',managementHead,managementBody));
+ const tools=el('section',undefined,'spacingManagement'),managementBody=el('div',undefined,'spacingManagementBody');
+ tools.append(managementBody);
  const local=el('div',undefined,'spacingManagementCard'),copy=el('div',undefined,'spacingManagementCard');
  const localHead=sectionHead('当前范围独立方案'),localBody=el('div',undefined,'spacingFoldBody');local.append(localHead,fold(local,'local',localHead,localBody));
  const slots=el('select');slots.setAttribute('aria-label','当前范围独立方案');

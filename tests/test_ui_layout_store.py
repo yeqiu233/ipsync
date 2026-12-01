@@ -113,12 +113,13 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             a = "spacing.desktop.global.moduleGap"
             b = "spacing.desktop.overviewSync.rowGap"
             c = "spacing.mobile.overviewSync.rowGap"
-            store.update({"action": "save", "changes": {a: 4, b: 0, c: 8}})
-            self.assertEqual(store.read()["settings"], {a: 4, b: 0, c: 8})
+            decimal = "spacing.desktop.global.left"
+            store.update({"action": "save", "changes": {a: 4, b: 0, c: 8, decimal: 8.5}})
+            self.assertEqual(store.read()["settings"], {a: 4, b: 0, c: 8, decimal: 8.5})
             store.update({"action": "save", "changes": {b: None}})
-            self.assertEqual(store.read()["settings"], {a: 4, c: 8})
-            for invalid in ({a: True}, {b: 25}, {"spacing.mobile.unknown.rowGap": 4},
-                            {"spacing.desktop.overviewSync.navWidth": 200}, {c: "4px"}):
+            self.assertEqual(store.read()["settings"], {a: 4, c: 8, decimal: 8.5})
+            for invalid in ({a: True}, {b: 25}, {decimal: 8.55}, {"spacing.desktop.global.moduleWidth": 80.5},
+                            {"spacing.mobile.unknown.rowGap": 4}, {"spacing.desktop.overviewSync.navWidth": 200}, {c: "4px"}):
                 with self.assertRaises(ValueError):
                     store.update({"action": "save", "changes": invalid})
             self.assertEqual(store.read()["settings"], {a: 4, c: 8})
@@ -152,8 +153,8 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             store = DisplayPreferencesStore(Path(root) / "prefs.json")
             global_key = "spacing.globalPreset.1"
             page_key = "spacing.pagePreset.desktop.overview.1"
-            global_profile = {"spacing.desktop.global.moduleGap": 8, "name": "全局舒适布局"}
-            page_profile = {"rowGap": 6, "name": "概览紧凑布局"}
+            global_profile = {"spacing.desktop.global.moduleGap": 8.5, "name": "全局舒适布局"}
+            page_profile = {"rowGap": 6.5, "name": "概览紧凑布局"}
             store.update({"action": "save", "changes": {global_key: global_profile, page_key: page_profile}})
             self.assertEqual(store.read()["settings"][global_key], global_profile)
             self.assertEqual(store.read()["settings"][page_key], page_profile)

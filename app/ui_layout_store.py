@@ -269,7 +269,7 @@ _DISPLAY_KEY = re.compile(r"^(?:pageSize|page|textarea|systemPrefs\.fold|panel\.
 
 
 
-# Fine-grained spacing preferences: explicit allowlist, integer values only.
+# Fine-grained spacing preferences: spacing accepts one decimal; module geometry stays integer-only.
 _SPACING_BOUNDS = {
     "top": (0, 32),
     "left": (0, 32),
@@ -297,6 +297,8 @@ _SPACING_BOUNDS = {
     "workHeight": (0, 1200),
     "rankColumns": (0, 2),
 }
+_SPACING_INTEGER_FIELDS = {"moduleWidth","moduleMinHeight","moduleColumns","cardColumns","cardMinWidth","cardMinHeight","rowMinHeight","workHeight","rankColumns"}
+
 _SPACING_SCOPES = {
     "global": ["top","left","right","bottom","navGap","moduleGap","cardX","cardY","rowGap","cardPadding","rowPadding","toolbarGap","fieldGap","menuGap","menuHeight","navWidth","moduleWidth","moduleMinHeight","moduleColumns","cardColumns","cardMinWidth","cardMinHeight","rowMinHeight","workHeight","rankColumns"],
     "overview": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","rowGap","rowPadding","moduleWidth","moduleMinHeight","cardColumns","cardMinWidth","cardMinHeight","rowMinHeight","moduleColumns"],
@@ -305,7 +307,7 @@ _SPACING_SCOPES = {
     "overviewDns": ["rowGap","rowPadding","cardPadding","moduleWidth","moduleMinHeight","rowMinHeight"],
     "quality": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","rowGap","moduleWidth","moduleMinHeight","cardColumns","cardMinWidth","cardMinHeight","rowMinHeight","workHeight","rankColumns"],
     "qualityMetrics": ["cardX","cardY","cardPadding","moduleWidth","moduleMinHeight","cardColumns","cardMinWidth","cardMinHeight"],
-    "qualityRank": ["cardX","rowGap","moduleWidth","workHeight","rowMinHeight","rankColumns"],
+    "qualityRank": ["cardX","cardPadding","rowGap","rowPadding","moduleWidth","workHeight","rowMinHeight","rankColumns"],
     "qualityToolbar": ["toolbarGap","cardPadding","moduleWidth","moduleMinHeight"],
     "tasksView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap","moduleWidth","moduleMinHeight","cardColumns","cardMinWidth","cardMinHeight"],
     "dnsView": ["top","left","right","bottom","navGap","moduleGap","toolbarGap","cardX","cardY","cardPadding","fieldGap","moduleWidth","moduleMinHeight","cardColumns","cardMinWidth","cardMinHeight"],
@@ -347,7 +349,14 @@ def _valid_spacing_scalar(key, value, active_only=False):
     if field not in _SPACING_SCOPES.get(scope, ()) or field not in _SPACING_BOUNDS:
         return False
     low, high = _SPACING_BOUNDS[field]
-    return value is None or (type(value) is int and low <= value <= high)
+    if value is None:
+        return True
+    if field in _SPACING_INTEGER_FIELDS:
+        return type(value) is int and low <= value <= high
+    return (
+        type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+        and abs(value * 10 - round(value * 10)) < 1e-7
+    )
 
 
 def _valid_spacing_profile_name(value):
