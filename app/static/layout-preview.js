@@ -390,7 +390,7 @@ function createLayoutRealPreview(container,scope,device){
  function leaveActualViewport(){actualViewport=null;currentViewportButton.setAttribute('aria-pressed','false');}
  const viewportResize=()=>{if(actualViewport)actualViewport=layoutPreviewChromeViewport(window.screen,{width:window.outerWidth,height:window.outerHeight},{width:window.innerWidth,height:window.innerHeight});if(actualViewport)resize();};window.addEventListener('resize',viewportResize);
  bar.append(labeled('浏览器缩放',browserScale),labeled('预览显示缩放',zoom),currentViewportButton,button('当前设备',()=>{leaveActualViewport();const d=layoutPreviewDetected(device,window.screen,window.devicePixelRatio);if(!d){notice('当前设备尺寸与所选设备类型不匹配');return;}state=layoutPreviewNormalize(device,{...state,...d,browserScale:100});size.value=state.size;systemScale.value=String(state.systemScale);browserScale.value=String(state.browserScale);width.value=state.width;height.value=state.height;custom.hidden=state.size!=='custom';remember();resize();},'secondary'),button('刷新数据',()=>build(),'secondary'),full);box.insertBefore(custom,dimension);box.insertBefore(diagonalCustom,dimension);container.append(box);
- function previewGeometry(){return layoutPreviewGeometry(device,state,Math.max(1,stage.clientWidth||320),portal&&stage.clientHeight?stage.clientHeight:Infinity,actualViewport);}
+ function previewGeometry(){return layoutPreviewGeometry(device,state,Math.max(1,stage.clientWidth||320),stage.clientHeight||Math.max(1,Math.round(window.innerHeight*.56)),actualViewport);}
  function resize(){
   if(disposed)return;
   const g=previewGeometry();
