@@ -1,6 +1,6 @@
 'use strict';
 // Spacing settings are independent of business configuration and window geometry.
-const spacingFields={top:['页面顶部边距',0,32,8],left:['页面左侧边距',0,32,8],right:['页面右侧边距',0,32,8],bottom:['页面底部边距',0,32,4],navGap:['导航栏与内容间距',0,32,6],moduleGap:['模块间距',0,32,6],cardX:['卡片横向间距',0,32,6],cardY:['卡片纵向间距',0,32,6],rowGap:['数据行间距',0,24,4],cardPadding:['卡片内部边距',0,32,8],rowPadding:['数据行上下内边距',0,24,5],toolbarGap:['工具栏控件间距',0,32,6],fieldGap:['表单字段间距',0,32,8],menuGap:['菜单项间距',0,24,4],menuHeight:['菜单最小高度',28,64,36],navWidth:['侧边栏宽度',150,300,218]};
+const spacingFields={top:['页面顶部边距',0,32,8],left:['页面左侧边距',0,32,8],right:['页面右侧边距',0,32,8],bottom:['页面底部边距',0,32,4],navGap:['导航栏与内容间距',0,32,6],moduleGap:['模块间距',0,32,6],cardX:['卡片横向间距',0,32,6],cardY:['卡片纵向间距',0,32,6],rowGap:['数据行间距',0,24,4],cardPadding:['卡片内部留白基准',0,32,8],rowPadding:['数据行上下内边距',0,24,5],toolbarGap:['工具栏控件间距',0,32,6],fieldGap:['表单字段间距',0,32,8],menuGap:['菜单项间距',0,24,4],menuHeight:['菜单最小高度',28,64,36],navWidth:['侧边栏宽度',150,300,218]};
 // Module geometry shares the same inheritance and snapshot contract as spacing.
 const moduleFields={
  moduleWidth:['模块宽度',40,100,100,'%'],
@@ -27,11 +27,11 @@ const spacingPages={
  qualityToolbar:{label:'　优选统计 · 数据来源工具栏',parent:'quality',fields:['toolbarGap','cardPadding']},
  tasksView:{label:'任务管理',root:'#tasksView',fields:[...spacingBase,...spacingCards,'fieldGap']},
  dnsView:{label:'DNS 管理',root:'#dnsView',fields:[...spacingBase,...spacingCards,'fieldGap']},
- filesView:{label:'文件管理',root:'#filesView',fields:[...spacingBase,'rowPadding']},
+ filesView:{label:'文件管理',root:'#filesView',fields:[...spacingBase,'cardPadding','rowPadding']},
  terminalView:{label:'在线终端 · 全部子页',root:'#terminalView',fields:[...spacingBase,...spacingCards,'rowPadding','fieldGap']},
  terminalMain:{label:'　终端 · 会话',parent:'terminalView',root:'#terminalView',fields:[...spacingBase,'cardPadding']},
- terminalHosts:{label:'　终端 · 主机管理',parent:'terminalView',root:'#terminalView',fields:[...spacingBase,'rowPadding']},
- terminalCommands:{label:'　终端 · 快速命令',parent:'terminalView',root:'#terminalView',fields:[...spacingBase,'rowPadding']},
+ terminalHosts:{label:'　终端 · 主机管理',parent:'terminalView',root:'#terminalView',fields:[...spacingBase,'cardPadding','rowPadding']},
+ terminalCommands:{label:'　终端 · 快速命令',parent:'terminalView',root:'#terminalView',fields:[...spacingBase,'cardPadding','rowPadding']},
  terminalSettings:{label:'　终端 · 终端配置',parent:'terminalView',root:'#terminalView',fields:[...spacingBase,...spacingCards,'fieldGap']},
  unifiedArchiveView:{label:'万物同源 · 压缩上传',root:'#unifiedView',fields:[...spacingBase,...spacingCards]},
  unifiedOnewayView:{label:'万物同源 · 单向同步',root:'#unifiedView',fields:[...spacingBase,...spacingCards]},
@@ -45,7 +45,7 @@ const spacingPages={
  settingLayout:{label:'　高级设置 · 界面布局',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
  settingHelp:{label:'　高级设置 · 帮助设置',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
  settingAdvanced:{label:'　高级设置 · 系统设置',parent:'settings',root:'#settings',fields:[...spacingBase,...spacingCards,'fieldGap']},
- logsView:{label:'运行日志',root:'#logsView',fields:[...spacingBase,'rowPadding']},
+ logsView:{label:'运行日志',root:'#logsView',fields:[...spacingBase,'cardPadding','rowPadding']},
  sidebar:{label:'左侧导航栏',fields:['menuGap','menuHeight','navWidth']},
  preset1:{label:'自定义方案 1',fields:Object.keys(spacingFields)},preset2:{label:'自定义方案 2',fields:Object.keys(spacingFields)},preset3:{label:'自定义方案 3',fields:Object.keys(spacingFields)}
 };
@@ -174,6 +174,11 @@ function spacingCSS(values,device,scope){
   const variable='--layout-'+owner+'-'+field;
   declarations.push(variable+':'+value+'px');
   let val='var('+variable+')';
+  if(prop==='padding'&&field==='cardPadding'){
+   const block='max('+val+',clamp(12px,1.1cqi,20px))',inline='max('+val+',clamp(14px,1.8cqi,28px))';
+   rules.push((sel==='main'?prefix+' main':sel.startsWith('@')?prefix+' '+sel.slice(1):scoped+sel)+'{padding:'+block+' '+inline+'!important;min-width:0;box-sizing:border-box}');
+   return;
+  }
   if(prop==='padding-bottom'&&sel==='main'&&device==='mobile')val='max('+val+',env(safe-area-inset-bottom,0px))';
   rules.push((sel==='main'?prefix+' main':sel.startsWith('@')?prefix+' '+sel.slice(1):scoped+sel)+'{'+prop+':'+val+'!important}');
  }
@@ -220,10 +225,12 @@ function spacingCSS(values,device,scope){
   for(const [id,owner] of [['#statusList','overviewSync'],['#dnsStatusList','overviewDns']]){
    put(' '+id,'row-gap','rowGap',owner);put(' '+id+' > .stateRow','padding-block','rowPadding',owner);put(' '+id,'padding','cardPadding',owner);
   }
+  put(' #statusPanel .moduleHeading','padding','cardPadding','overview');
  }else if(scope==='quality'){
   put(' #qualityStatusModule .qualityBody','gap','moduleGap');put(' #qualityResults','gap','moduleGap');
   cards(' #qualityStatusModule .qualityMetrics','qualityMetrics');put(' #qualityStatusModule .qualityMetric','padding','cardPadding','qualityMetrics');
   put(' #qualityStatusModule .qualityToolbar','gap','toolbarGap','qualityToolbar');put(' #qualityStatusModule .qualityToolbar','padding','cardPadding','qualityToolbar');
+  put(' #qualityStatusModule .qualityListing','padding','cardPadding','quality');
   put(' #qualityStatusModule .qualityRankGrid','column-gap','cardX','qualityRank');put(' #qualityStatusModule .qualityRankGrid','row-gap','rowGap','qualityRank');
  }else if(scope==='tasksView'||scope==='dnsView'){
   const list=scope==='tasksView'?' #tasks':' #dnsTasks';cards(list);
@@ -231,21 +238,25 @@ function spacingCSS(values,device,scope){
   put(list+' > .task .taskCardDetails','gap','fieldGap');put(' > .taskPageActions','gap','toolbarGap');
  }else if(scope==='filesView'){
   put(' > :is(#fmStorageHost,#fmWindowActions)','margin-bottom','moduleGap');put(' > #fmDock','margin-top','moduleGap');
+  put(' > .pageHead','padding','cardPadding');put(' #fmStorageHost .fmStoragePanel','padding','cardPadding');put(' #fmDock','padding','cardPadding');
   put(' :is(.fmPageHead,.fmToolbar,.fmDesktopActions,.fmStoragePanel)','gap','toolbarGap');put(' .fmWindow .fmTable td','padding-block','rowPadding');
  }else if(scope.startsWith('terminal')){
   put(' #termMain','gap','moduleGap');put(' :is(#termAux,#serverPanel)','margin-top','moduleGap');
   put(' :is(.termTabBar,.termCommandBar,.termHostToolbar,.terminalSettingsActions)','gap','toolbarGap');
-  cards(' .terminalSettingsGrid');put(' .terminalSettingsForm','gap','fieldGap');put(' :is(.terminalSettingsCard,.termScreen)','padding','cardPadding');put(' .termHostTableWrap td','padding-block','rowPadding');
+  cards(' .terminalSettingsGrid');put(' .terminalSettingsForm','gap','fieldGap');put(' .terminalSettingsCard','padding','cardPadding');
+  if(scope==='terminalHosts')put(' #serverPanel','padding','cardPadding');
+  else if(scope==='terminalCommands')put(' #termAux','padding','cardPadding');
+  put(' .termHostTableWrap td','padding-block','rowPadding');
  }else if(scope.startsWith('unified')){
-  put(' .unifiedContent','margin-top','moduleGap');cards(' .unifiedContent');put(' .unifiedCard','padding','cardPadding');put(' > .taskPageActions','gap','toolbarGap');
+  put(' .unifiedContent','margin-top','moduleGap');cards(' .unifiedContent');put(' .unifiedPanel','padding','cardPadding');put(' .unifiedCard','padding','cardPadding');put(' > .taskPageActions','gap','toolbarGap');
  }else if(scope.startsWith('setting')){
   put(' :is(.settingsBody,#systemPreferences,#helpPreferences,#monitorTool,#layoutPreferences)','gap','moduleGap');
   put(' :is(.settingsPanel>.heading,#advancedPanel)','margin-bottom','moduleGap');
   cards(' :is(.configCardGrid,.monitorManagementGrid,.spacingEditorGrid)');
-  put(' :is(.systemPrefCard,.configCard,.monitorSettingsCard,.helpPrefCard,.spacingPanel,.externalEditorCard)','padding','cardPadding');
+  put(' :is(.systemPrefCard,.configCard,.monitorSettingsCard,.helpPrefCard,.spacingPanel,.externalEditorCard,.webdavOptionsCard,.webdavAuthCard,.monitorAssignmentsCard,.monitorRulesCard,.monitorPlanCard,.serverFormCard,.editorStudioCard,.studioCard,.themePreviewCard,.spacingManagementCard,.spacingProfileCard)','padding','cardPadding');
   put(' :is(.formgrid,.configCardFields,.systemPrefGrid,.spacingFields)','gap','fieldGap');put(' > .modulePageActions','gap','toolbarGap');
  }else if(scope==='logsView'){
-  put(' > .logSubNav','margin-bottom','moduleGap');put(' :is(.logToolbar,.logFilters)','gap','toolbarGap');put(' .logDataTable td','padding-block','rowPadding');
+  put(' > .logSubNav','margin-bottom','moduleGap');put(' .logToolbar','padding','cardPadding');put(' :is(.logToolbar,.logFilters)','gap','toolbarGap');put(' .logDataTable td','padding-block','rowPadding');
  }
  // Geometry is scoped to the active main page, never dialogs.
  if(scope==='overview'){
@@ -323,7 +334,7 @@ function spacingPreset(mode,f){
 let spacingGlobalSlot='1',spacingLocalSlot='1',spacingBuiltinMode='standard';
 const spacingFieldGroups=[
  {label:'页面边距',description:'主内容区域与窗口边缘的距离',fields:['top','left','right','bottom']},
- {label:'模块与卡片',description:'导航、模块及卡片之间的留白',fields:['navGap','moduleGap','cardX','cardY','cardPadding']},
+ {label:'模块与卡片',description:'卡片四边留白随容器宽度自适应，自定义值作为最小留白。',fields:['navGap','moduleGap','cardX','cardY','cardPadding']},
  {label:'内容与控件',description:'数据行、工具栏及表单的间距',fields:['rowGap','rowPadding','toolbarGap','fieldGap']},
  {label:'侧边导航',description:'菜单尺寸与间距',fields:['menuGap','menuHeight','navWidth']},
  {label:'模块尺寸',description:'宽度和最小高度，内容可继续扩展',fields:['moduleWidth','moduleMinHeight','workHeight']},
