@@ -14,6 +14,7 @@ class LayoutManagementUiTests(unittest.TestCase):
 
     def test_restore_row_has_compact_responsive_layout(self):
         css = (ROOT / "app" / "static" / "ui.css").read_text(encoding="utf-8")
+        self.assertIn(".spacingStudio .spacingManagementUnified .spacingManagementBody{gap:8px}", css)
         self.assertIn(".spacingStudio .spacingRestoreRow{display:flex;align-items:center;justify-content:space-between", css)
         self.assertIn(".spacingStudio .spacingRestoreRow>button{margin-left:auto}", css)
 
