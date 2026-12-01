@@ -184,7 +184,7 @@ assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{}),[390,844]);
 assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'large'}),[430,932]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'custom',width:1680,height:1050}),[1680,1050]);
 assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'custom',width:999,height:800}),[390,800]);
-assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'auto');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'physical');
 assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).zoom,'physical');
 assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).browserScale,100);
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({availWidth:1920,availHeight:1040},{width:1920,height:1080},{width:1920,height:969}),{width:1920,height:929});

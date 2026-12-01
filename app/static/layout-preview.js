@@ -24,7 +24,7 @@ function layoutPreviewNormalize(device,value={}){
  const d=v.diagonal,diagonal=typeof d==='number'&&Number.isFinite(d)&&d>=minDiagonal&&d<=maxDiagonal?Math.round(d*10)/10:defaultDiagonal;
  const diagonalMode=v.diagonalMode==='custom'||!layoutPreviewDiagonals[device].includes(diagonal)?'custom':'preset';
  const browserScale=layoutPreviewBrowserScales.includes(Number(v.browserScale))?Number(v.browserScale):100;
- return {size,width,height,systemScale,browserScale,diagonal,diagonalMode,zoom:['auto','physical','25','50','75','100'].includes(v.zoom)?v.zoom:'auto'};
+ return {size,width,height,systemScale,browserScale,diagonal,diagonalMode,zoom:['auto','physical','25','50','75','100'].includes(v.zoom)?v.zoom:base.zoom};
 }
 function layoutPreviewResolution(device,state){
  const p=layoutPreviewNormalize(device,state);
