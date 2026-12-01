@@ -14,6 +14,11 @@ class ReleaseVersionConsistencyTests(unittest.TestCase):
         self.assertIsNotNone(match, "app/webui.py must declare its SyncConsole server version")
         self.assertEqual(match.group(1), manifest["version"])
 
+    def test_manifest_declares_supported_update_channel_and_protocol(self):
+        manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("channel"), "stable")
+        self.assertEqual(manifest.get("updater_protocol"), 1)
+
     def test_manifest_matches_console_update_manager(self):
         manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
         source = (ROOT / "app" / "update_manager.py").read_text(encoding="utf-8")
