@@ -87,7 +87,7 @@ function spacingScalarValid(key,value,activeOnly=false){
  return value===null||(Number.isInteger(value)&&value>=lo&&value<=hi);
 }
 function spacingValid(key,value){
- if(/^spacing\.globalPreset\.[123]$/.test(key))return value===null||(spacingObject(value)&&Object.keys(value).length<=1000&&Object.entries(value).every(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
+ if(/^spacing\.globalPreset\.[123]$/.test(key))return value===null||(spacingObject(value)&&Object.keys(value).length<=1001&&(!Object.hasOwn(value,'name')||spacingProfileNameValid(value.name))&&Object.entries(value).filter(([k])=>k!=='name').length<=1000&&Object.entries(value).filter(([k])=>k!=='name').every(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
  const page=/^spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])$/.exec(key);
  if(page){
   const [,device,scope]=page;
@@ -126,7 +126,8 @@ function spacingGlobalSnapshot(values){
 function spacingGlobalApply(values,snapshot){
  if(!spacingValid(spacingGlobalProfileKey(1),snapshot)||snapshot===null)throw Error('全局布局方案无效');
  // Restore the entire layout (both devices), including removing overrides absent from the snapshot.
- return {...Object.fromEntries(Object.keys(spacingGlobalSnapshot(values)).map(k=>[k,null])),...snapshot};
+ const {name,...layout}=snapshot;
+  return {...Object.fromEntries(Object.keys(spacingGlobalSnapshot(values)).map(k=>[k,null])),...layout};
 }
 function spacingPageSnapshot(values,device,scope){
  return Object.fromEntries(spacingPages[scope].fields.map(f=>[f,spacingResolved(values,device,scope,f).value]).filter(([,v])=>v!==null));
@@ -382,7 +383,7 @@ function renderSpacingPreferences(){
  presetBar.append(presetHint,applyPreset);globalBody.append(globalCards,presetBar);drawBuiltins();
  const custom=el('section',undefined,'spacingCustomProfiles'),globalBar=el('div',undefined,'spacingProfileActions'),globalSlots=el('select'),globalHint=el('small',undefined,'muted');
  const customHead=sectionHead('自定义全局存档'),customBody=el('div',undefined,'spacingFoldBody');custom.append(customHead,fold(custom,'custom',customHead,customBody));
- const customName=slot=>'自定义 '+String.fromCharCode(64+Number(slot));
+ const customName=slot=>{const saved=spacingRead()[spacingGlobalProfileKey(slot)];return spacingProfileNameValid(saved?.name)?saved.name:'自定义 '+String.fromCharCode(64+Number(slot));};
  globalSlots.setAttribute('aria-label','自定义全局存档');
  const globalApply=button('应用整套布局',async()=>{
   const slot=spacingGlobalSlot,saved=spacingRead()[spacingGlobalProfileKey(slot)];
@@ -394,15 +395,29 @@ function renderSpacingPreferences(){
   globalSlots.replaceChildren();const values=spacingRead();
   for(let i=1;i<=3;i++){const saved=values[spacingGlobalProfileKey(i)];opt(globalSlots,String(i),customName(i)+(spacingObject(saved)?' · 已保存':' · 未保存'));}
   globalSlots.value=spacingGlobalSlot;
-  const saved=values[spacingGlobalProfileKey(spacingGlobalSlot)];globalApply.disabled=!spacingObject(saved);
-  globalHint.textContent=spacingObject(saved)?Object.keys(saved).length+' 项自定义参数':'尚未保存';
+  const saved=values[spacingGlobalProfileKey(spacingGlobalSlot)];globalApply.disabled=!spacingObject(saved);renameGlobal.disabled=!spacingObject(saved);
+  globalHint.textContent=spacingObject(saved)?Object.keys(saved).filter(k=>k!=='name').length+' 项自定义参数':'尚未保存';
  }
  globalSlots.onchange=()=>{spacingGlobalSlot=globalSlots.value;drawCustom();};
- globalBar.append(globalSlots,globalHint,button('保存整套布局',async()=>{
-  const slot=spacingGlobalSlot,k=spacingGlobalProfileKey(slot);
+ const saveGlobal=button('保存整套布局',async()=>{
+  const slot=spacingGlobalSlot,k=spacingGlobalProfileKey(slot),existing=spacingRead()[k],snapshot=spacingGlobalSnapshot(spacingRead());
   if(!await uiConfirm('将当前完整布局保存到「'+customName(slot)+'」？已有存档将被覆盖。',{title:'保存自定义布局',confirmText:'保存'}))return;
-  spacingSave({[k]:spacingGlobalSnapshot(spacingRead())});drawCustom();
- }),globalApply);
+  if(spacingProfileNameValid(existing?.name))snapshot.name=existing.name;
+  spacingSave({[k]:snapshot});drawCustom();
+ });
+ const renameGlobal=button('重命名',async()=>{
+  const slot=spacingGlobalSlot,k=spacingGlobalProfileKey(slot),saved=spacingRead()[k];if(!spacingObject(saved))return;
+  const current=spacingProfileNameValid(saved.name)?saved.name:'自定义 '+String.fromCharCode(64+Number(slot));
+  const name=await uiPrompt('存档名称',current,{title:'重命名全局存档',confirmText:'保存',maxLength:24});if(name===null)return;
+  const clean=name.trim();if(!spacingProfileNameValid(clean)){notice('名称不能为空，最多24个字符，且不能包含控制字符',true);return;}
+  const duplicate=[1,2,3].filter(n=>String(n)!==slot).some(n=>{
+   const other=spacingRead()[spacingGlobalProfileKey(n)],fallback='自定义 '+String.fromCharCode(64+n),otherName=spacingProfileNameValid(other?.name)?other.name:fallback;
+   return otherName.toLocaleLowerCase()===clean.toLocaleLowerCase();
+  });
+  if(duplicate){notice('其他全局存档已使用该名称，请使用其他名称',true);return;}
+  spacingSave({[k]:{...saved,name:clean}});drawCustom();notice('全局存档已重命名');
+ },'secondary spacingGlobalRename');
+ globalBar.append(globalSlots,globalHint,saveGlobal,renameGlobal,globalApply);
  customBody.append(globalBar);globalBody.append(custom);drawCustom();panel.append(globalPanel);
  const workspace=el('section',undefined,'spacingWorkspace'),bar=el('div',undefined,'spacingScopeBar'),scopeWrap=el('label',undefined,'spacingScopeControl'),scope=el('select'),devices=el('div',undefined,'spacingSegmented');
  const scopeTitle=el('span','设置范围','spacingControlLabel');scopeWrap.append(scopeTitle,scope);

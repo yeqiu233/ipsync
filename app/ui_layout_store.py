@@ -350,13 +350,24 @@ def _valid_spacing_scalar(key, value, active_only=False):
     return value is None or (type(value) is int and low <= value <= high)
 
 
+def _valid_spacing_profile_name(value):
+    return (
+        isinstance(value, str) and 0 < sum(2 if ord(char) > 0xFFFF else 1 for char in value) <= 24
+        and value == value.strip()
+        and not any(ord(char) < 32 or ord(char) == 127 for char in value)
+    )
+
+
 def valid_spacing_preference(key, value):
     if not isinstance(key, str):
         return False
     if re.fullmatch(r"spacing\.globalPreset\.[123]", key):
         return value is None or (
-            isinstance(value, dict) and len(value) <= 1000
-            and all(v is not None and _valid_spacing_scalar(k, v, True) for k, v in value.items())
+            isinstance(value, dict) and len(value) <= 1001
+            and ("name" not in value or _valid_spacing_profile_name(value["name"]))
+            and sum(k != "name" for k in value) <= 1000
+            and all(v is not None and _valid_spacing_scalar(k, v, True)
+                    for k, v in value.items() if k != "name")
         )
     page = re.fullmatch(r"spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])", key)
     if page:
@@ -364,10 +375,11 @@ def valid_spacing_preference(key, value):
         if scope not in _SPACING_SCOPES or scope.startswith("preset"):
             return False
         return value is None or (
-            isinstance(value, dict) and len(value) <= len(_SPACING_SCOPES[scope])
+            isinstance(value, dict) and len(value) <= len(_SPACING_SCOPES[scope]) + 1
+            and ("name" not in value or _valid_spacing_profile_name(value["name"]))
             and all(isinstance(f, str) and v is not None
                     and _valid_spacing_scalar(f"spacing.{device}.{scope}.{f}", v, True)
-                    for f, v in value.items())
+                    for f, v in value.items() if f != "name")
         )
     return _valid_spacing_scalar(key, value)
 

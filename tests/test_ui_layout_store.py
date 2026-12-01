@@ -147,6 +147,27 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             self.assertNotIn(g1, store.read()["settings"])
             self.assertEqual(store.read()["settings"][p2], {"rowGap": 9})
 
+    def test_named_layout_profiles_are_persisted_and_validated(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = DisplayPreferencesStore(Path(root) / "prefs.json")
+            global_key = "spacing.globalPreset.1"
+            page_key = "spacing.pagePreset.desktop.overview.1"
+            global_profile = {"spacing.desktop.global.moduleGap": 8, "name": "全局舒适布局"}
+            page_profile = {"rowGap": 6, "name": "概览紧凑布局"}
+            store.update({"action": "save", "changes": {global_key: global_profile, page_key: page_profile}})
+            self.assertEqual(store.read()["settings"][global_key], global_profile)
+            self.assertEqual(store.read()["settings"][page_key], page_profile)
+            for invalid in (
+                {global_key: {"name": ""}}, {global_key: {"name": " 名称 "}},
+                {global_key: {"name": "x" * 25}}, {global_key: {"name": "两行\n名称"}},
+                {page_key: {"rowGap": 6, "name": ""}}, {page_key: {"rowGap": 6, "name": "x" * 25}},
+                {page_key: {"rowGap": 6, "name": "标题\n名称"}},
+            ):
+                with self.assertRaises(ValueError):
+                    store.update({"action": "save", "changes": invalid})
+            self.assertEqual(store.read()["settings"][global_key], global_profile)
+            self.assertEqual(store.read()["settings"][page_key], page_profile)
+
     def test_module_geometry_is_validated_and_saved_with_layout_profiles(self):
         with tempfile.TemporaryDirectory() as root:
             store = DisplayPreferencesStore(Path(root) / "prefs.json")
