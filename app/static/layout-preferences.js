@@ -538,7 +538,7 @@ function renderSpacingPreferences(){
  const tools=el('section',undefined,'spacingManagement'),managementBody=el('div',undefined,'spacingManagementBody');
  tools.append(managementBody);
  const local=el('div',undefined,'spacingManagementCard'),copy=el('div',undefined,'spacingManagementCard');
- const localHead=sectionHead('当前范围独立方案'),localBody=el('div',undefined,'spacingFoldBody');local.append(localHead,fold(local,'local',localHead,localBody));
+ const localHead=sectionHead('当前范围独立方案'),localBody=el('div',undefined,'spacingFoldBody systemPrefBody');local.append(localHead,localBody);
  const slots=el('select');slots.setAttribute('aria-label','当前范围独立方案');
  const pageSlotLabel=i=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,i),name=p?.saved?.name;return (spacingProfileNameValid(name)?name:'方案 '+i)+(p?p.legacy?' · 旧版模板':' · 已保存':' · 未保存');};
  for(let i=1;i<=3;i++)opt(slots,String(i),pageSlotLabel(i));slots.value=spacingLocalSlot;slots.onchange=()=>{spacingLocalSlot=slots.value;syncLocal();};
@@ -560,7 +560,7 @@ function renderSpacingPreferences(){
    spacingSave({[k]:{...profile.saved,name:clean}});slots.selectedOptions[0].textContent=pageSlotLabel(slot);syncLocal();notice('布局方案已重命名');
   });
   localBar.append(slots,saveLocal,renameLocal,applyLocal);localBody.append(localBar);syncLocal();
- const copyHead=sectionHead('复制布局'),copyBody=el('div',undefined,'spacingFoldBody');copy.append(copyHead,fold(copy,'copy',copyHead,copyBody));
+ const copyHead=sectionHead('复制布局'),copyBody=el('div',undefined,'spacingFoldBody systemPrefBody');copy.append(copyHead,copyBody);
  const copies=el('div',undefined,'spacingControlBar'),dest=el('select');dest.setAttribute('aria-label','复制目标页面');
  for(const [v,p] of Object.entries(spacingPages))if(v!==spacingScope&&v!=='global'&&spacingIsPage(v))opt(dest,v,p.label);
  copies.append(dest,button('复制到此页面',async()=>{
@@ -568,7 +568,7 @@ function renderSpacingPreferences(){
   const values=spacingRead(),changes={};for(const f of fields)if(spacingPages[t].fields.includes(f)){const n=spacingResolved(values,spacingDevice,spacingScope,f).value;if(n!==null)changes[spacingKey(spacingDevice,t,f)]=n;}
   if(Object.keys(changes).length)update(changes);else notice('没有可复制的自定义参数');
  }));copyBody.append(copies);managementBody.append(local,copy);workBody.append(tools);panel.append(workspace);
- const danger=el('div',undefined,'spacingResetAll'),dangerHead=sectionHead('恢复全部布局默认'),dangerBody=el('div',undefined,'spacingFoldBody');danger.append(dangerHead,fold(danger,'reset',dangerHead,dangerBody));
+ const danger=el('div',undefined,'spacingResetAll'),dangerHead=sectionHead('恢复全部布局默认'),dangerBody=el('div',undefined,'spacingFoldBody systemPrefBody');danger.append(dangerHead,dangerBody);
  dangerBody.append(button('全部恢复',async()=>{if(await uiConfirm('清除两种设备的全部自定义间距、模块布局和方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger'));panel.append(danger);
  mount.append(panel);drawPreview();
 }

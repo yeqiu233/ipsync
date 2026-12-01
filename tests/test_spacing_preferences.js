@@ -123,6 +123,13 @@ async function studioRegression(){
  assert.ok(!studioWalk(management).some(n=>n.tag==='h3'&&n.textContent==='方案管理与复用'),'redundant wrapper title must be removed');
  const managementBody=studioWalk(management).find(n=>n.className==='spacingManagementBody');
  assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,2,'independent profiles and copy layout must remain grouped together');
+ for(const title of ['当前范围独立方案','复制布局','恢复全部布局默认']){
+  const heading=studioWalk(studioMount).find(n=>n.tag==='h3'&&n.textContent===title);assert.ok(heading,'missing section '+title);
+  const header=heading.parentElement.parentElement;
+  assert.ok(!header.children.some(n=>n.className.includes('systemPrefFold')),title+' must not have a collapse button');
+  const section=header.parentElement,body=section.children.find(n=>n.className.includes('spacingFoldBody'));
+  assert.ok(body&&!body.hidden,title+' content must stay visible');
+ }
  assert.ok(!studioWalk(management).some(n=>n.attrs['aria-controls']==='spacing-fold-management'),'redundant wrapper collapse control must be removed');
  studio.renderSpacingPreferences();
  const foldAgain=studioWalk(studioMount).find(n=>n.className==='secondary systemPrefFold');assert.equal(foldAgain.attrs['aria-expanded'],'false');foldAgain.click();assert.equal(foldAgain.textContent,'收起');assert.ok(!foldAgain.parentElement.parentElement.className.includes('systemPrefCollapsed'));
