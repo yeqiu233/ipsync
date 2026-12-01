@@ -122,7 +122,8 @@ async function studioRegression(){
  const management=studioWalk(workspaceBody).find(n=>n.className==='spacingManagement');assert.ok(management,'scheme actions must remain inside the page and module settings panel');
  assert.ok(!studioWalk(management).some(n=>n.tag==='h3'&&n.textContent==='方案管理与复用'),'redundant wrapper title must be removed');
  const managementBody=studioWalk(management).find(n=>n.className==='spacingManagementBody');
- assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,2,'independent profiles and copy layout must remain grouped together');
+ assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,3,'independent profiles, copy layout and restore must share one row');
+ assert.equal(managementBody.children[2].attrs['data-layout-card'],'restore');
  for(const title of ['当前范围独立方案','复制布局','恢复全部布局默认']){
   const heading=studioWalk(studioMount).find(n=>n.tag==='h3'&&n.textContent===title);assert.ok(heading,'missing section '+title);
   const header=heading.parentElement.parentElement;
