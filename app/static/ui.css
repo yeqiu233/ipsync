@@ -3105,3 +3105,14 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
  .spacingStudio .spacingManagement[data-layout-management="unified"]{padding:4px 8px 8px;gap:6px}
  .spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard{padding:8px 9px;gap:6px}
 }
+
+/* V1.13.31: remove excess vertical whitespace around the three layout cards. */
+.spacingStudio.spacingCompactStudio .spacingWorkspace>.spacingFoldBody{gap:3px}
+.spacingStudio.spacingCompactStudio .spacingEditorGrid{padding-bottom:0}
+.spacingStudio .spacingManagement[data-layout-management="unified"]{padding:0 12px 3px}
+@container spacing-editor (max-width:850px){
+ .spacingStudio .spacingManagement[data-layout-management="unified"]{padding:0 9px 3px}
+}
+@container spacing-editor (max-width:480px){
+ .spacingStudio .spacingManagement[data-layout-management="unified"]{padding:0 8px 3px}
+}
