@@ -422,7 +422,8 @@ def validate_display_preferences(values):
             valid = type(value) is bool
         elif isinstance(key, str) and _DISPLAY_KEY.fullmatch(key):
             if key.startswith("pageSize."):
-                valid = type(value) is int and value in _SYSTEM_CHOICES["pageSize"]
+                choices = (6, 10, 20, 50, 100) if key in ("pageSize.tasks.compact", "pageSize.dnsTasks.compact") else (15, 20, 50, 100) if key == "pageSize.server.connections.compact" else _SYSTEM_CHOICES["pageSize"]
+                valid = type(value) is int and value in choices
             elif key.startswith("page."):
                 valid = type(value) is int and 1 <= value <= 1000000
             elif key.startswith("textarea."):

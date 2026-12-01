@@ -101,6 +101,20 @@ for(const mode of ['compact','standard','relaxed']){
  assert.ok(!Object.hasOwn(builtinFns.spacingGlobalApply({'spacing.globalPreset.1':snapshot},snapshot),'spacing.globalPreset.1'));
 }
 assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.desktop.global.top'],4);
+const compactPreset=builtinFns.spacingBuiltinSnapshot('compact'),standardPreset=builtinFns.spacingBuiltinSnapshot('standard');
+assert.equal(compactPreset['spacing.desktop.global.navWidth'],standardPreset['spacing.desktop.global.navWidth']);
+const legacyCompact={...compactPreset,'spacing.desktop.global.navWidth':190,'spacing.mobile.global.navWidth':190};
+assert.ok(builtinFns.spacingBuiltinMatches(legacyCompact,'compact'));
+const compactTasks=f.spacingCSS(compactPreset,'desktop','tasksView');
+assert.ok(compactTasks.includes('min-height:40px!important'));
+assert.ok(compactTasks.includes('padding:5px 12px!important'));
+assert.ok(compactTasks.includes('padding-bottom:4px!important'));
+assert.ok(f.spacingCSS(legacyCompact,'desktop','overview').includes('--system-nav-width:218px'));
+assert.ok(!f.spacingCSS(standardPreset,'desktop','tasksView').includes('min-height:40px!important'));
+assert.ok(!f.spacingCSS({...compactPreset,'spacing.desktop.tasksView.cardPadding':9},'desktop','tasksView').includes('min-height:40px!important'));
+assert.ok(f.spacingCSS(compactPreset,'desktop','settingWebdav').includes('grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr))!important'));
+assert.ok(f.spacingCSS(compactPreset,'desktop','terminalSettings').includes('padding:0!important;gap:4px'));
+assert.ok(f.spacingCSS(compactPreset,'desktop','terminalHosts').includes('height:auto!important;padding-block:3px!important'));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
 async function studioRegression(){
