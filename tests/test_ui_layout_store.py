@@ -122,7 +122,7 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
                             {"spacing.mobile.unknown.rowGap": 4}, {"spacing.desktop.overviewSync.navWidth": 200}, {c: "4px"}):
                 with self.assertRaises(ValueError):
                     store.update({"action": "save", "changes": invalid})
-            self.assertEqual(store.read()["settings"], {a: 4, c: 8})
+            self.assertEqual(store.read()["settings"], {a: 4, c: 8, decimal: 8.5})
             store.update({"action": "reset"})
             self.assertEqual(store.read()["settings"], {})
 
