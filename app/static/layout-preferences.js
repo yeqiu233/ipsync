@@ -78,6 +78,7 @@ const spacingKey=(device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field;
 const spacingGlobalProfileKey=slot=>'spacing.globalPreset.'+slot;
 const spacingPageProfileKey=(device,scope,slot)=>'spacing.pagePreset.'+device+'.'+scope+'.'+slot;
 const spacingObject=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+function spacingProfileNameValid(value){return typeof value==='string'&&value.length>0&&value.length<=24&&value===value.trim()&&!/[\x00-\x1f\x7f]/.test(value);}
 const spacingIsPage=scope=>Object.hasOwn(spacingPages,scope)&&!scope.startsWith('preset');
 function spacingScalarValid(key,value,activeOnly=false){
  const m=/^spacing\.(desktop|mobile)\.([A-Za-z0-9]+)\.([A-Za-z0-9]+)$/.exec(key);
@@ -90,7 +91,7 @@ function spacingValid(key,value){
  const page=/^spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])$/.exec(key);
  if(page){
   const [,device,scope]=page;
-  return spacingIsPage(scope)&&(value===null||(spacingObject(value)&&Object.keys(value).length<=spacingPages[scope].fields.length&&Object.entries(value).every(([f,v])=>v!==null&&spacingScalarValid(spacingKey(device,scope,f),v,true))));
+  return spacingIsPage(scope)&&(value===null||(spacingObject(value)&&(!Object.hasOwn(value,'name')||spacingProfileNameValid(value.name))&&Object.entries(value).filter(([f])=>f!=='name').length<=spacingPages[scope].fields.length&&Object.entries(value).filter(([f])=>f!=='name').every(([f,v])=>spacingPages[scope].fields.includes(f)&&v!==null&&spacingScalarValid(spacingKey(device,scope,f),v,true))));
  }
  return spacingScalarValid(key,value);
 }
@@ -140,7 +141,7 @@ function spacingPageProfile(values,device,scope,slot){
 function spacingPageApply(device,scope,profile){
  if(!profile||!spacingValid(spacingPageProfileKey(device,scope,1),profile.saved))throw Error('页面布局方案无效');
  const changes=profile.legacy?{}:Object.fromEntries(spacingPages[scope].fields.map(f=>[spacingKey(device,scope,f),null]));
- for(const [f,v] of Object.entries(profile.saved))changes[spacingKey(device,scope,f)]=v;
+ for(const [f,v] of Object.entries(profile.saved))if(f!=='name')changes[spacingKey(device,scope,f)]=v;
  return changes;
 }
 function spacingResolved(values,device,scope,field){
@@ -464,15 +465,26 @@ function renderSpacingPreferences(){
  const tools=el('section',undefined,'spacingManagement'),local=el('div',undefined,'spacingManagementCard'),copy=el('div',undefined,'spacingManagementCard');
  const localHead=sectionHead('当前范围独立方案'),localBody=el('div',undefined,'spacingFoldBody');local.append(localHead,fold(local,'local',localHead,localBody));
  const slots=el('select');slots.setAttribute('aria-label','当前范围独立方案');
- const pageSlotLabel=i=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,i);return '方案 '+i+(p?p.legacy?' · 旧版模板':' · 已保存':' · 未保存');};
+ const pageSlotLabel=i=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,i),name=p?.saved?.name;return (spacingProfileNameValid(name)?name:'方案 '+i)+(p?p.legacy?' · 旧版模板':' · 已保存':' · 未保存');};
  for(let i=1;i<=3;i++)opt(slots,String(i),pageSlotLabel(i));slots.value=spacingLocalSlot;slots.onchange=()=>{spacingLocalSlot=slots.value;syncLocal();};
  const applyLocal=button('应用',()=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);if(!p){notice('该范围尚未保存方案');return;}update(spacingPageApply(spacingDevice,spacingScope,p));},'primary');
- function syncLocal(){applyLocal.disabled=!spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);}
- const localBar=el('div',undefined,'spacingControlBar');localBar.append(slots,button('保存',async()=>{
-  const slot=slots.value,k=spacingPageProfileKey(spacingDevice,spacingScope,slot);
-  if(!await uiConfirm('仅保存当前设备、当前设置范围到方案 '+slot+'？不会覆盖其他页面或全局方案。',{title:'保存独立布局',confirmText:'保存'}))return;
-  spacingSave({[k]:spacingPageSnapshot(spacingRead(),spacingDevice,spacingScope)});slots.selectedOptions[0].textContent=pageSlotLabel(slot);syncLocal();
- }),applyLocal);localBody.append(localBar);syncLocal();
+ function syncLocal(){const profile=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);applyLocal.disabled=!profile;renameLocal.disabled=!profile;}
+ const localBar=el('div',undefined,'spacingControlBar');
+  const saveLocal=button('保存',async()=>{
+   const slot=slots.value,k=spacingPageProfileKey(spacingDevice,spacingScope,slot),existing=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slot),snapshot=spacingPageSnapshot(spacingRead(),spacingDevice,spacingScope);
+   if(!await uiConfirm('仅保存当前设备、当前设置范围到「'+(existing?.saved?.name||'方案 '+slot)+'」？不会覆盖其他页面或全局方案。',{title:'保存独立布局',confirmText:'保存'}))return;
+   if(existing?.saved?.name)snapshot.name=existing.saved.name;
+   spacingSave({[k]:snapshot});slots.selectedOptions[0].textContent=pageSlotLabel(slot);syncLocal();
+  });
+  const renameLocal=button('重命名',async()=>{
+   const slot=slots.value,k=spacingPageProfileKey(spacingDevice,spacingScope,slot),profile=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slot);if(!profile)return;
+   const current=profile.saved.name||'方案 '+slot,name=await uiPrompt('布局方案名称',current,{title:'重命名独立布局',confirmText:'保存',maxLength:24});if(name===null)return;
+   const clean=name.trim();if(!spacingProfileNameValid(clean)){notice('名称不能为空，最多24个字符，且不能包含控制字符',true);return;}
+   const duplicate=[1,2,3].filter(n=>String(n)!==slot).some(n=>{const other=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,n);return other?.saved?.name?.toLocaleLowerCase()===clean.toLocaleLowerCase();});
+   if(duplicate){notice('当前范围已有同名方案，请使用其他名称',true);return;}
+   spacingSave({[k]:{...profile.saved,name:clean}});slots.selectedOptions[0].textContent=pageSlotLabel(slot);syncLocal();notice('布局方案已重命名');
+  });
+  localBar.append(slots,saveLocal,renameLocal,applyLocal);localBody.append(localBar);syncLocal();
  const copyHead=sectionHead('复制布局'),copyBody=el('div',undefined,'spacingFoldBody');copy.append(copyHead,fold(copy,'copy',copyHead,copyBody));
  const copies=el('div',undefined,'spacingControlBar'),dest=el('select');dest.setAttribute('aria-label','复制目标页面');
  for(const [v,p] of Object.entries(spacingPages))if(v!==spacingScope&&v!=='global'&&spacingIsPage(v))opt(dest,v,p.label);

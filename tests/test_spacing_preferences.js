@@ -13,7 +13,7 @@ assert.ok(f.spacingCSS(values,'desktop','overview').includes('--layout-overviewS
 assert.ok(!f.spacingCSS(values,'desktop','tasksView').includes('overviewSync'));
 console.log('spacing preferences regression passed');
 
-const profileFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingValid,spacingGlobalSnapshot,spacingGlobalApply,spacingPageSnapshot,spacingPageProfile,spacingPageApply,spacingGlobalProfileKey,spacingPageProfileKey};')(()=>({matches:false}));
+const profileFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingValid,spacingGlobalSnapshot,spacingGlobalApply,spacingPageSnapshot,spacingPageProfile,spacingPageApply,spacingGlobalProfileKey,spacingPageProfileKey,spacingProfileNameValid};')(()=>({matches:false}));
 const a='spacing.desktop.global.moduleGap',b='spacing.desktop.overviewSync.rowGap',c='spacing.mobile.qualityRank.rowGap',d='spacing.desktop.filesView.top';
 const first={[a]:4,[b]:0,[c]:8},second={[a]:12,[d]:6};
 const g1=profileFns.spacingGlobalProfileKey(1),g2=profileFns.spacingGlobalProfileKey(2),p1=profileFns.spacingPageProfileKey('desktop','overviewSync',1),p2=profileFns.spacingPageProfileKey('desktop','overviewDns',1);
@@ -30,8 +30,16 @@ assert.deepEqual(profileFns.spacingPageProfile(all,'desktop','overviewDns',1),{s
 assert.deepEqual(profileFns.spacingPageProfile(all,'desktop','qualityRank',1),{saved:{rowGap:5},legacy:true});
 assert.equal(profileFns.spacingPageProfile(all,'mobile','qualityRank',1),null);
 assert.deepEqual(profileFns.spacingPageApply('desktop','overviewSync',{saved:{rowGap:3},legacy:false}),{[b]:3,'spacing.desktop.overviewSync.rowPadding':null,'spacing.desktop.overviewSync.cardPadding':null,'spacing.desktop.overviewSync.moduleWidth':null,'spacing.desktop.overviewSync.moduleMinHeight':null,'spacing.desktop.overviewSync.rowMinHeight':null});
+assert.deepEqual(profileFns.spacingPageApply('desktop','overviewSync',{saved:{rowGap:3,name:'宽松概览'},legacy:false}),{[b]:3,'spacing.desktop.overviewSync.rowPadding':null,'spacing.desktop.overviewSync.cardPadding':null,'spacing.desktop.overviewSync.moduleWidth':null,'spacing.desktop.overviewSync.moduleMinHeight':null,'spacing.desktop.overviewSync.rowMinHeight':null});
 assert.ok(!profileFns.spacingValid(p1,{navWidth:250}));
 assert.ok(!profileFns.spacingValid(p1,{rowGap:true}));
+assert.ok(profileFns.spacingValid(p1,{rowGap:8,name:'概览宽松'}));
+assert.ok(!profileFns.spacingValid(p1,{rowGap:8,name:'  '}));
+assert.ok(!profileFns.spacingValid(p1,{rowGap:8,name:'x'.repeat(25)}));
+assert.ok(!profileFns.spacingValid(p1,{rowGap:8,name:'布局\n名称'}));
+assert.ok(!profileFns.spacingValid(p1,{rowGap:8,unknown:3}));
+assert.ok(profileFns.spacingProfileNameValid('概览宽松'));
+assert.ok(!profileFns.spacingProfileNameValid('  '));
 console.log('global and page layout profiles regression passed');
 
 const geometryFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS,spacingGridTemplate,spacingGlobalSnapshot,spacingGlobalApply,spacingPageSnapshot};')(()=>({matches:false}));
@@ -66,8 +74,8 @@ class StudioNode{
 }
 const studioWalk=n=>[n,...n.children.flatMap(studioWalk)],studioMount=new StudioNode('section');
 const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElement:tag=>new StudioNode(tag),body:new StudioNode('body'),head:new StudioNode('head'),getElementById:()=>({hidden:true})};
-const studioStorage={},studioQueued=[];
-const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},createLayoutRealPreview(){return {update(){}}},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,notice(){}};
+const studioStorage={},studioQueued=[];let studioPromptResult='概览宽松布局';
+const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},createLayoutRealPreview(){return {update(){}}},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,uiPrompt:async()=>studioPromptResult,notice(){}};
 const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingRead,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
 const builtinFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingBuiltinSnapshot,spacingBuiltinMatches,spacingValid,spacingGlobalApply};')(()=>({matches:false}));
 for(const mode of ['compact','standard','relaxed']){
@@ -112,6 +120,13 @@ async function studioRegression(){
  range.value='20';range.onchange();
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用整套布局').click();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,12);
+ const localSelect=studioWalk(studioMount).find(n=>n.tag==='select'&&n.attrs['aria-label']==='当前范围独立方案');
+ const rename=studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='重命名');assert.equal(rename.disabled,false);await rename.click();
+ assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].name,'概览宽松布局');
+ assert.equal(studioWalk(localSelect).find(n=>n.tag==='option'&&n.value==='1').textContent,'概览宽松布局 · 已保存');
+ const allSettings=JSON.parse(studioStorage['ipsync.spacing.v1']);allSettings['spacing.pagePreset.desktop.overview.2']={top:4,name:'另一个方案'};studioStorage['ipsync.spacing.v1']=JSON.stringify(allSettings);localSelect.value='2';studioPromptResult='概览宽松布局';await rename.click();
+ assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.2'].name,'另一个方案','duplicate names must be rejected');localSelect.value='1';
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].name,'概览宽松布局','saving must preserve the custom name');
  await studioWalk(studioMount).find(n=>n.className==='spacingProfileCard'&&n.dataset.density==='compact').click();
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用内置布局').click();
  assert.equal(studio.spacingRead()['spacing.desktop.global.top'],4);
