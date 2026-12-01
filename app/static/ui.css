@@ -3082,23 +3082,25 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 }
 
 /* V1.13.29: keep layout profile actions and reset in one compact management area. */
-.spacingStudio .spacingManagementUnified{gap:8px;padding:9px 12px}
-.spacingStudio .spacingManagementUnified .spacingManagementBody{gap:8px}
-.spacingStudio .spacingManagementUnified .spacingManagementCard{gap:7px;padding:9px 11px}
-.spacingStudio .spacingManagementUnified .spacingManagementCard>.spacingSectionHead{align-items:center}
-.spacingStudio .spacingManagementUnified .spacingManagementCard .spacingControlBar{gap:6px}
-.spacingStudio .spacingManagementUnified .spacingManagementCard select{min-height:32px}
+.spacingStudio .spacingManagement[data-layout-management="unified"]{gap:8px;padding:9px 12px}
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementBody{gap:8px}
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard{gap:7px;padding:9px 11px}
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard>.spacingSectionHead{align-items:center}
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard .spacingControlBar{gap:6px}
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard select{min-height:32px}
 .spacingStudio .spacingRestoreRow{display:flex;align-items:center;justify-content:space-between;gap:14px;min-width:0;padding:8px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
-.spacingStudio .spacingRestoreCopy{display:grid;gap:2px;min-width:0}
-.spacingStudio .spacingRestoreTitle{font-size:calc(12px * var(--system-font-scale,1));font-weight:650;line-height:1.4}
-.spacingStudio .spacingRestoreDescription{font-size:calc(10px * var(--system-font-scale,1));line-height:1.45;color:var(--muted);margin:0}
-.spacingStudio .spacingRestoreRow>button{flex:none;min-height:31px;padding:5px 11px;margin:0}
+.spacingStudio .spacingRestoreRow>.spacingSectionHead{flex:1;align-items:center;min-width:0}
+.spacingStudio .spacingRestoreRow>.spacingSectionHead h3{font-size:calc(12px * var(--system-font-scale,1));font-weight:650;line-height:1.4}
+.spacingStudio .spacingRestoreRow>.spacingSectionHead p{font-size:calc(10px * var(--system-font-scale,1));line-height:1.45;color:var(--muted);margin-top:2px}
+.spacingStudio .spacingRestoreActions{display:flex;align-items:center;justify-content:flex-end;flex:none;min-width:0;margin:0;padding:0}
+.spacingStudio .spacingRestoreActions>button{flex:none;min-height:31px;padding:5px 11px;margin:0}
 @container spacing-editor (max-width:850px){
- .spacingStudio .spacingManagementUnified .spacingManagementBody{grid-template-columns:1fr}
+ .spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementBody{grid-template-columns:1fr}
 }
 @container spacing-editor (max-width:480px){
- .spacingStudio .spacingManagementUnified{padding:8px;gap:7px}
+ .spacingStudio .spacingManagement[data-layout-management="unified"]{padding:8px;gap:7px}
  .spacingStudio .spacingRestoreRow{align-items:flex-start;gap:8px;padding:9px;flex-wrap:wrap}
- .spacingStudio .spacingRestoreCopy{flex:1 1 100%}
+ .spacingStudio .spacingRestoreRow>.spacingSectionHead{flex:1 1 100%}
+ .spacingStudio .spacingRestoreActions{width:100%}
  .spacingStudio .spacingRestoreRow>button{margin-left:auto}
 }
