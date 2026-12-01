@@ -3059,3 +3059,24 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .spacingStudio .layoutPreviewControls button[aria-pressed=true]{border-color:var(--primary);color:var(--primary)}
 /* V1.13.26：方案管理保留功能卡片，移除重复的外层标题区域。 */
 .spacingStudio .spacingManagement{gap:0;padding:0;border:0;background:transparent}
+
+/* V1.13.27：布局编辑器紧凑排版，屏幕预览完整适配可视区域。 */
+#layoutPreferences>.spacingCompactStudio{gap:5px}
+#layoutPreferences .spacingCompactStudio .spacingGlobalProfiles{padding:7px 10px;gap:5px}
+.spacingCompactStudio .spacingScopeBar{padding:4px 10px 0;gap:8px}
+.spacingCompactStudio .spacingEditTabs{padding:0 10px 5px}
+.spacingCompactStudio .spacingEditorGrid{gap:6px;padding:0 10px 5px}
+.spacingCompactStudio .spacingFields{gap:5px}
+.spacingCompactStudio .spacingFieldGroup>.spacingSectionHead{padding:5px 8px}
+.spacingCompactStudio .spacingFieldGroupBody{gap:4px;padding:5px}
+.spacingStudio.spacingCompactStudio .spacingFieldGroupBody>.spacingField{padding:4px 7px;gap:5px}
+.spacingCompactStudio .spacingManagement{margin-top:0;padding:5px 9px;gap:4px}
+.spacingCompactStudio .spacingManagementBody{gap:6px}
+.spacingCompactStudio .spacingManagementCard{padding:6px 9px;gap:5px}
+.spacingCompactStudio .spacingControlBar{gap:5px}
+.spacingCompactStudio .layoutPreviewStage{height:min(56dvh,640px);max-height:none;overflow:hidden;display:flex;align-items:flex-start;justify-content:center}
+.spacingCompactStudio .layoutPreviewExpanded .layoutPreviewStage{height:auto;max-height:none;overflow:hidden}
+@container spacing-editor (max-width:850px){
+ .spacingCompactStudio .spacingEditorGrid{padding:0 8px 5px;gap:6px}
+ .spacingCompactStudio .spacingManagementBody{gap:6px}
+}

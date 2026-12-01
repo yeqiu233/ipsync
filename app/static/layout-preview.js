@@ -10,7 +10,7 @@ const layoutPreviewDiagonals={desktop:[13.3,14,15.6,16,17.3,21.5,23.8,24,25,27,2
 const layoutPreviewReferenceInches={desktop:32,mobile:7.2};
 const layoutPreviewScales=[100,125,150,175,200,225,250,300];
 const layoutPreviewBrowserScales=[50,67,75,80,90,100,110,125,150,175,200];
-const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,systemScale:125,zoom:'auto'},mobile:{size:'normal',width:390,height:844,systemScale:100,zoom:'auto'}};
+const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,systemScale:125,zoom:'physical'},mobile:{size:'normal',width:390,height:844,systemScale:100,zoom:'physical'}};
 const layoutPreviewStorage='ipsync.layoutPreview.v1';
 function layoutPreviewNormalize(device,value={}){
  const base=layoutPreviewDefaults[device],v=value&&typeof value==='object'?value:{};
@@ -54,6 +54,12 @@ function layoutPreviewGeometry(device,state,availableWidth,availableHeight=Infin
  const previewScale=p.zoom==='physical'?referencePixelsPerInch*physical.diagonal/Math.hypot(v.physicalWidth,v.physicalHeight):p.zoom==='auto'?Math.min(1,availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):Number(p.zoom)/100;
  // Keep the displayed monitor size constant when DPI changes, but reflow its contents.
  return {...v,...physical,previewScale,transformX:v.physicalWidth/v.width*previewScale,transformY:v.physicalHeight/v.height*previewScale,displayWidth:Math.ceil(v.physicalWidth*previewScale),displayHeight:Math.ceil(v.physicalHeight*previewScale)};
+}
+function layoutPreviewChromeViewport(screenInfo,outer,inner){
+ const width=Math.round(Number(screenInfo?.availWidth||screenInfo?.width)),height=Math.round(Number(screenInfo?.availHeight||screenInfo?.height));
+ const chromeWidth=Math.max(0,Math.round(Number(outer?.width)-Number(inner?.width))),chromeHeight=Math.max(0,Math.round(Number(outer?.height)-Number(inner?.height)));
+ if(!Number.isFinite(width)||!Number.isFinite(height)||width<1||height<1)return null;
+ return {width:Math.max(1,width-chromeWidth),height:Math.max(1,height-chromeHeight)};
 }
 function layoutPreviewDetected(device,screenInfo,dpr){
  const w=Math.round(Number(screenInfo?.width)),h=Math.round(Number(screenInfo?.height));
@@ -325,7 +331,7 @@ function layoutPreviewRank(doc,win,values,device,height,live){
 }
 function createLayoutRealPreview(container,scope,device){
  if(layoutPreviewDispose)layoutPreviewDispose();
- let state=layoutPreviewState(device),target=layoutPreviewTarget(scope,layoutPreviewLastPage),values=spacingRead(),live={nodes:{},countries:[],total:0},actualViewport=false,loaded=false,revision=0,disposed=false,observer=null,raf=0;
+ let state=layoutPreviewState(device),target=layoutPreviewTarget(scope,layoutPreviewLastPage),values=spacingRead(),live={nodes:{},countries:[],total:0},actualViewport=null,loaded=false,revision=0,disposed=false,observer=null,raf=0;
  const box=el('div',undefined,'layoutRealPreview'),bar=el('div',undefined,'layoutPreviewControls'),size=el('select'),diagonalSelect=el('select'),systemScale=el('select'),browserScale=el('select'),zoom=el('select'),stage=el('div',undefined,'layoutPreviewStage'),holder=el('div',undefined,'layoutPreviewScaled'),iframe=el('iframe'),status=el('p','正在加载页面模板…','muted layoutPreviewMessage'),dimension=el('small','','muted layoutPreviewDimensions');
  function option(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
  iframe.title='只读真实页面样式预览';iframe.setAttribute('sandbox','allow-same-origin');iframe.setAttribute('referrerpolicy','no-referrer');iframe.setAttribute('tabindex','-1');iframe.setAttribute('aria-hidden','true');
@@ -376,12 +382,15 @@ function createLayoutRealPreview(container,scope,device){
  const esc=e=>{if(e.key==='Escape'&&portal)closeFull();};
  document.addEventListener('keydown',esc);
  function labeled(label,control){const wrap=el('label',undefined,'layoutPreviewControl');wrap.append(el('span',label,'layoutPreviewControlLabel'),control);return wrap;}
- bar.append(labeled('屏幕尺寸',diagonalSelect),labeled(device==='desktop'?'显示器分辨率':'移动端逻辑尺寸',size));if(device==='desktop')bar.append(labeled('系统显示缩放（DPI）',systemScale));const currentViewportButton=button('当前浏览器视口',()=>{actualViewport=!actualViewport;currentViewportButton.setAttribute('aria-pressed',String(actualViewport));resize();},'secondary');
+ bar.append(labeled('屏幕尺寸',diagonalSelect),labeled(device==='desktop'?'显示器分辨率':'移动端逻辑尺寸',size));if(device==='desktop')bar.append(labeled('系统显示缩放（DPI）',systemScale));const currentViewportButton=button('当前浏览器视口',()=>{
+  actualViewport=actualViewport?null:layoutPreviewChromeViewport(window.screen,{width:window.outerWidth,height:window.outerHeight},{width:window.innerWidth,height:window.innerHeight});
+  currentViewportButton.setAttribute('aria-pressed',String(!!actualViewport));resize();
+ },'secondary');
  currentViewportButton.setAttribute('aria-pressed','false');
- function leaveActualViewport(){actualViewport=false;currentViewportButton.setAttribute('aria-pressed','false');}
- const viewportResize=()=>{if(actualViewport)resize();};window.addEventListener('resize',viewportResize);
+ function leaveActualViewport(){actualViewport=null;currentViewportButton.setAttribute('aria-pressed','false');}
+ const viewportResize=()=>{if(actualViewport)actualViewport=layoutPreviewChromeViewport(window.screen,{width:window.outerWidth,height:window.outerHeight},{width:window.innerWidth,height:window.innerHeight});if(actualViewport)resize();};window.addEventListener('resize',viewportResize);
  bar.append(labeled('浏览器缩放',browserScale),labeled('预览显示缩放',zoom),currentViewportButton,button('当前设备',()=>{leaveActualViewport();const d=layoutPreviewDetected(device,window.screen,window.devicePixelRatio);if(!d){notice('当前设备尺寸与所选设备类型不匹配');return;}state=layoutPreviewNormalize(device,{...state,...d,browserScale:100});size.value=state.size;systemScale.value=String(state.systemScale);browserScale.value=String(state.browserScale);width.value=state.width;height.value=state.height;custom.hidden=state.size!=='custom';remember();resize();},'secondary'),button('刷新数据',()=>build(),'secondary'),full);box.insertBefore(custom,dimension);box.insertBefore(diagonalCustom,dimension);container.append(box);
- function previewGeometry(){return layoutPreviewGeometry(device,state,Math.max(1,stage.clientWidth||320),portal&&stage.clientHeight?stage.clientHeight:Infinity,actualViewport?{width:window.innerWidth,height:window.innerHeight}:null);}
+ function previewGeometry(){return layoutPreviewGeometry(device,state,Math.max(1,stage.clientWidth||320),portal&&stage.clientHeight?stage.clientHeight:Infinity,actualViewport);}
  function resize(){
   if(disposed)return;
   const g=previewGeometry();

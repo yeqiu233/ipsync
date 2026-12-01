@@ -176,7 +176,7 @@ studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
 
 // The iframe gets real CSS pixel dimensions; visual zoom never changes them.
 const previewSource=fs.readFileSync(path.join(__dirname,'../app/static/layout-preview.js'),'utf8');
-const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,layoutPreviewDetected,lpRealRankRows,lpEscape};')(f.spacingPages);
+const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,layoutPreviewDetected,layoutPreviewChromeViewport,lpRealRankRows,lpEscape};')(f.spacingPages);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{}),[2560,1440]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'fhd',zoom:'25'}),[1920,1080]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'uhd',zoom:'100'}),[3840,2160]);
@@ -184,7 +184,11 @@ assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{}),[390,844]);
 assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'large'}),[430,932]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'custom',width:1680,height:1050}),[1680,1050]);
 assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'custom',width:999,height:800}),[390,800]);
-assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'auto');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'physical');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).browserScale,100);
+assert.deepEqual(previewFns.layoutPreviewChromeViewport({availWidth:1920,availHeight:1040},{width:1920,height:1080},{width:1920,height:969}),{width:1920,height:929});
+assert.deepEqual(previewFns.layoutPreviewChromeViewport({width:2560,height:1440},{width:1600,height:900},{width:1584,height:789}),{width:2544,height:1329});
+assert.equal(previewFns.layoutPreviewChromeViewport({}, {}, {}),null);
 assert.equal(previewFns.layoutPreviewTarget('overviewSync'),'overview');
 assert.equal(previewFns.layoutPreviewTarget('qualityRank'),'quality');
 assert.equal(previewFns.layoutPreviewTarget('global','dnsView'),'dnsView');
@@ -236,6 +240,9 @@ assert.equal(fit.width,2048);
 assert.equal(fit.displayWidth,256);
 assert.equal(fit.displayHeight,144);
 assert.equal(fit.previewScale,.1);
+const physicalFit=geo('desktop',{size:'qhd',systemScale:125,diagonal:27,zoom:'physical'},512,288);
+assert.ok(physicalFit.displayWidth<=512&&physicalFit.displayHeight<=288,'physical comparison must fit both axes without a scroll bar');
+assert.equal(physicalFit.width,2048);assert.equal(physicalFit.height,1152);
 assert.equal(geo('desktop',{size:'qhd',systemScale:125,zoom:'100'},320).width,2048);
 console.log('system DPI and independent preview zoom regression passed');
 
@@ -282,4 +289,5 @@ assert.equal(current.width,1536);assert.equal(current.height,804);assert.equal(c
 assert.ok(previewSource.includes("'data-system-density'"));
 assert.ok(previewSource.includes("live.root"));
 assert.ok(previewSource.includes("layoutPreviewNavigation(doc,viewport.width"));
+assert.ok(previewSource.includes("layoutPreviewChromeViewport(window.screen"));
 console.log('viewport, density and real-root parity regression passed');
