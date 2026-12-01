@@ -110,6 +110,13 @@ async function studioRegression(){
  assert.ok(fold.parentElement.parentElement.className.includes('systemPrefCollapsed'));
  const foldBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-global');assert.equal(foldBody.hidden,true);
  const badge=studioWalk(studioMount).find(n=>n.className==='spacingSaveBadge');assert.equal(badge.tag,'span');assert.equal(badge.children[1].textContent,'已保存');
+ const workspaceBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-workspace');
+ const management=studioWalk(workspaceBody).find(n=>n.className==='spacingManagement');assert.ok(management,'scheme management must be inside the page and module settings panel');
+ assert.ok(studioWalk(management).some(n=>n.tag==='h3'&&n.textContent==='方案管理与复用'));
+ const managementBody=studioWalk(management).find(n=>n.id==='spacing-fold-management');
+ assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,2,'independent profiles and copy layout must be grouped together');
+ const managementFold=studioWalk(management).find(n=>n.attrs['aria-controls']==='spacing-fold-management');assert.equal(managementFold.textContent,'收起');
+ managementFold.click();assert.equal(managementBody.hidden,true);managementFold.click();assert.equal(managementBody.hidden,false);
  studio.renderSpacingPreferences();
  const foldAgain=studioWalk(studioMount).find(n=>n.className==='secondary systemPrefFold');assert.equal(foldAgain.attrs['aria-expanded'],'false');foldAgain.click();assert.equal(foldAgain.textContent,'收起');assert.ok(!foldAgain.parentElement.parentElement.className.includes('systemPrefCollapsed'));
  const groupBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-group.top');
