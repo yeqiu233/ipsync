@@ -535,8 +535,7 @@ function renderSpacingPreferences(){
  }
  const remaining=visibleFields.filter(f=>!grouped.has(f));if(remaining.length){const group=el('section',undefined,'spacingFieldGroup'),head=sectionHead('其他参数'),body=el('div',undefined,'spacingFieldGroupBody');group.append(head,fold(group,'group.other',head,body));for(const f of remaining)addField(f,body);list.append(group);}
  editor.append(preview,left);workBody.append(editor);
- const tools=el('section',undefined,'spacingManagement'),managementBody=el('div',undefined,'spacingManagementBody');
- tools.append(managementBody);
+ const tools=el('section',undefined,'spacingManagement spacingManagementUnified'),managementBody=el('div',undefined,'spacingManagementBody');
  const local=el('div',undefined,'spacingManagementCard'),copy=el('div',undefined,'spacingManagementCard');
  const localHead=sectionHead('当前范围独立方案'),localBody=el('div',undefined,'spacingFoldBody systemPrefBody');local.append(localHead,localBody);
  const slots=el('select');slots.setAttribute('aria-label','当前范围独立方案');
@@ -567,9 +566,11 @@ function renderSpacingPreferences(){
   const t=dest.value;if(!t||!await uiConfirm('复制到「'+spacingPages[t].label.trim()+'」？仅覆盖共同支持的自定义字段。',{title:'复制布局',confirmText:'复制'}))return;
   const values=spacingRead(),changes={};for(const f of fields)if(spacingPages[t].fields.includes(f)){const n=spacingResolved(values,spacingDevice,spacingScope,f).value;if(n!==null)changes[spacingKey(spacingDevice,t,f)]=n;}
   if(Object.keys(changes).length)update(changes);else notice('没有可复制的自定义参数');
- }));copyBody.append(copies);managementBody.append(local,copy);workBody.append(tools);panel.append(workspace);
- const danger=el('div',undefined,'spacingResetAll'),dangerHead=sectionHead('恢复全部布局默认'),dangerBody=el('div',undefined,'spacingFoldBody systemPrefBody');danger.append(dangerHead,dangerBody);
- dangerBody.append(button('全部恢复',async()=>{if(await uiConfirm('清除两种设备的全部自定义间距、模块布局和方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger'));panel.append(danger);
+ }));copyBody.append(copies);managementBody.append(local,copy);tools.append(managementBody);
+ const restore=el('div',undefined,'spacingRestoreRow'),restoreCopy=el('div',undefined,'spacingRestoreCopy');
+ restoreCopy.append(el('strong','恢复全部布局默认','spacingRestoreTitle'),el('p','清除两种设备的自定义间距、模块布局和已保存方案；其他系统设置不受影响。','spacingRestoreDescription'));
+ const restoreButton=button('全部恢复',async()=>{if(await uiConfirm('清除两种设备的全部自定义间距、模块布局和方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger');
+ restore.append(restoreCopy,restoreButton);tools.append(restore);workBody.append(tools);panel.append(workspace);
  mount.append(panel);drawPreview();
 }
 window.addEventListener('ipSharedDisplayLoaded',()=>{spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
