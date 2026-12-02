@@ -490,7 +490,11 @@ function spacingEnsureCompactDefault(){
   if(!Object.hasOwn(values,key)||legacyPreset&&key.startsWith('spacing.desktop.global.'))changes[key]=value;
  }
  for(const key of Object.keys(values)){
-  if(key.startsWith('spacing.mobile.')||/^spacing\\.globalPreset\\.[123]$/.test(key)||/^spacing\\.pagePreset\\.mobile\\./.test(key)||/^spacing\\.pagePreset\\.desktop\\.global\\.[123]$/.test(key))changes[key]=null;
+  const slot=key.slice(key.lastIndexOf('.')+1);
+  if(key.startsWith('spacing.mobile.')||
+     key.startsWith('spacing.globalPreset.')&&['1','2','3'].includes(slot)||
+     key.startsWith('spacing.pagePreset.mobile.')||
+     key.startsWith('spacing.pagePreset.desktop.global.')&&['1','2','3'].includes(slot))changes[key]=null;
  }
  if(Object.keys(changes).length)spacingSave(changes);
  return Object.keys(changes).length;
