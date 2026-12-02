@@ -46,6 +46,17 @@ assert.ok(terminalManual.includes('.termHostTableWrap tbody tr button{height:35p
 const logManual=f.spacingCSS({'spacing.desktop.logsView.rowPadX':14.5,'spacing.desktop.logsView.headingActionHeight':34},'desktop','logsView');
 assert.ok(logManual.includes('.logDataTable tbody tr td{padding-inline:14.5px!important}'));
 assert.ok(logManual.includes('.pageHead > button{height:34px!important}'));
+const settingsManual=f.spacingCSS({
+ 'spacing.desktop.settingMonitor.modulePadX':20,'spacing.desktop.settingMonitor.headingTitleSize':18,
+ 'spacing.desktop.settingMonitor.cardY':17,'spacing.desktop.settingMonitor.cardPaddingX':22,
+ 'spacing.desktop.settingMonitor.cardPaddingY':13,'spacing.desktop.settingMonitor.cardRadius':14,
+ 'spacing.desktop.settingMonitor.cardBorderWidth':2
+},'desktop','settingMonitor');
+assert.ok(settingsManual.includes('#monitorTool{padding-inline:20px!important}'),'settings module frame padding must apply');
+assert.ok(settingsManual.includes('.monitorTopGrid{')&&settingsManual.includes('row-gap:17px!important'),'setting grid vertical gap must apply');
+assert.ok(settingsManual.includes(':is(.systemPrefCard,.configCard,.monitorSettingsCard')&&settingsManual.includes('padding-inline:22px!important'),'all settings card families must receive manual horizontal padding');
+assert.ok(settingsManual.includes('border-radius:14px!important')&&settingsManual.includes('border-width:2px!important'),'settings card radius and border controls must apply');
+assert.ok(settingsManual.includes(':is(h2,h3){font-size:18px!important}'),'settings heading controls must include h3 headings');
 console.log('spacing preferences regression passed');
 
 const compactBuiltin=f.spacingBuiltinSnapshot('compact'),standardBuiltin=f.spacingBuiltinSnapshot('standard'),relaxedBuiltin=f.spacingBuiltinSnapshot('relaxed');
@@ -359,6 +370,14 @@ assert.equal(fit.width,2048);
 assert.equal(fit.displayWidth,256);
 assert.equal(fit.displayHeight,144);
 assert.equal(fit.previewScale,.1);
+const fill=geo('desktop',{size:'fhd',systemScale:100,zoom:'auto'},2560,1440);
+assert.equal(fill.previewScale,4/3,'automatic preview should use spare space to enlarge the real page');
+assert.equal(fill.displayWidth,2560);assert.equal(fill.displayHeight,1440);
+const actualFill=geo('desktop',{zoom:'auto'},2000,1000,{width:1000,height:500});
+assert.equal(actualFill.previewScale,2,'current browser viewport should scale to fill the preview stage');
+assert.equal(actualFill.displayWidth,2000);assert.equal(actualFill.displayHeight,1000);
+assert.ok(previewSource.includes("layoutPreviewFitMigration='ipsync.layoutPreview.fit.v2'"));
+assert.ok(previewSource.includes("localStorage.getItem(layoutPreviewFitMigration)!=='2'"));
 const physicalFit=geo('desktop',{size:'qhd',systemScale:125,diagonal:27,zoom:'physical'},512,288);
 assert.ok(physicalFit.displayWidth<=512&&physicalFit.displayHeight<=288,'physical comparison must fit both axes without a scroll bar');
 assert.equal(physicalFit.width,2048);assert.equal(physicalFit.height,1152);
