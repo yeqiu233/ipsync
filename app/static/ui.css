@@ -3140,7 +3140,7 @@ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel
 }
 /* V1.13.38: reduce compact overview status module headers and column headings. */
 body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{
- padding:7px 12px!important;gap:6px!important;min-height:0!important;align-items:center
+ padding:5px 10px!important;gap:6px!important;min-height:0!important;align-items:center
 }
 body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading h2{
  font-size:calc(15px * var(--system-font-scale,1))!important;line-height:1.2!important
@@ -3158,7 +3158,7 @@ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel
  min-height:28px!important;padding-block:5px!important;line-height:1.25!important;font-size:calc(11px * var(--system-font-scale,1))!important;align-items:center
 }
 @media(max-width:680px){
- body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:6px 10px!important;gap:5px!important}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:4px 8px!important;gap:5px!important}
  body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeadingActions :is(button,a){height:28px!important;min-height:28px!important;padding:3px 8px!important}
  body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusGroup,#dnsStatusGroup) .tableHead{min-height:26px!important;padding-block:4px!important}
 }
