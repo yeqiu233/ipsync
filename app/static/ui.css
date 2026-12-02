@@ -3116,3 +3116,25 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 @container spacing-editor (max-width:480px){
  .spacingStudio .spacingManagement[data-layout-management="unified"]{padding:0 8px 3px}
 }
+
+/* V1.13.35: restore standard-height overview headers while keeping compact status cards viewport-friendly. */
+body[data-spacing-preset="compact"][data-spacing-active="overview"] main{padding-bottom:4px!important}
+body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel{gap:4px!important;margin-bottom:4px!important}
+body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel>.statusModule{margin-bottom:0!important}
+body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:15px 20px!important;gap:12px}
+body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusGroup,#dnsStatusGroup) .tableHead{padding-block:12px!important}
+body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#statusList,#dnsStatusList){gap:4px!important;padding:0 6px 4px!important}
+@media(min-width:851px){
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#statusList,#dnsStatusList)>.stateRow{min-height:48px!important;padding-block:4px!important;align-items:center}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel .stateName>div{display:grid;grid-template-columns:max-content minmax(0,1fr);align-content:center;align-items:center;column-gap:9px;row-gap:1px;min-width:0}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel .stateName>div>strong{grid-column:1/-1;line-height:1.25}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel .stateName>div>p.muted{margin:0!important;line-height:1.25;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel .stateName>div>.errorText{grid-column:1/-1;white-space:normal}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel .stateRow>.actions{gap:4px}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel .stateRow>.actions button{min-height:28px;padding-block:3px;font-size:calc(11px * var(--system-font-scale,1))}
+}
+@media(max-width:680px){
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:12px 14px!important;gap:8px}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel{margin-bottom:4px!important}
+ body[data-spacing-preset="compact"][data-spacing-active="overview"] main{padding-bottom:max(4px,env(safe-area-inset-bottom,0px))!important}
+}

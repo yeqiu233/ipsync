@@ -121,6 +121,16 @@ function spacingBuiltinMatches(values,mode){
  const a=spacingGlobalSnapshot(values),b=spacingBuiltinSnapshot(mode);
  return Object.keys(a).length===Object.keys(b).length&&Object.entries(b).every(([k,v])=>a[k]===v);
 }
+// Detect the selected built-in density from shared global values only.
+// Per-page custom spacing remains independent and does not disable compact-page refinements.
+function spacingBuiltinGlobalMatches(values,mode){
+ const snapshot=spacingBuiltinSnapshot(mode),keys=Object.keys(snapshot).filter(k=>k.includes('.global.'));
+ return keys.length===34&&keys.every(k=>values[k]===snapshot[k]);
+}
+function spacingDetectedBuiltin(values){
+ for(const mode of ['compact','standard','relaxed'])if(spacingBuiltinGlobalMatches(values,mode))return mode;
+ return 'custom';
+}
 function spacingGlobalSnapshot(values){
  return Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
 }
@@ -361,6 +371,7 @@ function spacingRefresh(draft={}){
  const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop';
  if(!spacingStyle){spacingStyle=document.createElement('style');spacingStyle.id='customSpacingRules';document.head.append(spacingStyle);}
  document.body.dataset.spacingActive=scope;
+ document.body.dataset.spacingPreset=spacingDetectedBuiltin(spacingRead());
  const css=spacingCSS({...spacingRead(),...draft},device,scope);if(spacingStyle.textContent!==css)spacingStyle.textContent=css;
  scheduleQualityRank();
 }

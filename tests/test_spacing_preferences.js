@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../app/static/layout-preferences.js'),'utf8');
-const f=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS};')(()=>({matches:false}));
+const f=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS,spacingBuiltinSnapshot,spacingBuiltinGlobalMatches,spacingDetectedBuiltin};')(()=>({matches:false}));
 const values={'spacing.desktop.global.moduleGap':4,'spacing.desktop.overview.rowGap':6,'spacing.desktop.overviewSync.rowGap':0,'spacing.mobile.overviewSync.rowGap':8};
 assert.equal(f.spacingCSS({},'desktop','overview'),'');
 assert.equal(f.spacingResolved(values,'desktop','overviewSync','rowGap').value,0);
@@ -20,6 +20,14 @@ assert.ok(adaptive.includes('clamp(var(--layout-overviewDns-rowPadding),calc(var
 assert.ok(adaptive.includes('stateName > div'));
 assert.ok(!f.spacingCSS({},'desktop','overview').includes('clamp('));
 console.log('spacing preferences regression passed');
+
+const compactBuiltin=f.spacingBuiltinSnapshot('compact'),standardBuiltin=f.spacingBuiltinSnapshot('standard'),relaxedBuiltin=f.spacingBuiltinSnapshot('relaxed');
+assert.equal(f.spacingDetectedBuiltin(compactBuiltin),'compact');
+assert.equal(f.spacingDetectedBuiltin(standardBuiltin),'standard');
+assert.equal(f.spacingDetectedBuiltin(relaxedBuiltin),'relaxed');
+assert.equal(f.spacingDetectedBuiltin({...compactBuiltin,'spacing.desktop.overviewSync.rowGap':2}),'compact','page-specific overrides must not disable compact refinements');
+assert.equal(f.spacingDetectedBuiltin({...compactBuiltin,'spacing.desktop.global.moduleGap':5}),'custom','custom global density must not be misidentified as a built-in preset');
+
 
 const profileFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingValid,spacingGlobalSnapshot,spacingGlobalApply,spacingPageSnapshot,spacingPageProfile,spacingPageApply,spacingGlobalProfileKey,spacingPageProfileKey,spacingProfileNameValid};')(()=>({matches:false}));
 const a='spacing.desktop.global.moduleGap',b='spacing.desktop.overviewSync.rowGap',c='spacing.mobile.qualityRank.rowGap',d='spacing.desktop.filesView.top';
@@ -321,3 +329,9 @@ assert.ok(previewSource.includes("live.root"));
 assert.ok(previewSource.includes("layoutPreviewNavigation(doc,viewport.width"));
 assert.ok(previewSource.includes("layoutPreviewChromeViewport(window.screen"));
 console.log('viewport, density and real-root parity regression passed');
+
+const compactCss=fs.readFileSync(path.join(__dirname,'../app/static/ui.css'),'utf8');
+assert.ok(compactCss.includes('body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:15px 20px!important;gap:12px}'));
+assert.ok(compactCss.includes('body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusGroup,#dnsStatusGroup) .tableHead{padding-block:12px!important}'));
+assert.ok(compactCss.includes('min-height:48px!important;padding-block:4px!important;align-items:center'));
+assert.ok(compactCss.includes('main{padding-bottom:4px!important}'));
