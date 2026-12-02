@@ -153,7 +153,7 @@ function spacingBuiltinMatches(values,mode){
 // Per-page custom spacing remains independent and does not disable compact-page refinements.
 function spacingBuiltinGlobalMatches(values,mode){
  const snapshot=spacingBuiltinSnapshot(mode),keys=Object.keys(snapshot).filter(k=>k.startsWith('spacing.desktop.global.')&&Object.hasOwn(values,k));
- return keys.length>=30&&keys.every(k=>values[k]===snapshot[k]);
+ return keys.length>=17&&keys.every(k=>values[k]===snapshot[k]);
 }
 function spacingDetectedBuiltin(values){return 'compact';}
 function spacingGlobalSnapshot(values){
