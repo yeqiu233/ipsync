@@ -262,6 +262,23 @@ assert.ok(!source.includes("matchMedia('(max-width:680px)')"),'layout editor doe
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].name,'概览宽松布局','saving must preserve the custom name');
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='应用内置布局'),'built-in global layout application is removed');
  assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
+ const beforeGlobal=JSON.parse(studioStorage['ipsync.spacing.v1']);
+ beforeGlobal['spacing.desktop.global.top']=6.5;beforeGlobal['spacing.desktop.tasksView.cardColumns']=2;
+ beforeGlobal['spacing.pagePreset.desktop.tasksView.1']={cardColumns:3,name:'任务独立方案'};
+ studioStorage['ipsync.spacing.v1']=JSON.stringify(beforeGlobal);studio.renderSpacingPreferences();
+ const globalSelect=studioWalk(studioMount).find(n=>n.tag==='select'&&n.attrs['aria-label']==='手动全局布局');globalSelect.value='1';
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存整套布局').click();
+ const savedGlobal=studio.spacingRead()['spacing.globalPreset.1'];
+ assert.equal(savedGlobal['spacing.desktop.global.top'],6.5);
+ assert.equal(savedGlobal['spacing.desktop.tasksView.cardColumns'],2);
+ assert.ok(!Object.hasOwn(savedGlobal,'spacing.pagePreset.desktop.tasksView.1'),'manual global snapshot must not absorb the independent profile library');
+ const changedGlobal=JSON.parse(studioStorage['ipsync.spacing.v1']);changedGlobal['spacing.desktop.global.top']=20;changedGlobal['spacing.desktop.tasksView.cardColumns']=1;
+ studioStorage['ipsync.spacing.v1']=JSON.stringify(changedGlobal);studio.renderSpacingPreferences();
+ const applySelect=studioWalk(studioMount).find(n=>n.tag==='select'&&n.attrs['aria-label']==='手动全局布局');applySelect.value='1';
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用整套布局').click();
+ assert.equal(studio.spacingRead()['spacing.desktop.global.top'],6.5,'one-click global apply restores base values');
+ assert.equal(studio.spacingRead()['spacing.desktop.tasksView.cardColumns'],2,'one-click global apply restores page overrides');
+ assert.deepEqual(studio.spacingRead()['spacing.pagePreset.desktop.tasksView.1'],{cardColumns:3,name:'任务独立方案'},'global apply must preserve saved independent page profiles');
  console.log('layout studio render and interactions passed: '+renders+' combinations');
 }
 studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
