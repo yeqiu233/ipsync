@@ -205,7 +205,7 @@ async function studioRegression(){
 assert.ok(style.includes('body{min-width:1280px!important;overflow-x:auto!important}'));
 assert.equal([...style.matchAll(/@media([^{}]*)\\{/g)].filter(m=>/max-width\\s*:/.test(m[1])&&!/not all/.test(m[1])).length,0,'main UI must not use viewport-width responsive breakpoints');
 assert.ok(style.includes('@media not all'),'mobile reflow rules are disabled rather than deleted');
-assert.ok(!/auto-fit|auto-fill|clamp\\(/.test(style),'main UI grids and component dimensions must use fixed values');
+assert.ok(!/auto-fit|auto-fill|clamp\(/.test(style),'main UI grids and component dimensions must use fixed values');
 assert.ok(!source.includes("matchMedia('(max-width:680px)')"),'layout editor does not automatically switch device profiles');
 
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
