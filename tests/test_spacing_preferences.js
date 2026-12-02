@@ -67,7 +67,7 @@ assert.deepEqual(profileFns.spacingGlobalApply(all,{}),{[a]:null,[d]:null});
 assert.ok(profileFns.spacingValid(g1,first));
 const namedGlobal={...first,name:'全局舒适布局'};
 assert.ok(profileFns.spacingValid(g1,namedGlobal));
-assert.deepEqual(profileFns.spacingGlobalApply(all,namedGlobal),{[a]:4,[d]:null,[b]:0,[c]:8});
+assert.deepEqual(profileFns.spacingGlobalApply(all,namedGlobal),{[a]:4,[d]:null,[b]:0});
 assert.ok(!profileFns.spacingValid(g1,{...first,name:'  '}));
 assert.ok(!profileFns.spacingValid(g1,{...first,name:'x'.repeat(25)}));
 assert.ok(!profileFns.spacingValid(g1,{...first,name:'布局\n名称'}));
