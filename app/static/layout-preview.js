@@ -10,8 +10,8 @@ const layoutPreviewDiagonals={desktop:[13.3,14,15.6,16,17.3,21.5,23.8,24,25,27,2
 const layoutPreviewReferenceInches={desktop:32,mobile:7.2};
 const layoutPreviewScales=[100,125,150,175,200,225,250,300];
 const layoutPreviewBrowserScales=[50,67,75,80,90,100,110,125,150,175,200];
-const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,systemScale:125,zoom:'physical'},mobile:{size:'normal',width:390,height:844,systemScale:100,zoom:'physical'}};
-const layoutPreviewStorage='ipsync.layoutPreview.v1';
+const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,systemScale:125,zoom:'auto'},mobile:{size:'normal',width:390,height:844,systemScale:100,zoom:'auto'}};
+const layoutPreviewStorage='ipsync.layoutPreview.v1',layoutPreviewFitMigration='ipsync.layoutPreview.fit.v1';
 function layoutPreviewNormalize(device,value={}){
  const base=layoutPreviewDefaults[device],v=value&&typeof value==='object'?value:{};
  const size=v.size==='custom'||Object.hasOwn(layoutPreviewSizes[device],v.size)?v.size:base.size;
@@ -80,8 +80,16 @@ function layoutPreviewTarget(scope,chosen){
  return p.root?scope:p.parent||'overview';
 }
 function layoutPreviewState(device){
- try{return layoutPreviewNormalize(device,JSON.parse(localStorage.getItem(layoutPreviewStorage)||'{}')[device]);}
- catch(_){return layoutPreviewNormalize(device);}
+ try{
+  const saved=JSON.parse(localStorage.getItem(layoutPreviewStorage)||'{}');
+  if(localStorage.getItem(layoutPreviewFitMigration)!=='1'){
+   const migrated={};
+   for(const target of ['desktop','mobile']){const value=layoutPreviewNormalize(target,saved?.[target]);value.zoom='auto';migrated[target]=value;}
+   localStorage.setItem(layoutPreviewStorage,JSON.stringify(migrated));localStorage.setItem(layoutPreviewFitMigration,'1');
+   return migrated[device];
+  }
+  return layoutPreviewNormalize(device,saved?.[device]);
+ }catch(_){return layoutPreviewNormalize(device);}
 }
 function layoutPreviewRemember(device,state){
  try{let saved=JSON.parse(localStorage.getItem(layoutPreviewStorage)||'{}');if(!saved||typeof saved!=='object'||Array.isArray(saved))saved={};saved[device]=layoutPreviewNormalize(device,state);localStorage.setItem(layoutPreviewStorage,JSON.stringify(saved));}catch(_){}
@@ -345,7 +353,7 @@ function createLayoutRealPreview(container,scope,device){
  option(diagonalSelect,'custom','自定义英寸');diagonalSelect.value=state.diagonalMode==='custom'?'custom':String(state.diagonal);diagonalSelect.setAttribute('aria-label','屏幕尺寸');
  for(const value of layoutPreviewScales)option(systemScale,String(value),value+'%'+(value===100?' · 原始大小':value===125?' · 放大 25%':''));systemScale.value=String(state.systemScale);systemScale.setAttribute('aria-label','系统显示缩放');
  for(const n of layoutPreviewBrowserScales)option(browserScale,String(n),n+'%');browserScale.value=String(state.browserScale);browserScale.setAttribute('aria-label','浏览器缩放');
- for(const [v,n] of [['auto','自适应'],['physical','按屏幕尺寸对比'],['25','25%'],['50','50%'],['75','75%'],['100','100%']])option(zoom,v,n);zoom.value=state.zoom;zoom.setAttribute('aria-label','预览显示缩放');
+ for(const [v,n] of [['auto','等比例填满预览区'],['physical','按屏幕尺寸对比'],['25','25%'],['50','50%'],['75','75%'],['100','100%']])option(zoom,v,n);zoom.value=state.zoom;zoom.setAttribute('aria-label','预览显示缩放');
  const custom=el('div',undefined,'layoutPreviewCustom'),width=el('input'),height=el('input');
  width.type=height.type='number';width.min=device==='mobile'?300:681;width.max=device==='mobile'?680:7680;height.min=480;height.max=4320;width.value=state.width;height.value=state.height;width.setAttribute('aria-label','自定义宽度');height.setAttribute('aria-label','自定义高度');custom.append(width,el('span','×'),height,el('span','px'));custom.hidden=state.size!=='custom';
  const diagonalCustom=el('div',undefined,'layoutPreviewCustom'),diagonalInput=el('input');
