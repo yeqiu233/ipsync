@@ -192,9 +192,9 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             store = DisplayPreferencesStore(Path(root) / "prefs.json")
             values = {
-                "spacing.desktop.overviewSync.headingPadY": 5,
+                "spacing.desktop.overviewSync.headingPadY": 5.5,
                 "spacing.desktop.overviewSync.headingTitleSize": 16,
-                "spacing.desktop.overviewSync.rowIconSize": 38,
+                "spacing.desktop.overviewSync.rowIconSize": 38.5,
                 "spacing.desktop.overviewDns.tableHeadHeight": 30,
                 "spacing.desktop.tasksView.taskCardRadius": 14,
                 "spacing.desktop.tasksView.taskHeadTitleSize": 16,
@@ -206,6 +206,7 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             for invalid in (
                 {"spacing.desktop.overviewSync.taskCardRadius": 12},
                 {"spacing.desktop.tasksView.headingPadY": 5.5},
+                {"spacing.desktop.overviewSync.headingPadY": 5.55},
                 {"spacing.desktop.tasksView.taskHeadTitleSize": 40},
                 {"spacing.desktop.global.moduleBorderWidth": 6.5},
             ):
