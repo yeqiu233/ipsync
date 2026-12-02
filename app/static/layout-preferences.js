@@ -262,6 +262,7 @@ function spacingCSS(values,device,scope){
   const template=spacingGridTemplate(count,width,floor,customGap??defaultGap);
   if(template!==null){
    rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+(customGap??defaultGap)+'px!important;align-items:stretch;min-width:0');
+   if(width>0)rule(items,'min-width:'+width+'px!important');
    if(options.resetPlacement)rule(items,'grid-column:auto!important;grid-row:auto!important');
    if(options.tasks){
     rule(items,'display:flex!important;flex-direction:column!important;min-width:0;overflow-wrap:anywhere');
