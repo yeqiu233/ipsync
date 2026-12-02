@@ -584,7 +584,7 @@ function taskRunProtectionCard(settings,{checks=null,actions=null}={}){
 // V1.8.12 — shared file manager for every source and target field.
 // Shared desktop dialog window chrome. Native modal semantics and existing close/cancel logic are unchanged.
 
-const mobileDialogs=matchMedia('(max-width:680px)');
+const mobileDialogs={matches:false,addEventListener(){}};
 function updateMobileDialogViewport(){
  const v=window.visualViewport,root=document.documentElement;
  root.style.setProperty('--dialog-vh',(mobileDialogs.matches&&v?v.height:innerHeight)+'px');
@@ -946,7 +946,7 @@ function uiTextareaKey(t){if(t.dataset.uiLayoutKey)return 'textarea.'+t.dataset.
 function uiWatchTextarea(t){if(uiTextareaWatch.has(t)||!t.isConnected)return;const key=uiTextareaKey(t);if(!key)return;
  // A native textarea resize changes inline dimensions. Merely resizing a browser,
  // changing theme, or rerendering content must not overwrite a saved preference.
- const desktop=()=>innerWidth>680;
+ const desktop=()=>true;
  const old=uiPreference(key);if(readSystemPreferences().rememberTextarea&&desktop()&&old&&Number.isFinite(old.height)&&old.height>=40&&old.height<=16000)t.style.height=Math.min(old.height,Math.max(120,innerHeight-100))+'px';
  let last=t.style.height,timer=0;
  const flush=()=>{clearTimeout(timer);timer=0;const value=t.style.height;if(value===last)return;last=value;if(!readSystemPreferences().rememberTextarea||!desktop()||!/^\d+(?:\.\d+)?px$/.test(value))return;const height=parseFloat(value);if(height>=40&&height<=16000)uiRemember(key,{height:Math.round(height)});};
@@ -1001,7 +1001,7 @@ function enhanceDialogWindow(d){
   const normalize=()=>{for(const b of d.querySelectorAll('button'))if(/^(确定|确认)$/.test(b.textContent.trim()))b.textContent='完成';};
   normalize();const labelObserver=new MutationObserver(normalize);d.addEventListener('close',()=>labelObserver.disconnect());d.uiNormalizeButtons=()=>{normalize();labelObserver.observe(d,{childList:true,subtree:true,characterData:true});};d.uiNormalizeButtons();
   const layoutKey='contentFit.v6.'+baseLayoutKey;d.dataset.uiLayoutKey=layoutKey;let restore=null,drag=null,applied=null,changedLayout=false,saveTimer=0;
-  const desktop=()=>window.innerWidth>680;
+  const desktop=()=>true;
   const clamp=(v,min,max)=>Math.max(min,Math.min(v,Math.max(min,max)));
   function bounds(x,y,w,h){const vw=window.innerWidth,vh=window.innerHeight;w=clamp(w,Math.min(330,vw-16),vw-16);h=clamp(h,Math.min(d.classList.contains('sharedFilePicker')?Math.min(560,Math.floor(vh*.78)):180,vh-16),vh-16);x=clamp(x,8,vw-w-8);y=clamp(y,8,vh-h-8);applied={x,y,width:w,height:h};for(const [k,v] of Object.entries({position:'fixed',inset:'auto',margin:'0',left:x+'px',top:y+'px',width:w+'px',height:h+'px','max-width':'none','max-height':'none','min-width':'0','min-height':'0',transform:'none','box-sizing':'border-box'}))d.style.setProperty(k,v,'important');d.classList.add('dialogSized');fit.hidden=false;}
   function reset(){for(const k of ['position','inset','margin','left','top','width','height','max-width','max-height','min-width','min-height','transform','box-sizing'])d.style.removeProperty(k);d.classList.remove('dialogSized','dialogAutoRestored');restore=null;applied=null;dialogWindowIcon(maximize,'maximize');maximize.setAttribute('aria-pressed','false');}
@@ -1085,7 +1085,7 @@ function taskDragHandle(root,list,task,card,renderList){
   let drag=null, frame=0;
   function clearMarks(){for(const item of root.children)item.classList.remove('taskDropBefore','taskDropAfter');}
   function update(){if(!drag)return;clearMarks();const others=[...root.children].filter(x=>x!==card);let pos=others.findIndex(x=>{const r=x.getBoundingClientRect();return drag.y<r.top|| (drag.y<=r.bottom&&drag.x<r.left+r.width/2);});if(pos<0)pos=others.length;drag.index=pos;if(others.length){const target=others[pos]||others[others.length-1];target.classList.add(pos<others.length?'taskDropBefore':'taskDropAfter');}}
-  function scrollFrame(){if(!drag)return;if(drag.started){const edge=72, bottom=window.innerHeight-(window.matchMedia('(max-width:680px)').matches?70:0);const delta=drag.y<edge?-Math.min(20,(edge-drag.y)/3):drag.y>bottom-edge?Math.min(20,(drag.y-bottom+edge)/3):0;if(delta){window.scrollBy(0,delta);update();}}frame=requestAnimationFrame(scrollFrame);}
+  function scrollFrame(){if(!drag)return;if(drag.started){const edge=72, bottom=window.innerHeight-(false?70:0);const delta=drag.y<edge?-Math.min(20,(edge-drag.y)/3):drag.y>bottom-edge?Math.min(20,(drag.y-bottom+edge)/3):0;if(delta){window.scrollBy(0,delta);update();}}frame=requestAnimationFrame(scrollFrame);}
   function finish(e,apply){if(!drag||e.pointerId!==drag.id)return;const d=drag;if(apply&&d.started){d.y=e.clientY;drag.x=e.clientX;update();}drag=null;cancelAnimationFrame(frame);clearMarks();card.classList.remove('taskDragging');handle.removeAttribute('aria-pressed');if(handle.hasPointerCapture(e.pointerId))handle.releasePointerCapture(e.pointerId);if(apply&&d.started&&card.isConnected)commit(d.index);}
   handle.addEventListener('pointerdown',e=>{if(handle.disabled||!e.isPrimary||e.button!==0||drag)return;e.preventDefault();drag={id:e.pointerId,y:e.clientY,x:e.clientX,start:e.clientY,startX:e.clientX,index:list.indexOf(task),started:false};handle.setPointerCapture(e.pointerId);frame=requestAnimationFrame(scrollFrame);});
   handle.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;drag.y=e.clientY;drag.x=e.clientX;if(!drag.started&&Math.hypot(drag.y-drag.start,drag.x-drag.startX)<5)return;drag.started=true;card.classList.add('taskDragging');handle.setAttribute('aria-pressed','true');update();});
