@@ -205,7 +205,7 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             self.assertEqual(store.read()["settings"], values)
             for invalid in (
                 {"spacing.desktop.overviewSync.taskCardRadius": 12},
-                {"spacing.desktop.tasksView.headingPadY": 5.5},
+                {"spacing.desktop.tasksView.rowIconSize": 34},
                 {"spacing.desktop.overviewSync.headingPadY": 5.55},
                 {"spacing.desktop.tasksView.taskHeadTitleSize": 40},
                 {"spacing.desktop.global.moduleBorderWidth": 6.5},
