@@ -1,5 +1,6 @@
 'use strict';
 // Spacing settings are independent of business configuration and window geometry.
+const spacingIntegerFields=new Set(['moduleWidth','moduleColumns','cardColumns','rankColumns']);
 const spacingFields={top:['页面顶部边距',0,32,8],left:['页面左侧边距',0,32,8],right:['页面右侧边距',0,32,8],bottom:['页面底部边距',0,32,4],navGap:['导航栏与内容间距',0,32,6],moduleGap:['模块间距',0,32,6],cardX:['卡片横向间距',0,32,6],cardY:['卡片纵向间距',0,32,6],rowGap:['数据行间距',0,24,4],cardPadding:['卡片内部留白基准',0,32,8],rowPadding:['数据行上下内边距',0,24,5],toolbarGap:['工具栏控件间距',0,32,6],fieldGap:['表单字段间距',0,32,8],menuGap:['菜单项间距',0,24,4],menuHeight:['菜单最小高度',28,64,36],navWidth:['侧边栏宽度',150,300,218]};
 // Module geometry shares the same inheritance and snapshot contract as spacing.
 const moduleFields={
@@ -104,7 +105,7 @@ const spacingIsPage=scope=>Object.hasOwn(spacingPages,scope)&&!scope.startsWith(
 function spacingScalarValid(key,value,activeOnly=false){
  const m=/^spacing\.(desktop|mobile)\.([A-Za-z0-9]+)\.([A-Za-z0-9]+)$/.exec(key);
  if(!m||!Object.hasOwn(spacingPages,m[2])||activeOnly&&!spacingIsPage(m[2])||!Object.hasOwn(spacingFields,m[3])||!spacingPages[m[2]].fields.includes(m[3]))return false;
- const [,lo,hi]=spacingFields[m[3]],integer=Object.hasOwn(moduleFields,m[3]);
+ const [,lo,hi]=spacingFields[m[3]],integer=spacingIntegerFields.has(m[3]);
  const validNumber=integer?Number.isInteger(value):Number.isFinite(value)&&Math.abs(value*10-Math.round(value*10))<1e-7;
  return value===null||(validNumber&&value>=lo&&value<=hi);
 }
@@ -593,7 +594,7 @@ function renderSpacingPreferences(){
  function drawPreview(){realPreview.update({...spacingRead(),...draft});}
  function addField(f,container){
   const [name,min,max,ref]=spacingFields[f],row=el('div',undefined,'spacingField'),meta=el('div',undefined,'spacingFieldMeta'),label=el('span',name,'spacingFieldName'),range=el('input'),number=el('input'),hint=el('small',undefined,'spacingFieldHint'),valueBox=el('div',undefined,'spacingValueBox'),unit=moduleFields[f]?.[4]||'px';
-  range.type='range';range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=Object.hasOwn(moduleFields,f)?1:0.1;number.setAttribute('aria-label',name+' '+unit);valueBox.append(number,el('span',unit));
+  range.type='range';range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=spacingIntegerFields.has(f)?1:0.1;number.setAttribute('aria-label',name+' '+unit);valueBox.append(number,el('span',unit));
   function paintRange(){range.style.setProperty('--range-fill',((Number(range.value)-min)/(max-min)*100)+'%');}
   const inherit=button('继承',()=>{delete draft[key(f)];spacingSave({[key(f)]:null});show();drawPreview();},'spacingInheritButton');inherit.title='取消独立设置并继承上级或原样式';
   function show(){
@@ -601,7 +602,7 @@ function renderSpacingPreferences(){
    const current=r.value??ref;range.value=String(Math.round(current));number.value=String(Number(Number(current).toFixed(1)));paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
    hint.textContent=custom?'独立设置':r.value!==null?'继承 '+spacingPages[r.source].label.trim():'原样式 · 参考值';
   }
-  function save(n){const integer=Object.hasOwn(moduleFields,f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){delete draft[key(f)];show();spacingRefresh(draft);drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}delete draft[key(f)];spacingSave({[key(f)]:n});show();drawPreview();}
+  function save(n){const integer=spacingIntegerFields.has(f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){delete draft[key(f)];show();spacingRefresh(draft);drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}delete draft[key(f)];spacingSave({[key(f)]:n});show();drawPreview();}
   range.oninput=()=>{draft[key(f)]=Number(range.value);number.value=range.value;paintRange();hint.textContent='预览 · '+spacingFormat(f,Number(range.value));spacingRefresh(draft);drawPreview();};
   range.onchange=()=>save(Number(range.value));number.onchange=()=>save(number.value===''?NaN:Number(number.value));
   meta.append(label,hint);row.append(meta,range,valueBox,inherit);show();container.append(row);
