@@ -312,11 +312,9 @@ function layoutPreviewAppearance(){
 }
 // Shared geometry calculation for production and preview.
 function layoutQualityGeometry(doc,win,listing,grid,pager,values,mobile,total,height=win.innerHeight){
- const device=mobile?'mobile':'desktop',notes=[...doc.getElementById('qualityResults').children].filter(n=>n!==listing&&!n.classList.contains('qualityMetrics')).reduce((sum,n)=>sum+n.getBoundingClientRect().height+8,0);
- const bottom=Math.min(height,doc.querySelector('.workspace').getBoundingClientRect().bottom),pagerHeight=pager.childElementCount?Math.ceil(pager.getBoundingClientRect().height):(mobile?80:48),bottomGap=spacingResolved(values,device,'quality','bottom').value??4;
- const rowGap=Math.max(0,parseFloat(win.getComputedStyle(grid).rowGap)||0),h=Math.max(mobile?46:54,Math.floor(bottom-grid.getBoundingClientRect().top-pagerHeight-notes-bottomGap));
- const requested=spacingResolved(values,device,'qualityRank','workHeight').value||0,actualHeight=requested?Math.min(h,requested):h;
- const capacity=rankCapacity(listing.clientWidth,actualHeight,total,mobile,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||0,spacingResolved(values,device,'qualityRank','rowMinHeight').value||0);
+ const device='desktop',rowGap=Math.max(0,parseFloat(win.getComputedStyle(grid).rowGap)||0);
+ const requested=spacingResolved(values,device,'qualityRank','workHeight').value||0,actualHeight=requested||480;
+ const capacity=rankCapacity(listing.clientWidth,actualHeight,total,false,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||2,spacingResolved(values,device,'qualityRank','rowMinHeight').value||54);
  return {capacity,rowGap,actualHeight,...rankSpacing(actualHeight,capacity)};
 }
 function layoutPreviewRank(doc,win,values,device,height,live){
@@ -407,9 +405,9 @@ function createLayoutRealPreview(container,scope,device){
   const doc=iframe.contentDocument;if(!doc||!doc.getElementById('layoutPreviewRules'))return;
   const viewport=previewGeometry();
   // The actual console chooses layout settings by the CSS viewport breakpoint, not monitor pixels.
-  layoutPreviewNavigation(doc,viewport.width,layoutPreviewAppearance().navPinned);
-  doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,viewport.layoutDevice,target);
-  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(!disposed&&loaded&&target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height,live);});
+  layoutPreviewNavigation(doc,spacingDevice==='desktop'?901:680,layoutPreviewAppearance().navPinned);
+  doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,spacingDevice,target);
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(!disposed&&loaded&&target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,spacingDevice,viewport.height,live);});
  }
  iframe.onload=()=>{
   if(disposed||iframe.contentDocument?.documentElement?.dataset.layoutPreview!==target)return;
