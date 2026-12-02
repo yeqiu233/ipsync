@@ -12,6 +12,8 @@ assert.ok(!f.spacingValid('spacing.desktop.overviewSync.rowGap',true));
 assert.ok(f.spacingValid('spacing.desktop.global.top',8.5));
 assert.ok(!f.spacingValid('spacing.desktop.global.top',8.55));
 assert.ok(!f.spacingValid('spacing.desktop.global.moduleWidth',80.5));
+assert.ok(f.spacingValid('spacing.desktop.overviewSync.headingPadY',4.5));
+assert.ok(!f.spacingValid('spacing.desktop.overviewSync.headingPadY',4.55));
 assert.ok(f.spacingCSS(values,'desktop','overview').includes('--layout-overviewSync-rowGap:0px'));
 assert.ok(!f.spacingCSS(values,'desktop','tasksView').includes('overviewSync'));
 const fixed=f.spacingCSS({'spacing.desktop.overviewDns.cardPadding':8,'spacing.desktop.overviewDns.rowPadding':5,'spacing.desktop.overviewDns.rowGap':3},'desktop','overview');
