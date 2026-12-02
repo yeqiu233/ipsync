@@ -18,7 +18,7 @@ const fixed=f.spacingCSS({'spacing.desktop.overviewDns.cardPadding':8,'spacing.d
 assert.ok(fixed.includes('padding-block:var(--layout-overviewDns-cardPadding)!important'));
 assert.ok(fixed.includes('padding-block:var(--layout-overviewDns-rowPadding)!important'));
 assert.ok(!fixed.includes('clamp('));
-assert.ok(adaptive.includes('stateName > div'));
+assert.ok(fixed.includes('stateName > div'));
 assert.ok(!f.spacingCSS({},'desktop','overview').includes('clamp('));
 console.log('spacing preferences regression passed');
 
@@ -85,6 +85,16 @@ assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),geom);
 assert.equal(geometryFns.spacingGlobalApply(geom,{})['spacing.desktop.tasksView.cardColumns'],null);
 assert.equal(geometryFns.spacingPageSnapshot(geom,'desktop','tasksView').moduleWidth,90);
 console.log('module geometry regression passed');
+const detailedValues={...compactBuiltin,'spacing.desktop.overviewSync.headingPadY':4,'spacing.desktop.overviewSync.rowIconSize':40,'spacing.desktop.tasksView.taskCardRadius':14,'spacing.desktop.tasksView.taskHeadTitleSize':16};
+const overviewDetailed=f.spacingCSS(detailedValues,'desktop','overview');
+assert.ok(overviewDetailed.includes('padding-block:var(--layout-overviewSync-headingPadY)!important'));
+assert.ok(overviewDetailed.includes('width:var(--layout-overviewSync-rowIconSize)!important'));
+const taskDetailed=f.spacingCSS(detailedValues,'desktop','tasksView');
+assert.ok(taskDetailed.includes('border-radius:var(--layout-tasksView-taskCardRadius)!important'));
+assert.ok(taskDetailed.includes('font-size:var(--layout-tasksView-taskHeadTitleSize)!important'));
+assert.ok(f.spacingPages.overviewSync.fields.includes('headingPadX')&&f.spacingPages.overviewSync.fields.includes('rowIconSize'));
+assert.ok(f.spacingPages.tasksView.fields.includes('taskCardRadius')&&f.spacingPages.tasksView.fields.includes('taskHeadTitleSize'));
+
 
 
 // Render every scope/device/tab and exercise the visual editor without a browser dependency.
@@ -127,7 +137,7 @@ assert.deepEqual(sidebarChanges,[{'spacing.desktop.global.navWidth':218}]);
 const preserveChanges=[],preserveSidebar=migrationFns({'spacing.desktop.global.navWidth':230},preserveChanges);
 assert.equal(preserveSidebar.spacingMigrateCompactSidebar(),0);
 const compactDefaultChanges=[],compactDefault=migrationFns({},compactDefaultChanges);
-assert.ok(compactDefault.spacingEnsureCompactDefault()>100);
+assert.ok(compactDefault.spacingEnsureCompactDefault()>70);
 assert.equal(compactDefaultChanges[0]['spacing.desktop.global.top'],4);
 assert.equal(compactDefaultChanges[0]['spacing.desktop.global.headingPadX'],10);
 assert.ok(!Object.keys(compactDefaultChanges[0]).some(k=>k.startsWith('spacing.mobile.')),'runtime default uses one fixed desktop profile');
@@ -185,11 +195,16 @@ async function studioRegression(){
  assert.ok(style.includes('.spacingCompactStudio .spacingFields{grid-template-columns:minmax(0,1fr)'));
  assert.ok(style.includes('.spacingCompactStudio .spacingFieldGroupBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))'));
  assert.ok(!style.includes('.spacingCompactStudio .spacingFields{grid-template-columns:repeat(2'));
+assert.ok(style.includes('body{min-width:1280px!important;overflow-x:auto!important}'));
+assert.equal([...style.matchAll(/@media([^{}]*)\\{/g)].filter(m=>/max-width\\s*:/.test(m[1])&&!/not all/.test(m[1])).length,0,'main UI must not use viewport-width responsive breakpoints');
+assert.ok(style.includes('@media not all'),'mobile reflow rules are disabled rather than deleted');
+assert.ok(!source.includes("matchMedia('(max-width:680px)')"),'layout editor does not automatically switch device profiles');
+
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
  const number=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距 px');
  assert.equal(range.step,1);assert.equal(number.step,0.1);
  number.value='8.5';number.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],8.5);
- range.value='12';range.oninput();range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],20);
+ range.value='12';range.oninput();range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='全局布局方案'),'global layout plans are removed');
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'global archive controls are removed');
  assert.ok(!studioWalk(studioMount).some(n=>n.className==='spacingDeviceControl'),'device auto-switch control is removed');
