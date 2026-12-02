@@ -177,6 +177,7 @@ const compactDefaultChanges=[],compactDefault=migrationFns({},compactDefaultChan
 assert.ok(compactDefault.spacingEnsureCompactDefault()>70);
 assert.equal(compactDefaultChanges[0]['spacing.desktop.global.top'],4);
 assert.equal(compactDefaultChanges[0]['spacing.desktop.global.headingPadX'],10);
+assert.equal(compactDefaultChanges[0]['spacing.desktop.overviewMetrics.cardColumns'],undefined,'page defaults inherit the single global base instead of receiving generated overrides');
 assert.ok(!Object.keys(compactDefaultChanges[0]).some(k=>k.startsWith('spacing.mobile.')),'runtime default uses one fixed desktop profile');
 const standardSnapshot=builtinFns.spacingBuiltinSnapshot('standard');
 const legacyGlobalFields=['top','left','right','bottom','navGap','moduleGap','cardX','cardY','cardPadding','rowGap','rowPadding','toolbarGap','fieldGap','menuGap','menuHeight','navWidth','rowMinHeight'];
@@ -193,7 +194,8 @@ const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top'
 preserveCustom.spacingEnsureCompactDefault();
 assert.equal(customChanges[0]['spacing.desktop.global.top'],undefined,'custom global dimensions are preserved');
 assert.equal(customChanges[0]['spacing.desktop.global.headingPadX'],10,'new detailed defaults are backfilled');
-assert.deepEqual(customChanges[0]['spacing.globalPreset.1'],{name:'旧全局方案'},'saved full-layout profiles are preserved for the new manual global layout card');
+assert.equal(customChanges[0]['spacing.globalPreset.1'],undefined,'saved full-layout profiles are preserved instead of being cleared during every load');
+assert.equal(customChanges[0]['spacing.mobile.global.top'],null,'old mobile-specific layout overrides are removed');
 assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
