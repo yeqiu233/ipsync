@@ -250,19 +250,32 @@ function spacingCSS(values,device,scope){
  }
  function tableRows(sel,owner=scope){const n=layoutValue('rowMinHeight',owner);if(n>0)rule(sel,'height:'+n+'px!important');}
  for(const [prop,f] of [['padding-top','top'],['padding-left','left'],['padding-right','right'],['padding-bottom','bottom']])put('main',prop,f);
- put(' > .pageHead','margin-bottom','navGap');
- put(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)','margin-bottom','moduleGap');
+ if(!(scope==='filesView'&&spacingDetectedBuiltin(values)==='compact'))put(' > .pageHead','margin-bottom','navGap');
+ if(!(scope==='filesView'&&spacingDetectedBuiltin(values)==='compact'))put(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)','margin-bottom','moduleGap');
  put(' > .pageHead','gap','toolbarGap');
  // Compact density uses one shared, shorter navigation rhythm across every module.
  // The same sizing applies to the expanded second-level action bars.
  if(spacingDetectedBuiltin(values)==='compact'){
-  const nav='height:28px;min-height:28px;padding:3px 9px;line-height:20px;font-size:12px;box-sizing:border-box';
-  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)','display:flex;align-items:center;flex-wrap:wrap;min-height:38px;padding:4px 8px;gap:5px;box-sizing:border-box');
+  // Compact navigation dimensions must win over page-specific spacing controls.
+  const nav='height:28px!important;min-height:28px!important;padding:3px 9px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important';
+  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)','display:flex!important;align-items:center!important;flex-wrap:wrap!important;min-height:38px!important;padding:4px 8px!important;gap:5px!important;box-sizing:border-box!important');
   rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead) > :is(.moduleNavButton,.taskNavButton,.fmStorageToggle)',nav);
-  rule(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)','padding:5px 8px;gap:5px;min-height:0;box-sizing:border-box');
-  rule(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions) button','height:28px;min-height:28px;padding:3px 9px;min-width:76px;line-height:20px;font-size:12px;box-sizing:border-box');
-  rule(' #termActions','padding:5px 8px;gap:5px');
-  rule(' #termActions > :is(button,select)','height:28px;min-height:28px;padding:3px 9px;line-height:20px;font-size:12px;box-sizing:border-box');
+  rule(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)','padding:5px 8px!important;gap:5px!important;min-height:0!important;box-sizing:border-box!important');
+  rule(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions) button','height:28px!important;min-height:28px!important;padding:3px 9px!important;min-width:76px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important');
+  rule(' #termActions','padding:5px 8px!important;gap:5px!important');
+  rule(' #termActions > :is(button,select)','height:28px!important;min-height:28px!important;padding:3px 9px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important');
+  // Every visible top-level module is separated by exactly 4px. File management is a flex column,
+  // so use its native gap instead of margins (storage/action panels can open independently).
+  if(scope==='filesView'){
+   rule('','gap:4px!important');
+   rule(' > .fmPageHead','margin:0!important');
+   rule(' > :is(#fmWindowActions,#fmStorageHost,#fmDesktop,#fmDock)','margin:0!important');
+   rule(' > #fmWindowActions .fmDesktopActions','gap:5px!important;padding:0!important;margin:0!important');
+  }else{
+   rule(' > :not([hidden])','margin-block-start:0!important');
+   rule(' > :not([hidden]):has(~ :not([hidden]))','margin-block-end:4px!important');
+   rule(' > :not([hidden]):not(:has(~ :not([hidden])))','margin-block-end:0!important');
+  }
  }
  if(scope==='overview'){
   cards(' > .metrics','overviewMetrics');put(' > .metrics > .metric','padding','cardPadding','overviewMetrics');
@@ -301,9 +314,13 @@ function spacingCSS(values,device,scope){
   put(list+' > .task .taskCardDetails','gap','fieldGap');put(' > .taskPageActions','gap','toolbarGap');
  }else if(scope==='filesView'){
   container(' #fmStorageHost');container(' #fmDock');
-  put(' > :is(#fmStorageHost,#fmWindowActions)','margin-bottom','moduleGap');put(' > #fmDock','margin-top','moduleGap');
+  if(spacingDetectedBuiltin(values)!=='compact'){
+   put(' > :is(#fmStorageHost,#fmWindowActions)','margin-bottom','moduleGap');put(' > #fmDock','margin-top','moduleGap');
+  }
   put(' > .pageHead','padding','cardPadding');put(' #fmStorageHost .fmStoragePanel','padding','cardPadding');put(' #fmDock','padding','cardPadding');
-  put(' :is(.fmPageHead,.fmToolbar,.fmDesktopActions,.fmStoragePanel)','gap','toolbarGap');put(' .fmWindow .fmTable td','padding-block','rowPadding');
+  put(' :is(.fmPageHead,.fmToolbar,.fmDesktopActions,.fmStoragePanel)','gap','toolbarGap');
+  if(spacingDetectedBuiltin(values)==='compact')rule(' > #fmWindowActions .fmDesktopActions','gap:5px!important;padding:0!important;margin:0!important');
+  put(' .fmWindow .fmTable td','padding-block','rowPadding');
  }else if(scope.startsWith('terminal')){
   container(' #termAux');container(' #serverPanel');container(' .serverOverview');
   put(' #serverPanel .serverOverviewItem','padding','cardPadding');
