@@ -248,7 +248,7 @@ function spacingCSS(values,device,scope){
   const width=layoutValue('moduleWidth',owner),height=layoutValue('moduleMinHeight',owner),workHeight=layoutValue('workHeight',owner);
   if(width!==null)rule(sel,'width:'+width+'%!important;min-width:min(100%,320px)!important;max-width:100%!important;box-sizing:border-box;align-self:center;justify-self:center;margin-inline:auto!important');
   if(height>0)rule(sel,'min-height:'+height+'px!important;box-sizing:border-box;align-content:start');
-  if(work&&workHeight>0)rule(sel,'flex:0 1 '+workHeight+'px!important;max-height:'+workHeight+'px!important;min-height:0!important;overflow:auto');
+  if(work&&workHeight>0)rule(sel,'flex:0 1 '+workHeight+'px!important;max-height:'+workHeight+'px!important;overflow:auto');
  }
  function minimum(sel,field,owner=scope){const value=layoutValue(field,owner);if(value>0)rule(sel,'min-height:'+value+'px!important;box-sizing:border-box');}
  function rowMinimum(sel,owner=scope){const value=layoutValue('rowMinHeight',owner);if(value>0)rule(sel,'height:auto!important;min-height:'+value+'px!important');}
@@ -321,9 +321,7 @@ function spacingCSS(values,device,scope){
   put(list+' > .task .taskCardDetails','gap','fieldGap');put(' > .taskPageActions','gap','toolbarGap');
  }else if(scope==='filesView'){
   container(' #fmStorageHost');container(' #fmDock');
-  if(spacingDetectedBuiltin(values)!=='compact'){
-   put(' > :is(#fmStorageHost,#fmWindowActions)','margin-bottom','moduleGap');put(' > #fmDock','margin-top','moduleGap');
-  }
+  put(' > :is(#fmStorageHost,#fmDesktop)','margin-bottom','moduleGap');
   put(' > .pageHead','padding','cardPadding');put(' #fmStorageHost .fmStoragePanel','padding','cardPadding');put(' #fmDock','padding','cardPadding');
   put(' :is(.fmPageHead,.fmToolbar,.fmDesktopActions,.fmStoragePanel)','gap','toolbarGap');
   // The desktop action bar is sized by applyToolbar(); no fixed compact override is applied.
@@ -331,7 +329,7 @@ function spacingCSS(values,device,scope){
  }else if(scope.startsWith('terminal')){
   container(' #termAux');container(' #serverPanel');container(' .serverOverview');
   put(' #serverPanel .serverOverviewItem','padding','cardPadding');
-  put(' #termMain','gap','moduleGap');if(spacingDetectedBuiltin(values)!=='compact')put(' :is(#termAux,#serverPanel)','margin-top','moduleGap');
+  put(' #termMain','gap','moduleGap');put(' :is(#termAux,#serverPanel)','margin-top','moduleGap');
   put(' :is(.termTabBar,.termCommandBar,.termHostToolbar,.terminalSettingsActions)','gap','toolbarGap');
   cards(' .terminalSettingsGrid');put(' .terminalSettingsForm','gap','fieldGap');put(' .terminalSettingsCard','padding','cardPadding');
   if(scope==='terminalHosts')put(' #serverPanel','padding','cardPadding');
