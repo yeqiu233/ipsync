@@ -11,7 +11,13 @@ const moduleFields={
  cardMinHeight:['卡片最小高度',0,500,0,'px'],
  rowMinHeight:['数据行最小高度',0,180,0,'px'],
  workHeight:['工作区目标高度',0,1200,0,'px'],
- rankColumns:['国家分布列数',0,2,0,'列']
+ rankColumns:['国家分布列数',0,4,0,'列'],
+ modulePadX:['模块框架左右内边距',0,64,0,'px'],modulePadY:['模块框架上下内边距',0,64,0,'px'],moduleRadius:['模块框架圆角',0,32,10,'px'],moduleBorderWidth:['模块框架边框粗细',0,6,1,'px'],
+ headingMinHeight:['标题栏最小高度',0,180,0,'px'],headingPadX:['标题栏左右内边距',0,48,10,'px'],headingPadY:['标题栏上下内边距',0,32,5,'px'],headingTitleSize:['标题文字字号',8,32,15,'px'],headingDescSize:['说明文字字号',8,22,11,'px'],headingDescGap:['标题与说明文字间距',0,20,2,'px'],headingActionHeight:['标题操作按钮高度',18,64,30,'px'],headingActionPadX:['标题操作按钮左右内边距',0,28,9,'px'],headingActionGap:['标题栏元素间距',0,32,6,'px'],headingActionFontSize:['标题操作按钮字号',8,24,11,'px'],headingBadgeFontSize:['标题数量标记字号',8,20,11,'px'],headingBadgePadX:['标题数量标记左右内边距',0,20,8,'px'],headingBadgePadY:['标题数量标记上下内边距',0,12,2,'px'],
+ cardPaddingX:['卡片左右内边距',0,64,12,'px'],cardPaddingY:['卡片上下内边距',0,64,10,'px'],cardRadius:['卡片圆角',0,32,9,'px'],cardBorderWidth:['卡片边框粗细',0,6,1,'px'],
+ tableHeadHeight:['表格标题栏高度',0,120,28,'px'],tableHeadPadX:['表格标题栏左右内边距',0,40,10,'px'],tableHeadPadY:['表格标题栏上下内边距',0,32,5,'px'],tableHeadFontSize:['表格标题文字字号',8,24,11,'px'],
+ rowPadX:['数据行左右内边距',0,48,12,'px'],rowPadY:['数据行上下内边距',0,32,8,'px'],rowRadius:['数据行圆角',0,32,9,'px'],rowBorderWidth:['数据行边框粗细',0,6,1,'px'],rowTitleSize:['数据行主标题字号',8,24,13,'px'],rowDescSize:['数据行说明文字字号',8,22,11,'px'],rowMetricSize:['数据行指标数字字号',8,32,14,'px'],rowIconSize:['数据行图标尺寸',0,72,34,'px'],rowActionHeight:['数据行操作按钮高度',18,60,30,'px'],rowActionPadX:['数据行操作按钮左右内边距',0,24,8,'px'],rowActionGap:['数据行操作按钮间距',0,24,5,'px'],
+ taskCardMinHeight:['任务卡片最小高度',0,900,0,'px'],taskCardRadius:['任务卡片圆角',0,32,10,'px'],taskCardBorderWidth:['任务卡片边框粗细',0,6,1,'px'],taskHeadMinHeight:['任务卡片标题区最小高度',0,180,0,'px'],taskHeadPadX:['任务卡片标题区左右内边距',0,64,14,'px'],taskHeadPadY:['任务卡片标题区上下内边距',0,48,10,'px'],taskHeadTitleSize:['任务卡片标题字号',8,28,14,'px'],taskHeadDescSize:['任务卡片说明字号',8,22,11,'px'],taskHeadActionHeight:['任务卡片操作按钮高度',18,64,30,'px'],taskHeadActionGap:['任务卡片操作按钮间距',0,24,6,'px'],taskBodyPadX:['任务卡片内容区左右内边距',0,64,14,'px'],taskBodyPadY:['任务卡片内容区上下内边距',0,64,12,'px'],taskFooterPadX:['任务卡片底栏左右内边距',0,64,12,'px'],taskFooterPadY:['任务卡片底栏上下内边距',0,48,8,'px']
 };
 Object.assign(spacingFields,moduleFields);
 const spacingBase=['top','left','right','bottom','navGap','moduleGap','toolbarGap'],spacingCards=['cardX','cardY','cardPadding'],spacingRows=['rowGap','rowPadding'];
@@ -51,6 +57,23 @@ const spacingPages={
 };
 const moduleBox=['moduleWidth','moduleMinHeight'],moduleCards=['cardColumns','cardMinWidth','cardMinHeight'],moduleTable=['rowMinHeight'],moduleWork=['moduleWidth','workHeight'];
 const moduleCardBox=[...moduleBox,...moduleCards];
+const moduleFrameFields=['modulePadX','modulePadY','moduleRadius','moduleBorderWidth'];
+const headingFields=['headingMinHeight','headingPadX','headingPadY','headingTitleSize','headingDescSize','headingDescGap','headingActionHeight','headingActionPadX','headingActionGap','headingActionFontSize','headingBadgeFontSize','headingBadgePadX','headingBadgePadY'];
+const cardDetailFields=['cardPaddingX','cardPaddingY','cardRadius','cardBorderWidth'];
+const tableDetailFields=['tableHeadHeight','tableHeadPadX','tableHeadPadY','tableHeadFontSize'];
+const rowDetailFields=['rowPadX','rowPadY','rowRadius','rowBorderWidth','rowTitleSize','rowDescSize','rowMetricSize','rowIconSize','rowActionHeight','rowActionPadX','rowActionGap'];
+const taskCardFields=['taskCardMinHeight','taskCardRadius','taskCardBorderWidth','taskHeadMinHeight','taskHeadPadX','taskHeadPadY','taskHeadTitleSize','taskHeadDescSize','taskHeadActionHeight','taskHeadActionGap','taskBodyPadX','taskBodyPadY','taskFooterPadX','taskFooterPadY'];
+const detailedScopeFields={
+ global:[...moduleFrameFields,...headingFields,...cardDetailFields,...tableDetailFields,...rowDetailFields,...taskCardFields],
+ overview:moduleFrameFields,overviewMetrics:cardDetailFields,overviewSync:[...moduleFrameFields,...headingFields,...tableDetailFields,...rowDetailFields],overviewDns:[...moduleFrameFields,...headingFields,...tableDetailFields,...rowDetailFields],
+ quality:[...moduleFrameFields,...headingFields,...cardDetailFields,...tableDetailFields,...rowDetailFields],qualityMetrics:cardDetailFields,qualityRank:[...cardDetailFields,...rowDetailFields],qualityToolbar:[...moduleFrameFields,...headingFields],
+ tasksView:[...moduleFrameFields,...headingFields,...cardDetailFields,...taskCardFields],dnsView:[...moduleFrameFields,...headingFields,...cardDetailFields,...taskCardFields],
+ filesView:[...moduleFrameFields,...headingFields,...cardDetailFields,...tableDetailFields,...rowDetailFields],terminalView:[...moduleFrameFields,...headingFields,...cardDetailFields,...tableDetailFields,...rowDetailFields],terminalMain:[...moduleFrameFields,...headingFields],terminalHosts:[...moduleFrameFields,...headingFields,...cardDetailFields,...tableDetailFields,...rowDetailFields],terminalCommands:[...moduleFrameFields,...headingFields,...cardDetailFields,...tableDetailFields,...rowDetailFields],terminalSettings:[...moduleFrameFields,...headingFields,...cardDetailFields],
+ unifiedArchiveView:[...moduleFrameFields,...headingFields,...cardDetailFields],unifiedOnewayView:[...moduleFrameFields,...headingFields,...cardDetailFields],unifiedTwowayView:[...moduleFrameFields,...headingFields,...cardDetailFields],
+ settings:[...moduleFrameFields,...headingFields,...cardDetailFields],settingWebdav:[...moduleFrameFields,...headingFields,...cardDetailFields],settingGithub:[...moduleFrameFields,...headingFields,...cardDetailFields],settingCloudflare:[...moduleFrameFields,...headingFields,...cardDetailFields],settingMonitor:[...moduleFrameFields,...headingFields,...cardDetailFields],settingEditor:[...moduleFrameFields,...headingFields,...cardDetailFields],settingLayout:[...moduleFrameFields,...headingFields,...cardDetailFields],settingHelp:[...moduleFrameFields,...headingFields,...cardDetailFields],settingAdvanced:[...moduleFrameFields,...headingFields,...cardDetailFields],logsView:[...moduleFrameFields,...headingFields,...cardDetailFields,...tableDetailFields,...rowDetailFields]
+};
+for(const [scope,fields] of Object.entries(detailedScopeFields))spacingPages[scope].fields=[...new Set([...spacingPages[scope].fields,...fields])];
+spacingPages.global.label='基础默认参数';
 const moduleScopeFields={
  overview:[...moduleCardBox,...moduleTable,'moduleColumns'],
  overviewMetrics:moduleCardBox,overviewSync:[...moduleBox,...moduleTable],overviewDns:[...moduleBox,...moduleTable],
@@ -69,10 +92,8 @@ function spacingFormat(f,v){
 }
 function spacingGridTemplate(count,minWidth,floor,gap){
  if(count===null&&minWidth===null)return null;
- const width=Math.max(floor,minWidth||0);
- if(count===1)return 'minmax(0,1fr)';
- if(!count)return 'repeat(auto-fit,minmax(min(100%,'+width+'px),1fr))';
- return 'repeat(auto-fit,minmax(min(100%,max('+width+'px,calc((100% - '+((count-1)*gap)+'px) / '+count+'))),1fr))';
+ const columns=Number.isInteger(count)&&count>0?count:1;
+ return 'repeat('+columns+',minmax(0,1fr))';
 }
 const spacingKey=(device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field;
 const spacingGlobalProfileKey=slot=>'spacing.globalPreset.'+slot;
@@ -108,7 +129,14 @@ function spacingBuiltinSnapshot(mode){
  for(const device of ['desktop','mobile']){
   const [edge,gap,card,padding,row,rowPadding,rowHeight,menuHeight,navWidth,taskCols,taskWidth,metricHeight]=spacingBuiltins[mode][device];
   const put=(scope,fields)=>{for(const [f,v] of Object.entries(fields)){const key=spacingKey(device,scope,f);if(!spacingScalarValid(key,v,true))throw Error('内置布局参数无效 '+key);snapshot[key]=v;}};
-  put('global',{top:edge,left:edge,right:edge,bottom:edge,navGap:gap,moduleGap:gap,cardX:card,cardY:card,cardPadding:padding,rowGap:row,rowPadding,toolbarGap:gap,fieldGap:gap,menuGap:row,menuHeight,navWidth,rowMinHeight:rowHeight});
+  put('global',{top:edge,left:edge,right:edge,bottom:edge,navGap:gap,moduleGap:gap,cardX:card,cardY:card,cardPadding:padding,rowGap:row,rowPadding,toolbarGap:gap,fieldGap:gap,menuGap:row,menuHeight,navWidth,rowMinHeight:rowHeight,
+   moduleWidth:100,moduleMinHeight:0,moduleColumns:1,cardColumns:1,cardMinWidth:0,cardMinHeight:0,workHeight:0,rankColumns:2,
+   modulePadX:0,modulePadY:0,moduleRadius:10,moduleBorderWidth:1,
+   headingMinHeight:0,headingPadX:10,headingPadY:5,headingTitleSize:15,headingDescSize:11,headingDescGap:2,headingActionHeight:30,headingActionPadX:9,headingActionGap:6,headingActionFontSize:11,headingBadgeFontSize:11,headingBadgePadX:8,headingBadgePadY:2,
+   cardPaddingX:12,cardPaddingY:10,cardRadius:9,cardBorderWidth:1,
+   tableHeadHeight:28,tableHeadPadX:10,tableHeadPadY:5,tableHeadFontSize:11,
+   rowPadX:12,rowPadY:8,rowRadius:9,rowBorderWidth:1,rowTitleSize:13,rowDescSize:11,rowMetricSize:14,rowIconSize:34,rowActionHeight:30,rowActionPadX:8,rowActionGap:5,
+   taskCardMinHeight:0,taskCardRadius:10,taskCardBorderWidth:1,taskHeadMinHeight:0,taskHeadPadX:14,taskHeadPadY:10,taskHeadTitleSize:14,taskHeadDescSize:11,taskHeadActionHeight:30,taskHeadActionGap:6,taskBodyPadX:14,taskBodyPadY:12,taskFooterPadX:12,taskFooterPadY:8});
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
@@ -124,13 +152,11 @@ function spacingBuiltinMatches(values,mode){
 // Detect the selected built-in density from shared global values only.
 // Per-page custom spacing remains independent and does not disable compact-page refinements.
 function spacingBuiltinGlobalMatches(values,mode){
- const snapshot=spacingBuiltinSnapshot(mode),keys=Object.keys(snapshot).filter(k=>k.includes('.global.'));
- return keys.length===34&&keys.every(k=>values[k]===snapshot[k]);
+ const snapshot=spacingBuiltinSnapshot(mode),keys=Object.keys(snapshot).filter(k=>k.startsWith('spacing.desktop.global.'));
+ const saved=Object.keys(values).filter(k=>k.startsWith('spacing.desktop.global.'));
+ return keys.length===saved.length&&keys.every(k=>values[k]===snapshot[k]);
 }
-function spacingDetectedBuiltin(values){
- for(const mode of ['compact','standard','relaxed'])if(spacingBuiltinGlobalMatches(values,mode))return mode;
- return 'custom';
-}
+function spacingDetectedBuiltin(values){return 'compact';}
 function spacingGlobalSnapshot(values){
  return Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
 }
@@ -166,8 +192,7 @@ function spacingResolved(values,device,scope,field){
 const spacingStorage='ipsync.spacing.v1';
 function spacingRead(){try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(spacingStorage)||'{}')).filter(([k,v])=>spacingValid(k,v)));}catch(_){return {};}}
 function spacingAccept(values){localStorage.setItem(spacingStorage,JSON.stringify(Object.fromEntries(Object.entries(values).filter(([k,v])=>spacingValid(k,v)&&v!==null))));}
-const spacingMedia=matchMedia('(max-width:680px)');
-let spacingDevice=spacingMedia.matches?'mobile':'desktop',spacingScope='overview',spacingEditMode='spacing',spacingStyle=null,spacingSaveStatus=null;
+let spacingDevice='desktop',spacingScope='overview',spacingEditMode='spacing',spacingStyle=null,spacingSaveStatus=null;
 function spacingActiveScope(){
  if(activeView==='overview')return document.getElementById('qualityStatusModule').hidden?'overview':'quality';
  if(activeView==='settings')return 'setting'+activeSetting[0].toUpperCase()+activeSetting.slice(1);
@@ -187,23 +212,23 @@ function spacingCSS(values,device,scope){
   declarations.push(variable+':'+value+'px');
   const val='var('+variable+')',target=selector(sel);
   if(prop==='padding'&&field==='cardPadding'){
-   const block=value===0?val:'clamp('+val+',calc('+val+' + 0.45cqi),calc('+val+' + 8px))';
-   const inline=value===0?val:'clamp('+val+',calc('+val+' + 0.75cqi),calc('+val+' + 12px))';
+   const block=val;
+   const inline=val;
    rules.push(target+'{padding-block:'+block+'!important;padding-inline:'+inline+'!important;min-width:0;box-sizing:border-box}');
    return;
   }
   if(prop==='padding-inline'&&field==='cardPadding'){
-   const inline=value===0?val:'clamp('+val+',calc('+val+' + 0.75cqi),calc('+val+' + 12px))';
+   const inline=val;
    rules.push(target+'{padding-inline:'+inline+'!important;min-width:0;box-sizing:border-box}');
    return;
   }
   if(prop==='padding-block'&&field==='rowPadding'){
-   const block=value===0?val:'clamp('+val+',calc('+val+' + 0.35cqi),calc('+val+' + 6px))';
+   const block=val;
    rules.push(target+'{padding-block:'+block+'!important;min-width:0;box-sizing:border-box}');
    return;
   }
   if(prop==='row-gap'&&field==='rowGap'){
-   const gap=value===0?val:'clamp('+val+',calc('+val+' + 0.2cqi),calc('+val+' + 4px))';
+   const gap=val;
    rules.push(target+'{row-gap:'+gap+'!important}');
    return;
   }
@@ -396,14 +421,13 @@ function spacingCSS(values,device,scope){
  return (declarations.length||rules.length)?prefix+'{'+[...new Set(declarations)].join(';')+'}'+rules.join('\n'):'';
 }
 function spacingRefresh(draft={}){
- const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop';
+ const scope=spacingActiveScope(),device=spacingDevice;
  if(!spacingStyle){spacingStyle=document.createElement('style');spacingStyle.id='customSpacingRules';document.head.append(spacingStyle);}
  document.body.dataset.spacingActive=scope;
  document.body.dataset.spacingPreset=spacingDetectedBuiltin(spacingRead());
  const css=spacingCSS({...spacingRead(),...draft},device,scope);if(spacingStyle.textContent!==css)spacingStyle.textContent=css;
  scheduleQualityRank();
 }
-spacingMedia.addEventListener('change',()=>spacingRefresh());
 function spacingStatusUpdate(){if(spacingSaveStatus?.isConnected){const pending=Object.keys(displayPending).some(k=>k.startsWith('spacing.'));spacingSaveStatus.textContent=pending?(displayWriting?'同步中':'待同步'):'已保存';spacingSaveStatus.parentElement.title=pending?'等待服务端同步（自动重试）':'已保存到服务端';spacingSaveStatus.parentElement.dataset.pending=String(pending);}}
 function spacingSave(changes){
  for(const [k,v] of Object.entries(changes))if(!spacingValid(k,v))throw Error('布局参数无效');
