@@ -200,6 +200,12 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
                 "spacing.desktop.tasksView.taskHeadTitleSize": 16,
                 "spacing.desktop.tasksView.taskBodyPadX": 18,
                 "spacing.desktop.global.moduleBorderWidth": 2,
+                "spacing.desktop.tasksView.taskInfoGap": 6.5,
+                "spacing.desktop.tasksView.taskInfoLabelSize": 10.5,
+                "spacing.desktop.tasksView.taskMetricValueSize": 14.5,
+                "spacing.desktop.tasksView.taskFooterActionHeight": 32,
+                "spacing.desktop.tasksView.taskFooterActionPadX": 9.5,
+                "spacing.desktop.tasksView.taskFooterActionFontSize": 11,
             }
             store.update({"action": "save", "changes": values})
             self.assertEqual(store.read()["settings"], values)
@@ -209,6 +215,8 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
                 {"spacing.desktop.overviewSync.headingPadY": 5.55},
                 {"spacing.desktop.tasksView.taskHeadTitleSize": 40},
                 {"spacing.desktop.global.moduleBorderWidth": 6.5},
+                {"spacing.desktop.tasksView.taskInfoGap": 24.5},
+                {"spacing.desktop.tasksView.taskFooterActionFontSize": 25},
             ):
                 with self.assertRaises(ValueError):
                     store.update({"action": "save", "changes": invalid})
