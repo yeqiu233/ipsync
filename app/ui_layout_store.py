@@ -337,6 +337,82 @@ _SPACING_SCOPES = {
 }
 
 
+
+# Extended manual module geometry and typography controls.
+_SPACING_BOUNDS.update({
+    "modulePadX": (0, 64), "modulePadY": (0, 64), "moduleRadius": (0, 32), "moduleBorderWidth": (0, 6),
+    "headingMinHeight": (0, 180), "headingPadX": (0, 48), "headingPadY": (0, 32), "headingTitleSize": (8, 32),
+    "headingDescSize": (8, 22), "headingDescGap": (0, 20), "headingActionHeight": (18, 64),
+    "headingActionPadX": (0, 28), "headingActionGap": (0, 32), "headingActionFontSize": (8, 24),
+    "headingBadgeFontSize": (8, 20), "headingBadgePadX": (0, 20), "headingBadgePadY": (0, 12),
+    "cardPaddingX": (0, 64), "cardPaddingY": (0, 64), "cardRadius": (0, 32), "cardBorderWidth": (0, 6),
+    "tableHeadHeight": (0, 120), "tableHeadPadX": (0, 40), "tableHeadPadY": (0, 32), "tableHeadFontSize": (8, 24),
+    "rowPadX": (0, 48), "rowPadY": (0, 32), "rowRadius": (0, 32), "rowBorderWidth": (0, 6),
+    "rowTitleSize": (8, 24), "rowDescSize": (8, 22), "rowMetricSize": (8, 32), "rowIconSize": (0, 72),
+    "rowActionHeight": (18, 60), "rowActionPadX": (0, 24), "rowActionGap": (0, 24),
+    "taskCardMinHeight": (0, 900), "taskCardRadius": (0, 32), "taskCardBorderWidth": (0, 6),
+    "taskHeadMinHeight": (0, 180), "taskHeadPadX": (0, 64), "taskHeadPadY": (0, 48),
+    "taskHeadTitleSize": (8, 28), "taskHeadDescSize": (8, 22), "taskHeadActionHeight": (18, 64),
+    "taskHeadActionGap": (0, 24), "taskBodyPadX": (0, 64), "taskBodyPadY": (0, 64),
+    "taskFooterPadX": (0, 64), "taskFooterPadY": (0, 48),
+})
+_SPACING_INTEGER_FIELDS.update({
+    "modulePadX", "modulePadY", "moduleRadius", "moduleBorderWidth", "headingMinHeight", "headingPadX",
+    "headingPadY", "headingTitleSize", "headingDescSize", "headingDescGap", "headingActionHeight",
+    "headingActionPadX", "headingActionGap", "headingActionFontSize", "headingBadgeFontSize",
+    "headingBadgePadX", "headingBadgePadY", "cardPaddingX", "cardPaddingY", "cardRadius", "cardBorderWidth",
+    "tableHeadHeight", "tableHeadPadX", "tableHeadPadY", "tableHeadFontSize", "rowPadX", "rowPadY",
+    "rowRadius", "rowBorderWidth", "rowTitleSize", "rowDescSize", "rowMetricSize", "rowIconSize",
+    "rowActionHeight", "rowActionPadX", "rowActionGap", "taskCardMinHeight", "taskCardRadius",
+    "taskCardBorderWidth", "taskHeadMinHeight", "taskHeadPadX", "taskHeadPadY", "taskHeadTitleSize",
+    "taskHeadDescSize", "taskHeadActionHeight", "taskHeadActionGap", "taskBodyPadX", "taskBodyPadY",
+    "taskFooterPadX", "taskFooterPadY",
+})
+_MODULE_FRAME_FIELDS = ["modulePadX", "modulePadY", "moduleRadius", "moduleBorderWidth"]
+_HEADING_FIELDS = ["headingMinHeight", "headingPadX", "headingPadY", "headingTitleSize", "headingDescSize",
+                   "headingDescGap", "headingActionHeight", "headingActionPadX", "headingActionGap",
+                   "headingActionFontSize", "headingBadgeFontSize", "headingBadgePadX", "headingBadgePadY"]
+_CARD_DETAIL_FIELDS = ["cardPaddingX", "cardPaddingY", "cardRadius", "cardBorderWidth"]
+_TABLE_DETAIL_FIELDS = ["tableHeadHeight", "tableHeadPadX", "tableHeadPadY", "tableHeadFontSize"]
+_ROW_DETAIL_FIELDS = ["rowPadX", "rowPadY", "rowRadius", "rowBorderWidth", "rowTitleSize", "rowDescSize",
+                      "rowMetricSize", "rowIconSize", "rowActionHeight", "rowActionPadX", "rowActionGap"]
+_TASK_CARD_FIELDS = ["taskCardMinHeight", "taskCardRadius", "taskCardBorderWidth", "taskHeadMinHeight",
+                     "taskHeadPadX", "taskHeadPadY", "taskHeadTitleSize", "taskHeadDescSize",
+                     "taskHeadActionHeight", "taskHeadActionGap", "taskBodyPadX", "taskBodyPadY",
+                     "taskFooterPadX", "taskFooterPadY"]
+_EXTENDED_SCOPE_FIELDS = {
+    "global": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS + _TASK_CARD_FIELDS,
+    "overview": _MODULE_FRAME_FIELDS, "overviewMetrics": _CARD_DETAIL_FIELDS,
+    "overviewSync": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+    "overviewDns": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+    "quality": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+    "qualityMetrics": _CARD_DETAIL_FIELDS, "qualityRank": _CARD_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+    "qualityToolbar": _MODULE_FRAME_FIELDS + _HEADING_FIELDS,
+    "tasksView": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TASK_CARD_FIELDS,
+    "dnsView": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TASK_CARD_FIELDS,
+    "filesView": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+    "terminalView": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+    "terminalMain": _MODULE_FRAME_FIELDS + _HEADING_FIELDS,
+    "terminalHosts": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+    "terminalCommands": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+    "terminalSettings": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "unifiedArchiveView": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "unifiedOnewayView": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "unifiedTwowayView": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settings": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settingWebdav": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settingGithub": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settingCloudflare": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settingMonitor": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settingEditor": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settingLayout": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settingHelp": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "settingAdvanced": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS,
+    "logsView": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS,
+}
+for _scope, _fields in _EXTENDED_SCOPE_FIELDS.items():
+    _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES.get(_scope, []) + _fields))
+
 def _valid_spacing_scalar(key, value, active_only=False):
     if not isinstance(key, str):
         return False
