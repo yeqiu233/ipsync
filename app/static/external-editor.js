@@ -8,7 +8,7 @@ function status(text,bad=false,label='',tone=''){
  if(!label){if(bad){label='操作异常';tone='bad';}else if(closed){label='已关闭';tone='ok';}else if(saving&&!text.startsWith('已保存')){label='保存中';tone='busy';}else if(dirty){label='未保存';tone='warn';}else if(text.startsWith('已保存')){label='已保存';tone='ok';}else if(/正在|加载|初始化/.test(text)){label='加载中';tone='busy';}else{label=kind==='preview'?text:'已就绪';tone='ok';}}
  setChip(label,tone||'ok');if(bad&&document.body.classList.contains('immersive'))setImmersive(false,false);
 }
-const workbar=$('workbar'),menu=$('moreMenu'),actions=workbar.querySelector('.actions'),narrow=matchMedia('(max-width:700px)');
+const workbar=$('workbar'),menu=$('moreMenu'),actions=workbar.querySelector('.actions'),narrow={matches:false,addEventListener(){}};
 function syncMenu(){const has=[...menu.children].some(b=>!b.hidden);$('moreToggle').hidden=!has;if(!has&&!menu.hidden)toggleMenu(false);}
 function toggleMenu(open){menu.hidden=!open;$('moreToggle').setAttribute('aria-expanded',String(open));}
 function arrangeActions(){for(const id of ['format','diff']){const el=$(id);if(narrow.matches){menu.prepend(el);}else{actions.insertBefore(el,$('moreToggle'));}}syncMenu();}
