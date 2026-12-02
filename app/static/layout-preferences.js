@@ -528,16 +528,16 @@ function spacingMigrateCompactSidebar(){
 function spacingEnsureCompactDefault(){
  const values=spacingRead(),full=spacingBuiltinSnapshot('compact'),base=Object.fromEntries(Object.entries(full).filter(([key])=>key.startsWith('spacing.desktop.global.'))),changes={};
  const legacyMode=['standard','relaxed'].find(mode=>spacingBuiltinGlobalMatches(values,mode))||null;
- const legacy=spacingBuiltinSnapshot(legacyMode||'compact');
+ const legacySnapshots=['compact','standard','relaxed'].map(spacingBuiltinSnapshot);
  // Only the base profile is seeded. Every page and module inherits it until the user creates an explicit override.
  for(const [key,value] of Object.entries(base)){
-  const inheritedLegacy=legacyMode&&Object.hasOwn(values,key)&&values[key]===legacy[key];
-  if(!Object.hasOwn(values,key)||inheritedLegacy)changes[key]=value;
+  const legacyValue=legacyMode&&spacingBuiltinSnapshot(legacyMode)[key];
+  if(!Object.hasOwn(values,key)||legacyMode&&values[key]===legacyValue)changes[key]=value;
  }
  for(const [key,value] of Object.entries(values)){
   if(key.startsWith('spacing.mobile.')){changes[key]=null;continue;}
-  // Remove old generated per-page defaults so these pages truly inherit the single global base.
-  if(key.startsWith('spacing.desktop.')&&!key.startsWith('spacing.desktop.global.')&&Object.hasOwn(legacy,key)&&value===legacy[key])changes[key]=null;
+  // Remove generated defaults from every former density preset; retain values that differ from all presets as manual overrides.
+  if(key.startsWith('spacing.desktop.')&&!key.startsWith('spacing.desktop.global.')&&legacySnapshots.some(snapshot=>Object.hasOwn(snapshot,key)&&value===snapshot[key]))changes[key]=null;
   const slot=key.slice(key.lastIndexOf('.')+1);
   if(key.startsWith('spacing.pagePreset.mobile.')||
      key.startsWith('spacing.pagePreset.desktop.global.')&&['1','2','3'].includes(slot))changes[key]=null;
