@@ -331,8 +331,8 @@ console.log('physical screen dimensions and relative inch preview regression pas
 
 
 // Browser zoom affects logical layout, but outer preview zoom does not.
-assert.ok(geometryFns.spacingCSS({'spacing.desktop.overviewMetrics.cardColumns':0},'desktop','overview').includes('grid-template-columns:repeat(1,minmax(0,1fr))!important'));
-assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes('grid-template-columns:repeat(1,minmax(0,1fr))!important'));
+assert.ok(geometryFns.spacingCSS({'spacing.desktop.overviewMetrics.cardColumns':0},'desktop','overview').includes('grid-template-columns:repeat(4,minmax(0,1fr))!important'));
+assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes('grid-template-columns:repeat(2,minmax(0,1fr))!important'));
 assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:125}).width,1638);
 assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:80}).width,2560);
 const current=geo('desktop',{size:'qhd',systemScale:125,zoom:'auto'},500,Infinity,{width:1536,height:804});
