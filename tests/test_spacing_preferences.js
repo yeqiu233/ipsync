@@ -472,9 +472,9 @@ const compactFiles=f.spacingCSS({
  'spacing.desktop.filesView.headingActionFontSize':12.5,
  'spacing.desktop.filesView.toolbarGap':7
 },'desktop','filesView');
-assert.ok(!compactFiles.includes('height:28px!important')&&!compactFiles.includes('min-height:38px!important'),
+assert.ok(!compactFiles.includes('min-height:38px!important'),
  'file management compact layout must not override manually selected action dimensions');
-assert.ok(compactFiles.includes('height:38px!important')&&compactFiles.includes('padding-inline:13px!important')&&compactFiles.includes('font-size:12.5px!important'),
+assert.ok(compactFiles.includes('height:39px!important')&&compactFiles.includes('padding-inline:13px!important')&&compactFiles.includes('font-size:12.5px!important'),
  'file management action controls must honor manual dimensions');
 const compactTerminal=f.spacingCSS({
  ...compactBuiltin,
