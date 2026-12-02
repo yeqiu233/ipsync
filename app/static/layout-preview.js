@@ -77,7 +77,9 @@ function layoutPreviewTarget(scope,chosen){
  const p=spacingPages[scope];if(!p)return 'overview';
  if(scope==='settings')return layoutPreviewPages.includes(chosen)&&chosen.startsWith('setting')?chosen:'settingWebdav';
  if(scope==='terminalView')return layoutPreviewPages.includes(chosen)&&chosen.startsWith('terminal')?chosen:'terminalMain';
- return p.root?scope:p.parent||'overview';
+ if(layoutPreviewPages.includes(scope))return scope;
+ for(let parent=p.parent;parent;parent=spacingPages[parent]?.parent)if(layoutPreviewPages.includes(parent))return parent;
+ return 'overview';
 }
 function layoutPreviewState(device){
  try{
