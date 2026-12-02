@@ -87,7 +87,7 @@ const moduleScopeFields={
 };
 for(const [scope,fields] of Object.entries(moduleScopeFields))spacingPages[scope].fields=[...new Set([...spacingPages[scope].fields,...fields])];
 function spacingFormat(f,v){
- if(Object.hasOwn(moduleFields,f)&&v===0)return '自动';
+ if(Object.hasOwn(moduleFields,f)&&v===0)return ['moduleColumns','cardColumns','rankColumns'].includes(f)?'固定默认列数':'不限制';
  return v+' '+(moduleFields[f]?.[4]||'px');
 }
 function spacingGridTemplate(count,minWidth,floor,gap){
