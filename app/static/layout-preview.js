@@ -313,7 +313,7 @@ function layoutPreviewAppearance(){
 // Shared geometry calculation for production and preview.
 function layoutQualityGeometry(doc,win,listing,grid,pager,values,mobile,total,height=win.innerHeight){
  const device='desktop',rowGap=Math.max(0,parseFloat(win.getComputedStyle(grid).rowGap)||0);
- const requested=spacingResolved(values,device,'qualityRank','workHeight').value||0,actualHeight=requested||480;
+ const requested=spacingResolved(values,device,'qualityRank','workHeight').value||0,actualHeight=requested||600;
  const capacity=rankCapacity(listing.clientWidth,actualHeight,total,false,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||2,spacingResolved(values,device,'qualityRank','rowMinHeight').value||54);
  return {capacity,rowGap,actualHeight,...rankSpacing(actualHeight,capacity)};
 }
