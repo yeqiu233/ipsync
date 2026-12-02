@@ -46,9 +46,15 @@ class ArchiveSettingsDialogTests(unittest.TestCase):
         self.assertIn("extras.length>=4", SOURCE)
         self.assertIn("全部校验成功后才执行源端自动清理", SOURCE)
 
-    def test_compact_tiles_adapt_to_mobile(self):
+    def test_compact_tiles_keep_fixed_columns_at_narrow_viewports(self):
         self.assertIn(".modernUnifiedDialog .archiveSettingsTiles", STYLE)
-        self.assertIn("@media(max-width:650px){.modernUnifiedDialog .archiveSettingsTiles{grid-template-columns:1fr}}", STYLE)
+        self.assertIn("@media not all{.modernUnifiedDialog .archiveSettingsTiles{grid-template-columns:1fr}}", STYLE)
+        self.assertIn("body{min-width:1280px!important;overflow-x:auto!important}", STYLE)
+        live_width_breakpoints = [
+            rule for rule in re.findall(r"@media([^{}]*)\\{", STYLE)
+            if "max-width" in rule and "not all" not in rule
+        ]
+        self.assertEqual(live_width_breakpoints, [], "main UI must keep the same fixed layout at narrow viewports")
 
 
 class SyncSettingsDialogTests(unittest.TestCase):
