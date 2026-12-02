@@ -150,6 +150,10 @@ const standardChanges=[],migrateStandard=migrationFns(standardGlobal,standardCha
 migrateStandard.spacingEnsureCompactDefault();
 assert.equal(standardChanges[0]['spacing.desktop.global.top'],4,'legacy standard global layout migrates to compact');
 assert.equal(standardChanges[0]['spacing.desktop.global.navWidth'],218);
+const customPageChanges=[],migrateLegacyWithPageCustom=migrationFns({...standardGlobal,'spacing.desktop.overviewMetrics.cardColumns':2},customPageChanges);
+migrateLegacyWithPageCustom.spacingEnsureCompactDefault();
+assert.equal(customPageChanges[0]['spacing.desktop.global.top'],4);
+assert.equal(customPageChanges[0]['spacing.desktop.overviewMetrics.cardColumns'],undefined,'manual page overrides survive the default compact migration');
 const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top':5,'spacing.globalPreset.1':{name:'旧全局方案'},'spacing.mobile.global.top':6},customChanges);
 preserveCustom.spacingEnsureCompactDefault();
 assert.equal(customChanges[0]['spacing.desktop.global.top'],undefined,'custom global dimensions are preserved');
