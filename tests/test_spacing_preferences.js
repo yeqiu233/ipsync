@@ -5,7 +5,7 @@ const f=new Function('matchMedia',source.slice(0,source.indexOf('function spacin
 const values={'spacing.desktop.global.moduleGap':4,'spacing.desktop.overview.rowGap':6,'spacing.desktop.overviewSync.rowGap':0,'spacing.mobile.overviewSync.rowGap':8};
 const compactSpacingCss=f.spacingCSS({},'desktop','overview');
 assert.ok(compactSpacingCss.includes('display:flex!important'),'compact navigation keeps its structural flow before persisted overrides load');
-assert.ok(!compactSpacingCss.includes('height:28px!important')&&!compactDefaultCss.includes('min-height:38px!important'),'default compact navigation does not hard-code dimensions over manual controls');
+assert.ok(!compactSpacingCss.includes('height:28px!important')&&!compactSpacingCss.includes('min-height:38px!important'),'default compact navigation does not hard-code dimensions over manual controls');
 assert.equal(f.spacingResolved(values,'desktop','overviewSync','rowGap').value,0);
 assert.equal(f.spacingResolved({...values,'spacing.desktop.overviewSync.rowGap':null},'desktop','overviewSync','rowGap').value,6);
 assert.equal(f.spacingResolved(values,'mobile','overviewSync','rowGap').value,8);
