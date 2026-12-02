@@ -35,7 +35,7 @@ function layoutPreviewViewport(device,state){
  const p=layoutPreviewNormalize(device,state),[physicalWidth,physicalHeight]=layoutPreviewResolution(device,p);
  const factor=p.systemScale*p.browserScale/10000;
  const width=Math.max(1,Math.round(physicalWidth/factor)),height=Math.max(1,Math.round(physicalHeight/factor));
- return {physicalWidth,physicalHeight,width,height,systemScale:p.systemScale,layoutDevice:width<=680?'mobile':'desktop'};
+ return {physicalWidth,physicalHeight,width,height,systemScale:p.systemScale,layoutDevice:'desktop'};
 }
 function layoutPreviewPhysical(device,state){
  const p=layoutPreviewNormalize(device,state),[w,h]=layoutPreviewResolution(device,p),pixels=Math.hypot(w,h);
@@ -45,7 +45,7 @@ function layoutPreviewGeometry(device,state,availableWidth,availableHeight=Infin
  const p=layoutPreviewNormalize(device,state),v=layoutPreviewViewport(device,p),physical=layoutPreviewPhysical(device,p);
  if(actualViewport&&actualViewport.width>0&&actualViewport.height>0){
   const width=Math.round(actualViewport.width),height=Math.round(actualViewport.height),scale=p.zoom==='auto'||p.zoom==='physical'?Math.min(1,availableWidth/width,availableHeight/height):Number(p.zoom)/100;
-  return {...v,...physical,width,height,layoutDevice:width<=680?'mobile':'desktop',previewScale:scale,transformX:scale,transformY:scale,displayWidth:Math.ceil(width*scale),displayHeight:Math.ceil(height*scale)};
+  return {...v,...physical,width,height,layoutDevice:'desktop',previewScale:scale,transformX:scale,transformY:scale,displayWidth:Math.ceil(width*scale),displayHeight:Math.ceil(height*scale)};
  }
  // Fit one fixed reference panel (32-inch 16:9 desktop, 7.2-inch mobile).
  // Relative physical dimensions remain comparable across different resolutions and aspect ratios.
@@ -395,7 +395,7 @@ function createLayoutRealPreview(container,scope,device){
   iframe.style.width=g.width+'px';iframe.style.height=g.height+'px';iframe.style.transform='scale('+g.transformX+','+g.transformY+')';
   holder.style.width=g.displayWidth+'px';holder.style.height=g.displayHeight+'px';
   const screenInfo=g.diagonal+' 英寸 · '+g.widthCm.toFixed(1)+' × '+g.heightCm.toFixed(1)+' cm'+(g.ppi===null?'':' · '+g.ppi.toFixed(1)+' PPI');
-  const viewInfo=(actualViewport?'当前浏览器视口 · ':device==='desktop'?'物理分辨率 '+g.physicalWidth+' × '+g.physicalHeight+' · 系统 '+g.systemScale+'% · ':'')+'逻辑视口 '+g.width+' × '+g.height+' CSS px'+(device!==g.layoutDevice?' · 已进入移动端断点':'');
+  const viewInfo=(actualViewport?'当前浏览器视口 · ':device==='desktop'?'物理分辨率 '+g.physicalWidth+' × '+g.physicalHeight+' · 系统 '+g.systemScale+'% · ':'')+'逻辑视口 '+g.width+' × '+g.height+' CSS px · 固定紧凑布局';
   dimension.textContent=screenInfo+'\n'+viewInfo+'\n'+(state.zoom==='physical'?'按屏幕尺寸对比 · '+layoutPreviewReferenceInches[device]+' 英寸为适配基准（非实物等大）':'预览显示 '+Math.round(g.previewScale*1000)/10+'%');
   dimension.title='';size.title=screenInfo+' · '+viewInfo;
   if(loaded)apply();
@@ -404,8 +404,8 @@ function createLayoutRealPreview(container,scope,device){
   if(disposed||!loaded)return;
   const doc=iframe.contentDocument;if(!doc||!doc.getElementById('layoutPreviewRules'))return;
   const viewport=previewGeometry();
-  // The actual console chooses layout settings by the CSS viewport breakpoint, not monitor pixels.
-  layoutPreviewNavigation(doc,spacingDevice==='desktop'?901:680,layoutPreviewAppearance().navPinned);
+  // The console uses one fixed compact layout at every viewport width.
+  layoutPreviewNavigation(doc,1280,layoutPreviewAppearance().navPinned);
   doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,spacingDevice,target);
   cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(!disposed&&loaded&&target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,spacingDevice,viewport.height,live);});
  }
