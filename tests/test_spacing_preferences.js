@@ -467,7 +467,7 @@ for(const token of ['min-height:42px!important','padding-inline:14px!important',
 }
 const compactFiles=f.spacingCSS({
  ...compactBuiltin,
- 'spacing.desktop.filesView.headingActionHeight':38,
+ 'spacing.desktop.filesView.headingActionHeight':39,
  'spacing.desktop.filesView.headingActionPadX':13,
  'spacing.desktop.filesView.headingActionFontSize':12.5,
  'spacing.desktop.filesView.toolbarGap':7
