@@ -680,6 +680,34 @@ function renderSpacingPreferences(){
    spacingSave({[k]:{...profile.saved,name:clean}});slots.selectedOptions[0].textContent=pageSlotLabel(slot);syncLocal();notice('布局方案已重命名');
   });
   localBar.append(slots,saveLocal,renameLocal,applyLocal);localBody.append(localBar);syncLocal();
+ const globalCard=el('div',undefined,'spacingManagementCard'),globalHead=sectionHead('手动全局布局','保存当前所有页面和模块的手动参数；应用时一次性替换整套布局，不删除当前范围独立方案。'),globalBody=el('div',undefined,'spacingFoldBody systemPrefBody');
+ globalCard.append(globalHead,globalBody);
+ const globalSlots=el('select');globalSlots.setAttribute('aria-label','手动全局布局');
+ const globalSlotLabel=i=>{const saved=spacingRead()[spacingGlobalProfileKey(i)],name=spacingObject(saved)?saved.name:'';return (spacingProfileNameValid(name)?name:'全局方案 '+i)+(spacingObject(saved)?' · 已保存':' · 未保存');};
+ for(let i=1;i<=3;i++)opt(globalSlots,String(i),globalSlotLabel(i));globalSlots.value=spacingGlobalSlot;globalSlots.onchange=()=>{spacingGlobalSlot=globalSlots.value;syncGlobal();};
+ const applyGlobal=button('应用整套布局',async()=>{
+  const profile=spacingRead()[spacingGlobalProfileKey(globalSlots.value)];if(!spacingObject(profile)){notice('该全局方案尚未保存');return;}
+  if(!await uiConfirm('将「'+(profile.name||'全局方案 '+globalSlots.value)+'」应用到所有页面和模块？当前手动参数会被整套替换，但已保存的当前范围独立方案不会删除。',{title:'应用手动全局布局',confirmText:'应用整套布局',tone:'warning'}))return;
+  update(spacingGlobalApply(spacingRead(),profile));notice('手动全局布局已应用到所有页面');
+ },'primary');
+ function syncGlobal(){const profile=spacingRead()[spacingGlobalProfileKey(globalSlots.value)];applyGlobal.disabled=!spacingObject(profile);renameGlobal.disabled=!spacingObject(profile);}
+ const globalBar=el('div',undefined,'spacingControlBar');
+ const saveGlobal=button('保存整套布局',async()=>{
+  const slot=globalSlots.value,k=spacingGlobalProfileKey(slot),existing=spacingRead()[k],snapshot=spacingGlobalSnapshot(spacingRead());
+  if(!Object.keys(snapshot).length){notice('当前没有可保存的布局参数',true);return;}
+  if(!await uiConfirm('保存当前所有页面和模块的手动布局参数到「'+(existing?.name||'全局方案 '+slot)+'」？不会覆盖当前范围独立方案库。',{title:'保存手动全局布局',confirmText:'保存整套布局'}))return;
+  if(existing?.name)snapshot.name=existing.name;
+  spacingSave({[k]:snapshot});globalSlots.selectedOptions[0].textContent=globalSlotLabel(slot);syncGlobal();notice('整套手动布局已保存');
+ });
+ const renameGlobal=button('重命名',async()=>{
+  const slot=globalSlots.value,k=spacingGlobalProfileKey(slot),profile=spacingRead()[k];if(!spacingObject(profile))return;
+  const name=await uiPrompt('手动全局布局名称',profile.name||'全局方案 '+slot,{title:'重命名手动全局布局',confirmText:'保存',maxLength:24});if(name===null)return;
+  const clean=name.trim();if(!spacingProfileNameValid(clean)){notice('名称不能为空，最多24个字符，且不能包含控制字符',true);return;}
+  const duplicate=[1,2,3].filter(n=>String(n)!==slot).some(n=>{const other=spacingRead()[spacingGlobalProfileKey(n)];return spacingObject(other)&&other.name?.toLocaleLowerCase()===clean.toLocaleLowerCase();});
+  if(duplicate){notice('手动全局布局已有同名方案，请使用其他名称',true);return;}
+  spacingSave({[k]:{...profile,name:clean}});globalSlots.selectedOptions[0].textContent=globalSlotLabel(slot);syncGlobal();notice('手动全局布局已重命名');
+ });
+ globalBar.append(globalSlots,saveGlobal,renameGlobal,applyGlobal);globalBody.append(globalBar);syncGlobal();
  const copyHead=sectionHead('复制布局'),copyBody=el('div',undefined,'spacingFoldBody systemPrefBody');copy.append(copyHead,copyBody);
  const copies=el('div',undefined,'spacingControlBar'),dest=el('select');dest.setAttribute('aria-label','复制目标页面');
  for(const [v,p] of Object.entries(spacingPages))if(v!==spacingScope&&v!=='global'&&spacingIsPage(v))opt(dest,v,p.label);
@@ -692,7 +720,7 @@ function renderSpacingPreferences(){
  const restoreHead=sectionHead('恢复全部布局默认','清除当前固定布局的自定义间距、模块布局和页面方案；其他系统设置不受影响。'),restoreBody=el('div',undefined,'spacingFoldBody systemPrefBody spacingRestoreActions');
  restore.append(restoreHead,restoreBody);
  restoreBody.append(button('全部恢复',async()=>{if(await uiConfirm('清除当前固定布局的全部自定义间距、模块布局和页面方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger'));
- local.hidden=spacingScope==='global';managementBody.append(local,copy,restore);tools.append(managementBody);workBody.append(tools);panel.append(workspace);
+ local.hidden=spacingScope==='global';managementBody.append(local,globalCard,copy,restore);tools.append(managementBody);workBody.append(tools);panel.append(workspace);
  mount.append(panel);drawPreview();
 }
 window.addEventListener('ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
