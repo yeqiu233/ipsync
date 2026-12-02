@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const source=fs.readFileSync(path.join(__dirname,'../app/static/layout-preferences.js'),'utf8');
 const f=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS,spacingBuiltinSnapshot,spacingBuiltinGlobalMatches,spacingDetectedBuiltin};')(()=>({matches:false}));
 const values={'spacing.desktop.global.moduleGap':4,'spacing.desktop.overview.rowGap':6,'spacing.desktop.overviewSync.rowGap':0,'spacing.mobile.overviewSync.rowGap':8};
-assert.equal(f.spacingCSS({},'desktop','overview'),'');
+assert.ok(f.spacingCSS({},'desktop','overview').includes('min-height:38px!important'),'compact navigation is the default even before persisted overrides load');
 assert.equal(f.spacingResolved(values,'desktop','overviewSync','rowGap').value,0);
 assert.equal(f.spacingResolved({...values,'spacing.desktop.overviewSync.rowGap':null},'desktop','overviewSync','rowGap').value,6);
 assert.equal(f.spacingResolved(values,'mobile','overviewSync','rowGap').value,8);
