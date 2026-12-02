@@ -203,7 +203,9 @@ function spacingActiveScope(){
  return Object.hasOwn(spacingPages,activeView)?activeView:'overview';
 }
 function spacingCSS(values,device,scope){
- const root=spacingPages[scope]?.root;if(!root)return '';
+ let root=spacingPages[scope]?.root;
+ for(let parent=spacingPages[scope]?.parent;!root&&parent;parent=spacingPages[parent]?.parent)root=spacingPages[parent]?.root;
+ if(!root)return '';
  const prefix='body[data-spacing-active]:has('+root+':not([hidden]))',scoped=prefix+' '+root,declarations=[],rules=[];
  function selector(sel){return sel==='main'?prefix+' main':sel.startsWith('@')?prefix+' '+sel.slice(1):scoped+sel;}
  function put(sel,prop,field,owner=scope){
