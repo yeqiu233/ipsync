@@ -145,30 +145,27 @@ function migrationFns(values,changes){
  );
 }
 const sidebarChanges=[],sidebarMigration=migrationFns({'spacing.desktop.global.navWidth':190,'spacing.mobile.global.navWidth':190},sidebarChanges);
-assert.equal(sidebarMigration.spacingMigrateCompactSidebar(),1);
-assert.deepEqual(sidebarChanges,[{'spacing.desktop.global.navWidth':218}]);
+assert.equal(sidebarMigration.spacingMigrateCompactSidebar(),0);
+assert.deepEqual(sidebarChanges,[],'manual sidebar width is not silently rewritten');
 const preserveChanges=[],preserveSidebar=migrationFns({'spacing.desktop.global.navWidth':230},preserveChanges);
 assert.equal(preserveSidebar.spacingMigrateCompactSidebar(),0);
 const compactDefaultChanges=[],compactDefault=migrationFns({},compactDefaultChanges);
-assert.equal(compactDefault.spacingEnsureCompactDefault(),0,'defaults are inherited at runtime');
+assert.equal(compactDefault.spacingEnsureCompactDefault(),1,'defaults are inherited at runtime');assert.deepEqual(compactDefaultChanges,[{'spacing.schemaVersion':2}]);
 assert.equal(f.spacingResolved({},'desktop','overviewSync','headingPadY').value,5);
 assert.equal(f.spacingResolved({},'desktop','overview','moduleGap').value,4);
 assert.equal(f.spacingResolved({},'desktop','overviewMetrics','cardColumns').value,4);
 assert.equal(f.spacingResolved({},'mobile','tasksView','cardColumns').value,1);
-const standardSnapshot=builtinFns.spacingBuiltinSnapshot('standard');
-const legacyGlobalFields=['top','left','right','bottom','navGap','moduleGap','cardX','cardY','cardPadding','rowGap','rowPadding','toolbarGap','fieldGap','menuGap','menuHeight','navWidth','rowMinHeight'];
-const standardGlobal=Object.fromEntries(Object.entries(standardSnapshot).filter(([k])=>k.startsWith('spacing.desktop.global.')&&legacyGlobalFields.includes(k.slice(k.lastIndexOf('.')+1))));
-const standardChanges=[],migrateStandard=migrationFns(standardGlobal,standardChanges);
-migrateStandard.spacingEnsureCompactDefault();
-assert.equal(standardChanges[0]['spacing.desktop.global.top'],4,'legacy standard global layout migrates to compact');
-assert.equal(standardChanges[0]['spacing.desktop.global.navWidth'],218);
-const customPageChanges=[],migrateLegacyWithPageCustom=migrationFns({...standardGlobal,'spacing.desktop.overviewMetrics.cardColumns':2},customPageChanges);
-migrateLegacyWithPageCustom.spacingEnsureCompactDefault();
-assert.equal(customPageChanges[0]['spacing.desktop.global.top'],4);
-assert.equal(customPageChanges[0]['spacing.desktop.overviewMetrics.cardColumns'],undefined,'manual page overrides survive the default compact migration');
+const seeded={...compactBuiltin,'spacing.desktop.overviewSync.headingPadY':8,'spacing.globalPreset.1':{name:'保留方案','spacing.desktop.global.top':9}};
+const migrationChanges=[],migration=migrationFns(seeded,migrationChanges);
+assert.ok(migration.spacingEnsureCompactDefault()>70);
+assert.equal(migrationChanges[0]['spacing.desktop.global.top'],null);
+assert.equal(migrationChanges[0]['spacing.desktop.overviewMetrics.cardColumns'],null);
+assert.equal(migrationChanges[0]['spacing.desktop.overviewSync.headingPadY'],undefined);
+assert.equal(migrationChanges[0]['spacing.globalPreset.1'],undefined);
+assert.equal(migrationFns({...seeded,'spacing.schemaVersion':2},[]).spacingEnsureCompactDefault(),0);
 const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top':5,'spacing.globalPreset.1':{name:'旧全局方案'},'spacing.mobile.global.top':6},customChanges);
 preserveCustom.spacingEnsureCompactDefault();
-assert.equal(customChanges.length,0,'manual global archives and custom settings survive reload');
+assert.deepEqual(customChanges,[{'spacing.schemaVersion':2}],'manual global archives and custom settings survive reload');
 assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
@@ -371,7 +368,7 @@ console.log('physical screen dimensions and relative inch preview regression pas
 
 // Browser zoom affects logical layout, but outer preview zoom does not.
 assert.ok(geometryFns.spacingCSS({'spacing.desktop.overviewMetrics.cardColumns':0},'desktop','overview').includes('grid-template-columns:repeat(4,minmax(0,1fr))!important'));
-assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes('repeat(auto-fit,minmax(min(100%,max(145px,calc((100% - 8px) / 2))),1fr))'));
+assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes('repeat(auto-fit,minmax(min(100%,max(145px,calc((100% - 4px) / 2))),1fr))'));
 assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:125}).width,1638);
 assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:80}).width,2560);
 const current=geo('desktop',{size:'qhd',systemScale:125,zoom:'auto'},500,Infinity,{width:1536,height:804});

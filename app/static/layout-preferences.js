@@ -112,6 +112,7 @@ function spacingScalarValid(key,value,activeOnly=false){
  return value===null||(validNumber&&value>=lo&&value<=hi);
 }
 function spacingValid(key,value){
+ if(key==='spacing.schemaVersion')return value===null||value===2;
  if(/^spacing\.globalPreset\.[123]$/.test(key))return value===null||(spacingObject(value)&&Object.keys(value).length<=4097&&(!Object.hasOwn(value,'name')||spacingProfileNameValid(value.name))&&Object.entries(value).filter(([k])=>k!=='name').length<=4096&&Object.entries(value).filter(([k])=>k!=='name').every(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
  const page=/^spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])$/.exec(key);
  if(page){
@@ -169,7 +170,7 @@ function spacingGlobalApply(values,snapshot){
   return {...Object.fromEntries(Object.keys(spacingGlobalSnapshot(values)).map(k=>[k,null])),...layout};
 }
 function spacingPageSnapshot(values,device,scope){
- return Object.fromEntries(spacingPages[scope].fields.map(f=>[f,spacingResolved(values,device,scope,f).value]).filter(([,v])=>v!==null));
+ return Object.fromEntries(spacingEditableFields(scope,device).map(f=>[f,spacingEffectiveResolved(values,device,scope,f).value]).filter(([,v])=>v!==null));
 }
 function spacingPageProfile(values,device,scope,slot){
  const saved=values[spacingPageProfileKey(device,scope,slot)];
@@ -193,12 +194,28 @@ function spacingResolved(values,device,scope,field){
  for(const s of chain){const k=spacingKey(device,s,field);if(Object.hasOwn(defaults,k))return {value:defaults[k],source:s,builtin:true};}
  return {value:null,source:null};
 }
+const spacingAliases={cardPaddingX:'cardPadding',cardPaddingY:'cardPadding',rowPadY:'rowPadding',rowPadX:'cardPadding',taskCardMinHeight:'cardMinHeight',taskHeadPadX:'cardPadding',taskHeadPadY:'cardPadding',taskBodyPadX:'cardPadding',taskBodyPadY:'cardPadding',taskFooterPadX:'cardPadding',taskFooterPadY:'cardPadding'};
+function spacingEffectiveResolved(values,device,scope,field){
+ const detail=spacingResolved(values,device,scope,field),alias=spacingAliases[field];
+ if(!alias)return detail;
+ const legacy=spacingResolved(values,device,scope,alias);
+ for(let p=scope;p;p=spacingPages[p]?.parent||(p==='global'?null:'global')){if(p===detail.source&&!detail.builtin)return detail;if(p===legacy.source&&!legacy.builtin)return legacy;}
+ return detail;
+}
+function spacingFieldChanges(values,device,scope,field,value){
+ const key=spacingKey(device,scope,field),out={[key]:value};
+ for(const [detail,alias] of Object.entries(spacingAliases))if(alias===field&&spacingPages[scope].fields.includes(detail)){
+  const k=spacingKey(device,scope,detail);
+  if(value!==null||Object.hasOwn(values,key)&&values[k]===values[key])out[k]=value;
+ }
+ return out;
+}
 const spacingEditableCache=new Map();
 function spacingEditableFields(scope,device='desktop'){
  const k=device+':'+scope;if(spacingEditableCache.has(k))return spacingEditableCache.get(k);
  const used=new Set(),audit=(owner,field)=>{for(let p=owner;p;p=spacingPages[p]?.parent||(p==='global'?null:'global'))if(p===scope)used.add(field);};
  for(const [target,p] of Object.entries(spacingPages))if(p.root&&!['terminalView','settings'].includes(target))spacingCSS({},device,target,audit);
- const fields=spacingPages[scope].fields.filter(f=>used.has(f));spacingEditableCache.set(k,fields);return fields;
+ const fields=spacingPages[scope].fields.filter(f=>used.has(f)&&!(scope.startsWith('setting')&&['headingBadgeFontSize','headingBadgePadX','headingBadgePadY'].includes(f)));spacingEditableCache.set(k,fields);return fields;
 }
 const spacingStorage='ipsync.spacing.v1';
 function spacingRead(){try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(spacingStorage)||'{}')).filter(([k,v])=>spacingValid(k,v)));}catch(_){return {};}}
@@ -284,7 +301,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
     rule(items+' .taskCardFooter','border-left:0!important;border-top:1px solid var(--line)!important');
    }
   }
-  if(!options.moduleGrid)minimum(items,'cardMinHeight',owner);
+  if(!options.moduleGrid&&!options.tasks)minimum(items,'cardMinHeight',owner);
  }
  function tableRows(sel,owner=scope){const n=layoutValue('rowMinHeight',owner);if(n!==null)rule(sel,'height:'+n+'px!important');}
  for(const [prop,f] of [['padding-top','top'],['padding-left','left'],['padding-right','right'],['padding-bottom','bottom']])put('main',prop,f);
@@ -385,24 +402,21 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   put(' > .logSubNav','margin-bottom','moduleGap');put(' .logToolbar','padding','cardPadding');put(' :is(.logToolbar,.logFilters)','gap','toolbarGap');put(' .logDataTable td','padding-block','rowPadding');
  }
  function px(sel,prop,field,owner=scope){
-  let n=layoutValue(field,owner);
-  const aliases={cardPaddingX:'cardPadding',cardPaddingY:'cardPadding',rowPadY:'rowPadding',rowPadX:'cardPadding',taskCardMinHeight:'cardMinHeight',taskHeadPadX:'cardPadding',taskHeadPadY:'cardPadding',taskBodyPadX:'cardPadding',taskBodyPadY:'cardPadding',taskFooterPadX:'cardPadding',taskFooterPadY:'cardPadding'};
-  const alias=aliases[field];
-  if(alias){const detail=spacingResolved(values,device,owner,field),legacy=spacingResolved(values,device,owner,alias);for(let p=owner;p;p=spacingPages[p]?.parent||(p==='global'?null:'global')){if(p===detail.source&&!detail.builtin)break;if(p===legacy.source&&!legacy.builtin){n=legacy.value;break;}}}
+  audit(owner,field);const alias=spacingAliases[field];if(alias)audit(owner,alias);const n=spacingEffectiveResolved(values,device,owner,field).value;
   if(n!==null)rule(sel,prop+':'+n+'px!important');
  }
  function applyFrame(sel,owner=scope){px(sel,'padding-inline','modulePadX',owner);px(sel,'padding-block','modulePadY',owner);px(sel,'border-radius','moduleRadius',owner);px(sel,'border-width','moduleBorderWidth',owner);}
  function applyHeading(sel,owner=scope){
   px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','headingActionGap',owner);
   px(sel+' :is(h2,h3)','font-size','headingTitleSize',owner);px(sel+' p','font-size','headingDescSize',owner);px(sel+' p','margin-top','headingDescGap',owner);
-  px(sel+' .moduleHeadingActions','gap','headingActionGap',owner);
-  for(const target of [sel+' > button',sel+' .moduleHeadingActions :is(button,a)']){
+  px(sel+' .moduleHeadingActions','gap','headingActionGap',owner);px(sel+' .actions','gap','headingActionGap',owner);
+  for(const target of [sel+' > button',sel+' .moduleHeadingActions :is(button,a)',sel+' .actions :is(button,a)']){
    px(target,'height','headingActionHeight',owner);px(target,'min-height','headingActionHeight',owner);px(target,'padding-inline','headingActionPadX',owner);px(target,'font-size','headingActionFontSize',owner);
   }
   px(sel+' .pill','font-size','headingBadgeFontSize',owner);px(sel+' .pill','padding-inline','headingBadgePadX',owner);px(sel+' .pill','padding-block','headingBadgePadY',owner);
  }
  function applyCard(sel,owner=scope){px(sel,'padding-inline','cardPaddingX',owner);px(sel,'padding-block','cardPaddingY',owner);px(sel,'border-radius','cardRadius',owner);px(sel,'border-width','cardBorderWidth',owner);}
- function applyTableHead(sel,owner=scope){px(sel,'min-height','tableHeadHeight',owner);px(sel,'padding-inline','tableHeadPadX',owner);px(sel,'padding-block','tableHeadPadY',owner);px(sel,'font-size','tableHeadFontSize',owner);}
+ function applyTableHead(sel,owner=scope){px(sel,'min-height','tableHeadHeight',owner);if(sel.endsWith(' th'))px(sel,'height','tableHeadHeight',owner);px(sel,'padding-inline','tableHeadPadX',owner);px(sel,'padding-block','tableHeadPadY',owner);px(sel,'font-size','tableHeadFontSize',owner);}
  function applyRows(sel,owner=scope){
   px(sel,'min-height','rowMinHeight',owner);px(sel,'padding-inline','rowPadX',owner);px(sel,'padding-block','rowPadY',owner);px(sel,'border-radius','rowRadius',owner);px(sel,'border-width','rowBorderWidth',owner);
   px(sel+' .stateName strong','font-size','rowTitleSize',owner);px(sel+' .stateName p','font-size','rowDescSize',owner);px(sel+' .ipMetric strong','font-size','rowMetricSize',owner);
@@ -429,7 +443,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    applyFrame(' '+id,owner);applyHeading(' '+id+' .moduleHeading',owner);applyTableHead(' '+group+' .tableHead',owner);applyRows(' '+list+' > .stateRow',owner);
   }
  }else if(scope==='quality'){
-  applyFrame(' #qualityStatusModule','quality');applyCard(' #qualityStatusModule .qualityMetric','qualityMetrics');applyCard(' #qualityStatusModule .qualityRankRow','qualityRank');applyFrame(' #qualityStatusModule .qualityToolbar','qualityToolbar');
+  applyFrame(' #qualityStatusModule','quality');applyCard(' #qualityStatusModule .qualityMetric','qualityMetrics');applyCard(' #qualityStatusModule .qualityListing','qualityRank');applyFrame(' #qualityStatusModule .qualityToolbar','qualityToolbar');
   const rank=' #qualityStatusModule .qualityRankRow';
   for(const [prop,field] of [['padding-inline','rowPadX'],['padding-block','rowPadY'],['border-radius','rowRadius'],['border-width','rowBorderWidth']])px(rank,prop,field,'qualityRank');
   px(rank+' .qualityRankName','font-size','rowTitleSize','qualityRank');px(rank+' .qualityRankShare','font-size','rowDescSize','qualityRank');px(rank+' .qualityRankCount','font-size','rowMetricSize','qualityRank');px(rank+' .qualityRankNumber','width','rowIconSize','qualityRank');px(rank+' .qualityRankNumber','height','rowIconSize','qualityRank');px(rank+' .qualityRankActions','gap','rowActionGap','qualityRank');px(rank+' .qualityRankActions button','min-height','rowActionHeight','qualityRank');px(rank+' .qualityRankActions button','padding-inline','rowActionPadX','qualityRank');
@@ -439,7 +453,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   applyFrame(' #fmDesktop',scope);applyFrame(' #fmStorageHost',scope);applyFrame(' #fmDock',scope);applyTableHead(' .fmWindow .fmTable th',scope);px(' .fmWindow .fmTable td','padding-inline','rowPadX');px(' .fmWindow .fmTable td','padding-block','rowPadY');
  }else if(scope.startsWith('terminal')){const panel=scope==='terminalMain'?' #termMain':scope==='terminalHosts'?' #serverPanel':' #termAux';applyFrame(panel,scope);if(scope==='terminalHosts'||scope==='terminalCommands'){applyTableHead(' .termHostTableWrap th');px(' .termHostTableWrap td','padding-inline','rowPadX');px(' .termHostTableWrap td','padding-block','rowPadY');}if(scope==='terminalSettings')applyCard(' .terminalSettingsCard');
  }else if(scope.startsWith('unified')){applyFrame(' > .unifiedPanel',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
- }else if(scope.startsWith('setting')){applyHeading(' .settingsPanel > .heading',scope);applyFrame(' .settingsPanel',scope);applyCard(' .configCard',scope);
+ }else if(scope.startsWith('setting')){applyHeading(' .settingsPanel > .heading',scope);if(scope==='settingAdvanced')applyHeading(' #advancedPanel > .heading',scope);applyFrame(' .settingsPanel',scope);applyCard(' :is(.configCard,.systemPrefCard,.helpPrefCard,.externalEditorCard,.monitorSettingsCard,.spacingManagementCard)',scope);
  }else if(scope==='logsView'){applyFrame(' .logManagement',scope);applyTableHead(' .logDataTable th',scope);px(' .logDataTable td','padding-inline','rowPadX');px(' .logDataTable td','padding-block','rowPadY');}
  // Geometry is scoped to the active main page, never dialogs.
  if(scope==='overview'){
@@ -510,18 +524,13 @@ function spacingSave(changes){
  spacingStatusUpdate();
 }
 // Migrate the previous built-in compact sidebar width only. Other custom widths and saved profiles remain untouched.
-function spacingMigrateCompactSidebar(){
- const values=spacingRead(),changes={};const key=spacingKey('desktop','global','navWidth');
- if(values[key]===190)changes[key]=218;
- if(Object.keys(changes).length)spacingSave(changes);
- return Object.keys(changes).length;
-}
+function spacingMigrateCompactSidebar(){return 0;}
 function spacingEnsureCompactDefault(){
- const values=spacingRead(),snapshot=spacingBuiltinSnapshot('compact'),changes={};
- const legacyMode=['standard','relaxed'].find(mode=>spacingBuiltinGlobalMatches(values,mode))||null;
- if(legacyMode){const old=spacingBuiltinSnapshot(legacyMode);for(const [key,value] of Object.entries(values))if(Object.hasOwn(old,key)&&value===old[key]&&Object.hasOwn(snapshot,key))changes[key]=snapshot[key];}
- if(Object.keys(changes).length)spacingSave(changes);
- return Object.keys(changes).length;
+ const values=spacingRead();if(values['spacing.schemaVersion']===2)return 0;
+ const snapshot=spacingBuiltinSnapshot('compact'),changes={'spacing.schemaVersion':2};
+ const matching=Object.keys(snapshot).filter(k=>Object.hasOwn(values,k)&&values[k]===snapshot[k]);
+ if(matching.length>=70)for(const k of matching)changes[k]=null;
+ spacingSave(changes);return Object.keys(changes).length;
 }
 function spacingPreset(mode,f){
  const [,lo,hi,ref]=spacingFields[f];
@@ -599,14 +608,16 @@ function renderSpacingPreferences(){
  const pathNote=el('span','基础默认 / 页面 / 模块','spacingInheritance');tabs.append(tabGroup,pathNote);workBody.append(tabs);
  const fields=spacingEditableFields(spacingScope,spacingDevice),visibleFields=fields.filter(f=>Object.hasOwn(moduleFields,f)===(spacingEditMode==='module')),key=f=>spacingKey(spacingDevice,spacingScope,f);
  const update=changes=>{spacingSave(changes);renderSpacingPreferences();};
+ const changesFor=(field,value)=>spacingFieldChanges(spacingRead(),spacingDevice,spacingScope,field,value);
+ const changesForFields=(fields,getValue)=>Object.assign({},...fields.map(f=>changesFor(f,getValue(f))));
  const toolbar=el('div',undefined,'spacingFieldToolbar'),density=el('div',undefined,'spacingDensity');
  if(spacingEditMode==='spacing'){
   density.append(el('span','快速预设','spacingControlLabel'));
   const choices=el('div',undefined,'spacingSegmented');
-  for(const [mode,label] of [['compact','紧凑'],['standard','标准'],['relaxed','宽松']])choices.append(button(label,()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),spacingPreset(mode,f)]))),'spacingSegment'));
+  for(const [mode,label] of [['compact','紧凑'],['standard','标准'],['relaxed','宽松']])choices.append(button(label,()=>update(changesForFields(visibleFields,f=>spacingPreset(mode,f))),'spacingSegment'));
   density.append(choices);
  }else density.append(el('p',spacingDevice==='mobile'?'移动端：按可用宽度自动减少列数，0 使用默认列数。':'固定布局：列数按设置值执行，不会随窗口宽度自动增减；0 表示使用固定默认列数。','muted'));
- const reset=button(spacingEditMode==='module'?'恢复模块布局':'恢复当前间距',()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),null]))),'spacingQuietButton');reset.prepend(spacingGlyph('reset'));reset.disabled=!visibleFields.length;
+ const reset=button(spacingEditMode==='module'?'恢复模块布局':'恢复当前间距',()=>update(changesForFields(visibleFields,()=>null)),'spacingQuietButton');reset.prepend(spacingGlyph('reset'));reset.disabled=!visibleFields.length;
  toolbar.append(density,reset,button('保存并应用',async()=>{if(Object.keys(draft).length){spacingSave(draft);draft={};}spacingRefresh();drawPreview();if(typeof flushDisplayPreferences==='function'){await flushDisplayPreferences();if(Object.keys(displayPending).some(k=>k.startsWith('spacing.'))){notice('布局已在本机应用，服务端同步失败，请重试',true);return;}}notice('布局已保存并应用');},'primary spacingApplyButton'));
  const editor=el('div',undefined,'spacingEditorGrid'),left=el('div',undefined,'spacingEditorControls'),list=el('div',undefined,'spacingFields'),preview=el('aside',undefined,'spacingPreview');
  left.append(toolbar,list);
@@ -618,14 +629,14 @@ function renderSpacingPreferences(){
   const [name,min,max,ref]=spacingFields[f],row=el('div',undefined,'spacingField'),meta=el('div',undefined,'spacingFieldMeta'),label=el('span',name,'spacingFieldName'),range=el('input'),number=el('input'),hint=el('small',undefined,'spacingFieldHint'),valueBox=el('div',undefined,'spacingValueBox'),unit=moduleFields[f]?.[4]||'px';
   range.type='range';range.min=min;range.max=max;range.step=spacingIntegerFields.has(f)?1:0.1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=spacingIntegerFields.has(f)?1:0.1;number.setAttribute('aria-label',name+' '+unit);valueBox.append(number,el('span',unit));
   function paintRange(){range.style.setProperty('--range-fill',((Number(range.value)-min)/(max-min)*100)+'%');}
-  const inherit=button('继承',()=>{delete draft[key(f)];spacingSave({[key(f)]:null});show();drawPreview();},'spacingInheritButton');inherit.title='取消独立设置并继承上级或原样式';
+  const inherit=button('继承',()=>{for(const k of Object.keys(changesFor(f,null)))delete draft[k];spacingSave(changesFor(f,null));show();drawPreview();},'spacingInheritButton');inherit.title='取消独立设置并继承上级或原样式';
   function show(){
-   const values=spacingRead(),own=values[key(f)],r=spacingResolved(values,spacingDevice,spacingScope,f),custom=own!==null&&own!==undefined;
+   const values=spacingRead(),own=values[key(f)],r=spacingEffectiveResolved(values,spacingDevice,spacingScope,f),custom=own!==null&&own!==undefined;
    const current=r.value??ref;range.value=String(current);number.value=String(Number(Number(current).toFixed(1)));paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
    hint.textContent=custom?'独立设置':r.value!==null?(r.builtin?'默认 · ':'继承 ')+spacingPages[r.source].label.trim():'原样式';
   }
-  function save(n){const integer=spacingIntegerFields.has(f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){delete draft[key(f)];show();spacingRefresh(draft);drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}delete draft[key(f)];const changes={[key(f)]:n},linked={cardPadding:['cardPaddingX','cardPaddingY','rowPadX','taskHeadPadX','taskHeadPadY','taskBodyPadX','taskBodyPadY','taskFooterPadX','taskFooterPadY'],rowPadding:['rowPadY'],cardMinHeight:['taskCardMinHeight']};for(const target of linked[f]||[])if(spacingPages[spacingScope].fields.includes(target))changes[key(target)]=n;spacingSave(changes);show();drawPreview();}
-  range.oninput=()=>{draft[key(f)]=Number(range.value);number.value=range.value;paintRange();hint.textContent='预览 · '+spacingFormat(f,Number(range.value));spacingRefresh(draft);drawPreview();};
+  function save(n){const integer=spacingIntegerFields.has(f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){for(const k of Object.keys(changesFor(f,null)))delete draft[k];show();spacingRefresh(draft);drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}const changes=changesFor(f,n);for(const k of Object.keys(changes))delete draft[k];spacingSave(changes);show();drawPreview();}
+  range.oninput=()=>{Object.assign(draft,changesFor(f,Number(range.value)));number.value=range.value;paintRange();hint.textContent='预览 · '+spacingFormat(f,Number(range.value));spacingRefresh(draft);drawPreview();};
   range.onchange=()=>save(Number(range.value));number.onchange=()=>save(number.value===''?NaN:Number(number.value));
   meta.append(label,hint);row.append(meta,range,valueBox,inherit);show();container.append(row);
  }

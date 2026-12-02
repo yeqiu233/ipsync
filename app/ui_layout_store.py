@@ -448,6 +448,8 @@ def _valid_spacing_profile_name(value):
 def valid_spacing_preference(key, value):
     if not isinstance(key, str):
         return False
+    if key == "spacing.schemaVersion":
+        return value is None or (type(value) is int and value == 2)
     if re.fullmatch(r"spacing\.globalPreset\.[123]", key):
         return value is None or (
             isinstance(value, dict) and len(value) <= 4097

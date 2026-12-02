@@ -266,7 +266,7 @@ class ManualGlobalLayoutTests(unittest.TestCase):
                     if not scope.startswith("preset") for field in fields}
         self.assertGreater(len(snapshot), 1000)
         profiles = {f"spacing.globalPreset.{i}": {**snapshot, "name": f"方案 {i}"} for i in range(1, 4)}
-        values = {**snapshot, **profiles}
+        values = {**snapshot, **profiles, 'spacing.schemaVersion': 2}
         self.assertEqual(validate_display_preferences(values), values)
         self.assertEqual(validate_display_preferences({"spacing.desktop.overviewSync.headingPadY": 0, "spacing.desktop.overviewSync.rowMinHeight": 0.5, "spacing.desktop.qualityRank.rankColumns": 4})["spacing.desktop.overviewSync.rowMinHeight"], 0.5)
 
