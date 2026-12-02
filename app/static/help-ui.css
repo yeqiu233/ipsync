@@ -31,7 +31,7 @@
 .ipHelpStep:not(:last-child)::after{content:"↓";position:absolute;bottom:-16px;left:calc(50% - 5px);color:var(--accent,#2563eb);font-size:13px;line-height:16px}
 .ipHelpStepNumber{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--soft,#eef2ff);color:var(--accent,#2563eb);font-size:11px;font-weight:700;flex:none}
 .ipHelpStepText{min-width:0;flex:1}
-@media not all{.ipHelpTrigger{width:20px;height:20px;min-width:20px;min-height:20px;font-size:12px!important}.ipHelpAfterAction{margin-inline-start:-2px;margin-inline-end:1px}#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:19px;height:19px;min-width:19px;min-height:19px;font-size:12px!important}.ipHelpPanel{border-radius:10px}.ipHelpBody{padding:10px 12px}}
+@media(max-width:680px){.ipHelpTrigger{width:20px;height:20px;min-width:20px;min-height:20px;font-size:12px!important}.ipHelpAfterAction{margin-inline-start:-2px;margin-inline-end:1px}#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:19px;height:19px;min-width:19px;min-height:19px;font-size:12px!important}.ipHelpPanel{border-radius:10px}.ipHelpBody{padding:10px 12px}}
 
 /* The help trigger uses !important for inline alignment; explicitly honor its hidden state. */
 .ipHelpTrigger[hidden],.ipHelpPanel[hidden]{display:none!important}
@@ -45,8 +45,3 @@
 
 /* Hidden controls and explicit no-help areas must never leave standalone question marks. */
 [data-no-help] .ipHelpTrigger,.updateActions .ipHelpTrigger,button[hidden]+.ipHelpTrigger,.ipHelpTrigger[aria-hidden=true]{display:none!important}
-
-/* V1.13.40 fixed-layout baseline: viewport width no longer changes page geometry. */
-body{min-width:1280px!important;overflow-x:auto!important}
-body #appSidebar{width:var(--system-nav-width,var(--drawer-width))!important}
-body.navPinned .workspace{margin-left:var(--system-nav-width,var(--drawer-width))!important}
