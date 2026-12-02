@@ -331,10 +331,10 @@ assert.ok(previewSource.includes("layoutPreviewChromeViewport(window.screen"));
 console.log('viewport, density and real-root parity regression passed');
 
 const compactCss=fs.readFileSync(path.join(__dirname,'../app/static/ui.css'),'utf8');
-assert.ok(compactCss.includes('body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusModule,#dnsStatusModule) .moduleHeading{padding:7px 12px!important;gap:6px!important;min-height:0!important;align-items:center}'));
+assert.match(compactCss,/body\[data-spacing-preset="compact"\]\[data-spacing-active="overview"\] #statusPanel :is\(#syncStatusModule,#dnsStatusModule\) \.moduleHeading\{\s*padding:7px 12px!important;gap:6px!important;min-height:0!important;align-items:center\s*\}/);
 assert.ok(compactCss.includes('font-size:calc(15px * var(--system-font-scale,1))!important;line-height:1.2!important'));
 assert.ok(compactCss.includes('height:30px!important;min-height:30px!important;padding:3px 9px!important'));
-assert.ok(compactCss.includes('min-height:28px!important;padding-block:5px!important;line-height:1.25!important;font-size:calc(11px * var(--system-font-scale,1))!important;align-items:center'));
+assert.match(compactCss,/body\[data-spacing-preset="compact"\]\[data-spacing-active="overview"\] #statusPanel :is\(#syncStatusGroup,#dnsStatusGroup\) \.tableHead\{\s*min-height:28px!important;padding-block:5px!important;line-height:1.25!important;font-size:calc\(11px \* var\(--system-font-scale,1\)\)!important;align-items:center\s*\}/);
 assert.ok(compactCss.includes('min-height:48px!important;padding-block:4px!important;align-items:center'));
 assert.ok(compactCss.includes('main{padding-bottom:4px!important}'));
 
