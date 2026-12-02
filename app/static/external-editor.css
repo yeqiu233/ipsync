@@ -54,3 +54,6 @@ body.immersive #workbar,body.immersive #mdToolbar{display:none!important}body.im
  #mdToolbar{gap:4px}
  #mdToolbar .mdTools,#mdToolbar .mdViews{min-width:0;max-width:100%}
 }
+
+/* Fixed editor canvas; narrow viewports scroll instead of reflowing controls. */
+body{min-width:1280px!important;overflow-x:auto!important}
