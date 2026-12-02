@@ -11,7 +11,7 @@ const layoutPreviewReferenceInches={desktop:32,mobile:7.2};
 const layoutPreviewScales=[100,125,150,175,200,225,250,300];
 const layoutPreviewBrowserScales=[50,67,75,80,90,100,110,125,150,175,200];
 const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,systemScale:125,zoom:'auto'},mobile:{size:'normal',width:390,height:844,systemScale:100,zoom:'auto'}};
-const layoutPreviewStorage='ipsync.layoutPreview.v1',layoutPreviewFitMigration='ipsync.layoutPreview.fit.v1';
+const layoutPreviewStorage='ipsync.layoutPreview.v1',layoutPreviewFitMigration='ipsync.layoutPreview.fit.v2';
 function layoutPreviewNormalize(device,value={}){
  const base=layoutPreviewDefaults[device],v=value&&typeof value==='object'?value:{};
  const size=v.size==='custom'||Object.hasOwn(layoutPreviewSizes[device],v.size)?v.size:base.size;
@@ -44,14 +44,14 @@ function layoutPreviewPhysical(device,state){
 function layoutPreviewGeometry(device,state,availableWidth,availableHeight=Infinity,actualViewport=null){
  const p=layoutPreviewNormalize(device,state),v=layoutPreviewViewport(device,p),physical=layoutPreviewPhysical(device,p);
  if(actualViewport&&actualViewport.width>0&&actualViewport.height>0){
-  const width=Math.round(actualViewport.width),height=Math.round(actualViewport.height),scale=p.zoom==='auto'||p.zoom==='physical'?Math.min(1,availableWidth/width,availableHeight/height):Number(p.zoom)/100;
+  const width=Math.round(actualViewport.width),height=Math.round(actualViewport.height),scale=p.zoom==='auto'||p.zoom==='physical'?Math.min(availableWidth/width,availableHeight/height):Number(p.zoom)/100;
   return {...v,...physical,width,height,layoutDevice:'desktop',previewScale:scale,transformX:scale,transformY:scale,displayWidth:Math.ceil(width*scale),displayHeight:Math.ceil(height*scale)};
  }
  // Fit one fixed reference panel (32-inch 16:9 desktop, 7.2-inch mobile).
  // Relative physical dimensions remain comparable across different resolutions and aspect ratios.
  const reference=layoutPreviewReferenceInches[device],[rw,rh]=device==='desktop'?[16,9]:[390,844],rd=Math.hypot(rw,rh);
  const referencePixelsPerInch=Math.min(availableWidth*rd/rw/reference,availableHeight*rd/rh/reference);
- const previewScale=p.zoom==='physical'?referencePixelsPerInch*physical.diagonal/Math.hypot(v.physicalWidth,v.physicalHeight):p.zoom==='auto'?Math.min(1,availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):Number(p.zoom)/100;
+ const previewScale=p.zoom==='physical'?referencePixelsPerInch*physical.diagonal/Math.hypot(v.physicalWidth,v.physicalHeight):p.zoom==='auto'?Math.min(availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):Number(p.zoom)/100;
  // Keep the displayed monitor size constant when DPI changes, but reflow its contents.
  return {...v,...physical,previewScale,transformX:v.physicalWidth/v.width*previewScale,transformY:v.physicalHeight/v.height*previewScale,displayWidth:Math.ceil(v.physicalWidth*previewScale),displayHeight:Math.ceil(v.physicalHeight*previewScale)};
 }
@@ -82,10 +82,10 @@ function layoutPreviewTarget(scope,chosen){
 function layoutPreviewState(device){
  try{
   const saved=JSON.parse(localStorage.getItem(layoutPreviewStorage)||'{}');
-  if(localStorage.getItem(layoutPreviewFitMigration)!=='1'){
+  if(localStorage.getItem(layoutPreviewFitMigration)!=='2'){
    const migrated={};
    for(const target of ['desktop','mobile']){const value=layoutPreviewNormalize(target,saved?.[target]);value.zoom='auto';migrated[target]=value;}
-   localStorage.setItem(layoutPreviewStorage,JSON.stringify(migrated));localStorage.setItem(layoutPreviewFitMigration,'1');
+   localStorage.setItem(layoutPreviewStorage,JSON.stringify(migrated));localStorage.setItem(layoutPreviewFitMigration,'2');
    return migrated[device];
   }
   return layoutPreviewNormalize(device,saved?.[device]);
