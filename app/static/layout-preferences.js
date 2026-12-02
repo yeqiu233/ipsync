@@ -274,8 +274,11 @@ function spacingCSS(values,device,scope){
     rule(items+' .taskCardFooter','border-left:0!important;border-top:1px solid var(--line)!important');
    }
   }else if(customColumnGap!==null||customRowGap!==null){
-   // Preserve the page's existing fixed columns while still applying manually selected gaps.
-   rule(sel,'column-gap:'+columnGap+'px!important;row-gap:'+rowGap+'px!important');
+   // Preserve the page's existing fixed columns and untouched gap dimension.
+   const gapRules=[];
+   if(customColumnGap!==null)gapRules.push('column-gap:'+columnGap+'px!important');
+   if(customRowGap!==null)gapRules.push('row-gap:'+rowGap+'px!important');
+   rule(sel,gapRules.join(';'));
   }
   if(!options.moduleGrid)minimum(items,'cardMinHeight',owner);
  }
