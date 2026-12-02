@@ -152,9 +152,8 @@ function spacingBuiltinMatches(values,mode){
 // Detect the selected built-in density from shared global values only.
 // Per-page custom spacing remains independent and does not disable compact-page refinements.
 function spacingBuiltinGlobalMatches(values,mode){
- const snapshot=spacingBuiltinSnapshot(mode),keys=Object.keys(snapshot).filter(k=>k.startsWith('spacing.desktop.global.'));
- const saved=Object.keys(values).filter(k=>k.startsWith('spacing.desktop.global.'));
- return keys.length===saved.length&&keys.every(k=>values[k]===snapshot[k]);
+ const snapshot=spacingBuiltinSnapshot(mode),keys=Object.keys(snapshot).filter(k=>k.startsWith('spacing.desktop.global.')&&Object.hasOwn(values,k));
+ return keys.length>=30&&keys.every(k=>values[k]===snapshot[k]);
 }
 function spacingDetectedBuiltin(values){return 'compact';}
 function spacingGlobalSnapshot(values){
@@ -488,6 +487,9 @@ function spacingEnsureCompactDefault(){
  for(const [key,value] of Object.entries(snapshot)){
   if(!key.startsWith('spacing.desktop.'))continue;
   if(!Object.hasOwn(values,key)||legacyPreset&&key.startsWith('spacing.desktop.global.'))changes[key]=value;
+ }
+ for(const key of Object.keys(values)){
+  if(/^spacing\\.globalPreset\\.[123]$/.test(key)||/^spacing\\.pagePreset\\.(desktop|mobile)\\.global\\.[123]$/.test(key))changes[key]=null;
  }
  if(Object.keys(changes).length)spacingSave(changes);
  return Object.keys(changes).length;
