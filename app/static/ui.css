@@ -3074,7 +3074,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .spacingCompactStudio .spacingManagementBody{gap:6px}
 .spacingCompactStudio .spacingManagementCard{padding:6px 9px;gap:5px}
 .spacingCompactStudio .spacingControlBar{gap:5px}
-.spacingCompactStudio .layoutPreviewStage{height:min(56dvh,640px);max-height:none;overflow:hidden;display:flex;align-items:flex-start;justify-content:center}
+.spacingCompactStudio .layoutPreviewStage{height:min(72dvh,900px);min-height:360px;max-height:none;overflow:hidden;display:flex;align-items:center;justify-content:center}
 .spacingCompactStudio .layoutPreviewExpanded .layoutPreviewStage{height:auto;max-height:none;overflow:hidden}
 @container spacing-editor (max-width:0px){
  .spacingCompactStudio .spacingEditorGrid{padding:0 8px 5px;gap:6px}
@@ -3083,7 +3083,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 
 /* V1.13.30: place all three layout management cards in one compact row. */
 .spacingStudio .spacingManagement[data-layout-management="unified"]{gap:8px;padding:4px 12px 9px}
-.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementBody{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementBody{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard{gap:7px;padding:9px 11px;min-width:0;align-content:start}
 .spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard>.spacingSectionHead{align-items:center}
 .spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard .spacingControlBar{gap:6px;flex-wrap:nowrap;min-width:0}
