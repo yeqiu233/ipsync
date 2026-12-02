@@ -18,7 +18,7 @@ const moduleFields={
  cardPaddingX:['卡片左右内边距',0,64,12,'px'],cardPaddingY:['卡片上下内边距',0,64,10,'px'],cardRadius:['卡片圆角',0,32,9,'px'],cardBorderWidth:['卡片边框粗细',0,6,1,'px'],
  tableHeadHeight:['表格标题栏高度',0,120,28,'px'],tableHeadPadX:['表格标题栏左右内边距',0,40,10,'px'],tableHeadPadY:['表格标题栏上下内边距',0,32,5,'px'],tableHeadFontSize:['表格标题文字字号',8,24,11,'px'],
  rowPadX:['数据行左右内边距',0,48,12,'px'],rowPadY:['数据行上下内边距',0,32,8,'px'],rowRadius:['数据行圆角',0,32,9,'px'],rowBorderWidth:['数据行边框粗细',0,6,1,'px'],rowTitleSize:['数据行主标题字号',8,24,13,'px'],rowDescSize:['数据行说明文字字号',8,22,11,'px'],rowMetricSize:['数据行指标数字字号',8,32,14,'px'],rowIconSize:['数据行图标尺寸',0,72,34,'px'],rowActionHeight:['数据行操作按钮高度',18,60,30,'px'],rowActionPadX:['数据行操作按钮左右内边距',0,24,8,'px'],rowActionGap:['数据行操作按钮间距',0,24,5,'px'],
- taskCardMinHeight:['任务卡片最小高度',0,900,0,'px'],taskCardRadius:['任务卡片圆角',0,32,10,'px'],taskCardBorderWidth:['任务卡片边框粗细',0,6,1,'px'],taskHeadMinHeight:['任务卡片标题区最小高度',0,180,0,'px'],taskHeadPadX:['任务卡片标题区左右内边距',0,64,14,'px'],taskHeadPadY:['任务卡片标题区上下内边距',0,48,10,'px'],taskHeadTitleSize:['任务卡片标题字号',8,28,14,'px'],taskHeadDescSize:['任务卡片说明字号',8,22,11,'px'],taskHeadActionHeight:['任务卡片操作按钮高度',18,64,30,'px'],taskHeadActionGap:['任务卡片操作按钮间距',0,24,6,'px'],taskBodyPadX:['任务卡片内容区左右内边距',0,64,14,'px'],taskBodyPadY:['任务卡片内容区上下内边距',0,64,12,'px'],taskFooterPadX:['任务卡片底栏左右内边距',0,64,12,'px'],taskFooterPadY:['任务卡片底栏上下内边距',0,48,8,'px']
+ taskCardMinHeight:['任务卡片最小高度',0,900,0,'px'],taskCardRadius:['任务卡片圆角',0,32,10,'px'],taskCardBorderWidth:['任务卡片边框粗细',0,6,1,'px'],taskHeadMinHeight:['任务卡片标题区最小高度',0,180,0,'px'],taskHeadPadX:['任务卡片标题区左右内边距',0,64,14,'px'],taskHeadPadY:['任务卡片标题区上下内边距',0,48,10,'px'],taskHeadTitleSize:['任务卡片标题字号',8,28,14,'px'],taskHeadDescSize:['任务卡片说明字号',8,22,11,'px'],taskHeadActionHeight:['任务卡片操作按钮高度',18,64,30,'px'],taskHeadActionGap:['任务卡片操作按钮间距',0,24,6,'px'],taskBodyPadX:['任务卡片内容区左右内边距',0,64,14,'px'],taskBodyPadY:['任务卡片内容区上下内边距',0,64,12,'px'],taskFooterPadX:['任务卡片底栏左右内边距',0,64,12,'px'],taskFooterPadY:['任务卡片底栏上下内边距',0,48,8,'px'],taskInfoGap:['任务卡片信息项间距',0,24,6,'px'],taskInfoLabelSize:['任务卡片信息标签字号',8,20,10,'px'],taskInfoValueSize:['任务卡片信息内容字号',8,24,12,'px'],taskRunGap:['任务卡片状态间距',0,24,6,'px'],taskStatusSize:['任务卡片运行状态字号',8,20,11,'px'],taskMetricGap:['任务卡片指标间距',0,24,6,'px'],taskMetricLabelSize:['任务卡片指标标签字号',8,20,10,'px'],taskMetricValueSize:['任务卡片指标数值字号',8,28,14,'px'],taskFooterActionHeight:['任务卡片底栏按钮高度',18,64,30,'px'],taskFooterActionPadX:['任务卡片底栏按钮左右内边距',0,28,9,'px'],taskFooterActionGap:['任务卡片底栏按钮间距',0,24,6,'px'],taskFooterActionFontSize:['任务卡片底栏按钮字号',8,24,11,'px']
 };
 Object.assign(spacingFields,moduleFields);
 const spacingBase=['top','left','right','bottom','navGap','moduleGap','toolbarGap'],spacingCards=['cardX','cardY','cardPadding'],spacingRows=['rowGap','rowPadding'];
@@ -63,7 +63,7 @@ const headingFields=['headingMinHeight','headingPadX','headingPadY','headingTitl
 const cardDetailFields=['cardPaddingX','cardPaddingY','cardRadius','cardBorderWidth'];
 const tableDetailFields=['tableHeadHeight','tableHeadPadX','tableHeadPadY','tableHeadFontSize'];
 const rowDetailFields=['rowPadX','rowPadY','rowRadius','rowBorderWidth','rowTitleSize','rowDescSize','rowMetricSize','rowIconSize','rowActionHeight','rowActionPadX','rowActionGap'];
-const taskCardFields=['taskCardMinHeight','taskCardRadius','taskCardBorderWidth','taskHeadMinHeight','taskHeadPadX','taskHeadPadY','taskHeadTitleSize','taskHeadDescSize','taskHeadActionHeight','taskHeadActionGap','taskBodyPadX','taskBodyPadY','taskFooterPadX','taskFooterPadY'];
+const taskCardFields=['taskCardMinHeight','taskCardRadius','taskCardBorderWidth','taskHeadMinHeight','taskHeadPadX','taskHeadPadY','taskHeadTitleSize','taskHeadDescSize','taskHeadActionHeight','taskHeadActionGap','taskBodyPadX','taskBodyPadY','taskInfoGap','taskInfoLabelSize','taskInfoValueSize','taskRunGap','taskStatusSize','taskMetricGap','taskMetricLabelSize','taskMetricValueSize','taskFooterPadX','taskFooterPadY','taskFooterActionHeight','taskFooterActionPadX','taskFooterActionGap','taskFooterActionFontSize'];
 const detailedScopeFields={
  global:[...moduleFrameFields,...headingFields,...cardDetailFields,...tableDetailFields,...rowDetailFields,...taskCardFields],
  overview:moduleFrameFields,overviewMetrics:cardDetailFields,overviewSync:[...moduleFrameFields,...headingFields,...tableDetailFields,...rowDetailFields],overviewDns:[...moduleFrameFields,...headingFields,...tableDetailFields,...rowDetailFields],
@@ -137,7 +137,7 @@ function spacingBuiltinSnapshot(mode){
    cardPaddingX:12,cardPaddingY:10,cardRadius:9,cardBorderWidth:1,
    tableHeadHeight:28,tableHeadPadX:10,tableHeadPadY:5,tableHeadFontSize:11,
    rowPadX:12,rowPadY:8,rowRadius:9,rowBorderWidth:1,rowTitleSize:13,rowDescSize:11,rowMetricSize:14,rowIconSize:34,rowActionHeight:30,rowActionPadX:8,rowActionGap:5,
-   taskCardMinHeight:0,taskCardRadius:10,taskCardBorderWidth:1,taskHeadMinHeight:0,taskHeadPadX:14,taskHeadPadY:10,taskHeadTitleSize:14,taskHeadDescSize:11,taskHeadActionHeight:30,taskHeadActionGap:6,taskBodyPadX:14,taskBodyPadY:12,taskFooterPadX:12,taskFooterPadY:8});
+   taskCardMinHeight:0,taskCardRadius:10,taskCardBorderWidth:1,taskHeadMinHeight:0,taskHeadPadX:14,taskHeadPadY:10,taskHeadTitleSize:14,taskHeadDescSize:11,taskHeadActionHeight:30,taskHeadActionGap:6,taskBodyPadX:14,taskBodyPadY:12,taskInfoGap:6,taskInfoLabelSize:10,taskInfoValueSize:12,taskRunGap:6,taskStatusSize:11,taskMetricGap:6,taskMetricLabelSize:10,taskMetricValueSize:14,taskFooterPadX:12,taskFooterPadY:8,taskFooterActionHeight:30,taskFooterActionPadX:9,taskFooterActionGap:6,taskFooterActionFontSize:11});
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
@@ -374,7 +374,10 @@ function spacingCSS(values,device,scope){
  function applyHeading(sel,owner=scope){
   px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','headingActionGap',owner);
   px(sel+' h2','font-size','headingTitleSize',owner);px(sel+' p','font-size','headingDescSize',owner);px(sel+' p','margin-top','headingDescGap',owner);
-  px(sel+' > button','height','headingActionHeight',owner);px(sel+' > button','min-height','headingActionHeight',owner);px(sel+' > button','padding-inline','headingActionPadX',owner);px(sel+' > button','font-size','headingActionFontSize',owner);
+  px(sel+' .moduleHeadingActions','gap','headingActionGap',owner);
+  for(const target of [sel+' > button',sel+' .moduleHeadingActions :is(button,a)']){
+   px(target,'height','headingActionHeight',owner);px(target,'min-height','headingActionHeight',owner);px(target,'padding-inline','headingActionPadX',owner);px(target,'font-size','headingActionFontSize',owner);
+  }
   px(sel+' .pill','font-size','headingBadgeFontSize',owner);px(sel+' .pill','padding-inline','headingBadgePadX',owner);px(sel+' .pill','padding-block','headingBadgePadY',owner);
  }
  function applyCard(sel,owner=scope){px(sel,'padding-inline','cardPaddingX',owner);px(sel,'padding-block','cardPaddingY',owner);px(sel,'border-radius','cardRadius',owner);px(sel,'border-width','cardBorderWidth',owner);}
@@ -393,7 +396,11 @@ function spacingCSS(values,device,scope){
   px(cardsSel+' .taskHead .actions','gap','taskHeadActionGap',owner);px(cardsSel+' .taskHead .actions button','height','taskHeadActionHeight',owner);px(cardsSel+' .taskHead .actions button','min-height','taskHeadActionHeight',owner);
   px(cardsSel+' .taskBody','padding-inline','taskBodyPadX',owner);px(cardsSel+' .taskBody','padding-block','taskBodyPadY',owner);
   px(cardsSel+' .taskCardDetails','padding-inline','taskBodyPadX',owner);px(cardsSel+' .taskCardDetails','padding-block','taskBodyPadY',owner);
-  px(cardsSel+' .taskCardFooter','padding-inline','taskFooterPadX',owner);px(cardsSel+' .taskCardFooter','padding-block','taskFooterPadY',owner);
+  px(cardsSel+' .taskCardInfo','gap','taskInfoGap',owner);px(cardsSel+' .taskCardPair small','font-size','taskInfoLabelSize',owner);px(cardsSel+' .taskCardPair > span','font-size','taskInfoValueSize',owner);
+  px(cardsSel+' .taskCardRun','gap','taskRunGap',owner);px(cardsSel+' .taskCardRun','font-size','taskStatusSize',owner);
+  px(cardsSel+' .taskCardMetrics','gap','taskMetricGap',owner);px(cardsSel+' .taskCardMetrics .ipMetric > span','font-size','taskMetricLabelSize',owner);px(cardsSel+' .taskCardMetrics .ipMetric > strong','font-size','taskMetricValueSize',owner);
+  px(cardsSel+' .taskCardFooter','padding-inline','taskFooterPadX',owner);px(cardsSel+' .taskCardFooter','padding-block','taskFooterPadY',owner);px(cardsSel+' .taskCardFooter','gap','taskFooterActionGap',owner);
+  px(cardsSel+' .taskCardFooter button','height','taskFooterActionHeight',owner);px(cardsSel+' .taskCardFooter button','min-height','taskFooterActionHeight',owner);px(cardsSel+' .taskCardFooter button','padding-inline','taskFooterActionPadX',owner);px(cardsSel+' .taskCardFooter button','font-size','taskFooterActionFontSize',owner);
  }
  if(scope==='overview'){
   applyFrame(' #statusPanel','overview');applyCard(' > .metrics > .metric','overviewMetrics');
@@ -521,7 +528,8 @@ const spacingFieldGroups=[
  {label:'数据行操作按钮',description:'控制每行操作按钮的高度、左右留白和按钮之间的间距。',fields:['rowActionHeight','rowActionPadX','rowActionGap']},
  {label:'任务卡片框架',description:'控制任务卡片整体最小高度、圆角和边框粗细。',fields:['taskCardMinHeight','taskCardRadius','taskCardBorderWidth']},
  {label:'任务卡片标题区',description:'控制任务名称、说明、标题区留白，以及标题区按钮的高度和间距。',fields:['taskHeadMinHeight','taskHeadPadX','taskHeadPadY','taskHeadTitleSize','taskHeadDescSize','taskHeadActionHeight','taskHeadActionGap']},
- {label:'任务卡片内容与底栏',description:'分别调整卡片内容区和底部操作区的上下、左右内边距。',fields:['taskBodyPadX','taskBodyPadY','taskFooterPadX','taskFooterPadY']},
+ {label:'任务卡片内容与状态',description:'分别调整内容区留白、信息项间距、标签/内容字号、运行状态字号，以及指标标签和数值字号。',fields:['taskBodyPadX','taskBodyPadY','taskInfoGap','taskInfoLabelSize','taskInfoValueSize','taskRunGap','taskStatusSize','taskMetricGap','taskMetricLabelSize','taskMetricValueSize']},
+ {label:'任务卡片底栏',description:'控制底栏留白、操作按钮高度、左右内边距、按钮间距和文字字号。',fields:['taskFooterPadX','taskFooterPadY','taskFooterActionHeight','taskFooterActionPadX','taskFooterActionGap','taskFooterActionFontSize']},
  {label:'侧边导航',description:'菜单尺寸与间距。',fields:['menuGap','menuHeight','navWidth']},
  {label:'排列方式',description:'模块列数、卡片列数和国家分布列数按设置值固定；0 使用固定默认列数。',fields:['moduleColumns','rankColumns']}
 ];
