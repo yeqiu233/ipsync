@@ -355,6 +355,11 @@ _SPACING_BOUNDS.update({
     "taskHeadTitleSize": (8, 28), "taskHeadDescSize": (8, 22), "taskHeadActionHeight": (18, 64),
     "taskHeadActionGap": (0, 24), "taskBodyPadX": (0, 64), "taskBodyPadY": (0, 64),
     "taskFooterPadX": (0, 64), "taskFooterPadY": (0, 48),
+    "taskInfoGap": (0, 24), "taskInfoLabelSize": (8, 20), "taskInfoValueSize": (8, 24),
+    "taskRunGap": (0, 24), "taskStatusSize": (8, 20), "taskMetricGap": (0, 24),
+    "taskMetricLabelSize": (8, 20), "taskMetricValueSize": (8, 28),
+    "taskFooterActionHeight": (18, 64), "taskFooterActionPadX": (0, 28),
+    "taskFooterActionGap": (0, 24), "taskFooterActionFontSize": (8, 24),
 })
 # Detailed frame, heading, table and task-card measurements allow 0.1px precision.
 _MODULE_FRAME_FIELDS = ["modulePadX", "modulePadY", "moduleRadius", "moduleBorderWidth"]
@@ -368,7 +373,9 @@ _ROW_DETAIL_FIELDS = ["rowPadX", "rowPadY", "rowRadius", "rowBorderWidth", "rowT
 _TASK_CARD_FIELDS = ["taskCardMinHeight", "taskCardRadius", "taskCardBorderWidth", "taskHeadMinHeight",
                      "taskHeadPadX", "taskHeadPadY", "taskHeadTitleSize", "taskHeadDescSize",
                      "taskHeadActionHeight", "taskHeadActionGap", "taskBodyPadX", "taskBodyPadY",
-                     "taskFooterPadX", "taskFooterPadY"]
+                     "taskInfoGap", "taskInfoLabelSize", "taskInfoValueSize", "taskRunGap", "taskStatusSize",
+                     "taskMetricGap", "taskMetricLabelSize", "taskMetricValueSize", "taskFooterPadX", "taskFooterPadY",
+                     "taskFooterActionHeight", "taskFooterActionPadX", "taskFooterActionGap", "taskFooterActionFontSize"]
 _EXTENDED_SCOPE_FIELDS = {
     "global": _MODULE_FRAME_FIELDS + _HEADING_FIELDS + _CARD_DETAIL_FIELDS + _TABLE_DETAIL_FIELDS + _ROW_DETAIL_FIELDS + _TASK_CARD_FIELDS,
     "overview": _MODULE_FRAME_FIELDS, "overviewMetrics": _CARD_DETAIL_FIELDS,
