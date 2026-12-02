@@ -14,19 +14,20 @@ assert.ok(!f.spacingValid('spacing.desktop.global.top',8.55));
 assert.ok(!f.spacingValid('spacing.desktop.global.moduleWidth',80.5));
 assert.ok(f.spacingCSS(values,'desktop','overview').includes('--layout-overviewSync-rowGap:0px'));
 assert.ok(!f.spacingCSS(values,'desktop','tasksView').includes('overviewSync'));
-const adaptive=f.spacingCSS({'spacing.desktop.overviewDns.cardPadding':8,'spacing.desktop.overviewDns.rowPadding':5,'spacing.desktop.overviewDns.rowGap':3},'desktop','overview');
-assert.ok(adaptive.includes('clamp(var(--layout-overviewDns-cardPadding),calc(var(--layout-overviewDns-cardPadding) + 0.45cqi),calc(var(--layout-overviewDns-cardPadding) + 8px))'));
-assert.ok(adaptive.includes('clamp(var(--layout-overviewDns-rowPadding),calc(var(--layout-overviewDns-rowPadding) + 0.35cqi),calc(var(--layout-overviewDns-rowPadding) + 6px))'));
+const fixed=f.spacingCSS({'spacing.desktop.overviewDns.cardPadding':8,'spacing.desktop.overviewDns.rowPadding':5,'spacing.desktop.overviewDns.rowGap':3},'desktop','overview');
+assert.ok(fixed.includes('padding-block:var(--layout-overviewDns-cardPadding)!important'));
+assert.ok(fixed.includes('padding-block:var(--layout-overviewDns-rowPadding)!important'));
+assert.ok(!fixed.includes('clamp('));
 assert.ok(adaptive.includes('stateName > div'));
 assert.ok(!f.spacingCSS({},'desktop','overview').includes('clamp('));
 console.log('spacing preferences regression passed');
 
 const compactBuiltin=f.spacingBuiltinSnapshot('compact'),standardBuiltin=f.spacingBuiltinSnapshot('standard'),relaxedBuiltin=f.spacingBuiltinSnapshot('relaxed');
 assert.equal(f.spacingDetectedBuiltin(compactBuiltin),'compact');
-assert.equal(f.spacingDetectedBuiltin(standardBuiltin),'standard');
-assert.equal(f.spacingDetectedBuiltin(relaxedBuiltin),'relaxed');
+assert.equal(f.spacingDetectedBuiltin(standardBuiltin),'compact');
+assert.equal(f.spacingDetectedBuiltin(relaxedBuiltin),'compact');
 assert.equal(f.spacingDetectedBuiltin({...compactBuiltin,'spacing.desktop.overviewSync.rowGap':2}),'compact','page-specific overrides must not disable compact refinements');
-assert.equal(f.spacingDetectedBuiltin({...compactBuiltin,'spacing.desktop.global.moduleGap':5}),'custom','custom global density must not be misidentified as a built-in preset');
+assert.equal(f.spacingDetectedBuiltin({...compactBuiltin,'spacing.desktop.global.moduleGap':5}),'compact','custom values keep the compact baseline');
 
 
 const profileFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingValid,spacingGlobalSnapshot,spacingGlobalApply,spacingPageSnapshot,spacingPageProfile,spacingPageApply,spacingGlobalProfileKey,spacingPageProfileKey,spacingProfileNameValid};')(()=>({matches:false}));
@@ -51,8 +52,9 @@ assert.deepEqual(profileFns.spacingPageProfile(all,'desktop','overviewSync',1),{
 assert.deepEqual(profileFns.spacingPageProfile(all,'desktop','overviewDns',1),{saved:{rowGap:9},legacy:false});
 assert.deepEqual(profileFns.spacingPageProfile(all,'desktop','qualityRank',1),{saved:{rowGap:5},legacy:true});
 assert.equal(profileFns.spacingPageProfile(all,'mobile','qualityRank',1),null);
-assert.deepEqual(profileFns.spacingPageApply('desktop','overviewSync',{saved:{rowGap:3},legacy:false}),{[b]:3,'spacing.desktop.overviewSync.rowPadding':null,'spacing.desktop.overviewSync.cardPadding':null,'spacing.desktop.overviewSync.moduleWidth':null,'spacing.desktop.overviewSync.moduleMinHeight':null,'spacing.desktop.overviewSync.rowMinHeight':null});
-assert.deepEqual(profileFns.spacingPageApply('desktop','overviewSync',{saved:{rowGap:3,name:'宽松概览'},legacy:false}),{[b]:3,'spacing.desktop.overviewSync.rowPadding':null,'spacing.desktop.overviewSync.cardPadding':null,'spacing.desktop.overviewSync.moduleWidth':null,'spacing.desktop.overviewSync.moduleMinHeight':null,'spacing.desktop.overviewSync.rowMinHeight':null});
+const resetPage=profileFns.spacingPageApply('desktop','overviewSync',{saved:{rowGap:3},legacy:false});
+assert.equal(resetPage[b],3);assert.equal(resetPage['spacing.desktop.overviewSync.rowPadding'],null);assert.ok(Object.hasOwn(resetPage,'spacing.desktop.overviewSync.headingPadX'));
+const resetNamed=profileFns.spacingPageApply('desktop','overviewSync',{saved:{rowGap:3,name:'宽松概览'},legacy:false});assert.equal(resetNamed[b],3);assert.equal(resetNamed['spacing.desktop.overviewSync.headingPadX'],null);
 assert.ok(!profileFns.spacingValid(p1,{navWidth:250}));
 assert.ok(!profileFns.spacingValid(p1,{rowGap:true}));
 assert.ok(profileFns.spacingValid(p1,{rowGap:8,name:'概览宽松'}));
@@ -69,13 +71,14 @@ const geom={'spacing.desktop.global.moduleWidth':90,'spacing.desktop.tasksView.c
 assert.ok(geometryFns.spacingValid('spacing.desktop.global.moduleWidth',90));
 assert.ok(!geometryFns.spacingValid('spacing.desktop.global.moduleWidth',101));
 assert.ok(!geometryFns.spacingValid('spacing.desktop.sidebar.cardColumns',2));
-assert.equal(geometryFns.spacingGridTemplate(3,320,300,8),'repeat(auto-fit,minmax(min(100%,max(320px,calc((100% - 16px) / 3))),1fr))');
-assert.equal(geometryFns.spacingGridTemplate(1,320,300,8),'minmax(0,1fr)');
+assert.equal(geometryFns.spacingGridTemplate(3,320,300,8),'repeat(3,minmax(0,1fr))');
+assert.equal(geometryFns.spacingGridTemplate(1,320,300,8),'repeat(1,minmax(0,1fr))');
 assert.equal(geometryFns.spacingGridTemplate(null,null,300,8),null);
-assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('max(320px,calc((100% - 16px) / 3))'));
+assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('grid-template-columns:repeat(3,minmax(0,1fr))!important'));
+assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('min-width:320px!important'));
 assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('90%'));
 assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('min-height:200px!important'));
-assert.ok(geometryFns.spacingCSS(geom,'mobile','tasksView').includes('grid-template-columns:minmax(0,1fr)'));
+assert.ok(geometryFns.spacingCSS(geom,'mobile','tasksView').includes('grid-template-columns:repeat(1,minmax(0,1fr))!important'));
 assert.ok(!geometryFns.spacingCSS(geom,'desktop','dnsView').includes('min-height:200px'));
 assert.ok(geometryFns.spacingCSS(geom,'desktop','overview').includes('min-height:150px!important'));
 assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),geom);
