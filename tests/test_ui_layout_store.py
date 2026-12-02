@@ -258,5 +258,18 @@ class UiMigrationValidationTests(unittest.TestCase):
             self.assertEqual(values["theme"], "dark")
 
 
+class ManualGlobalLayoutTests(unittest.TestCase):
+    def test_large_manual_layout_and_zero_values(self):
+        from ui_layout_store import _SPACING_SCOPES, _SPACING_BOUNDS, validate_display_preferences
+        snapshot = {f"spacing.{device}.{scope}.{field}": _SPACING_BOUNDS[field][0]
+                    for device in ("desktop", "mobile") for scope, fields in _SPACING_SCOPES.items()
+                    if not scope.startswith("preset") for field in fields}
+        self.assertGreater(len(snapshot), 1000)
+        profiles = {f"spacing.globalPreset.{i}": {**snapshot, "name": f"方案 {i}"} for i in range(1, 4)}
+        values = {**snapshot, **profiles}
+        self.assertEqual(validate_display_preferences(values), values)
+        self.assertEqual(validate_display_preferences({"spacing.desktop.overviewSync.headingPadY": 0, "spacing.desktop.overviewSync.rowMinHeight": 0.5, "spacing.desktop.qualityRank.rankColumns": 4})["spacing.desktop.overviewSync.rowMinHeight"], 0.5)
+
+
 if __name__ == "__main__":
     unittest.main()

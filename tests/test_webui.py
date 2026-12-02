@@ -117,7 +117,7 @@ class WebTests(unittest.TestCase):
 
     def test_layout_migration_independent_and_legacy_compatible(self):
         layout = {"spacing.desktop.global.top": 12, "spacing.mobile.tasksView.cardColumns": 2,
-                  "spacing.globalPreset.1": {"spacing.desktop.global.top": 4},
+                  "spacing.globalPreset.1": {"spacing.desktop.global.top": 4, "spacing.mobile.overviewSync.headingPadY": 0, "name": "手动全局布局"},
                   "spacing.pagePreset.desktop.overview.1": {"top": 8}}
         prefs = {**layout, "theme": "dark", "terminalPrefs": {"fontSize": 18}}
         saved = self.post("/api/ui-preferences", {"action": "save", "changes": prefs})

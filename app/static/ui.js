@@ -644,7 +644,7 @@ function validDisplayLayout(k,v){
 }
 const displaySystemKey=key=>Object.hasOwn(systemDefaults,key)&&!['dialogMode','windowDefaultsRevision'].includes(key);
 const displaySpecialKeys={theme:'ip-sync-theme',palette:'ipsync.themePalette',navPinned:'ipsync.navPinned',navFloatPosition:'ipsync.navFloatPosition',qualityRankSize:'ipsync.qualityRankSize',collapseSync:'ipsync.collapse.syncStatusGroup',collapseDns:'ipsync.collapse.dnsStatusGroup'};
-let displayLoaded=false,displayWriting=false,displayRetry=0,displayFlight=Promise.resolve(),displayPending={};
+let displayLoaded=false,displayWriting=false,displayRetry=0,displayFlight=Promise.resolve(),displayPending={},displaySaveError='';
 try{const saved=JSON.parse(localStorage.getItem(displayPendingKey)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))displayPending=saved;}catch(_){}
 function cacheDisplayPending(){try{localStorage.setItem(displayPendingKey,JSON.stringify(displayPending));}catch(_){}}
 function queueDisplayPreferences(changes){Object.assign(displayPending,changes);cacheDisplayPending();if(displayLoaded)flushDisplayPreferences();}
@@ -653,8 +653,8 @@ function flushDisplayPreferences(){
  clearTimeout(displayRetry);displayWriting=true;let failed=false;
  displayFlight=(async()=>{while(Object.keys(displayPending).length){
    const batch={...displayPending};
-   try{await api('/api/ui-preferences',{action:'save',changes:batch});}
-   catch(_){failed=true;displayRetry=setTimeout(flushDisplayPreferences,5000);break;}
+   try{await api('/api/ui-preferences',{action:'save',changes:batch});displaySaveError='';}
+   catch(e){displaySaveError=e.message||'保存失败';failed=true;displayRetry=setTimeout(flushDisplayPreferences,5000);break;}
    for(const [k,v] of Object.entries(batch))if(JSON.stringify(displayPending[k])===JSON.stringify(v))delete displayPending[k];
    cacheDisplayPending();
  }})().finally(()=>{displayWriting=false;spacingStatusUpdate();if(!failed&&Object.keys(displayPending).length)flushDisplayPreferences();});
@@ -1678,7 +1678,7 @@ const migrationGroups=[
  ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['taskPlans','全局及共享任务计划'],['taskGroups','同步与 DNS 任务分组'],['dns_filters','DNS 读取分组'],['ip_groups','IP 批量管理分组'],['link_rules','批量链接映射与命名']]],
  ['万物同源',[['unified','压缩上传、单向 / 双向同步任务及分组、并行设置']]],
  ['系统设置',[['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['office','Office 编辑器'],['instances','多后端列表']]],
- ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','通用界面、窗口尺寸、分页及帮助设置'],['uiLayout','界面布局（间距、模块尺寸、全局及页面方案）'],['layoutDevice','预览设备参数及布局模块折叠状态'],['configFolds','配置页面折叠状态']]]
+ ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','通用界面、窗口尺寸、分页及帮助设置'],['uiLayout','界面布局（间距、模块尺寸、独立方案、手动全局布局）'],['layoutDevice','预览设备参数及布局模块折叠状态'],['configFolds','配置页面折叠状态']]]
 ];
 const migrationLocal={layoutDevice:['ipsync.layoutPreview.v1','ipsync.layoutFolds.v1'],instances:['ipsync.instances.v1'],terminalPrefs:['ipsync.terminalPrefs'],terminalFunctions:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.themePalette','ipsync.uiLayout.v1',systemPrefsKey,'ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};
 const migrationServerUI=new Set(['uiPrefs','uiLayout','terminalPrefs','terminalFunctions']);
@@ -1714,15 +1714,15 @@ function migrationValidateLayoutDevice(key,raw){
  const data=JSON.parse(raw);
  if(!data||typeof data!=='object'||Array.isArray(data))throw Error('预览设备或折叠状态无效');
  if(key==='ipsync.layoutFolds.v1'){
-  const allowed=new Set(['global','custom','workspace','preview','local','copy','reset','group.top','group.navGap','group.rowGap','group.menuGap','group.moduleWidth','group.moduleColumns','group.cardMinHeight','group.other']);
+  const allowed=new Set(['global','custom','workspace','preview','local','copy','reset','group.top','group.navGap','group.rowGap','group.menuGap','group.moduleWidth','group.moduleColumns','group.cardMinHeight','group.other','group.headingMinHeight','group.headingActionHeight','group.cardColumns','group.tableHeadHeight','group.rowMinHeight','group.rowActionHeight','group.taskCardMinHeight','group.taskHeadMinHeight','group.taskBodyPadX','group.taskFooterPadX']);
   if(Object.entries(data).some(([k,v])=>!allowed.has(k)||typeof v!=='boolean'))throw Error('布局折叠状态无效');
  }else{
   if(Object.keys(data).some(k=>!['desktop','mobile'].includes(k)))throw Error('预览设备类型无效');
-  const fields=new Set(['size','width','height','systemScale','browserScale','diagonal','diagonalMode','zoom']);
+  const fields=new Set(['size','width','height','systemScale','browserScale','diagonal','diagonalMode','zoom','canvas']);
   for(const [device,value] of Object.entries(data)){
    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!fields.has(k)))throw Error('预览参数无效');
    const normalized=layoutPreviewNormalize(device,value);
-   for(const [k,v] of Object.entries(value))if(normalized[k]!==v)throw Error('预览参数范围无效');
+   for(const [k,v] of Object.entries(value))if(k==='canvas'?JSON.stringify(normalized[k])!==JSON.stringify(v):normalized[k]!==v)throw Error('预览参数范围无效');
   }
  }
 }

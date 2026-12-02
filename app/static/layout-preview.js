@@ -459,7 +459,7 @@ function createLayoutRealPreview(container,scope,device){
   const viewport=previewGeometry();
   // Preview uses the same breakpoint and layout profile as the actual console.
   layoutPreviewNavigation(doc,viewport.width,layoutPreviewAppearance().navPinned);
-  doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,viewport.layoutDevice,target);
+  doc.body.dataset.spacingPreset=spacingDetectedBuiltin(values);doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,viewport.layoutDevice,target);
   cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(!disposed&&loaded&&target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height,live);});
  }
  iframe.onload=()=>{

@@ -1446,7 +1446,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.13.44'
+        server_version = 'SyncConsole/1.13.45'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1757,7 +1757,7 @@ def make_handler(console, username, password):
                 self.send(403, {'error':'请求来源校验失败'}); return
             try:
                 size = int(self.headers.get('Content-Length','0'))
-                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
+                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 2*1024*1024 if path=='/api/ui-preferences' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
                 if path in ('/api/storage/files','/api/editors','/api/files/manage'):
                     core.check_file_memory(size,multiplier=3)
                 obj = json.loads(self.rfile.read(size))

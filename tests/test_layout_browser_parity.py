@@ -114,6 +114,32 @@ def check_canvas_resize(page):
     print("Resizable canvas pointer, keyboard, aspect ratio and viewport regression passed")
 
 
+def check_manual_layout(page):
+    page.set_viewport_size({"width": 1536, "height": 1000})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    result=page.evaluate("""() => {
+      window.activeView='overview';window.activeSetting='layout';
+      window.scheduleQualityRank=()=>{};window.queueDisplayPreferences=()=>{};
+      document.body.dataset.spacingPreset='compact';
+      localStorage.removeItem(spacingStorage);spacingRefresh();
+      const head=document.querySelector('#syncStatusModule .moduleHeading'),table=document.querySelector('#syncStatusGroup .tableHead');
+      const read=()=>({padding:parseFloat(getComputedStyle(head).paddingTop),font:parseFloat(getComputedStyle(head.querySelector('h2')).fontSize),gap:parseFloat(getComputedStyle(document.querySelector('#statusPanel')).gap),table:parseFloat(getComputedStyle(table).paddingTop)});
+      const baseline=read();
+      spacingSave({'spacing.desktop.overviewSync.headingPadY':0,'spacing.desktop.overviewSync.headingTitleSize':19,'spacing.desktop.overviewSync.tableHeadPadY':3.5,'spacing.desktop.overview.moduleGap':13});const after=read();
+      const archive=spacingGlobalSnapshot(spacingRead());spacingSave({'spacing.globalPreset.1':{...archive,name:'测试全局布局'}});
+      spacingSave({'spacing.desktop.overviewSync.headingPadY':12});const overwritten=read();
+      spacingSave(spacingGlobalApply(spacingRead(),spacingRead()['spacing.globalPreset.1']));const restored=read();
+      spacingSave({'spacing.desktop.overviewSync.headingPadY':null});spacingEnsureCompactDefault();const inherited=read();
+      return {baseline,after,overwritten,restored,inherited,saved:spacingRead()['spacing.globalPreset.1']};
+    }""")
+    assert result["baseline"]["padding"] == 5, result
+    assert result["after"] == {"padding":0,"font":19,"gap":13,"table":3.5}, result
+    assert result["overwritten"]["padding"] == 12 and result["restored"] == result["after"], result
+    assert result["inherited"]["padding"] == 5 and result["saved"]["name"] == "测试全局布局", result
+    print("Actual computed CSS, zero, inheritance and global archive restoration passed")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -147,6 +173,7 @@ def main():
                 total+=1
         print(f"Chromium DOM/CSS parity passed: {total} page/viewport cases")
         check_canvas_resize(page)
+        check_manual_layout(page)
         browser.close()
 
 if __name__=="__main__":

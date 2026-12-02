@@ -3190,3 +3190,9 @@ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel
 .spacingStudio .layoutPreviewExpanded .layoutPreviewStage{flex:1 1 0;min-height:0}
 .spacingStudio .layoutPreviewExpanded.layoutPreviewManualCanvas .layoutPreviewStage{flex:0 1 auto;min-height:0}
 @media(max-width:900px){.spacingStudio .layoutPreviewResizeGrip{width:38px;height:36px;min-height:36px}}
+
+/* Manual global layout archives and scope archives. */
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementBody{grid-template-columns:repeat(2,minmax(0,1fr))}
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard .spacingControlBar{flex-wrap:wrap}
+.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard[data-layout-card="restore"]{grid-column:auto}
+@media(max-width:900px){.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementBody{grid-template-columns:1fr}}

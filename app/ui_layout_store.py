@@ -295,9 +295,9 @@ _SPACING_BOUNDS = {
     "cardMinHeight": (0, 500),
     "rowMinHeight": (0, 180),
     "workHeight": (0, 1200),
-    "rankColumns": (0, 2),
+    "rankColumns": (0, 4),
 }
-_SPACING_INTEGER_FIELDS = {"moduleWidth","moduleMinHeight","moduleColumns","cardColumns","cardMinWidth","cardMinHeight","rowMinHeight","workHeight","rankColumns"}
+_SPACING_INTEGER_FIELDS = {"moduleWidth","moduleColumns","cardColumns","rankColumns"}
 
 _SPACING_SCOPES = {
     "global": ["top","left","right","bottom","navGap","moduleGap","cardX","cardY","rowGap","cardPadding","rowPadding","toolbarGap","fieldGap","menuGap","menuHeight","navWidth","moduleWidth","moduleMinHeight","moduleColumns","cardColumns","cardMinWidth","cardMinHeight","rowMinHeight","workHeight","rankColumns"],
@@ -409,6 +409,12 @@ _EXTENDED_SCOPE_FIELDS = {
 for _scope, _fields in _EXTENDED_SCOPE_FIELDS.items():
     _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES.get(_scope, []) + _fields))
 
+for _field, (_low, _high) in list(_SPACING_BOUNDS.items()):
+    if _field not in {"navWidth", "moduleWidth"} and not _field.endswith("Size"):
+        _SPACING_BOUNDS[_field] = (0, _high)
+for _scope in ("filesView", "logsView", "terminalMain"):
+    _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES[_scope] + ["cardPadding"]))
+
 def _valid_spacing_scalar(key, value, active_only=False):
     if not isinstance(key, str):
         return False
@@ -444,9 +450,9 @@ def valid_spacing_preference(key, value):
         return False
     if re.fullmatch(r"spacing\.globalPreset\.[123]", key):
         return value is None or (
-            isinstance(value, dict) and len(value) <= 1001
+            isinstance(value, dict) and len(value) <= 4097
             and ("name" not in value or _valid_spacing_profile_name(value["name"]))
-            and sum(k != "name" for k in value) <= 1000
+            and sum(k != "name" for k in value) <= 4096
             and all(v is not None and _valid_spacing_scalar(k, v, True)
                     for k, v in value.items() if k != "name")
         )
@@ -466,7 +472,7 @@ def valid_spacing_preference(key, value):
 
 
 def validate_display_preferences(values):
-    if not isinstance(values, dict) or len(values) > 1800:
+    if not isinstance(values, dict) or len(values) > 6000:
         raise ValueError("界面偏好格式无效")
     clean = {}
     for key, value in values.items():
@@ -515,7 +521,7 @@ class DisplayPreferencesStore(HelpSettingsStore):
             raw = self.path.read_bytes()
         except FileNotFoundError:
             return None
-        if len(raw) > _HELP_MAX:
+        if len(raw) > 2 * 1024 * 1024:
             raise ValueError("界面偏好文件过大")
         return validate_display_preferences(json.loads(raw))
 

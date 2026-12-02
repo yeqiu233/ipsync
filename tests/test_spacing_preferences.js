@@ -124,7 +124,7 @@ const studioWalk=n=>[n,...n.children.flatMap(studioWalk)],studioMount=new Studio
 const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElement:tag=>new StudioNode(tag),body:new StudioNode('body'),head:new StudioNode('head'),getElementById:()=>({hidden:true})};
 const studioStorage={},studioQueued=[];let studioPromptResult='概览宽松布局';
 const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},createLayoutRealPreview(){return {update(){}}},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,uiPrompt:async()=>studioPromptResult,notice(){}};
-const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingRead,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
+const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingEditableFields,spacingRead,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
 const builtinFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingBuiltinSnapshot,spacingBuiltinMatches,spacingBuiltinGlobalMatches,spacingValid,spacingGlobalApply,spacingBuiltins};')(()=>({matches:false}));
 for(const mode of ['compact','standard','relaxed']){
  const snapshot=builtinFns.spacingBuiltinSnapshot(mode);
@@ -150,10 +150,11 @@ assert.deepEqual(sidebarChanges,[{'spacing.desktop.global.navWidth':218}]);
 const preserveChanges=[],preserveSidebar=migrationFns({'spacing.desktop.global.navWidth':230},preserveChanges);
 assert.equal(preserveSidebar.spacingMigrateCompactSidebar(),0);
 const compactDefaultChanges=[],compactDefault=migrationFns({},compactDefaultChanges);
-assert.ok(compactDefault.spacingEnsureCompactDefault()>70);
-assert.equal(compactDefaultChanges[0]['spacing.desktop.global.top'],4);
-assert.equal(compactDefaultChanges[0]['spacing.desktop.global.headingPadX'],10);
-assert.equal(compactDefaultChanges[0]['spacing.mobile.global.top'],4);assert.equal(compactDefaultChanges[0]['spacing.mobile.tasksView.cardColumns'],1);
+assert.equal(compactDefault.spacingEnsureCompactDefault(),0,'defaults are inherited at runtime');
+assert.equal(f.spacingResolved({},'desktop','overviewSync','headingPadY').value,5);
+assert.equal(f.spacingResolved({},'desktop','overview','moduleGap').value,4);
+assert.equal(f.spacingResolved({},'desktop','overviewMetrics','cardColumns').value,4);
+assert.equal(f.spacingResolved({},'mobile','tasksView','cardColumns').value,1);
 const standardSnapshot=builtinFns.spacingBuiltinSnapshot('standard');
 const legacyGlobalFields=['top','left','right','bottom','navGap','moduleGap','cardX','cardY','cardPadding','rowGap','rowPadding','toolbarGap','fieldGap','menuGap','menuHeight','navWidth','rowMinHeight'];
 const standardGlobal=Object.fromEntries(Object.entries(standardSnapshot).filter(([k])=>k.startsWith('spacing.desktop.global.')&&legacyGlobalFields.includes(k.slice(k.lastIndexOf('.')+1))));
@@ -167,9 +168,7 @@ assert.equal(customPageChanges[0]['spacing.desktop.global.top'],4);
 assert.equal(customPageChanges[0]['spacing.desktop.overviewMetrics.cardColumns'],undefined,'manual page overrides survive the default compact migration');
 const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top':5,'spacing.globalPreset.1':{name:'旧全局方案'},'spacing.mobile.global.top':6},customChanges);
 preserveCustom.spacingEnsureCompactDefault();
-assert.equal(customChanges[0]['spacing.desktop.global.top'],undefined,'custom global dimensions are preserved');
-assert.equal(customChanges[0]['spacing.desktop.global.headingPadX'],10,'new detailed defaults are backfilled');
-assert.equal(customChanges[0]['spacing.globalPreset.1'],null,'legacy global layout archives are removed');assert.equal(customChanges[0]['spacing.mobile.global.top'],undefined,'manual mobile parameters are preserved');
+assert.equal(customChanges.length,0,'manual global archives and custom settings survive reload');
 assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
@@ -177,7 +176,7 @@ async function studioRegression(){
  let renders=0;
  for(const [scope,p] of Object.entries(studio.spacingPages)){if(scope.startsWith('preset'))continue;for(const device of ['desktop','mobile'])for(const mode of ['spacing','module']){
   studio.setScope(scope,device,mode);studio.renderSpacingPreferences();const nodes=studioWalk(studioMount);
-  assert.equal(nodes.filter(n=>n.tag==='input'&&n.type==='range').length,p.fields.filter(k=>Object.hasOwn(studio.moduleFields,k)===(mode==='module')).length,scope+' '+device+' '+mode);
+  assert.equal(nodes.filter(n=>n.tag==='input'&&n.type==='range').length,studio.spacingEditableFields(scope,device).filter(k=>Object.hasOwn(studio.moduleFields,k)===(mode==='module')).length,scope+' '+device+' '+mode);
   assert.equal(nodes.filter(n=>n.className==='spacingProfileCard').length,0,'global layout profile cards are removed');renders++;
  }}
  studio.setScope('overview','desktop','spacing');studio.renderSpacingPreferences();
@@ -192,9 +191,9 @@ async function studioRegression(){
  const management=studioWalk(workspaceBody).find(n=>n.className==='spacingManagement');assert.ok(management,'scheme actions must remain inside the page and module settings panel');
  assert.ok(!studioWalk(management).some(n=>n.tag==='h3'&&n.textContent==='方案管理与复用'),'redundant wrapper title must be removed');
  const managementBody=studioWalk(management).find(n=>n.className==='spacingManagementBody');
- assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,3,'independent profiles, copy layout and restore must share one row');
- assert.equal(managementBody.children[2].attrs['data-layout-card'],'restore');
- for(const title of ['当前范围独立方案','复制布局','恢复全部布局默认']){
+ assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,4,'independent and manual global archives, copy and restore share one management area');
+ assert.equal(managementBody.children[3].attrs['data-layout-card'],'restore');
+ for(const title of ['当前范围独立方案','手动全局布局','复制布局','恢复全部布局默认']){
   const heading=studioWalk(studioMount).find(n=>n.tag==='h3'&&n.textContent===title);assert.ok(heading,'missing section '+title);
   const header=heading.parentElement.parentElement;
   assert.ok(!header.children.some(n=>n.className.includes('systemPrefFold')),title+' must not have a collapse button');
@@ -205,7 +204,7 @@ async function studioRegression(){
  studio.renderSpacingPreferences();
  const foldAgain=studioWalk(studioMount).find(n=>n.className==='secondary systemPrefFold');assert.equal(foldAgain.attrs['aria-expanded'],'false');foldAgain.click();assert.equal(foldAgain.textContent,'收起');assert.ok(!foldAgain.parentElement.parentElement.className.includes('systemPrefCollapsed'));
  const groupBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-group.top');
- assert.equal(groupBody.children.length,11);assert.ok(groupBody.children.every(n=>n.className==='spacingField'));
+ assert.equal(groupBody.children.length,studio.spacingEditableFields('overview','desktop').filter(k=>['top','left','right','bottom','navGap','moduleGap','cardX','cardY','rowGap','rowPadding','toolbarGap','fieldGap'].includes(k)).length);assert.ok(groupBody.children.every(n=>n.className==='spacingField'));
  const groupFold=studioWalk(studioMount).find(n=>n.attrs['aria-controls']==='spacing-fold-group.top');groupFold.click();assert.equal(groupBody.hidden,true);groupFold.click();assert.equal(groupBody.hidden,false);
  const style=fs.readFileSync(path.join(__dirname,'../app/static/ui.css'),'utf8');
  assert.ok(!style.includes('V1.13.25：所有模块卡片统一采用容器宽度驱动的四边自适应留白。'),'global override must not change the 1.13.24 baseline');
@@ -221,11 +220,11 @@ assert.ok(source.includes("matchMedia('(max-width:900px)')"),'runtime selects a 
 
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
  const number=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距 px');
- assert.equal(range.step,1);assert.equal(number.step,0.1);
+ assert.equal(range.step,0.1);assert.equal(number.step,0.1);
  number.value='8.5';number.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],8.5);
  range.value='12';range.oninput();range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='全局布局方案'),'global layout plans are removed');
- assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'global archive controls are removed');
+ assert.ok(studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'manual global archive is available');
  assert.ok(studioWalk(studioMount).some(n=>n.className==='spacingDeviceControl'),'desktop/mobile layout editing is independent');
  range.value='20';range.onchange();
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
@@ -237,6 +236,12 @@ assert.ok(source.includes("matchMedia('(max-width:900px)')"),'runtime selects a 
  assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.2'].name,'另一个方案','duplicate names must be rejected');localSelect.value='1';
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].name,'概览宽松布局','saving must preserve the custom name');
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='应用内置布局'),'built-in global layout application is removed');
+ assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存整套布局').click();
+ assert.equal(studio.spacingRead()['spacing.globalPreset.1']['spacing.desktop.overview.top'],20);
+ range.value='0';range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],0);
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用整套布局').click();
+ assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],20);
  assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
  console.log('layout studio render and interactions passed: '+renders+' combinations');
 }
