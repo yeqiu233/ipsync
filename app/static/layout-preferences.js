@@ -371,6 +371,13 @@ function spacingCSS(values,device,scope){
   }
   px(sel+' .pill','font-size','headingBadgeFontSize',owner);px(sel+' .pill','padding-inline','headingBadgePadX',owner);px(sel+' .pill','padding-block','headingBadgePadY',owner);
  }
+ function applyPageHeading(sel,owner=scope){
+  px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','toolbarGap',owner);
+  px(sel+' h2','font-size','headingTitleSize',owner);px(sel+' p','font-size','headingDescSize',owner);px(sel+' p','margin-top','headingDescGap',owner);
+  for(const target of [sel+' > button',sel+' > :is(.moduleNavButton,.taskNavButton,.fmStorageToggle)']){
+   px(target,'height','headingActionHeight',owner);px(target,'min-height','headingActionHeight',owner);px(target,'padding-inline','headingActionPadX',owner);px(target,'font-size','headingActionFontSize',owner);
+  }
+ }
  function applyCard(sel,owner=scope){
   px(sel,'padding-inline','cardPaddingX',owner);px(sel,'padding-block','cardPaddingY',owner);px(sel,'border-radius','cardRadius',owner);px(sel,'border-width','cardBorderWidth',owner);
   rule(sel,'border-style:solid!important');
@@ -392,7 +399,7 @@ function spacingCSS(values,device,scope){
   px(sel+' button','padding-inline','rowActionPadX',owner);px(sel+' .actions','gap','rowActionGap',owner);rule(sel+' td','border-style:solid!important');
  }
  function applyToolbar(sel,owner=scope){
-  px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','headingActionGap',owner);
+  px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','toolbarGap',owner);
   px(sel+' :is(button,select)','height','headingActionHeight',owner);px(sel+' :is(button,select)','min-height','headingActionHeight',owner);
   px(sel+' :is(button,select)','padding-inline','headingActionPadX',owner);px(sel+' :is(button,select)','font-size','headingActionFontSize',owner);
  }
@@ -418,32 +425,32 @@ function spacingCSS(values,device,scope){
   px(cardsSel+' .taskCardFooter button','height','taskFooterActionHeight',owner);px(cardsSel+' .taskCardFooter button','min-height','taskFooterActionHeight',owner);px(cardsSel+' .taskCardFooter button','padding-inline','taskFooterActionPadX',owner);px(cardsSel+' .taskCardFooter button','font-size','taskFooterActionFontSize',owner);
  }
  if(scope==='overview'){
-  applyHeading(' > .pageHead','overview');applyFrame(' #statusPanel','overview');applyCard(' > .metrics > .metric','overviewMetrics');geometry(' #statusPanel','overview');
+  applyPageHeading(' > .pageHead','overview');applyFrame(' #statusPanel','overview');applyCard(' > .metrics > .metric','overviewMetrics');geometry(' #statusPanel','overview');
   for(const [id,owner,group,list] of [['#syncStatusModule','overviewSync','#syncStatusGroup','#statusList'],['#dnsStatusModule','overviewDns','#dnsStatusGroup','#dnsStatusList']]){
    applyFrame(' '+id,owner);applyHeading(' '+id+' .moduleHeading',owner);applyTableHead(' '+group+' .tableHead',owner);applyRows(' '+list+' > .stateRow',owner);
   }
  }else if(scope==='quality'){
-  applyHeading(' > .pageHead','quality');applyFrame(' #qualityStatusModule','quality');applyHeading(' #qualityStatusModule .moduleHeading','quality');
+  applyPageHeading(' > .pageHead','quality');applyFrame(' #qualityStatusModule','quality');applyHeading(' #qualityStatusModule .moduleHeading','quality');
   applyCard(' #qualityStatusModule .qualityMetric','qualityMetrics');applyQualityRankRows(' #qualityStatusModule .qualityRankRow','qualityRank');
   applyFrame(' #qualityStatusModule .qualityToolbar','qualityToolbar');applyToolbar(' #qualityStatusModule .qualityToolbar','qualityToolbar');
   geometry(' #qualityStatusModule','quality');geometry(' #qualityStatusModule .qualityToolbar','qualityToolbar');
  }else if(scope==='overviewMetrics'){applyCard(' > .metrics > .metric',scope);
  }else if(scope==='tasksView'||scope==='dnsView'){
-  applyHeading(' > .pageHead',scope);const list=scope==='tasksView'?' #tasks':' #dnsTasks';applyFrame(list,scope);applyTaskCards(list,scope);
+  applyPageHeading(' > .pageHead',scope);const list=scope==='tasksView'?' #tasks':' #dnsTasks';applyFrame(list,scope);applyTaskCards(list,scope);
  }else if(scope==='filesView'){
-  applyHeading(' > .pageHead',scope);applyToolbar(' > #fmWindowActions .fmDesktopActions',scope);applyFrame(' #fmDesktop',scope);applyFrame(' #fmStorageHost',scope);applyFrame(' #fmDock',scope);
+  applyPageHeading(' > .pageHead',scope);applyToolbar(' > #fmWindowActions .fmDesktopActions',scope);applyFrame(' #fmDesktop',scope);applyFrame(' #fmStorageHost',scope);applyFrame(' #fmDock',scope);
   applyTableHead(' .fmWindow .fmTable thead',scope);applyTableRows(' .fmWindow .fmTable tbody tr',scope);
  }else if(scope.startsWith('terminal')){
-  applyHeading(' > .pageHead',scope);applyToolbar(' #termActions',scope);applyFrame(' #termMain',scope);applyFrame(' #termAux',scope);applyFrame(' #serverPanel',scope);
+  applyPageHeading(' > .pageHead',scope);applyToolbar(' #termActions',scope);applyFrame(' #termMain',scope);applyFrame(' #termAux',scope);applyFrame(' #serverPanel',scope);
   if(scope==='terminalHosts'){applyTableHead(' #serverPanel .termHostTableWrap thead',scope);applyTableRows(' #serverPanel .termHostTableWrap tbody tr',scope);}
   else if(scope==='terminalCommands'){applyTableHead(' #termAux .termHostTableWrap thead',scope);applyTableRows(' #termAux .termHostTableWrap tbody tr',scope);}
   else if(scope==='terminalSettings')applyCard(' #termAux .terminalSettingsCard',scope);
  }else if(scope.startsWith('unified')){
-  applyHeading(' > .pageHead',scope);applyFrame(' > .unifiedPanel',scope);applyToolbar(' .unifiedToolbar',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
+  applyPageHeading(' > .pageHead',scope);applyFrame(' > .unifiedPanel',scope);applyToolbar(' .unifiedToolbar',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
  }else if(scope.startsWith('setting')){
-  applyHeading(' > .pageHead',scope);applyHeading(' .settingsPanel > .heading',scope);applyFrame(' .settingsPanel',scope);applyCard(' .configCard',scope);
+  applyPageHeading(' > .pageHead',scope);applyHeading(' .settingsPanel > .heading',scope);applyFrame(' .settingsPanel',scope);applyCard(' .configCard',scope);
  }else if(scope==='logsView'){
-  applyHeading(' > .pageHead',scope);applyFrame(' .logManagement',scope);applyToolbar(' .logToolbar',scope);
+  applyPageHeading(' > .pageHead',scope);applyFrame(' .logManagement',scope);applyToolbar(' .logToolbar',scope);
   applyTableHead(' .logDataTable thead',scope);applyTableRows(' .logDataTable tbody tr',scope);
  }
  // Geometry is scoped to the active main page, never dialogs.
