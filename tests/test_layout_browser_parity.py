@@ -10,7 +10,7 @@ HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 SHELL = re.sub(r"<script\b[^>]*>.*?</script>", "", HTML, flags=re.S|re.I)
 CHECK = r"""
 async ({html,target,width,height,pinned,theme,density,custom})=>{
- const root=spacingPages[target].root,device=width<=680?'mobile':'desktop';
+ const root=spacingPages[target].root,device='desktop';
  const current=document.querySelector(root);
  for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==current;
  current.hidden=false;
@@ -30,7 +30,7 @@ async ({html,target,width,height,pinned,theme,density,custom})=>{
  document.documentElement.style.setProperty('--system-font-scale','1.15');
  document.body.dataset.spacingActive=target;
  localStorage.setItem('ipsync.navPinned',String(pinned));
- layoutPreviewNavigation(document,width,pinned);
+ layoutPreviewNavigation(document,901,pinned);
  const values=custom?Object.fromEntries(['top','left','right','bottom','cardX','cardY','cardPadding','moduleGap','moduleWidth','cardColumns'].map((f,i)=>['spacing.'+device+'.global.'+f,[7,13,17,9,11,12,15,10,100,0][i]])):{};
  const style=document.createElement('style');style.textContent=spacingCSS(values,device,target);document.head.append(style);
  const snapshot=lpCopyNode(current);
@@ -41,7 +41,7 @@ async ({html,target,width,height,pinned,theme,density,custom})=>{
  document.body.append(frame);await loaded;
  const d=frame.contentDocument,w=frame.contentWindow;
  d.getElementById('layoutPreviewRules').textContent=spacingCSS(values,device,target);
- layoutPreviewNavigation(d,width,pinned);
+ layoutPreviewNavigation(d,901,pinned);
  await Promise.all([document.fonts.ready,d.fonts.ready]);
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  function measure(doc,win,sel){
@@ -57,7 +57,8 @@ async ({html,target,width,height,pinned,theme,density,custom})=>{
   if(!a||!b||a.rect.some((n,i)=>Math.abs(n-b.rect[i])>1.1)||JSON.stringify(a.style)!==JSON.stringify(b.style))diffs.push({sel,a,b});
  }
  if(w.innerWidth!==width||w.innerHeight!==height)diffs.push({viewport:[w.innerWidth,w.innerHeight],expected:[width,height]});
- if(target==='overview'&&width>=1536){
+ if(document.body.scrollWidth<1280||d.body.scrollWidth<1280)diffs.push({fixedCanvas:[document.body.scrollWidth,d.body.scrollWidth],expectedMinimum:1280});
+ if(target==='overview'){
   const grid=d.querySelector('#overviewMetrics'),cards=[...grid.querySelectorAll('.metric')],r=grid.getBoundingClientRect(),last=cards.at(-1).getBoundingClientRect();
   if(cards.length!==4||Math.abs(r.right-last.right)>1.1||cards.some(n=>Math.abs(n.getBoundingClientRect().width-cards[0].getBoundingClientRect().width)>1.1))diffs.push({metricGrid:'four equal cards must fill the row',grid:r.width,cardWidths:cards.map(n=>n.getBoundingClientRect().width),unused:r.right-last.right});
  }
@@ -80,12 +81,12 @@ def main():
                 route.fulfill(status=404,body="")
         page.route("**/*",route_handler)
         total=0
-        # Every supported scope gets a real DOM/CSS comparison at PC and mobile
-        # sizes. Additional overview cases exercise browser zoom and nav state.
+        # Every supported scope uses the same fixed desktop layout at multiple viewport sizes.
+        # Narrow windows scroll instead of triggering automatic reflow.
         for width,height,pinned,theme,density,custom in [
             (2048,1152,True,"light","compact",True),
-            (390,844,False,"dark","relaxed",True),
-            (1536,864,False,"dark","relaxed",False),
+            (390,844,False,"dark","compact",True),
+            (1536,864,False,"dark","compact",False),
             (3840,2160,True,"light","compact",True),
         ]:
             page.set_viewport_size({"width":width,"height":height})
