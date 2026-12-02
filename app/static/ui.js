@@ -1319,7 +1319,7 @@ function renderQuality(){
 }
 
 function rankCapacity(width,height,total,mobile=false,gap=0,requestedColumns=0,requestedRowHeight=0){
-  const columns=Math.max(1,Math.min(4,Number(requestedColumns)||2)),rows=10,minRowHeight=Math.max(54,requestedRowHeight||0);
+  const columns=mobile?1:Math.max(1,Math.min(4,Number(requestedColumns)||2)),rows=10,minRowHeight=Math.max(mobile?46:54,requestedRowHeight||0);
   const rowHeight=Math.max(minRowHeight,(height-(rows-1)*gap)/rows);
   return {columns,rows,size:columns*rows,rowHeight,gap};
 }
