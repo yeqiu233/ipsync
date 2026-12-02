@@ -225,7 +225,8 @@ assert.ok(!updateHTML.includes(qualityNoteText));
 assert.ok(ui.includes('x.pager.replaceChildren(qualityPagerNote(),controls)'));
 assert.ok(ui.includes('qualityRankObserver.observe(qualityRankLayout.pager)'));
 assert.ok(ui.includes('layoutQualityGeometry(document,window,x.listing,x.rows,x.pager,layout,mobile,x.countries.length)'));
-assert.ok(layoutPreview.includes('Math.ceil(pager.getBoundingClientRect().height)'),'shared rank geometry measures the actual pager height');
+assert.ok(layoutPreview.includes('actualHeight=requested||600'),'rank geometry uses a fixed manual height budget');
+assert.ok(!layoutPreview.includes('pager.getBoundingClientRect().height'),'pager height no longer changes the module height automatically');
 assert.ok(css.includes('#qualityStatusModule .qualityAutoPager>.qualityPagerNote{flex-basis:100%}'));
 
 assert.ok(css.includes('.moduleHeading{padding:5px 14px;gap:4px}'), 'overview status headings use compact vertical spacing');
