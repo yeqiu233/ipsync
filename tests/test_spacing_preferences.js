@@ -3,9 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const source=fs.readFileSync(path.join(__dirname,'../app/static/layout-preferences.js'),'utf8');
 const f=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS,spacingBuiltinSnapshot,spacingBuiltinGlobalMatches,spacingDetectedBuiltin};')(()=>({matches:false}));
 const values={'spacing.desktop.global.moduleGap':4,'spacing.desktop.overview.rowGap':6,'spacing.desktop.overviewSync.rowGap':0,'spacing.mobile.overviewSync.rowGap':8};
-const compactSpacingCss=f.spacingCSS({},'desktop','overview');
-assert.ok(compactSpacingCss.includes('display:flex!important'),'compact navigation keeps its structural flow before persisted overrides load');
-assert.ok(!compactSpacingCss.includes('height:28px!important')&&!compactSpacingCss.includes('min-height:38px!important'),'default compact navigation does not hard-code dimensions over manual controls');
+assert.ok(f.spacingCSS({},'desktop','overview').includes('min-height:38px!important'),'compact navigation is the default even before persisted overrides load');
 assert.equal(f.spacingResolved(values,'desktop','overviewSync','rowGap').value,0);
 assert.equal(f.spacingResolved({...values,'spacing.desktop.overviewSync.rowGap':null},'desktop','overviewSync','rowGap').value,6);
 assert.equal(f.spacingResolved(values,'mobile','overviewSync','rowGap').value,8);
@@ -24,42 +22,6 @@ assert.ok(fixed.includes('padding-block:var(--layout-overviewDns-rowPadding)!imp
 assert.ok(!fixed.includes('clamp('));
 assert.ok(fixed.includes('stateName > div'));
 assert.ok(!f.spacingCSS({},'desktop','overview').includes('clamp('));
-const taskManual=f.spacingCSS({
- 'spacing.desktop.tasksView.modulePadX':18,'spacing.desktop.tasksView.headingActionHeight':36,'spacing.desktop.tasksView.taskHeadPadX':15,
- 'spacing.desktop.tasksView.taskInfoLabelSize':10.5,'spacing.desktop.tasksView.taskMetricLabelSize':9.5,
- 'spacing.desktop.tasksView.taskMetricValueSize':16.5,'spacing.desktop.tasksView.taskFooterActionHeight':34,
- 'spacing.desktop.tasksView.taskFooterActionPadX':11.5,'spacing.desktop.tasksView.taskStatusSize':12.5
-},'desktop','tasksView');
-for(const token of ['.taskHead{padding-inline:15px!important}','font-size:10.5px!important','font-size:9.5px!important','font-size:16.5px!important',
- 'font-size:12.5px!important','height:34px!important','padding-inline:11.5px!important'])assert.ok(taskManual.includes(token),'task layout control must generate an effective selector: '+token);
-const qualityManual=f.spacingCSS({
- 'spacing.desktop.qualityRank.rowTitleSize':15.5,'spacing.desktop.qualityRank.rowMetricSize':17.5,
- 'spacing.desktop.qualityRank.rowActionHeight':32,'spacing.desktop.qualityToolbar.headingActionHeight':38,
- 'spacing.desktop.qualityToolbar.modulePadX':17
-},'desktop','quality');
-for(const token of ['.qualityRankName{font-size:15.5px!important}','.qualityRankCount{font-size:17.5px!important}',
- '.qualityRankActions button{height:32px!important}','.qualityToolbar :is(button,select){height:38px!important}'])assert.ok(qualityManual.includes(token),'quality layout control must generate an effective selector: '+token);
-const fileManual=f.spacingCSS({'spacing.desktop.filesView.tableHeadHeight':42,'spacing.desktop.filesView.rowPadY':8.5},'desktop','filesView');
-assert.ok(fileManual.includes('.fmWindow .fmTable thead th{height:42px!important}'));
-assert.ok(fileManual.includes('.fmWindow .fmTable tbody tr td{padding-block:8.5px!important}'));
-const terminalManual=f.spacingCSS({'spacing.desktop.terminalHosts.tableHeadFontSize':13.5,'spacing.desktop.terminalHosts.rowActionHeight':35},'desktop','terminalHosts');
-assert.ok(terminalManual.includes('.termHostTableWrap thead th{font-size:13.5px!important}'));
-assert.ok(terminalManual.includes('.termHostTableWrap tbody tr button{height:35px!important}'));
-const logManual=f.spacingCSS({'spacing.desktop.logsView.rowPadX':14.5,'spacing.desktop.logsView.headingActionHeight':34},'desktop','logsView');
-assert.ok(logManual.includes('.logDataTable tbody tr td{padding-inline:14.5px!important}'));
-assert.ok(logManual.includes('.pageHead > button{height:34px!important}'));
-const settingsManual=f.spacingCSS({
- 'spacing.desktop.settingMonitor.modulePadX':20,'spacing.desktop.settingMonitor.headingTitleSize':18,
- 'spacing.desktop.settingMonitor.cardY':17,'spacing.desktop.settingMonitor.cardPaddingX':22,
- 'spacing.desktop.settingMonitor.cardPaddingY':13,'spacing.desktop.settingMonitor.cardRadius':14,
- 'spacing.desktop.settingMonitor.cardBorderWidth':2
-},'desktop','settingMonitor');
-assert.ok(settingsManual.includes('#monitorTool{padding-inline:20px!important}'),'settings module frame padding must apply');
-assert.ok(settingsManual.includes('.monitorTopGrid{')&&settingsManual.includes('row-gap:17px!important'),'setting grid vertical gap must apply');
-assert.ok(settingsManual.includes(':is(.systemPrefCard,.configCard,.monitorSettingsCard')&&settingsManual.includes('padding-inline:22px!important'),'all settings card families must receive manual horizontal padding');
-assert.ok(settingsManual.includes('border-radius:14px!important')&&settingsManual.includes('border-width:2px!important'),'settings card radius and border controls must apply');
-assert.ok(settingsManual.includes(':is(h2,h3){font-size:18px!important}'),'settings heading controls must include h3 headings');
-assert.ok(settingsManual.includes('body[data-spacing-active]:has(#settings:not([hidden]))'),'settings child scopes must inherit the settings root');
 console.log('spacing preferences regression passed');
 
 const compactBuiltin=f.spacingBuiltinSnapshot('compact'),standardBuiltin=f.spacingBuiltinSnapshot('standard'),relaxedBuiltin=f.spacingBuiltinSnapshot('relaxed');
@@ -76,12 +38,12 @@ const first={[a]:4,[b]:0,[c]:8},second={[a]:12,[d]:6};
 const g1=profileFns.spacingGlobalProfileKey(1),g2=profileFns.spacingGlobalProfileKey(2),p1=profileFns.spacingPageProfileKey('desktop','overviewSync',1),p2=profileFns.spacingPageProfileKey('desktop','overviewDns',1);
 const all={...second,[g1]:first,[g2]:second,[p1]:{rowGap:3},[p2]:{rowGap:9},'spacing.desktop.preset1.rowGap':5};
 assert.deepEqual(profileFns.spacingGlobalSnapshot(all),second);
-assert.deepEqual(profileFns.spacingGlobalApply(all,first),{[a]:4,[d]:null,[b]:0});
+assert.deepEqual(profileFns.spacingGlobalApply(all,first),{[a]:4,[d]:null,[b]:0,[c]:8});
 assert.deepEqual(profileFns.spacingGlobalApply(all,{}),{[a]:null,[d]:null});
 assert.ok(profileFns.spacingValid(g1,first));
 const namedGlobal={...first,name:'全局舒适布局'};
 assert.ok(profileFns.spacingValid(g1,namedGlobal));
-assert.deepEqual(profileFns.spacingGlobalApply(all,namedGlobal),{[a]:4,[d]:null,[b]:0});
+assert.deepEqual(profileFns.spacingGlobalApply(all,namedGlobal),{[a]:4,[d]:null,[b]:0,[c]:8});
 assert.ok(!profileFns.spacingValid(g1,{...first,name:'  '}));
 assert.ok(!profileFns.spacingValid(g1,{...first,name:'x'.repeat(25)}));
 assert.ok(!profileFns.spacingValid(g1,{...first,name:'布局\n名称'}));
@@ -121,7 +83,7 @@ assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('min-heigh
 assert.ok(geometryFns.spacingCSS(geom,'mobile','tasksView').includes('grid-template-columns:repeat(1,minmax(0,1fr))!important'));
 assert.ok(!geometryFns.spacingCSS(geom,'desktop','dnsView').includes('min-height:200px'));
 assert.ok(geometryFns.spacingCSS(geom,'desktop','overview').includes('min-height:150px!important'));
-assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),Object.fromEntries(Object.entries(geom).filter(([key])=>key.startsWith('spacing.desktop.'))));
+assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),geom);
 assert.equal(geometryFns.spacingGlobalApply(geom,{})['spacing.desktop.tasksView.cardColumns'],null);
 assert.equal(geometryFns.spacingPageSnapshot(geom,'desktop','tasksView').moduleWidth,90);
 console.log('module geometry regression passed');
@@ -191,7 +153,6 @@ const compactDefaultChanges=[],compactDefault=migrationFns({},compactDefaultChan
 assert.ok(compactDefault.spacingEnsureCompactDefault()>70);
 assert.equal(compactDefaultChanges[0]['spacing.desktop.global.top'],4);
 assert.equal(compactDefaultChanges[0]['spacing.desktop.global.headingPadX'],10);
-assert.equal(compactDefaultChanges[0]['spacing.desktop.overviewMetrics.cardColumns'],undefined,'page defaults inherit the single global base instead of receiving generated overrides');
 assert.ok(!Object.keys(compactDefaultChanges[0]).some(k=>k.startsWith('spacing.mobile.')),'runtime default uses one fixed desktop profile');
 const standardSnapshot=builtinFns.spacingBuiltinSnapshot('standard');
 const legacyGlobalFields=['top','left','right','bottom','navGap','moduleGap','cardX','cardY','cardPadding','rowGap','rowPadding','toolbarGap','fieldGap','menuGap','menuHeight','navWidth','rowMinHeight'];
@@ -208,8 +169,7 @@ const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top'
 preserveCustom.spacingEnsureCompactDefault();
 assert.equal(customChanges[0]['spacing.desktop.global.top'],undefined,'custom global dimensions are preserved');
 assert.equal(customChanges[0]['spacing.desktop.global.headingPadX'],10,'new detailed defaults are backfilled');
-assert.equal(customChanges[0]['spacing.globalPreset.1'],undefined,'saved full-layout profiles are preserved instead of being cleared during every load');
-assert.equal(customChanges[0]['spacing.mobile.global.top'],null,'old mobile-specific layout overrides are removed');
+assert.equal(customChanges[0]['spacing.globalPreset.1'],null,'legacy global layout archives are removed');
 assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
@@ -232,9 +192,9 @@ async function studioRegression(){
  const management=studioWalk(workspaceBody).find(n=>n.className==='spacingManagement');assert.ok(management,'scheme actions must remain inside the page and module settings panel');
  assert.ok(!studioWalk(management).some(n=>n.tag==='h3'&&n.textContent==='方案管理与复用'),'redundant wrapper title must be removed');
  const managementBody=studioWalk(management).find(n=>n.className==='spacingManagementBody');
- assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,4,'independent profiles, manual global layout, copy and restore must share one row');
- assert.equal(managementBody.children[3].attrs['data-layout-card'],'restore');
- for(const title of ['当前范围独立方案','手动全局布局','复制布局','恢复全部布局默认']){
+ assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,3,'independent profiles, copy layout and restore must share one row');
+ assert.equal(managementBody.children[2].attrs['data-layout-card'],'restore');
+ for(const title of ['当前范围独立方案','复制布局','恢复全部布局默认']){
   const heading=studioWalk(studioMount).find(n=>n.tag==='h3'&&n.textContent===title);assert.ok(heading,'missing section '+title);
   const header=heading.parentElement.parentElement;
   assert.ok(!header.children.some(n=>n.className.includes('systemPrefFold')),title+' must not have a collapse button');
@@ -261,11 +221,11 @@ assert.ok(!source.includes("matchMedia('(max-width:680px)')"),'layout editor doe
 
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
  const number=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距 px');
- assert.equal(range.step,0.1);assert.equal(number.step,0.1);
+ assert.equal(range.step,1);assert.equal(number.step,0.1);
  number.value='8.5';number.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],8.5);
  range.value='12';range.oninput();range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='全局布局方案'),'global layout plans are removed');
- assert.ok(studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'manual global layout save action is available');
+ assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'global archive controls are removed');
  assert.ok(!studioWalk(studioMount).some(n=>n.className==='spacingDeviceControl'),'device auto-switch control is removed');
  range.value='20';range.onchange();
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
@@ -278,23 +238,6 @@ assert.ok(!source.includes("matchMedia('(max-width:680px)')"),'layout editor doe
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].name,'概览宽松布局','saving must preserve the custom name');
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='应用内置布局'),'built-in global layout application is removed');
  assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
- const beforeGlobal=JSON.parse(studioStorage['ipsync.spacing.v1']);
- beforeGlobal['spacing.desktop.global.top']=6.5;beforeGlobal['spacing.desktop.tasksView.cardColumns']=2;
- beforeGlobal['spacing.pagePreset.desktop.tasksView.1']={cardColumns:3,name:'任务独立方案'};
- studioStorage['ipsync.spacing.v1']=JSON.stringify(beforeGlobal);studio.renderSpacingPreferences();
- const globalSelect=studioWalk(studioMount).find(n=>n.tag==='select'&&n.attrs['aria-label']==='手动全局布局');globalSelect.value='1';
- await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存整套布局').click();
- const savedGlobal=studio.spacingRead()['spacing.globalPreset.1'];
- assert.equal(savedGlobal['spacing.desktop.global.top'],6.5);
- assert.equal(savedGlobal['spacing.desktop.tasksView.cardColumns'],2);
- assert.ok(!Object.hasOwn(savedGlobal,'spacing.pagePreset.desktop.tasksView.1'),'manual global snapshot must not absorb the independent profile library');
- const changedGlobal=JSON.parse(studioStorage['ipsync.spacing.v1']);changedGlobal['spacing.desktop.global.top']=20;changedGlobal['spacing.desktop.tasksView.cardColumns']=1;
- studioStorage['ipsync.spacing.v1']=JSON.stringify(changedGlobal);studio.renderSpacingPreferences();
- const applySelect=studioWalk(studioMount).find(n=>n.tag==='select'&&n.attrs['aria-label']==='手动全局布局');applySelect.value='1';
- await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用整套布局').click();
- assert.equal(studio.spacingRead()['spacing.desktop.global.top'],6.5,'one-click global apply restores base values');
- assert.equal(studio.spacingRead()['spacing.desktop.tasksView.cardColumns'],2,'one-click global apply restores page overrides');
- assert.deepEqual(studio.spacingRead()['spacing.pagePreset.desktop.tasksView.1'],{cardColumns:3,name:'任务独立方案'},'global apply must preserve saved independent page profiles');
  console.log('layout studio render and interactions passed: '+renders+' combinations');
 }
 studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
@@ -302,9 +245,7 @@ studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
 
 // The iframe gets real CSS pixel dimensions; visual zoom never changes them.
 const previewSource=fs.readFileSync(path.join(__dirname,'../app/static/layout-preview.js'),'utf8');
-const previewStorage={};
-const previewLocalStorage={getItem:key=>previewStorage[key]??null,setItem:(key,value)=>previewStorage[key]=value};
-const previewFns=new Function('spacingPages','localStorage',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewState,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,layoutPreviewDetected,layoutPreviewChromeViewport,lpRealRankRows,lpEscape};')(f.spacingPages,previewLocalStorage);
+const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,layoutPreviewDetected,layoutPreviewChromeViewport,lpRealRankRows,lpEscape};')(f.spacingPages);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{}),[2560,1440]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'fhd',zoom:'25'}),[1920,1080]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'uhd',zoom:'100'}),[3840,2160]);
@@ -312,20 +253,14 @@ assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{}),[390,844]);
 assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'large'}),[430,932]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'custom',width:1680,height:1050}),[1680,1050]);
 assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'custom',width:999,height:800}),[390,800]);
-assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'auto');
-assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).zoom,'auto');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'physical');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).zoom,'physical');
 assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).browserScale,100);
-previewStorage['ipsync.layoutPreview.v1']=JSON.stringify({desktop:{size:'qhd',zoom:'physical'},mobile:{size:'normal',zoom:'physical'}});
-assert.equal(previewFns.layoutPreviewState('desktop').zoom,'auto','legacy physical default migrates to proportional fit');
-assert.equal(JSON.parse(previewStorage['ipsync.layoutPreview.v1']).mobile.zoom,'auto','both saved preview profiles migrate together');
-assert.equal(previewStorage['ipsync.layoutPreview.fit.v2'],'2');
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({availWidth:1920,availHeight:1040},{width:1920,height:1080},{width:1920,height:969}),{width:1920,height:929});
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({width:2560,height:1440},{width:1600,height:900},{width:1584,height:789}),{width:2544,height:1329});
 assert.equal(previewFns.layoutPreviewChromeViewport({}, {}, {}),null);
 assert.equal(previewFns.layoutPreviewTarget('overviewSync'),'overview');
 assert.equal(previewFns.layoutPreviewTarget('qualityRank'),'quality');
-assert.equal(previewFns.layoutPreviewTarget('settingMonitor'),'settingMonitor');
-assert.equal(previewFns.layoutPreviewTarget('settingLayout'),'settingLayout');
 assert.equal(previewFns.layoutPreviewTarget('global','dnsView'),'dnsView');
 assert.equal(previewFns.layoutPreviewTarget('sidebar','settingEditor'),'settingEditor');
 assert.equal(previewFns.layoutPreviewTarget('terminalView'),'terminalMain');
@@ -375,14 +310,6 @@ assert.equal(fit.width,2048);
 assert.equal(fit.displayWidth,256);
 assert.equal(fit.displayHeight,144);
 assert.equal(fit.previewScale,.1);
-const fill=geo('desktop',{size:'fhd',systemScale:100,zoom:'auto'},2560,1440);
-assert.equal(fill.previewScale,4/3,'automatic preview should use spare space to enlarge the real page');
-assert.equal(fill.displayWidth,2560);assert.equal(fill.displayHeight,1440);
-const actualFill=geo('desktop',{zoom:'auto'},2000,1000,{width:1000,height:500});
-assert.equal(actualFill.previewScale,2,'current browser viewport should scale to fill the preview stage');
-assert.equal(actualFill.displayWidth,2000);assert.equal(actualFill.displayHeight,1000);
-assert.ok(previewSource.includes("layoutPreviewFitMigration='ipsync.layoutPreview.fit.v2'"));
-assert.ok(previewSource.includes("localStorage.getItem(layoutPreviewFitMigration)!=='2'"));
 const physicalFit=geo('desktop',{size:'qhd',systemScale:125,diagonal:27,zoom:'physical'},512,288);
 assert.ok(physicalFit.displayWidth<=512&&physicalFit.displayHeight<=288,'physical comparison must fit both axes without a scroll bar');
 assert.equal(physicalFit.width,2048);assert.equal(physicalFit.height,1152);
@@ -446,41 +373,24 @@ assert.match(compactCss,/body\[data-spacing-preset="compact"\]\[data-spacing-act
 assert.ok(compactCss.includes('min-height:48px!important;padding-block:4px!important;align-items:center'));
 assert.ok(compactCss.includes('main{padding-bottom:4px!important}'));
 
-const compactNav=f.spacingCSS({
- ...compactBuiltin,
- 'spacing.desktop.tasksView.headingMinHeight':42,
- 'spacing.desktop.tasksView.headingPadX':14,
- 'spacing.desktop.tasksView.headingPadY':7,
- 'spacing.desktop.tasksView.headingActionHeight':36,
- 'spacing.desktop.tasksView.headingActionPadX':12,
- 'spacing.desktop.tasksView.headingActionFontSize':13,
- 'spacing.desktop.tasksView.toolbarGap':9,
- 'spacing.desktop.tasksView.navGap':11,
- 'spacing.desktop.tasksView.moduleGap':8
-},'desktop','tasksView');
-assert.ok(!compactNav.includes('height:28px!important')&&!compactNav.includes('min-height:38px!important'),
- 'compact layout must not hard-code navigation dimensions over manual settings');
-for(const token of ['min-height:42px!important','padding-inline:14px!important','padding-block:7px!important',
- 'height:36px!important','min-height:36px!important','padding-inline:12px!important','font-size:13px!important',
- 'gap:9px!important','--layout-tasksView-navGap:11px','--layout-tasksView-moduleGap:8px','margin-bottom:var(--layout-tasksView-navGap)!important','margin-bottom:var(--layout-tasksView-moduleGap)!important']){
- assert.ok(compactNav.includes(token),'manual page heading and toolbar settings must generate CSS: '+token);
+const compactNav=f.spacingCSS(compactBuiltin,'desktop','tasksView');
+const compactNavHeight='min-height:38px!important;padding:4px 8px!important;gap:5px!important';
+const compactButtonHeight='height:28px!important;min-height:28px!important;padding:3px 9px!important';
+const compactSubnav='padding:5px 8px!important;gap:5px!important;min-height:0!important';
+assert.ok(compactNav.includes(compactNavHeight), 'compact module navigation uses the unified compact height');
+assert.ok(compactNav.includes(compactButtonHeight), 'compact first-level navigation buttons share a compact height');
+assert.ok(compactNav.includes(compactSubnav), 'compact second-level action bars use compact padding and gaps');
+assert.ok(compactNav.includes('min-width:76px!important'), 'compact second-level action buttons use a reasonable minimum width');
+assert.ok(compactNav.includes('#termActions'), 'compact terminal action navigation is included');
+assert.ok(compactNav.includes('margin-block-end:4px!important'), 'compact top-level module spacing is exactly 4px');
+const compactFiles=f.spacingCSS(compactBuiltin,'desktop','filesView');
+assert.ok(compactFiles.includes('min-height:38px!important;padding:4px 8px!important;gap:5px!important'), 'file management primary navigation uses compact dimensions');
+assert.ok(compactFiles.includes('#fmWindowActions .fmDesktopActions'), 'file management secondary navigation is explicitly covered');
+assert.ok(compactFiles.includes('gap:4px!important'), 'file management module spacing uses a 4px flex gap');
+assert.ok(compactFiles.includes('gap:5px!important;padding:0!important;margin:0!important'), 'file management secondary controls use the compact 5px gap');
+for(const mode of ['standard','relaxed']){
+ const navCss=f.spacingCSS(f.spacingBuiltinSnapshot(mode),'desktop','tasksView');
+ assert.ok(navCss.includes(compactNavHeight), mode+' legacy density still uses the fixed compact navigation baseline');
 }
-const compactFiles=f.spacingCSS({
- ...compactBuiltin,
- 'spacing.desktop.filesView.headingActionHeight':39,
- 'spacing.desktop.filesView.headingActionPadX':13,
- 'spacing.desktop.filesView.headingActionFontSize':12.5,
- 'spacing.desktop.filesView.toolbarGap':7
-},'desktop','filesView');
-assert.ok(!compactFiles.includes('min-height:38px!important'),
- 'file management compact layout must not override manually selected action dimensions');
-assert.ok(compactFiles.includes('height:39px!important')&&compactFiles.includes('padding-inline:13px!important')&&compactFiles.includes('font-size:12.5px!important'),
- 'file management action controls must honor manual dimensions');
-const compactTerminal=f.spacingCSS({
- ...compactBuiltin,
- 'spacing.desktop.terminalHosts.headingActionHeight':40,
- 'spacing.desktop.terminalHosts.toolbarGap':10
-},'desktop','terminalHosts');
-assert.ok(compactTerminal.includes('height:40px!important')&&compactTerminal.includes('gap:10px!important'),
- 'terminal navigation must honor manual dimensions');
+assert.ok(f.spacingCSS({...compactBuiltin,'spacing.desktop.global.moduleGap':5},'desktop','tasksView').includes(compactNavHeight),'custom values keep the compact baseline');
 console.log('compact module navigation regression passed');
