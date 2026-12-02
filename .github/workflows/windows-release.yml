@@ -6,6 +6,8 @@ on:
     paths:
       - 'windows/Program.cs'
       - 'windows/IPSync.csproj'
+      - 'version.json'
+      - 'app/release_notes.json'
       - '.github/workflows/windows-release.yml'
 permissions:
   contents: write
