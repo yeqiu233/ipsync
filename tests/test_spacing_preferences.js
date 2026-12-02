@@ -245,7 +245,7 @@ studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
 
 // The iframe gets real CSS pixel dimensions; visual zoom never changes them.
 const previewSource=fs.readFileSync(path.join(__dirname,'../app/static/layout-preview.js'),'utf8');
-const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,layoutPreviewDetected,layoutPreviewChromeViewport,lpRealRankRows,lpEscape};')(f.spacingPages);
+const previewFns=new Function('spacingPages',previewSource+'\nreturn {layoutPreviewCanvasSize,layoutPreviewNormalize,layoutPreviewResolution,layoutPreviewViewport,layoutPreviewGeometry,layoutPreviewPhysical,layoutPreviewTarget,layoutPreviewPages,layoutPreviewDetected,layoutPreviewChromeViewport,lpRealRankRows,lpEscape};')(f.spacingPages);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{}),[2560,1440]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'fhd',zoom:'25'}),[1920,1080]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'uhd',zoom:'100'}),[3840,2160]);
@@ -314,7 +314,22 @@ const physicalFit=geo('desktop',{size:'qhd',systemScale:125,diagonal:27,zoom:'ph
 assert.ok(physicalFit.displayWidth<=512&&physicalFit.displayHeight<=288,'physical comparison must fit both axes without a scroll bar');
 assert.equal(physicalFit.width,2048);assert.equal(physicalFit.height,1152);
 assert.equal(geo('desktop',{size:'qhd',systemScale:125,zoom:'100'},320).width,2048);
-console.log('system DPI and independent preview zoom regression passed');
+// Canvas fitting may magnify a small simulated device, but may never change its logical viewport.
+const resizeFitSmall=geo('desktop',{size:'qhd',systemScale:125,zoom:'canvas'},640,480);
+const resizeFitLarge=geo('desktop',{size:'qhd',systemScale:125,zoom:'canvas'},1280,900);
+assert.deepEqual([resizeFitSmall.width,resizeFitSmall.height],[2048,1152]);
+assert.deepEqual([resizeFitLarge.width,resizeFitLarge.height],[2048,1152]);
+assert.deepEqual([resizeFitSmall.displayWidth,resizeFitSmall.displayHeight],[640,360]);
+assert.deepEqual([resizeFitLarge.displayWidth,resizeFitLarge.displayHeight],[1280,720]);
+const phoneFit=geo('mobile',{size:'normal',zoom:'canvas'},900,1688);
+assert.equal(phoneFit.displayHeight,1688);assert.equal(phoneFit.displayWidth,780);assert.equal(phoneFit.width,390);assert.equal(phoneFit.layoutDevice,'mobile');
+const actualFit=geo('desktop',{zoom:'canvas'},800,450,{width:1600,height:900});
+assert.deepEqual([actualFit.displayWidth,actualFit.displayHeight],[800,450]);
+assert.deepEqual(previewFns.layoutPreviewCanvasSize(1000,400,700),{width:700,height:400});
+assert.deepEqual(previewFns.layoutPreviewCanvasSize(10,10,200),{width:200,height:180});
+assert.deepEqual(previewFns.layoutPreviewNormalize('desktop',{canvas:{width:650,height:500},zoom:'canvas'}).canvas,{width:650,height:500});
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{canvas:{width:-1,height:500}}).canvas,null);
+console.log('system DPI, independent preview zoom and canvas resize regression passed');
 
 
 // Inches and PPI describe the panel, not the CSS viewport.

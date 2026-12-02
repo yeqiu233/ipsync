@@ -12,6 +12,15 @@ const layoutPreviewScales=[100,125,150,175,200,225,250,300];
 const layoutPreviewBrowserScales=[50,67,75,80,90,100,110,125,150,175,200];
 const layoutPreviewDefaults={desktop:{size:'qhd',width:2560,height:1440,systemScale:125,zoom:'physical'},mobile:{size:'normal',width:390,height:844,systemScale:100,zoom:'physical'}};
 const layoutPreviewStorage='ipsync.layoutPreview.v1';
+// Canvas pixels are presentation dimensions, independent of the simulated device.
+function layoutPreviewCanvasSize(width,height,availableWidth=7680,availableHeight=2160){
+ const maxWidth=Math.max(1,Math.min(7680,Math.floor(availableWidth)));
+ const maxHeight=Math.max(1,Math.min(2160,Math.floor(availableHeight)));
+ return {width:Math.round(Math.max(Math.min(240,maxWidth),Math.min(maxWidth,width))),height:Math.round(Math.max(Math.min(180,maxHeight),Math.min(maxHeight,height)))};
+}
+function layoutPreviewCanvasPreference(value){
+ return value&&Number.isFinite(value.width)&&Number.isFinite(value.height)&&value.width>0&&value.height>0?layoutPreviewCanvasSize(value.width,value.height):null;
+}
 function layoutPreviewNormalize(device,value={}){
  const base=layoutPreviewDefaults[device],v=value&&typeof value==='object'?value:{};
  const size=v.size==='custom'||Object.hasOwn(layoutPreviewSizes[device],v.size)?v.size:base.size;
@@ -24,7 +33,7 @@ function layoutPreviewNormalize(device,value={}){
  const d=v.diagonal,diagonal=typeof d==='number'&&Number.isFinite(d)&&d>=minDiagonal&&d<=maxDiagonal?Math.round(d*10)/10:defaultDiagonal;
  const diagonalMode=v.diagonalMode==='custom'||!layoutPreviewDiagonals[device].includes(diagonal)?'custom':'preset';
  const browserScale=layoutPreviewBrowserScales.includes(Number(v.browserScale))?Number(v.browserScale):100;
- return {size,width,height,systemScale,browserScale,diagonal,diagonalMode,zoom:['auto','physical','25','50','75','100'].includes(v.zoom)?v.zoom:base.zoom};
+ return {size,width,height,systemScale,browserScale,diagonal,diagonalMode,canvas:layoutPreviewCanvasPreference(v.canvas),zoom:['canvas','auto','physical','25','50','75','100'].includes(v.zoom)?v.zoom:base.zoom};
 }
 function layoutPreviewResolution(device,state){
  const p=layoutPreviewNormalize(device,state);
@@ -44,14 +53,14 @@ function layoutPreviewPhysical(device,state){
 function layoutPreviewGeometry(device,state,availableWidth,availableHeight=Infinity,actualViewport=null){
  const p=layoutPreviewNormalize(device,state),v=layoutPreviewViewport(device,p),physical=layoutPreviewPhysical(device,p);
  if(actualViewport&&actualViewport.width>0&&actualViewport.height>0){
-  const width=Math.round(actualViewport.width),height=Math.round(actualViewport.height),scale=p.zoom==='auto'||p.zoom==='physical'?Math.min(1,availableWidth/width,availableHeight/height):Number(p.zoom)/100;
+  const width=Math.round(actualViewport.width),height=Math.round(actualViewport.height),scale=p.zoom==='canvas'?Math.min(availableWidth/width,availableHeight/height):p.zoom==='auto'||p.zoom==='physical'?Math.min(1,availableWidth/width,availableHeight/height):Number(p.zoom)/100;
   return {...v,...physical,width,height,layoutDevice:width<=900?'mobile':'desktop',previewScale:scale,transformX:scale,transformY:scale,displayWidth:Math.ceil(width*scale),displayHeight:Math.ceil(height*scale)};
  }
  // Fit one fixed reference panel (32-inch 16:9 desktop, 7.2-inch mobile).
  // Relative physical dimensions remain comparable across different resolutions and aspect ratios.
  const reference=layoutPreviewReferenceInches[device],[rw,rh]=device==='desktop'?[16,9]:[390,844],rd=Math.hypot(rw,rh);
  const referencePixelsPerInch=Math.min(availableWidth*rd/rw/reference,availableHeight*rd/rh/reference);
- const previewScale=p.zoom==='physical'?referencePixelsPerInch*physical.diagonal/Math.hypot(v.physicalWidth,v.physicalHeight):p.zoom==='auto'?Math.min(1,availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):Number(p.zoom)/100;
+ const previewScale=p.zoom==='canvas'?Math.min(availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):p.zoom==='physical'?referencePixelsPerInch*physical.diagonal/Math.hypot(v.physicalWidth,v.physicalHeight):p.zoom==='auto'?Math.min(1,availableWidth/v.physicalWidth,availableHeight/v.physicalHeight):Number(p.zoom)/100;
  // Keep the displayed monitor size constant when DPI changes, but reflow its contents.
  return {...v,...physical,previewScale,transformX:v.physicalWidth/v.width*previewScale,transformY:v.physicalHeight/v.height*previewScale,displayWidth:Math.ceil(v.physicalWidth*previewScale),displayHeight:Math.ceil(v.physicalHeight*previewScale)};
 }
@@ -333,7 +342,11 @@ function createLayoutRealPreview(container,scope,device){
  const box=el('div',undefined,'layoutRealPreview'),bar=el('div',undefined,'layoutPreviewControls'),size=el('select'),diagonalSelect=el('select'),systemScale=el('select'),browserScale=el('select'),zoom=el('select'),stage=el('div',undefined,'layoutPreviewStage'),holder=el('div',undefined,'layoutPreviewScaled'),iframe=el('iframe'),status=el('p','正在加载页面模板…','muted layoutPreviewMessage'),dimension=el('small','','muted layoutPreviewDimensions');
  function option(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
  iframe.title='只读真实页面样式预览';iframe.setAttribute('sandbox','allow-same-origin');iframe.setAttribute('referrerpolicy','no-referrer');iframe.setAttribute('tabindex','-1');iframe.setAttribute('aria-hidden','true');
- iframe.hidden=true;dimension.hidden=true;holder.append(iframe);stage.append(holder);box.append(bar,dimension,stage,status);
+ iframe.hidden=true;dimension.hidden=true;holder.append(iframe);stage.append(holder);
+ const resizeBar=el('div',undefined,'layoutPreviewResizeBar'),canvasLabel=el('small','','layoutPreviewCanvasSize'),grip=el('button','↘','layoutPreviewResizeGrip');
+ grip.type='button';grip.setAttribute('aria-label','拖动调节画布大小');grip.title='拖动右下角调整宽高；也可用方向键，Shift 加速';
+ const resetCanvas=button('恢复画布',()=>{setCanvas(null);resize();},'secondary layoutPreviewCanvasReset');
+ resizeBar.append(canvasLabel,resetCanvas,grip);box.append(bar,dimension,stage,resizeBar,status);
  const pageSelect=el('select');pageSelect.setAttribute('aria-label','预览页面');
  for(const p of layoutPreviewPages)option(pageSelect,p,spacingPages[p].label.trim());
  pageSelect.value=target;pageSelect.disabled=scope!=='global'&&scope!=='sidebar'&&scope!=='settings'&&scope!=='terminalView';
@@ -345,7 +358,7 @@ function createLayoutRealPreview(container,scope,device){
  option(diagonalSelect,'custom','自定义英寸');diagonalSelect.value=state.diagonalMode==='custom'?'custom':String(state.diagonal);diagonalSelect.setAttribute('aria-label','屏幕尺寸');
  for(const value of layoutPreviewScales)option(systemScale,String(value),value+'%'+(value===100?' · 原始大小':value===125?' · 放大 25%':''));systemScale.value=String(state.systemScale);systemScale.setAttribute('aria-label','系统显示缩放');
  for(const n of layoutPreviewBrowserScales)option(browserScale,String(n),n+'%');browserScale.value=String(state.browserScale);browserScale.setAttribute('aria-label','浏览器缩放');
- for(const [v,n] of [['auto','自适应'],['physical','按屏幕尺寸对比'],['25','25%'],['50','50%'],['75','75%'],['100','100%']])option(zoom,v,n);zoom.value=state.zoom;zoom.setAttribute('aria-label','预览显示缩放');
+ for(const [v,n] of [['canvas','等比例填充画布'],['auto','自适应'],['physical','按屏幕尺寸对比'],['25','25%'],['50','50%'],['75','75%'],['100','100%']])option(zoom,v,n);zoom.value=state.zoom;zoom.setAttribute('aria-label','预览显示缩放');
  const custom=el('div',undefined,'layoutPreviewCustom'),width=el('input'),height=el('input');
  width.type=height.type='number';width.min=device==='mobile'?300:681;width.max=device==='mobile'?680:7680;height.min=480;height.max=4320;width.value=state.width;height.value=state.height;width.setAttribute('aria-label','自定义宽度');height.setAttribute('aria-label','自定义高度');custom.append(width,el('span','×'),height,el('span','px'));custom.hidden=state.size!=='custom';
  const diagonalCustom=el('div',undefined,'layoutPreviewCustom'),diagonalInput=el('input');
@@ -368,14 +381,53 @@ function createLayoutRealPreview(container,scope,device){
  systemScale.onchange=()=>{leaveActualViewport();state=layoutPreviewNormalize(device,{...state,systemScale:Number(systemScale.value)});remember();resize();};
  browserScale.onchange=()=>{leaveActualViewport();state=layoutPreviewNormalize(device,{...state,browserScale:Number(browserScale.value)});remember();resize();};
  zoom.onchange=()=>{state.zoom=zoom.value;remember();resize();};
- let portal=null;
+ let portal=null,fullCanvas=null,drag=null;
+ function canvasAvailableWidth(){
+  const css=getComputedStyle(box);return Math.max(1,box.clientWidth-(parseFloat(css.paddingLeft)||0)-(parseFloat(css.paddingRight)||0));
+ }
+ function canvasPreference(){return portal?fullCanvas:state.canvas;}
+ function applyCanvasSize(){
+  const pref=canvasPreference(),width=pref?'min(100%, '+pref.width+'px)':'100%';
+  stage.style.width=resizeBar.style.width=width;
+  stage.style.height=pref?pref.height+'px':'';
+  box.classList.toggle('layoutPreviewManualCanvas',!!pref);
+ }
+ function setCanvas(pref){
+  if(portal)fullCanvas=pref;else state.canvas=pref;
+  applyCanvasSize();if(!drag)remember();
+ }
+ function useCanvasFit(){state.zoom='canvas';zoom.value='canvas';}
+ function adjustCanvas(width,height){
+  useCanvasFit();setCanvas(layoutPreviewCanvasSize(width,height,canvasAvailableWidth()));resize();
+ }
+ function endDrag(e){
+  if(!drag||e.pointerId!==drag.id)return;
+  drag=null;box.classList.remove('layoutPreviewDragging');remember();
+  if(grip.hasPointerCapture(e.pointerId))grip.releasePointerCapture(e.pointerId);
+ }
+ grip.addEventListener('pointerdown',e=>{
+  if(e.button!==0||drag)return;
+  e.preventDefault();const rect=stage.getBoundingClientRect();
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,width:rect.width,height:rect.height};
+  grip.setPointerCapture(e.pointerId);box.classList.add('layoutPreviewDragging');
+ });
+ grip.addEventListener('pointermove',e=>{
+  if(!drag||e.pointerId!==drag.id)return;
+  e.preventDefault();adjustCanvas(drag.width+e.clientX-drag.x,drag.height+e.clientY-drag.y);
+ });
+ for(const event of ['pointerup','pointercancel','lostpointercapture'])grip.addEventListener(event,endDrag);
+ grip.addEventListener('keydown',e=>{
+  const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(!delta)return;
+  e.preventDefault();const rect=stage.getBoundingClientRect(),step=e.shiftKey?80:20;
+  adjustCanvas(rect.width+delta[0]*step,rect.height+delta[1]*step);
+ });
  function closeFull(){
-  if(!portal)return;container.append(box);portal.remove();portal=null;box.classList.remove('layoutPreviewExpanded');full.textContent='全屏';resize();
+  if(!portal)return;container.append(box);portal.remove();portal=null;fullCanvas=null;box.classList.remove('layoutPreviewExpanded');full.textContent='全屏';applyCanvasSize();resize();
  }
  const full=button('全屏',()=>{
   if(portal){closeFull();return;}
   // A body-level portal avoids the containing block created by the layout editor's container queries.
-  portal=el('div',undefined,'spacingStudio layoutPreviewPortal');portal.setAttribute('role','region');portal.setAttribute('aria-label','全屏布局预览');document.body.append(portal);portal.append(box);box.classList.add('layoutPreviewExpanded');full.textContent='退出全屏';resize();
+  portal=el('div',undefined,'spacingStudio layoutPreviewPortal');portal.setAttribute('role','region');portal.setAttribute('aria-label','全屏布局预览');document.body.append(portal);portal.append(box);box.classList.add('layoutPreviewExpanded');fullCanvas=null;full.textContent='退出全屏';applyCanvasSize();resize();
  },'secondary');
  const esc=e=>{if(e.key==='Escape'&&portal)closeFull();};
  document.addEventListener('keydown',esc);
@@ -387,11 +439,12 @@ function createLayoutRealPreview(container,scope,device){
  currentViewportButton.setAttribute('aria-pressed','false');
  function leaveActualViewport(){actualViewport=null;currentViewportButton.setAttribute('aria-pressed','false');}
  const viewportResize=()=>{if(actualViewport)actualViewport=layoutPreviewChromeViewport(window.screen,{width:window.outerWidth,height:window.outerHeight},{width:window.innerWidth,height:window.innerHeight});if(actualViewport)resize();};window.addEventListener('resize',viewportResize);
- bar.append(labeled('浏览器缩放',browserScale),labeled('预览显示缩放',zoom),currentViewportButton,button('当前设备',()=>{leaveActualViewport();const d=layoutPreviewDetected(device,window.screen,window.devicePixelRatio);if(!d){notice('当前设备尺寸与所选设备类型不匹配');return;}state=layoutPreviewNormalize(device,{...state,...d,browserScale:100});size.value=state.size;systemScale.value=String(state.systemScale);browserScale.value=String(state.browserScale);width.value=state.width;height.value=state.height;custom.hidden=state.size!=='custom';remember();resize();},'secondary'),button('刷新数据',()=>build(),'secondary'),full);box.insertBefore(custom,dimension);box.insertBefore(diagonalCustom,dimension);container.append(box);
+ bar.append(labeled('浏览器缩放',browserScale),labeled('预览显示缩放',zoom),currentViewportButton,button('当前设备',()=>{leaveActualViewport();const d=layoutPreviewDetected(device,window.screen,window.devicePixelRatio);if(!d){notice('当前设备尺寸与所选设备类型不匹配');return;}state=layoutPreviewNormalize(device,{...state,...d,browserScale:100});size.value=state.size;systemScale.value=String(state.systemScale);browserScale.value=String(state.browserScale);width.value=state.width;height.value=state.height;custom.hidden=state.size!=='custom';remember();resize();},'secondary'),button('刷新数据',()=>build(),'secondary'),full);box.insertBefore(custom,dimension);box.insertBefore(diagonalCustom,dimension);container.append(box);applyCanvasSize();
  function previewGeometry(){return layoutPreviewGeometry(device,state,Math.max(1,stage.clientWidth||320),stage.clientHeight||Math.max(1,Math.round(window.innerHeight*.56)),actualViewport);}
  function resize(){
-  if(disposed)return;
+  if(disposed||!stage.clientWidth||!stage.clientHeight)return;
   const g=previewGeometry();
+  canvasLabel.textContent='画布 '+Math.round(stage.getBoundingClientRect().width)+' × '+Math.round(stage.getBoundingClientRect().height)+' px · 拖动右下角';
   iframe.style.width=g.width+'px';iframe.style.height=g.height+'px';iframe.style.transform='scale('+g.transformX+','+g.transformY+')';
   holder.style.width=g.displayWidth+'px';holder.style.height=g.displayHeight+'px';
   const screenInfo=g.diagonal+' 英寸 · '+g.widthCm.toFixed(1)+' × '+g.heightCm.toFixed(1)+' cm'+(g.ppi===null?'':' · '+g.ppi.toFixed(1)+' PPI');
@@ -421,7 +474,7 @@ function createLayoutRealPreview(container,scope,device){
   catch(e){if(!disposed&&serial===revision)status.textContent='预览加载失败：'+e.message;}
  }
  if(typeof ResizeObserver==='function'){observer=new ResizeObserver(resize);observer.observe(stage);}
- const dispose=()=>{disposed=true;observer?.disconnect();document.removeEventListener('keydown',esc);window.removeEventListener('resize',viewportResize);cancelAnimationFrame(raf);if(portal){portal.remove();portal=null;}};
+ const dispose=()=>{disposed=true;observer?.disconnect();document.removeEventListener('keydown',esc);window.removeEventListener('resize',viewportResize);cancelAnimationFrame(raf);if(drag){const id=drag.id;drag=null;if(grip.hasPointerCapture(id))grip.releasePointerCapture(id);}if(portal){portal.remove();portal=null;}};
  layoutPreviewDispose=dispose;
  Promise.resolve().then(()=>{if(!disposed&&container.isConnected)build();});
  return {update(next){if(!container.isConnected){dispose();return;}values=next;apply();},dispose};

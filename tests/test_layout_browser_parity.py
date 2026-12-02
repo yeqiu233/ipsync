@@ -68,6 +68,52 @@ async ({html,target,width,height,pinned,theme,density,custom})=>{
 }
 """
 
+def check_canvas_resize(page):
+    # Real pointer drag in the preview editor, without business API calls.
+    page.set_viewport_size({"width": 1536, "height": 1050})
+    page.goto("http://ipsync.test/")
+    for name in ("layout-preview.js", "layout-preferences.js"):
+        page.add_script_tag(content=(STATIC/name).read_text(encoding="utf-8"))
+    page.evaluate("""() => {
+      window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+      window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n;};
+      window.notice=()=>{};
+      localStorage.removeItem('ipsync.layoutPreview.v1');
+      const mount=document.createElement('div');mount.className='spacingStudio spacingCompactStudio';
+      mount.style.cssText='position:fixed;top:20px;left:20px;width:1100px;z-index:9998;background:var(--surface)';
+      document.body.append(mount);
+      window.canvasPreview=createLayoutRealPreview(mount,'overview','desktop');
+    }""")
+    stage = page.locator(".layoutPreviewStage")
+    grip = page.get_by_role("button", name="拖动调节画布大小")
+    frame = page.locator(".layoutPreviewScaled iframe")
+    frame.wait_for(state="visible")
+    def measure():
+        return stage.evaluate("""s=>{const h=s.querySelector('.layoutPreviewScaled'),f=h.querySelector('iframe');return {w:s.clientWidth,h:s.clientHeight,displayW:h.offsetWidth,displayH:h.offsetHeight,viewportW:f.contentWindow.innerWidth,viewportH:f.contentWindow.innerHeight};}""")
+    before = measure()
+    grip.scroll_into_view_if_needed()
+    r = grip.bounding_box()
+    page.mouse.move(r["x"]+r["width"]/2,r["y"]+r["height"]/2)
+    page.mouse.down()
+    page.mouse.move(r["x"]+r["width"]/2-240,r["y"]+r["height"]/2-160,steps=10)
+    page.mouse.up()
+    page.wait_for_function("document.querySelector('.layoutPreviewControls select[aria-label=预览显示缩放]').value==='canvas'")
+    after = measure()
+    assert after["w"] < before["w"] and after["h"] < before["h"], (before, after)
+    assert (after["viewportW"],after["viewportH"]) == (before["viewportW"],before["viewportH"]) == (2048,1152), (before,after)
+    assert after["displayW"] <= after["w"]+1 and after["displayH"] <= after["h"]+1, after
+    assert abs(after["displayW"]/after["displayH"] - 16/9) < .02, after
+    assert page.evaluate("JSON.parse(localStorage.getItem('ipsync.layoutPreview.v1')).desktop.canvas.width") < before["w"]+2
+    grip.focus()
+    grip.press("ArrowDown")
+    assert measure()["h"] > after["h"]
+    page.get_by_role("button",name="恢复画布").click()
+    assert page.evaluate("JSON.parse(localStorage.getItem('ipsync.layoutPreview.v1')).desktop.canvas") is None
+    assert abs(measure()["w"]-before["w"]) <= 1
+    page.evaluate("window.canvasPreview.dispose()")
+    print("Resizable canvas pointer, keyboard, aspect ratio and viewport regression passed")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -100,6 +146,7 @@ def main():
                     raise AssertionError(f"{target} {width}x{height}: {diffs}")
                 total+=1
         print(f"Chromium DOM/CSS parity passed: {total} page/viewport cases")
+        check_canvas_resize(page)
         browser.close()
 
 if __name__=="__main__":
