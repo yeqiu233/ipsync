@@ -116,23 +116,33 @@ assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.desktop.globa
 assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.mobile.global.navWidth'],218);
 assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.desktop.global.navWidth'],builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.navWidth']);
 const migrationSource=source.slice(source.indexOf('function spacingMigrateCompactSidebar('),source.indexOf('function spacingPreset('));
-const migrationChanges=[];
-const migrateCompactSidebar=new Function('spacingRead','spacingSave','spacingKey','spacingBuiltins',migrationSource+';return spacingMigrateCompactSidebar;')(
- ()=>({'spacing.desktop.global.navWidth':190,'spacing.mobile.global.navWidth':190,'spacing.desktop.global.left':4}),
- changes=>migrationChanges.push(changes),
- (device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field,
- builtinFns.spacingBuiltins
-);
-assert.equal(migrateCompactSidebar(),2);
-assert.deepEqual(migrationChanges,[{'spacing.desktop.global.navWidth':218,'spacing.mobile.global.navWidth':218}]);
-const preserveCustomSidebar=new Function('spacingRead','spacingSave','spacingKey','spacingBuiltins',migrationSource+';return spacingMigrateCompactSidebar;')(
- ()=>({'spacing.desktop.global.navWidth':200,'spacing.mobile.global.navWidth':230}),
- ()=>{throw new Error('custom width must not be changed');},
- (device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field,
- builtinFns.spacingBuiltins
-);
-assert.equal(preserveCustomSidebar(),0);
-assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingRefresh();"));
+function migrationFns(values,changes){
+ return new Function('spacingRead','spacingSave','spacingKey','spacingBuiltinSnapshot','spacingBuiltinGlobalMatches',migrationSource+';return {spacingMigrateCompactSidebar,spacingEnsureCompactDefault};')(
+  ()=>values,c=>changes.push(c),(device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field,builtinFns.spacingBuiltinSnapshot,builtinFns.spacingBuiltinGlobalMatches
+ );
+}
+const sidebarChanges=[],sidebarMigration=migrationFns({'spacing.desktop.global.navWidth':190,'spacing.mobile.global.navWidth':190},sidebarChanges);
+assert.equal(sidebarMigration.spacingMigrateCompactSidebar(),1);
+assert.deepEqual(sidebarChanges,[{'spacing.desktop.global.navWidth':218}]);
+const preserveChanges=[],preserveSidebar=migrationFns({'spacing.desktop.global.navWidth':230},preserveChanges);
+assert.equal(preserveSidebar.spacingMigrateCompactSidebar(),0);
+const compactDefaultChanges=[],compactDefault=migrationFns({},compactDefaultChanges);
+assert.ok(compactDefault.spacingEnsureCompactDefault()>100);
+assert.equal(compactDefaultChanges[0]['spacing.desktop.global.top'],4);
+assert.equal(compactDefaultChanges[0]['spacing.desktop.global.headingPadX'],10);
+assert.ok(!Object.keys(compactDefaultChanges[0]).some(k=>k.startsWith('spacing.mobile.')),'runtime default uses one fixed desktop profile');
+const standardSnapshot=builtinFns.spacingBuiltinSnapshot('standard');
+const standardGlobal=Object.fromEntries(Object.entries(standardSnapshot).filter(([k])=>k.startsWith('spacing.desktop.global.')));
+const standardChanges=[],migrateStandard=migrationFns(standardGlobal,standardChanges);
+migrateStandard.spacingEnsureCompactDefault();
+assert.equal(standardChanges[0]['spacing.desktop.global.top'],4,'legacy standard global layout migrates to compact');
+assert.equal(standardChanges[0]['spacing.desktop.global.navWidth'],218);
+const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top':5},customChanges);
+preserveCustom.spacingEnsureCompactDefault();
+assert.equal(customChanges[0]['spacing.desktop.global.top'],undefined,'custom global dimensions are preserved');
+assert.equal(customChanges[0]['spacing.desktop.global.headingPadX'],10,'new detailed defaults are backfilled');
+assert.equal(customChanges[0]['spacing.globalPreset.1'],null,'legacy global layout archives are removed');
+assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
 async function studioRegression(){
