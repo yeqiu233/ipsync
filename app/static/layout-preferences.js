@@ -98,7 +98,7 @@ function spacingValid(key,value){
 }
 // Built-in profiles are immutable templates; custom snapshots retain their existing storage keys.
 const spacingBuiltins={
- compact:{label:'紧凑布局',description:'高信息密度 · 减少留白',desktop:[4,4,4,6,2,3,36,32,190,3,300,72],mobile:[4,4,4,6,2,3,40,36,190,1,300,65]},
+ compact:{label:'紧凑布局',description:'高信息密度 · 减少留白',desktop:[4,4,4,6,2,3,36,32,218,3,300,72],mobile:[4,4,4,6,2,3,40,36,218,1,300,65]},
  standard:{label:'标准布局',description:'均衡实用 · 日常办公',desktop:[8,8,8,10,4,5,48,38,218,2,350,88],mobile:[8,8,8,10,4,5,48,40,218,1,320,77]},
  relaxed:{label:'舒适布局',description:'充足留白 · 阅读舒适',desktop:[16,14,12,16,8,8,60,44,250,1,420,108],mobile:[12,12,10,12,6,7,56,44,230,1,350,95]}
 };
@@ -371,9 +371,19 @@ function spacingSave(changes){
  spacingAccept({...spacingRead(),...changes});spacingRefresh();queueDisplayPreferences(changes);
  spacingStatusUpdate();
 }
+// Migrate the previous built-in compact sidebar width only. Other custom widths and saved profiles remain untouched.
+function spacingMigrateCompactSidebar(){
+ const values=spacingRead(),changes={};
+ for(const device of ['desktop','mobile']){
+  const key=spacingKey(device,'global','navWidth');
+  if(values[key]===190)changes[key]=spacingBuiltins.standard[device][8];
+ }
+ if(Object.keys(changes).length)spacingSave(changes);
+ return Object.keys(changes).length;
+}
 function spacingPreset(mode,f){
  const [,lo,hi,ref]=spacingFields[f];
- if(f==='navWidth')return mode==='compact'?190:mode==='relaxed'?260:218;
+ if(f==='navWidth')return mode==='relaxed'?260:218;
  if(f==='menuHeight')return mode==='compact'?32:mode==='relaxed'?44:36;
  return Math.max(lo,Math.min(hi,mode==='compact'?Math.min(ref,4):mode==='relaxed'?Math.max(ref,12):ref));
 }
@@ -575,4 +585,4 @@ function renderSpacingPreferences(){
  managementBody.append(local,copy,restore);tools.append(managementBody);workBody.append(tools);panel.append(workspace);
  mount.append(panel);drawPreview();
 }
-window.addEventListener('ipSharedDisplayLoaded',()=>{spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
+window.addEventListener('ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});

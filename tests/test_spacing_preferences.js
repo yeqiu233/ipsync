@@ -91,7 +91,7 @@ const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElemen
 const studioStorage={},studioQueued=[];let studioPromptResult='概览宽松布局';
 const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},createLayoutRealPreview(){return {update(){}}},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,uiPrompt:async()=>studioPromptResult,notice(){}};
 const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingRead,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
-const builtinFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingBuiltinSnapshot,spacingBuiltinMatches,spacingValid,spacingGlobalApply};')(()=>({matches:false}));
+const builtinFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingBuiltinSnapshot,spacingBuiltinMatches,spacingValid,spacingGlobalApply,spacingBuiltins};')(()=>({matches:false}));
 for(const mode of ['compact','standard','relaxed']){
  const snapshot=builtinFns.spacingBuiltinSnapshot(mode);
  assert.ok(builtinFns.spacingValid('spacing.globalPreset.1',snapshot));
@@ -101,6 +101,27 @@ for(const mode of ['compact','standard','relaxed']){
  assert.ok(!Object.hasOwn(builtinFns.spacingGlobalApply({'spacing.globalPreset.1':snapshot},snapshot),'spacing.globalPreset.1'));
 }
 assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.desktop.global.top'],4);
+assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.desktop.global.navWidth'],218);
+assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.mobile.global.navWidth'],218);
+assert.equal(builtinFns.spacingBuiltinSnapshot('compact')['spacing.desktop.global.navWidth'],builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.navWidth']);
+const migrationSource=source.slice(source.indexOf('function spacingMigrateCompactSidebar('),source.indexOf('function spacingPreset('));
+const migrationChanges=[];
+const migrateCompactSidebar=new Function('spacingRead','spacingSave','spacingKey','spacingBuiltins',migrationSource+';return spacingMigrateCompactSidebar;')(
+ ()=>({'spacing.desktop.global.navWidth':190,'spacing.mobile.global.navWidth':190,'spacing.desktop.global.left':4}),
+ changes=>migrationChanges.push(changes),
+ (device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field,
+ builtinFns.spacingBuiltins
+);
+assert.equal(migrateCompactSidebar(),2);
+assert.deepEqual(migrationChanges,[{'spacing.desktop.global.navWidth':218,'spacing.mobile.global.navWidth':218}]);
+const preserveCustomSidebar=new Function('spacingRead','spacingSave','spacingKey','spacingBuiltins',migrationSource+';return spacingMigrateCompactSidebar;')(
+ ()=>({'spacing.desktop.global.navWidth':200,'spacing.mobile.global.navWidth':230}),
+ ()=>{throw new Error('custom width must not be changed');},
+ (device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field,
+ builtinFns.spacingBuiltins
+);
+assert.equal(preserveCustomSidebar(),0);
+assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
 async function studioRegression(){
