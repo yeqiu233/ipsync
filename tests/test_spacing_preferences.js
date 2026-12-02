@@ -22,6 +22,30 @@ assert.ok(fixed.includes('padding-block:var(--layout-overviewDns-rowPadding)!imp
 assert.ok(!fixed.includes('clamp('));
 assert.ok(fixed.includes('stateName > div'));
 assert.ok(!f.spacingCSS({},'desktop','overview').includes('clamp('));
+const taskManual=f.spacingCSS({
+ 'spacing.desktop.tasksView.modulePadX':18,'spacing.desktop.tasksView.headingActionHeight':36,
+ 'spacing.desktop.tasksView.taskInfoLabelSize':10.5,'spacing.desktop.tasksView.taskMetricLabelSize':9.5,
+ 'spacing.desktop.tasksView.taskMetricValueSize':16.5,'spacing.desktop.tasksView.taskFooterActionHeight':34,
+ 'spacing.desktop.tasksView.taskFooterActionPadX':11.5,'spacing.desktop.tasksView.taskStatusSize':12.5
+},'desktop','tasksView');
+for(const token of ['#tasks .taskHead','font-size:10.5px!important','font-size:9.5px!important','font-size:16.5px!important',
+ 'font-size:12.5px!important','height:34px!important','padding-inline:11.5px!important'])assert.ok(taskManual.includes(token),'task layout control must generate an effective selector: '+token);
+const qualityManual=f.spacingCSS({
+ 'spacing.desktop.qualityRank.rowTitleSize':15.5,'spacing.desktop.qualityRank.rowMetricSize':17.5,
+ 'spacing.desktop.qualityRank.rowActionHeight':32,'spacing.desktop.qualityToolbar.headingActionHeight':38,
+ 'spacing.desktop.qualityToolbar.modulePadX':17
+},'desktop','quality');
+for(const token of ['.qualityRankName{font-size:15.5px!important}','.qualityRankCount{font-size:17.5px!important}',
+ '.qualityRankActions button{height:32px!important}','.qualityToolbar :is(button,select){height:38px!important}'])assert.ok(qualityManual.includes(token),'quality layout control must generate an effective selector: '+token);
+const fileManual=f.spacingCSS({'spacing.desktop.filesView.tableHeadHeight':42,'spacing.desktop.filesView.rowPadY':8.5},'desktop','filesView');
+assert.ok(fileManual.includes('.fmWindow .fmTable thead th{height:42px!important}'));
+assert.ok(fileManual.includes('.fmWindow .fmTable tbody tr td{padding-block:8.5px!important}'));
+const terminalManual=f.spacingCSS({'spacing.desktop.terminalHosts.tableHeadFontSize':13.5,'spacing.desktop.terminalHosts.rowActionHeight':35},'desktop','terminalHosts');
+assert.ok(terminalManual.includes('.termHostTableWrap thead th{font-size:13.5px!important}'));
+assert.ok(terminalManual.includes('.termHostTableWrap tbody tr button{height:35px!important}'));
+const logManual=f.spacingCSS({'spacing.desktop.logsView.rowPadX':14.5,'spacing.desktop.logsView.headingActionHeight':34},'desktop','logsView');
+assert.ok(logManual.includes('.logDataTable tbody tr td{padding-inline:14.5px!important}'));
+assert.ok(logManual.includes('.pageHead > button{height:34px!important}'));
 console.log('spacing preferences regression passed');
 
 const compactBuiltin=f.spacingBuiltinSnapshot('compact'),standardBuiltin=f.spacingBuiltinSnapshot('standard'),relaxedBuiltin=f.spacingBuiltinSnapshot('relaxed');
@@ -38,7 +62,7 @@ const first={[a]:4,[b]:0,[c]:8},second={[a]:12,[d]:6};
 const g1=profileFns.spacingGlobalProfileKey(1),g2=profileFns.spacingGlobalProfileKey(2),p1=profileFns.spacingPageProfileKey('desktop','overviewSync',1),p2=profileFns.spacingPageProfileKey('desktop','overviewDns',1);
 const all={...second,[g1]:first,[g2]:second,[p1]:{rowGap:3},[p2]:{rowGap:9},'spacing.desktop.preset1.rowGap':5};
 assert.deepEqual(profileFns.spacingGlobalSnapshot(all),second);
-assert.deepEqual(profileFns.spacingGlobalApply(all,first),{[a]:4,[d]:null,[b]:0,[c]:8});
+assert.deepEqual(profileFns.spacingGlobalApply(all,first),{[a]:4,[d]:null,[b]:0});
 assert.deepEqual(profileFns.spacingGlobalApply(all,{}),{[a]:null,[d]:null});
 assert.ok(profileFns.spacingValid(g1,first));
 const namedGlobal={...first,name:'全局舒适布局'};
@@ -169,7 +193,7 @@ const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top'
 preserveCustom.spacingEnsureCompactDefault();
 assert.equal(customChanges[0]['spacing.desktop.global.top'],undefined,'custom global dimensions are preserved');
 assert.equal(customChanges[0]['spacing.desktop.global.headingPadX'],10,'new detailed defaults are backfilled');
-assert.equal(customChanges[0]['spacing.globalPreset.1'],null,'legacy global layout archives are removed');
+assert.deepEqual(customChanges[0]['spacing.globalPreset.1'],{name:'旧全局方案'},'saved full-layout profiles are preserved for the new manual global layout card');
 assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
@@ -192,9 +216,9 @@ async function studioRegression(){
  const management=studioWalk(workspaceBody).find(n=>n.className==='spacingManagement');assert.ok(management,'scheme actions must remain inside the page and module settings panel');
  assert.ok(!studioWalk(management).some(n=>n.tag==='h3'&&n.textContent==='方案管理与复用'),'redundant wrapper title must be removed');
  const managementBody=studioWalk(management).find(n=>n.className==='spacingManagementBody');
- assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,3,'independent profiles, copy layout and restore must share one row');
- assert.equal(managementBody.children[2].attrs['data-layout-card'],'restore');
- for(const title of ['当前范围独立方案','复制布局','恢复全部布局默认']){
+ assert.equal(managementBody.children.filter(n=>n.className==='spacingManagementCard').length,4,'independent profiles, manual global layout, copy and restore must share one row');
+ assert.equal(managementBody.children[3].attrs['data-layout-card'],'restore');
+ for(const title of ['当前范围独立方案','手动全局布局','复制布局','恢复全部布局默认']){
   const heading=studioWalk(studioMount).find(n=>n.tag==='h3'&&n.textContent===title);assert.ok(heading,'missing section '+title);
   const header=heading.parentElement.parentElement;
   assert.ok(!header.children.some(n=>n.className.includes('systemPrefFold')),title+' must not have a collapse button');
@@ -221,11 +245,11 @@ assert.ok(!source.includes("matchMedia('(max-width:680px)')"),'layout editor doe
 
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
  const number=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距 px');
- assert.equal(range.step,1);assert.equal(number.step,0.1);
+ assert.equal(range.step,0.1);assert.equal(number.step,0.1);
  number.value='8.5';number.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],8.5);
  range.value='12';range.oninput();range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='全局布局方案'),'global layout plans are removed');
- assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'global archive controls are removed');
+ assert.ok(studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'manual global layout save action is available');
  assert.ok(!studioWalk(studioMount).some(n=>n.className==='spacingDeviceControl'),'device auto-switch control is removed');
  range.value='20';range.onchange();
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
@@ -253,8 +277,8 @@ assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{}),[390,844]);
 assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'large'}),[430,932]);
 assert.deepEqual(previewFns.layoutPreviewResolution('desktop',{size:'custom',width:1680,height:1050}),[1680,1050]);
 assert.deepEqual(previewFns.layoutPreviewResolution('mobile',{size:'custom',width:999,height:800}),[390,800]);
-assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'physical');
-assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).zoom,'physical');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{zoom:'wrong'}).zoom,'auto');
+assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).zoom,'auto');
 assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).browserScale,100);
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({availWidth:1920,availHeight:1040},{width:1920,height:1080},{width:1920,height:969}),{width:1920,height:929});
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({width:2560,height:1440},{width:1600,height:900},{width:1584,height:789}),{width:2544,height:1329});
