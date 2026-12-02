@@ -87,11 +87,11 @@ assert.equal(geometryFns.spacingPageSnapshot(geom,'desktop','tasksView').moduleW
 console.log('module geometry regression passed');
 const detailedValues={...compactBuiltin,'spacing.desktop.overviewSync.headingPadY':4,'spacing.desktop.overviewSync.rowIconSize':40,'spacing.desktop.tasksView.taskCardRadius':14,'spacing.desktop.tasksView.taskHeadTitleSize':16};
 const overviewDetailed=f.spacingCSS(detailedValues,'desktop','overview');
-assert.ok(overviewDetailed.includes('padding-block:var(--layout-overviewSync-headingPadY)!important'));
-assert.ok(overviewDetailed.includes('width:var(--layout-overviewSync-rowIconSize)!important'));
+assert.ok(overviewDetailed.includes('padding-block:4px!important'));
+assert.ok(overviewDetailed.includes('width:40px!important'));
 const taskDetailed=f.spacingCSS(detailedValues,'desktop','tasksView');
-assert.ok(taskDetailed.includes('border-radius:var(--layout-tasksView-taskCardRadius)!important'));
-assert.ok(taskDetailed.includes('font-size:var(--layout-tasksView-taskHeadTitleSize)!important'));
+assert.ok(taskDetailed.includes('border-radius:14px!important'));
+assert.ok(taskDetailed.includes('font-size:16px!important'));
 assert.ok(f.spacingPages.overviewSync.fields.includes('headingPadX')&&f.spacingPages.overviewSync.fields.includes('rowIconSize'));
 assert.ok(f.spacingPages.tasksView.fields.includes('taskCardRadius')&&f.spacingPages.tasksView.fields.includes('taskHeadTitleSize'));
 
