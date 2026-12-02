@@ -368,7 +368,7 @@ function spacingCSS(values,device,scope){
   put(' > .logSubNav','margin-bottom','moduleGap');put(' .logToolbar','padding','cardPadding');put(' :is(.logToolbar,.logFilters)','gap','toolbarGap');put(' .logDataTable td','padding-block','rowPadding');
  }
   function px(sel,prop,field,owner=scope){const n=layoutValue(field,owner);if(n!==null)rule(sel,prop+':'+n+'px!important');}
- function applyFrame(sel,owner=scope){px(sel,'padding-inline','modulePadX',owner);px(sel,'padding-block','modulePadY',owner);px(sel,'border-radius','moduleRadius',owner);px(sel,'border-width','moduleBorderWidth',owner);}
+ function applyFrame(sel,owner=scope){px(sel,'padding-inline','modulePadX',owner);px(sel,'padding-block','modulePadY',owner);px(sel,'border-radius','moduleRadius',owner);px(sel,'border-width','moduleBorderWidth',owner);rule(sel,'border-style:solid!important');}
  function applyHeading(sel,owner=scope){
   px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','headingActionGap',owner);
   px(sel+' h2','font-size','headingTitleSize',owner);px(sel+' p','font-size','headingDescSize',owner);px(sel+' p','margin-top','headingDescGap',owner);
@@ -411,7 +411,8 @@ function spacingCSS(values,device,scope){
  }
  function applyTaskCards(list,owner=scope){
   const cardsSel=list+' > .task',metrics=cardsSel+' .taskCardMetrics';
-  px(cardsSel,'min-height','taskCardMinHeight',owner);px(cardsSel,'border-radius','taskCardRadius',owner);px(cardsSel,'border-width','taskCardBorderWidth',owner);rule(cardsSel,'border-style:solid!important');
+  const taskMinHeight=layoutValue('taskCardMinHeight',owner);if(taskMinHeight>0)rule(cardsSel,'min-height:'+taskMinHeight+'px!important');
+  px(cardsSel,'border-radius','taskCardRadius',owner);px(cardsSel,'border-width','taskCardBorderWidth',owner);rule(cardsSel,'border-style:solid!important');
   applyCard(metrics,owner);minimum(metrics,'cardMinHeight',owner);
   px(cardsSel+' .taskHead','min-height','taskHeadMinHeight',owner);px(cardsSel+' .taskHead','padding-inline','taskHeadPadX',owner);px(cardsSel+' .taskHead','padding-block','taskHeadPadY',owner);
   px(cardsSel+' .taskIdentity strong','font-size','taskHeadTitleSize',owner);px(cardsSel+' .taskIdentity small','font-size','taskHeadDescSize',owner);
