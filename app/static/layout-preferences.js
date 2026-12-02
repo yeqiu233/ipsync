@@ -253,6 +253,17 @@ function spacingCSS(values,device,scope){
  put(' > .pageHead','margin-bottom','navGap');
  put(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)','margin-bottom','moduleGap');
  put(' > .pageHead','gap','toolbarGap');
+ // Compact density uses one shared, shorter navigation rhythm across every module.
+ // The same sizing applies to the expanded second-level action bars.
+ if(spacingDetectedBuiltin(values)==='compact'){
+  const nav='height:28px;min-height:28px;padding:3px 9px;line-height:20px;font-size:12px;box-sizing:border-box';
+  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)','display:flex;align-items:center;flex-wrap:wrap;min-height:38px;padding:4px 8px;gap:5px;box-sizing:border-box');
+  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead) > :is(.moduleNavButton,.taskNavButton,.fmStorageToggle)',nav);
+  rule(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)','padding:5px 8px;gap:5px;min-height:0;box-sizing:border-box');
+  rule(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions) button','height:28px;min-height:28px;padding:3px 9px;min-width:76px;line-height:20px;font-size:12px;box-sizing:border-box');
+  rule(' #termActions','padding:5px 8px;gap:5px');
+  rule(' #termActions > :is(button,select)','height:28px;min-height:28px;padding:3px 9px;line-height:20px;font-size:12px;box-sizing:border-box');
+ }
  if(scope==='overview'){
   cards(' > .metrics','overviewMetrics');put(' > .metrics > .metric','padding','cardPadding','overviewMetrics');
   put(' > .metrics','margin-bottom','moduleGap');put(' #statusPanel','gap','moduleGap');

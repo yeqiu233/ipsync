@@ -335,3 +335,16 @@ assert.ok(compactCss.includes('body[data-spacing-preset="compact"][data-spacing-
 assert.ok(compactCss.includes('body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel :is(#syncStatusGroup,#dnsStatusGroup) .tableHead{padding-block:12px!important}'));
 assert.ok(compactCss.includes('min-height:48px!important;padding-block:4px!important;align-items:center'));
 assert.ok(compactCss.includes('main{padding-bottom:4px!important}'));
+
+const compactNav=f.spacingCSS(compactBuiltin,'desktop','tasksView');
+assert.ok(compactNav.includes('min-height:38px;padding:4px 8px;gap:5px'), 'compact module navigation uses the unified compact height');
+assert.ok(compactNav.includes('height:28px;min-height:28px;padding:3px 9px'), 'compact first-level navigation buttons share a compact height');
+assert.ok(compactNav.includes('padding:5px 8px;gap:5px;min-height:0'), 'compact second-level action bars use compact padding and gaps');
+assert.ok(compactNav.includes('min-width:76px'), 'compact second-level action buttons use a reasonable minimum width');
+assert.ok(compactNav.includes('#termActions'), 'compact terminal action navigation is included');
+for(const mode of ['standard','relaxed']){
+ const navCss=f.spacingCSS(f.spacingBuiltinSnapshot(mode),'desktop','tasksView');
+ assert.ok(!navCss.includes('min-height:38px;padding:4px 8px;gap:5px'), mode+' layout must not inherit compact navigation sizing');
+}
+assert.ok(!f.spacingCSS({...compactBuiltin,'spacing.desktop.global.moduleGap':5},'desktop','tasksView').includes('min-height:38px;padding:4px 8px;gap:5px'),'custom global density must not be mistaken for compact');
+console.log('compact module navigation regression passed');
