@@ -23,12 +23,12 @@ assert.ok(!fixed.includes('clamp('));
 assert.ok(fixed.includes('stateName > div'));
 assert.ok(!f.spacingCSS({},'desktop','overview').includes('clamp('));
 const taskManual=f.spacingCSS({
- 'spacing.desktop.tasksView.modulePadX':18,'spacing.desktop.tasksView.headingActionHeight':36,
+ 'spacing.desktop.tasksView.modulePadX':18,'spacing.desktop.tasksView.headingActionHeight':36,'spacing.desktop.tasksView.taskHeadPadX':15,
  'spacing.desktop.tasksView.taskInfoLabelSize':10.5,'spacing.desktop.tasksView.taskMetricLabelSize':9.5,
  'spacing.desktop.tasksView.taskMetricValueSize':16.5,'spacing.desktop.tasksView.taskFooterActionHeight':34,
  'spacing.desktop.tasksView.taskFooterActionPadX':11.5,'spacing.desktop.tasksView.taskStatusSize':12.5
 },'desktop','tasksView');
-for(const token of ['#tasks .taskHead','font-size:10.5px!important','font-size:9.5px!important','font-size:16.5px!important',
+for(const token of ['.taskHead{padding-inline:15px!important}','font-size:10.5px!important','font-size:9.5px!important','font-size:16.5px!important',
  'font-size:12.5px!important','height:34px!important','padding-inline:11.5px!important'])assert.ok(taskManual.includes(token),'task layout control must generate an effective selector: '+token);
 const qualityManual=f.spacingCSS({
  'spacing.desktop.qualityRank.rowTitleSize':15.5,'spacing.desktop.qualityRank.rowMetricSize':17.5,
