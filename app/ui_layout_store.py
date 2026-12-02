@@ -356,18 +356,7 @@ _SPACING_BOUNDS.update({
     "taskHeadActionGap": (0, 24), "taskBodyPadX": (0, 64), "taskBodyPadY": (0, 64),
     "taskFooterPadX": (0, 64), "taskFooterPadY": (0, 48),
 })
-_SPACING_INTEGER_FIELDS.update({
-    "modulePadX", "modulePadY", "moduleRadius", "moduleBorderWidth", "headingMinHeight", "headingPadX",
-    "headingPadY", "headingTitleSize", "headingDescSize", "headingDescGap", "headingActionHeight",
-    "headingActionPadX", "headingActionGap", "headingActionFontSize", "headingBadgeFontSize",
-    "headingBadgePadX", "headingBadgePadY", "cardPaddingX", "cardPaddingY", "cardRadius", "cardBorderWidth",
-    "tableHeadHeight", "tableHeadPadX", "tableHeadPadY", "tableHeadFontSize", "rowPadX", "rowPadY",
-    "rowRadius", "rowBorderWidth", "rowTitleSize", "rowDescSize", "rowMetricSize", "rowIconSize",
-    "rowActionHeight", "rowActionPadX", "rowActionGap", "taskCardMinHeight", "taskCardRadius",
-    "taskCardBorderWidth", "taskHeadMinHeight", "taskHeadPadX", "taskHeadPadY", "taskHeadTitleSize",
-    "taskHeadDescSize", "taskHeadActionHeight", "taskHeadActionGap", "taskBodyPadX", "taskBodyPadY",
-    "taskFooterPadX", "taskFooterPadY",
-})
+# Detailed frame, heading, table and task-card measurements allow 0.1px precision.
 _MODULE_FRAME_FIELDS = ["modulePadX", "modulePadY", "moduleRadius", "moduleBorderWidth"]
 _HEADING_FIELDS = ["headingMinHeight", "headingPadX", "headingPadY", "headingTitleSize", "headingDescSize",
                    "headingDescGap", "headingActionHeight", "headingActionPadX", "headingActionGap",
