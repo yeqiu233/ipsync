@@ -324,7 +324,7 @@ function spacingCSS(values,device,scope){
  }else if(scope.startsWith('terminal')){
   container(' #termAux');container(' #serverPanel');container(' .serverOverview');
   put(' #serverPanel .serverOverviewItem','padding','cardPadding');
-  put(' #termMain','gap','moduleGap');put(' :is(#termAux,#serverPanel)','margin-top','moduleGap');
+  put(' #termMain','gap','moduleGap');if(spacingDetectedBuiltin(values)!=='compact')put(' :is(#termAux,#serverPanel)','margin-top','moduleGap');
   put(' :is(.termTabBar,.termCommandBar,.termHostToolbar,.terminalSettingsActions)','gap','toolbarGap');
   cards(' .terminalSettingsGrid');put(' .terminalSettingsForm','gap','fieldGap');put(' .terminalSettingsCard','padding','cardPadding');
   if(scope==='terminalHosts')put(' #serverPanel','padding','cardPadding');
