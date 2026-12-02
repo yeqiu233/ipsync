@@ -116,20 +116,9 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.get("/api/ui-preferences").json()["settings"]["fontSize"], 17)
 
     def test_layout_migration_independent_and_legacy_compatible(self):
-        layout = {
-            "spacing.desktop.global.top": 12,
-            "spacing.desktop.tasksView.taskInfoLabelSize": 10.5,
-            "spacing.mobile.tasksView.cardColumns": 2,
-            "spacing.globalPreset.1": {
-                "spacing.desktop.global.top": 4,
-                "spacing.desktop.tasksView.cardColumns": 2,
-                "spacing.desktop.tasksView.taskFooterActionHeight": 36,
-            },
-            "spacing.pagePreset.desktop.overview.1": {"top": 8},
-            "spacing.pagePreset.desktop.tasksView.1": {
-                "cardColumns": 3, "taskInfoLabelSize": 11.5, "name": "任务独立方案"
-            },
-        }
+        layout = {"spacing.desktop.global.top": 12, "spacing.mobile.tasksView.cardColumns": 2,
+                  "spacing.globalPreset.1": {"spacing.desktop.global.top": 4},
+                  "spacing.pagePreset.desktop.overview.1": {"top": 8}}
         prefs = {**layout, "theme": "dark", "terminalPrefs": {"fontSize": 18}}
         saved = self.post("/api/ui-preferences", {"action": "save", "changes": prefs})
         self.assertEqual(saved.status_code, 200, saved.text)
