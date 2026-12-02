@@ -316,7 +316,7 @@ assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).browserScale,100);
 previewStorage['ipsync.layoutPreview.v1']=JSON.stringify({desktop:{size:'qhd',zoom:'physical'},mobile:{size:'normal',zoom:'physical'}});
 assert.equal(previewFns.layoutPreviewState('desktop').zoom,'auto','legacy physical default migrates to proportional fit');
 assert.equal(JSON.parse(previewStorage['ipsync.layoutPreview.v1']).mobile.zoom,'auto','both saved preview profiles migrate together');
-assert.equal(previewStorage['ipsync.layoutPreview.fit.v1'],'1');
+assert.equal(previewStorage['ipsync.layoutPreview.fit.v2'],'2');
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({availWidth:1920,availHeight:1040},{width:1920,height:1080},{width:1920,height:969}),{width:1920,height:929});
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({width:2560,height:1440},{width:1600,height:900},{width:1584,height:789}),{width:2544,height:1329});
 assert.equal(previewFns.layoutPreviewChromeViewport({}, {}, {}),null);
