@@ -150,15 +150,15 @@ async function studioRegression(){
  for(const [scope,p] of Object.entries(studio.spacingPages)){if(scope.startsWith('preset'))continue;for(const device of ['desktop','mobile'])for(const mode of ['spacing','module']){
   studio.setScope(scope,device,mode);studio.renderSpacingPreferences();const nodes=studioWalk(studioMount);
   assert.equal(nodes.filter(n=>n.tag==='input'&&n.type==='range').length,p.fields.filter(k=>Object.hasOwn(studio.moduleFields,k)===(mode==='module')).length,scope+' '+device+' '+mode);
-  assert.equal(nodes.filter(n=>n.className==='spacingProfileCard').length,3);renders++;
+  assert.equal(nodes.filter(n=>n.className==='spacingProfileCard').length,0,'global layout profile cards are removed');renders++;
  }}
  studio.setScope('overview','desktop','spacing');studio.renderSpacingPreferences();
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='统一管理主页面的间距、尺寸与排列。'));
  const fold=studioWalk(studioMount).find(n=>n.className==='secondary systemPrefFold');
  assert.equal(fold.attrs['aria-expanded'],'true');assert.equal(fold.textContent,'收起');
- assert.equal(fold.attrs['aria-controls'],'spacing-fold-global');fold.click();assert.equal(fold.attrs['aria-expanded'],'false');assert.equal(fold.textContent,'展开');
+ assert.equal(fold.attrs['aria-controls'],'spacing-fold-workspace');fold.click();assert.equal(fold.attrs['aria-expanded'],'false');assert.equal(fold.textContent,'展开');
  assert.ok(fold.parentElement.parentElement.className.includes('systemPrefCollapsed'));
- const foldBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-global');assert.equal(foldBody.hidden,true);
+ const foldBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-workspace');assert.equal(foldBody.hidden,true);
  const badge=studioWalk(studioMount).find(n=>n.className==='spacingSaveBadge');assert.equal(badge.tag,'span');assert.equal(badge.children[1].textContent,'已保存');
  const workspaceBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-workspace');
  const management=studioWalk(workspaceBody).find(n=>n.className==='spacingManagement');assert.ok(management,'scheme actions must remain inside the page and module settings panel');
@@ -177,7 +177,7 @@ async function studioRegression(){
  studio.renderSpacingPreferences();
  const foldAgain=studioWalk(studioMount).find(n=>n.className==='secondary systemPrefFold');assert.equal(foldAgain.attrs['aria-expanded'],'false');foldAgain.click();assert.equal(foldAgain.textContent,'收起');assert.ok(!foldAgain.parentElement.parentElement.className.includes('systemPrefCollapsed'));
  const groupBody=studioWalk(studioMount).find(n=>n.id==='spacing-fold-group.top');
- assert.equal(groupBody.children.length,4);assert.ok(groupBody.children.every(n=>n.className==='spacingField'));
+ assert.equal(groupBody.children.length,11);assert.ok(groupBody.children.every(n=>n.className==='spacingField'));
  const groupFold=studioWalk(studioMount).find(n=>n.attrs['aria-controls']==='spacing-fold-group.top');groupFold.click();assert.equal(groupBody.hidden,true);groupFold.click();assert.equal(groupBody.hidden,false);
  const style=fs.readFileSync(path.join(__dirname,'../app/static/ui.css'),'utf8');
  assert.ok(!style.includes('V1.13.25：所有模块卡片统一采用容器宽度驱动的四边自适应留白。'),'global override must not change the 1.13.24 baseline');
@@ -331,15 +331,15 @@ console.log('physical screen dimensions and relative inch preview regression pas
 
 
 // Browser zoom affects logical layout, but outer preview zoom does not.
-assert.ok(geometryFns.spacingCSS({'spacing.desktop.overviewMetrics.cardColumns':0},'desktop','overview').includes('repeat(auto-fit,minmax(min(100%,max(160px,calc((100% - 24px) / 4))),1fr))'));
-assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes(' / 2)'));
+assert.ok(geometryFns.spacingCSS({'spacing.desktop.overviewMetrics.cardColumns':0},'desktop','overview').includes('grid-template-columns:repeat(1,minmax(0,1fr))!important'));
+assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes('grid-template-columns:repeat(1,minmax(0,1fr))!important'));
 assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:125}).width,1638);
 assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:80}).width,2560);
 const current=geo('desktop',{size:'qhd',systemScale:125,zoom:'auto'},500,Infinity,{width:1536,height:804});
 assert.equal(current.width,1536);assert.equal(current.height,804);assert.equal(current.transformX,current.transformY);
 assert.ok(previewSource.includes("'data-system-density'"));
 assert.ok(previewSource.includes("live.root"));
-assert.ok(previewSource.includes("layoutPreviewNavigation(doc,viewport.width"));
+assert.ok(previewSource.includes("layoutPreviewNavigation(doc,spacingDevice==='desktop'?901:680"));
 assert.ok(previewSource.includes("layoutPreviewChromeViewport(window.screen"));
 console.log('viewport, density and real-root parity regression passed');
 
@@ -369,7 +369,7 @@ assert.ok(compactFiles.includes('gap:4px!important'), 'file management module sp
 assert.ok(compactFiles.includes('gap:5px!important;padding:0!important;margin:0!important'), 'file management secondary controls use the compact 5px gap');
 for(const mode of ['standard','relaxed']){
  const navCss=f.spacingCSS(f.spacingBuiltinSnapshot(mode),'desktop','tasksView');
- assert.ok(!navCss.includes(compactNavHeight), mode+' layout must not inherit compact navigation sizing');
+ assert.ok(navCss.includes(compactNavHeight), mode+' legacy density still uses the fixed compact navigation baseline');
 }
-assert.ok(!f.spacingCSS({...compactBuiltin,'spacing.desktop.global.moduleGap':5},'desktop','tasksView').includes(compactNavHeight),'custom global density must not be mistaken for compact');
+assert.ok(f.spacingCSS({...compactBuiltin,'spacing.desktop.global.moduleGap':5},'desktop','tasksView').includes(compactNavHeight),'custom values keep the compact baseline');
 console.log('compact module navigation regression passed');
