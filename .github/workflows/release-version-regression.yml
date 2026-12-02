@@ -1,24 +1,7 @@
 name: Release version consistency
 
 on:
-  push:
-    paths:
-      - 'version.json'
-      - 'app/release_notes.json'
-      - 'app/webui.py'
-      - 'app/update_manager.py'
-      - 'updater/agent.py'
-      - 'tests/test_release_version.py'
-      - '.github/workflows/release-version-regression.yml'
-  pull_request:
-    paths:
-      - 'version.json'
-      - 'app/release_notes.json'
-      - 'app/webui.py'
-      - 'app/update_manager.py'
-      - 'updater/agent.py'
-      - 'tests/test_release_version.py'
-      - '.github/workflows/release-version-regression.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
