@@ -147,7 +147,7 @@ function spacingBuiltinSnapshot(mode){
  return snapshot;
 }
 function spacingBuiltinMatches(values,mode){
- const a=spacingGlobalSnapshot(values),b=spacingBuiltinSnapshot(mode);
+ const a=spacingGlobalSnapshot(values),b=Object.fromEntries(Object.entries(spacingBuiltinSnapshot(mode)).filter(([key])=>key.startsWith('spacing.desktop.')));
  return Object.keys(a).length===Object.keys(b).length&&Object.entries(b).every(([k,v])=>a[k]===v);
 }
 // Detect the selected built-in density from shared global values only.
@@ -163,7 +163,7 @@ function spacingGlobalSnapshot(values){
 function spacingGlobalApply(values,snapshot){
  if(!spacingValid(spacingGlobalProfileKey(1),snapshot)||snapshot===null)throw Error('手动全局布局无效');
  // Replace every active desktop layout override in one operation; saved per-scope profiles remain untouched.
- const {name,...layout}=snapshot;
+ const layout=Object.fromEntries(Object.entries(snapshot).filter(([key])=>key.startsWith('spacing.desktop.')));
  return {...Object.fromEntries(Object.keys(spacingGlobalSnapshot(values)).map(k=>[k,null])),...layout};
 }
 function spacingPageSnapshot(values,device,scope){
