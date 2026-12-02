@@ -257,10 +257,11 @@ function spacingCSS(values,device,scope){
   if(options.moduleGrid){count=layoutValue('moduleColumns',owner);width=null;}
   else if(count===null&&width===null&&layoutValue('moduleWidth',owner)!==null)count=options.autoColumns??0;
   if(options.maxAutoColumns&&!count&&(count!==null||width!==null))count=options.maxAutoColumns;
-  const customGap=layoutValue(options.moduleGrid?'moduleGap':'cardX',owner);
-  const template=spacingGridTemplate(count,width,floor,customGap??defaultGap);
+  const columnGap=layoutValue(options.moduleGrid?'moduleGap':'cardX',owner)??defaultGap;
+  const rowGap=layoutValue(options.moduleGrid?'moduleGap':'cardY',owner)??defaultGap;
+  const template=spacingGridTemplate(count,width,floor,columnGap);
   if(template!==null){
-   rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+(customGap??defaultGap)+'px!important;align-items:stretch;min-width:0');
+   rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+columnGap+'px!important;row-gap:'+rowGap+'px!important;align-items:stretch;min-width:0');
    if(width>0)rule(items,'min-width:'+width+'px!important');
    if(options.resetPlacement)rule(items,'grid-column:auto!important;grid-row:auto!important');
    if(options.tasks){
@@ -354,7 +355,7 @@ function spacingCSS(values,device,scope){
  function applyFrame(sel,owner=scope){px(sel,'padding-inline','modulePadX',owner);px(sel,'padding-block','modulePadY',owner);px(sel,'border-radius','moduleRadius',owner);px(sel,'border-width','moduleBorderWidth',owner);rule(sel,'border-style:solid!important');}
  function applyHeading(sel,owner=scope){
   px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','headingActionGap',owner);
-  px(sel+' h2','font-size','headingTitleSize',owner);px(sel+' p','font-size','headingDescSize',owner);px(sel+' p','margin-top','headingDescGap',owner);
+  px(sel+' :is(h2,h3)','font-size','headingTitleSize',owner);px(sel+' :is(p,.muted)','font-size','headingDescSize',owner);px(sel+' :is(p,.muted)','margin-top','headingDescGap',owner);
   px(sel+' .moduleHeadingActions','gap','headingActionGap',owner);
   for(const target of [sel+' > button',sel+' .moduleHeadingActions :is(button,a)']){
    px(target,'height','headingActionHeight',owner);px(target,'min-height','headingActionHeight',owner);px(target,'padding-inline','headingActionPadX',owner);px(target,'font-size','headingActionFontSize',owner);
@@ -472,14 +473,22 @@ function spacingCSS(values,device,scope){
    settingWebdav:' #globals > [data-profile-service=webdav]',settingGithub:' #globals > [data-profile-service=github]',settingCloudflare:' #globals > [data-profile-service=cloudflare]',
    settingMonitor:' #monitorTool',settingEditor:' #editorTool',settingAdvanced:' #systemPreferences',settingLayout:' #layoutPreferences',settingHelp:' #helpPreferences'
   };
-  const target=settingTargets[scope];if(target)geometry(target);
-  if(scope==='settingAdvanced')geometry(' #advancedPanel');
+  const target=settingTargets[scope];
+  if(target){
+   geometry(target);applyFrame(target,scope);
+   applyHeading(target+' .heading',scope);applyHeading(target+' .systemPrefHeading',scope);
+  }
+  if(scope==='settingAdvanced'){
+   geometry(' #advancedPanel');applyFrame(' #advancedPanel',scope);applyHeading(' #advancedPanel .heading',scope);
+  }
   const settingGrids={
    settingWebdav:[[' .configCardGrid',' .configCardGrid > *']],settingGithub:[[' .configCardGrid',' .configCardGrid > *']],settingCloudflare:[[' .configCardGrid',' .configCardGrid > *']],
    settingMonitor:[[' .monitorTopGrid',' .monitorTopGrid > *'],[' .monitorManagementGrid',' .monitorManagementGrid > *']],
    settingEditor:[[' .editorSettingsStudio',' .editorSettingsStudio > *']],settingAdvanced:[[' #systemPreferences',' #systemPreferences > .systemPrefCard']]
   };
   for(const [container,items] of settingGrids[scope]||[])grid(container,items,scope,265,8,{autoColumns:scope==='settingAdvanced'?1:2});
+  const settingCards=' :is(.systemPrefCard,.configCard,.monitorSettingsCard,.helpPrefCard,.externalEditorCard,.webdavOptionsCard,.webdavAuthCard,.monitorAssignmentsCard,.monitorRulesCard,.monitorPlanCard,.serverFormCard,.editorStudioCard,.studioCard,.themePreviewCard,.spacingManagementCard,.spacingProfileCard)';
+  put(settingCards,'padding','cardPadding');applyCard(settingCards,scope);
   if(scope==='settingLayout'&&layoutValue('moduleWidth')!==null)rule(' #layoutPreferences','container:spacing-editor / inline-size');
  }else if(scope==='logsView'){
   geometry(' .logManagement',scope,true);tableRows(' .logDataTable tr');
