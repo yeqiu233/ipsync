@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Validate release version consistency
+        shell: pwsh
+        run: python -m unittest discover -s tests -p 'test_release_version.py' -k manifest -v
       - name: Build and smoke test
         shell: pwsh
         run: ./windows/build.ps1

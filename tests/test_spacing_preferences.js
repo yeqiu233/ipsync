@@ -153,7 +153,7 @@ const compactDefaultChanges=[],compactDefault=migrationFns({},compactDefaultChan
 assert.ok(compactDefault.spacingEnsureCompactDefault()>70);
 assert.equal(compactDefaultChanges[0]['spacing.desktop.global.top'],4);
 assert.equal(compactDefaultChanges[0]['spacing.desktop.global.headingPadX'],10);
-assert.ok(!Object.keys(compactDefaultChanges[0]).some(k=>k.startsWith('spacing.mobile.')),'runtime default uses one fixed desktop profile');
+assert.equal(compactDefaultChanges[0]['spacing.mobile.global.top'],4);assert.equal(compactDefaultChanges[0]['spacing.mobile.tasksView.cardColumns'],1);
 const standardSnapshot=builtinFns.spacingBuiltinSnapshot('standard');
 const legacyGlobalFields=['top','left','right','bottom','navGap','moduleGap','cardX','cardY','cardPadding','rowGap','rowPadding','toolbarGap','fieldGap','menuGap','menuHeight','navWidth','rowMinHeight'];
 const standardGlobal=Object.fromEntries(Object.entries(standardSnapshot).filter(([k])=>k.startsWith('spacing.desktop.global.')&&legacyGlobalFields.includes(k.slice(k.lastIndexOf('.')+1))));
@@ -169,7 +169,7 @@ const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top'
 preserveCustom.spacingEnsureCompactDefault();
 assert.equal(customChanges[0]['spacing.desktop.global.top'],undefined,'custom global dimensions are preserved');
 assert.equal(customChanges[0]['spacing.desktop.global.headingPadX'],10,'new detailed defaults are backfilled');
-assert.equal(customChanges[0]['spacing.globalPreset.1'],null,'legacy global layout archives are removed');
+assert.equal(customChanges[0]['spacing.globalPreset.1'],null,'legacy global layout archives are removed');assert.equal(customChanges[0]['spacing.mobile.global.top'],undefined,'manual mobile parameters are preserved');
 assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
@@ -214,10 +214,10 @@ async function studioRegression(){
  assert.ok(style.includes('.spacingCompactStudio .spacingFieldGroupBody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))'));
  assert.ok(!style.includes('.spacingCompactStudio .spacingFields{grid-template-columns:repeat(2'));
 assert.ok(style.includes('body{min-width:1280px!important;overflow-x:auto!important}'));
-assert.equal([...style.matchAll(/@media([^{}]*)\\{/g)].filter(m=>/max-width\\s*:/.test(m[1])&&!/not all/.test(m[1])).length,0,'main UI must not use viewport-width responsive breakpoints');
-assert.ok(style.includes('@media not all'),'mobile reflow rules are disabled rather than deleted');
-assert.ok(!/auto-fit|auto-fill|clamp\(/.test(style),'main UI grids and component dimensions must use fixed values');
-assert.ok(!source.includes("matchMedia('(max-width:680px)')"),'layout editor does not automatically switch device profiles');
+assert.ok(style.includes('@media(max-width:900px)'),'mobile breakpoint is restored');
+assert.ok(style.includes('body{min-width:0!important;overflow-x:auto}'),'mobile canvas fits the viewport');
+assert.ok(style.includes('@media(min-width:901px)'),'desktop fixed canvas is scoped');
+assert.ok(source.includes("matchMedia('(max-width:900px)')"),'runtime selects a mobile layout at narrow widths');
 
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
  const number=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距 px');
@@ -226,7 +226,7 @@ assert.ok(!source.includes("matchMedia('(max-width:680px)')"),'layout editor doe
  range.value='12';range.oninput();range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='全局布局方案'),'global layout plans are removed');
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'global archive controls are removed');
- assert.ok(!studioWalk(studioMount).some(n=>n.className==='spacingDeviceControl'),'device auto-switch control is removed');
+ assert.ok(studioWalk(studioMount).some(n=>n.className==='spacingDeviceControl'),'desktop/mobile layout editing is independent');
  range.value='20';range.onchange();
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
  const localSelect=studioWalk(studioMount).find(n=>n.tag==='select'&&n.attrs['aria-label']==='当前范围独立方案');
@@ -297,8 +297,8 @@ assert.deepEqual([vp('desktop',{size:'qhd',systemScale:175}).width,vp('desktop',
 assert.deepEqual([vp('desktop',{size:'qhd',systemScale:200}).width,vp('desktop',{size:'qhd',systemScale:200}).height],[1280,720]);
 assert.deepEqual([vp('desktop',{size:'fhd',systemScale:125}).width,vp('desktop',{size:'fhd',systemScale:125}).height],[1536,864]);
 assert.deepEqual([vp('desktop',{size:'uhd',systemScale:150}).width,vp('desktop',{size:'uhd',systemScale:150}).height],[2560,1440]);
-assert.equal(vp('desktop',{size:'fhd',systemScale:300}).layoutDevice,'desktop','narrow CSS viewports keep the fixed desktop layout');
-assert.equal(vp('mobile',{size:'normal'}).width,390);
+assert.equal(vp('desktop',{size:'fhd',systemScale:300}).layoutDevice,'mobile','narrow CSS viewports use the mobile layout');
+assert.equal(vp('mobile',{size:'normal'}).width,390);assert.equal(vp('mobile',{size:'normal'}).layoutDevice,'mobile');
 const one=geo('desktop',{size:'qhd',systemScale:100,zoom:'25'},320),two=geo('desktop',{size:'qhd',systemScale:125,zoom:'25'},320);
 assert.equal(one.displayWidth,two.displayWidth);
 assert.equal(two.displayWidth,640);
@@ -351,15 +351,15 @@ console.log('physical screen dimensions and relative inch preview regression pas
 
 // Browser zoom affects logical layout, but outer preview zoom does not.
 assert.ok(geometryFns.spacingCSS({'spacing.desktop.overviewMetrics.cardColumns':0},'desktop','overview').includes('grid-template-columns:repeat(4,minmax(0,1fr))!important'));
-assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes('grid-template-columns:repeat(2,minmax(0,1fr))!important'));
+assert.ok(geometryFns.spacingCSS({'spacing.mobile.overviewMetrics.cardColumns':0},'mobile','overview').includes('repeat(auto-fit,minmax(min(100%,max(145px,calc((100% - 8px) / 2))),1fr))'));
 assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:125}).width,1638);
 assert.equal(vp('desktop',{size:'qhd',systemScale:125,browserScale:80}).width,2560);
 const current=geo('desktop',{size:'qhd',systemScale:125,zoom:'auto'},500,Infinity,{width:1536,height:804});
 assert.equal(current.width,1536);assert.equal(current.height,804);assert.equal(current.transformX,current.transformY);
 assert.ok(previewSource.includes("'data-system-density'"));
 assert.ok(previewSource.includes("live.root"));
-assert.ok(previewSource.includes("layoutPreviewNavigation(doc,1280"));
-assert.ok(previewSource.includes("layoutDevice:'desktop'"));
+assert.ok(previewSource.includes("layoutPreviewNavigation(doc,viewport.width"));
+assert.ok(previewSource.includes("layoutDevice:width<=900?'mobile':'desktop'"));
 assert.ok(previewSource.includes('固定紧凑布局'));
 assert.ok(previewSource.includes("layoutPreviewChromeViewport(window.screen"));
 console.log('viewport, density and real-root parity regression passed');

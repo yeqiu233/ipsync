@@ -91,9 +91,10 @@ function spacingFormat(f,v){
  if(Object.hasOwn(moduleFields,f)&&v===0)return ['moduleColumns','cardColumns','rankColumns'].includes(f)?'固定默认列数':'不限制';
  return v+' '+(moduleFields[f]?.[4]||'px');
 }
-function spacingGridTemplate(count,minWidth,floor,gap){
+function spacingGridTemplate(count,minWidth,floor,gap,mobile=false){
  if(count===null&&minWidth===null)return null;
  const columns=Number.isInteger(count)&&count>0?count:1;
+ if(mobile&&columns>1){const width=Math.max(floor,minWidth||0);return 'repeat(auto-fit,minmax(min(100%,max('+width+'px,calc((100% - '+((columns-1)*gap)+'px) / '+columns+'))),1fr))';}
  return 'repeat('+columns+',minmax(0,1fr))';
 }
 const spacingKey=(device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field;
@@ -192,7 +193,8 @@ function spacingResolved(values,device,scope,field){
 const spacingStorage='ipsync.spacing.v1';
 function spacingRead(){try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(spacingStorage)||'{}')).filter(([k,v])=>spacingValid(k,v)));}catch(_){return {};}}
 function spacingAccept(values){localStorage.setItem(spacingStorage,JSON.stringify(Object.fromEntries(Object.entries(values).filter(([k,v])=>spacingValid(k,v)&&v!==null))));}
-let spacingDevice='desktop',spacingScope='overview',spacingEditMode='spacing',spacingStyle=null,spacingSaveStatus=null;
+const spacingMedia=matchMedia('(max-width:900px)');
+let spacingDevice=spacingMedia.matches?'mobile':'desktop',spacingScope='overview',spacingEditMode='spacing',spacingStyle=null,spacingSaveStatus=null;
 function spacingActiveScope(){
  if(activeView==='overview')return document.getElementById('qualityStatusModule').hidden?'overview':'quality';
  if(activeView==='settings')return 'setting'+activeSetting[0].toUpperCase()+activeSetting.slice(1);
@@ -260,10 +262,10 @@ function spacingCSS(values,device,scope){
   else if(count===null&&width===null&&layoutValue('moduleWidth',owner)!==null)count=options.autoColumns??0;
   if(options.maxAutoColumns&&!count&&(count!==null||width!==null))count=options.maxAutoColumns;
   const customGap=layoutValue(options.moduleGrid?'moduleGap':'cardX',owner);
-  const template=spacingGridTemplate(count,width,floor,customGap??defaultGap);
+  const template=spacingGridTemplate(count,width,floor,customGap??defaultGap,device==='mobile');
   if(template!==null){
    rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+(customGap??defaultGap)+'px!important;align-items:stretch;min-width:0');
-   if(width>0)rule(items,'min-width:'+width+'px!important');
+   if(width>0)rule(items,'min-width:'+(device==='mobile'?'min(100%,'+width+'px)':width+'px')+'!important');
    if(options.resetPlacement)rule(items,'grid-column:auto!important;grid-row:auto!important');
    if(options.tasks){
     rule(items,'display:flex!important;flex-direction:column!important;min-width:0;overflow-wrap:anywhere');
@@ -470,13 +472,14 @@ function spacingCSS(values,device,scope){
  return (declarations.length||rules.length)?prefix+'{'+[...new Set(declarations)].join(';')+'}'+rules.join('\n'):'';
 }
 function spacingRefresh(draft={}){
- const scope=spacingActiveScope(),device=spacingDevice;
+ const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop';
  if(!spacingStyle){spacingStyle=document.createElement('style');spacingStyle.id='customSpacingRules';document.head.append(spacingStyle);}
  document.body.dataset.spacingActive=scope;
  document.body.dataset.spacingPreset=spacingDetectedBuiltin(spacingRead());
  const css=spacingCSS({...spacingRead(),...draft},device,scope);if(spacingStyle.textContent!==css)spacingStyle.textContent=css;
  scheduleQualityRank();
 }
+if(spacingMedia.addEventListener)spacingMedia.addEventListener('change',()=>{spacingDevice=spacingMedia.matches?'mobile':'desktop';spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
 function spacingStatusUpdate(){if(spacingSaveStatus?.isConnected){const pending=Object.keys(displayPending).some(k=>k.startsWith('spacing.'));spacingSaveStatus.textContent=pending?(displayWriting?'同步中':'待同步'):'已保存';spacingSaveStatus.parentElement.title=pending?'等待服务端同步（自动重试）':'已保存到服务端';spacingSaveStatus.parentElement.dataset.pending=String(pending);}}
 function spacingSave(changes){
  for(const [k,v] of Object.entries(changes))if(!spacingValid(k,v))throw Error('布局参数无效');
@@ -495,16 +498,13 @@ function spacingEnsureCompactDefault(){
  const legacyMode=['standard','relaxed'].find(mode=>spacingBuiltinGlobalMatches(values,mode))||null;
  const legacySnapshot=legacyMode?spacingBuiltinSnapshot(legacyMode):null;
  for(const [key,value] of Object.entries(snapshot)){
-  if(!key.startsWith('spacing.desktop.'))continue;
   const inheritedLegacy=legacySnapshot&&Object.hasOwn(values,key)&&values[key]===legacySnapshot[key];
   if(!Object.hasOwn(values,key)||key.startsWith('spacing.desktop.global.')&&legacyMode||inheritedLegacy)changes[key]=value;
  }
  for(const key of Object.keys(values)){
   const slot=key.slice(key.lastIndexOf('.')+1);
-  if(key.startsWith('spacing.mobile.')||
-     key.startsWith('spacing.globalPreset.')&&['1','2','3'].includes(slot)||
-     key.startsWith('spacing.pagePreset.mobile.')||
-     key.startsWith('spacing.pagePreset.desktop.global.')&&['1','2','3'].includes(slot))changes[key]=null;
+  if(key.startsWith('spacing.globalPreset.')&&['1','2','3'].includes(slot)||
+     (key.startsWith('spacing.pagePreset.desktop.global.')||key.startsWith('spacing.pagePreset.mobile.global.'))&&['1','2','3'].includes(slot))changes[key]=null;
  }
  if(Object.keys(changes).length)spacingSave(changes);
  return Object.keys(changes).length;
@@ -564,9 +564,9 @@ function renderSpacingPreferences(){
   body.hidden=folded[id]===true;sync();head.append(toggle);return body;
  }
  function opt(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
- const basePanel=el('section',undefined,'spacingGlobalProfiles spacingBaseInfo'),baseHead=sectionHead('默认布局：紧凑固定布局','全局布局方案已取消。所有页面统一使用一套手动尺寸与列数，不再根据窗口宽度自动切换布局。','layers');
+ const basePanel=el('section',undefined,'spacingGlobalProfiles spacingBaseInfo'),baseHead=sectionHead('默认布局：紧凑布局','电脑端使用固定手动布局；移动端及窄屏（900px 及以下）自动适配。','layers');
  baseHead.append(status);
- basePanel.append(baseHead,el('p','基础默认参数作为所有页面的继承起点；需要单独调整时，在“设置范围”中选择具体页面或模块。窄屏设备将保留固定布局并允许横向滚动。','muted'));
+ basePanel.append(baseHead,el('p','基础默认参数作为所有页面的继承起点；电脑端与移动端可分别调整，设置互不影响。','muted'));
  panel.append(basePanel);
  const workspace=el('section',undefined,'spacingWorkspace'),bar=el('div',undefined,'spacingScopeBar'),scopeWrap=el('label',undefined,'spacingScopeControl'),scope=el('select');
  const scopeTitle=el('span','设置范围','spacingControlLabel');scopeWrap.append(scopeTitle,scope);
@@ -576,7 +576,7 @@ function renderSpacingPreferences(){
  for(const [k,p] of Object.entries(spacingPages))if(spacingIsPage(k)&&!added.has(k))opt(scope,k,p.label);
  scope.value=spacingScope;scope.setAttribute('aria-label','设置范围');
  scope.onchange=()=>{spacingRefresh();spacingScope=scope.value;renderSpacingPreferences();};
- bar.append(scopeWrap);
+ const deviceWrap=el('label',undefined,'spacingDeviceControl'),deviceSelect=el('select');deviceSelect.setAttribute('aria-label','布局设备');opt(deviceSelect,'desktop','电脑端');opt(deviceSelect,'mobile','移动端');deviceSelect.value=spacingDevice;deviceSelect.onchange=()=>{spacingDevice=deviceSelect.value;renderSpacingPreferences();};deviceWrap.append(el('span','布局设备','spacingControlLabel'),deviceSelect);bar.append(scopeWrap,deviceWrap);
   const workHead=sectionHead('页面与模块设置'),workBody=el('div',undefined,'spacingFoldBody');workspace.append(workHead,fold(workspace,'workspace',workHead,workBody));workBody.append(bar);
  const tabs=el('div',undefined,'spacingEditTabs'),tabGroup=el('div',undefined,'spacingSegmented');
  for(const [mode,label] of [['spacing','间距设置'],['module','模块布局']]){
@@ -591,7 +591,7 @@ function renderSpacingPreferences(){
   const choices=el('div',undefined,'spacingSegmented');
   for(const [mode,label] of [['compact','紧凑'],['standard','标准'],['relaxed','宽松']])choices.append(button(label,()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),spacingPreset(mode,f)]))),'spacingSegment'));
   density.append(choices);
- }else density.append(el('p','固定布局：列数按设置值执行，不会随窗口宽度自动增减；0 表示使用固定默认列数。','muted'));
+ }else density.append(el('p',spacingDevice==='mobile'?'移动端：按可用宽度自动减少列数，0 使用默认列数。':'固定布局：列数按设置值执行，不会随窗口宽度自动增减；0 表示使用固定默认列数。','muted'));
  const reset=button(spacingEditMode==='module'?'恢复模块布局':'恢复当前间距',()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),null]))),'spacingQuietButton');reset.prepend(spacingGlyph('reset'));reset.disabled=!visibleFields.length;
  toolbar.append(density,reset);
  const editor=el('div',undefined,'spacingEditorGrid'),left=el('div',undefined,'spacingEditorControls'),list=el('div',undefined,'spacingFields'),preview=el('aside',undefined,'spacingPreview');
@@ -657,9 +657,9 @@ function renderSpacingPreferences(){
   if(Object.keys(changes).length)update(changes);else notice('没有可复制的自定义参数');
  }));copyBody.append(copies);
  const restore=el('div',undefined,'spacingManagementCard');restore.setAttribute('data-layout-card','restore');
- const restoreHead=sectionHead('恢复全部布局默认','清除当前固定布局的自定义间距、模块布局和页面方案；其他系统设置不受影响。'),restoreBody=el('div',undefined,'spacingFoldBody systemPrefBody spacingRestoreActions');
+ const restoreHead=sectionHead('恢复全部布局默认','清除电脑端及移动端的自定义间距、模块布局和页面方案；其他系统设置不受影响。'),restoreBody=el('div',undefined,'spacingFoldBody systemPrefBody spacingRestoreActions');
  restore.append(restoreHead,restoreBody);
- restoreBody.append(button('全部恢复',async()=>{if(await uiConfirm('清除当前固定布局的全部自定义间距、模块布局和页面方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger'));
+ restoreBody.append(button('全部恢复',async()=>{if(await uiConfirm('清除电脑端及移动端的全部自定义间距、模块布局和页面方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger'));
  local.hidden=spacingScope==='global';managementBody.append(local,copy,restore);tools.append(managementBody);workBody.append(tools);panel.append(workspace);
  mount.append(panel);drawPreview();
 }

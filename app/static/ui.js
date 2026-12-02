@@ -184,7 +184,7 @@ function on(id,fn){$(id).addEventListener('click',()=>Promise.resolve().then(fn)
 function button(text,fn,cls='secondary'){const b=el('button',text,cls);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));return b;}
 const settingTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',layout:'界面布局',help:'帮助设置',advanced:'系统设置'};
 let activeSetting='webdav';
-const navMedia={matches:true,addEventListener(){}};
+const navMedia=matchMedia('(min-width:901px)');
 let navPinned=true,navDrawerOpen=false;
 try{navPinned=localStorage.getItem('ipsync.navPinned')!=='false';}catch(_){}
 function drawerIconPath(id,path){$(id).querySelector('path').setAttribute('d',path);}
@@ -1265,7 +1265,7 @@ let qualityData=null, qualitySource='', qualityBusy=false, qualityLoadSerial=0;
 let qualityRankPage=1,qualityRankKey='',qualityRankLayout=null,qualityRankFrame=0,qualityRankObserver=null;
 const qualityPageSizes=['auto','5','10','20','50','100'];let qualityRankSize='auto';try{const saved=localStorage.getItem('ipsync.qualityRankSize');if(qualityPageSizes.includes(saved))qualityRankSize=saved;}catch(_){}
 let qualityPeriodSource='',qualityPeriodValue='7';
-const qualityMobile={matches:false,addEventListener(){}};
+const qualityMobile=matchMedia('(max-width:900px)');
 function qualityDate(value){return String(value||'').replaceAll('-','/');}
 
 function qualityMetricIcon(kind){
@@ -2503,7 +2503,7 @@ const fmWindows=new Map();let fmActive=null,fmSerial=0,fmLayer=0;
 const fmDesktop=$('fmDesktop'),fmTabs=$('fmWindowTabs'),fmStorageHost=$('fmStorageHost'),fmStorageToggle=$('fmStorageToggle');
 function fmSyncStoragePanel(){const active=fmWindows.get(fmActive),expanded=!!active&&!active.minimized&&!active.root.classList.contains('fmSideCollapsed');for(const w of fmWindows.values())w.storagePanel.hidden=!expanded||w!==active;fmStorageHost.hidden=!expanded;fmStorageToggle.setAttribute('aria-expanded',String(expanded));fmStorageToggle.querySelector('span').textContent=expanded?'▴':'▾';fmStorageToggle.classList.toggle('active',expanded);}
 
-const fmMobile=()=>false;
+const fmMobile=()=>matchMedia('(max-width:900px)').matches;
 function fmNavIcon(b,kind,label){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.7');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');path.setAttribute('d',({back:'m15 6-6 6 6 6',forward:'m9 6 6 6-6 6',home:'M3 10.5 12 3l9 7.5M5 9v12h5v-6h4v6h5V9',refresh:'M20 8a8 8 0 1 0 .4 7M20 3v5h-5',upload:'M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5',download:'M12 3v13m-5-5 5 5 5-5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5'})[kind]);svg.append(path);b.replaceChildren(svg);b.title=label;b.setAttribute('aria-label',label);b.classList.add('fmNavIcon');return b;}
 const mediaKinds={mp4:'video',m4v:'video',webm:'video',ogv:'video',mov:'video',mkv:'video',avi:'video',mpeg:'video',mpg:'video',ts:'video',flv:'video',wmv:'video',m2ts:'video',mts:'video','3gp':'video','3g2':'video',asf:'video',vob:'video',rm:'video',rmvb:'video',f4v:'video',mpe:'video',mp3:'audio',m4a:'audio',aac:'audio',wav:'audio',ogg:'audio',opus:'audio',flac:'audio',wma:'audio',aif:'audio',aiff:'audio'};
 function fmMediaKind(name){const ext=String(name).split('.').pop().toLowerCase();return Object.hasOwn(mediaKinds,ext)?mediaKinds[ext]:'';}
