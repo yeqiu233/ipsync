@@ -4,7 +4,7 @@ IP Sync Windows 便携版使用与 Linux Docker 版相同的业务核心，提�
 
 ## 全新安装
 
-1. 从 [最新正式版本](https://github.com/yeqiu233/ipsync/releases/latest) 下载 Windows x64 ZIP。
+1. 从 [最新已构建安装包](https://github.com/yeqiu233/ipsync/releases/latest) 下载 Windows x64 ZIP。
 2. 完整解压到可写目录，双击 `IPSync.exe`。
 3. 首次启动生成管理员账号 `admin` 和随机密码，保存在同目录 `.env` 中。
 
@@ -15,6 +15,8 @@ IP Sync Windows 便携版使用与 Linux Docker 版相同的业务核心，提�
 **普通在线升级：** 系统设置 → 系统更新 → 检查更新 → 立即升级。公开仓库默认无需 Token；如遇 GitHub API 限流，可通过托盘菜单设置只读更新令牌。
 
 **完整安装包升级：** 运行环境、启动器或升级器变化时，先退出旧程序，下载新版 ZIP 并解压到新目录，再复制原有 `.env`、`config.yaml`、`data/` 和已有的 `update-token.txt`，启动新版程序。不要覆盖新版程序文件。
+
+Windows 完整安装包仅通过 GitHub Actions 的 [Windows portable release](https://github.com/yeqiu233/ipsync/actions/workflows/windows-release.yml) 手动触发（Run workflow，选择 main）。源码更新不再自动构建 ZIP；Releases 中的安装包可能低于当前源码版本，普通业务更新仍可在线升级。
 
 在线升级失败时会回滚程序源码，但不会回滚数据库。升级前建议备份用户配置和数据。
 

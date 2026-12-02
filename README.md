@@ -7,7 +7,7 @@ IP Sync 是一款面向日常运维的轻量级文件同步与服务器管理工
 - **万物同源**：支持压缩上传、单向同步与双向同步。
 - **界面与配置**：支持多实例切换、紧凑布局、移动端适配、自定义布局及配置备份恢复。
 
-[最新正式版本及 Windows 下载](https://github.com/yeqiu233/ipsync/releases/latest)
+[最新已构建 Windows 安装包](https://github.com/yeqiu233/ipsync/releases/latest)
 
 ## 全新安装
 
@@ -42,7 +42,7 @@ sudo bash updater/install.sh "$PWD"
 
 ### Windows · x64
 
-1. 打开 [最新正式版本](https://github.com/yeqiu233/ipsync/releases/latest)，下载 Windows x64 ZIP。
+1. 打开 [最新已构建安装包](https://github.com/yeqiu233/ipsync/releases/latest)，下载 Windows x64 ZIP。
 2. 完整解压至可写目录，双击 `IPSync.exe`。
 3. 首次启动会生成管理员账号 `admin` 和随机密码，保存在同目录的 `.env` 文件中。
 
@@ -56,7 +56,9 @@ sudo bash updater/install.sh "$PWD"
 
 升级前保存配置并关闭正在编辑的文件窗口。普通源码更新会自动替换程序、重启服务、执行健康检查，失败时回滚程序源码。原有用户配置和数据不参与源码覆盖，数据库不随程序回滚。更新仅允许升级至更高版本。
 
-Linux 普通升级无需重建 Docker 镜像；Windows 普通升级无需重新下载完整安装包。
+Linux 普通升级无需重建 Docker 镜像；Windows 普通升级无需重新下载完整安装包。源码版本可以高于 Releases 中的 Windows 安装包版本，新安装后可通过在线升级获取兼容的最新源码。
+
+Windows 完整安装包仅手动构建：在 GitHub Actions 中选择 [Windows portable release](https://github.com/yeqiu233/ipsync/actions/workflows/windows-release.yml) → Run workflow → main → Run workflow。构建及冒烟测试成功后自动发布 ZIP 和 SHA256。日常源码提交和版本号变更不再自动构建安装包。
 
 ### Linux · 升级服务未配置或需要修复
 
