@@ -444,24 +444,41 @@ assert.match(compactCss,/body\[data-spacing-preset="compact"\]\[data-spacing-act
 assert.ok(compactCss.includes('min-height:48px!important;padding-block:4px!important;align-items:center'));
 assert.ok(compactCss.includes('main{padding-bottom:4px!important}'));
 
-const compactNav=f.spacingCSS(compactBuiltin,'desktop','tasksView');
-const compactNavHeight='min-height:38px!important;padding:4px 8px!important;gap:5px!important';
-const compactButtonHeight='height:28px!important;min-height:28px!important;padding:3px 9px!important';
-const compactSubnav='padding:5px 8px!important;gap:5px!important;min-height:0!important';
-assert.ok(compactNav.includes(compactNavHeight), 'compact module navigation uses the unified compact height');
-assert.ok(compactNav.includes(compactButtonHeight), 'compact first-level navigation buttons share a compact height');
-assert.ok(compactNav.includes(compactSubnav), 'compact second-level action bars use compact padding and gaps');
-assert.ok(compactNav.includes('min-width:76px!important'), 'compact second-level action buttons use a reasonable minimum width');
-assert.ok(compactNav.includes('#termActions'), 'compact terminal action navigation is included');
-assert.ok(compactNav.includes('margin-block-end:4px!important'), 'compact top-level module spacing is exactly 4px');
-const compactFiles=f.spacingCSS(compactBuiltin,'desktop','filesView');
-assert.ok(compactFiles.includes('min-height:38px!important;padding:4px 8px!important;gap:5px!important'), 'file management primary navigation uses compact dimensions');
-assert.ok(compactFiles.includes('#fmWindowActions .fmDesktopActions'), 'file management secondary navigation is explicitly covered');
-assert.ok(compactFiles.includes('gap:4px!important'), 'file management module spacing uses a 4px flex gap');
-assert.ok(compactFiles.includes('gap:5px!important;padding:0!important;margin:0!important'), 'file management secondary controls use the compact 5px gap');
-for(const mode of ['standard','relaxed']){
- const navCss=f.spacingCSS(f.spacingBuiltinSnapshot(mode),'desktop','tasksView');
- assert.ok(navCss.includes(compactNavHeight), mode+' legacy density still uses the fixed compact navigation baseline');
+const compactNav=f.spacingCSS({
+ ...compactBuiltin,
+ 'spacing.desktop.tasksView.headingMinHeight':42,
+ 'spacing.desktop.tasksView.headingPadX':14,
+ 'spacing.desktop.tasksView.headingPadY':7,
+ 'spacing.desktop.tasksView.headingActionHeight':36,
+ 'spacing.desktop.tasksView.headingActionPadX':12,
+ 'spacing.desktop.tasksView.headingActionFontSize':13,
+ 'spacing.desktop.tasksView.toolbarGap':9,
+ 'spacing.desktop.tasksView.navGap':11,
+ 'spacing.desktop.tasksView.moduleGap':8
+},'desktop','tasksView');
+assert.ok(!compactNav.includes('height:28px!important')&&!compactNav.includes('min-height:38px!important'),
+ 'compact layout must not hard-code navigation dimensions over manual settings');
+for(const token of ['min-height:42px!important','padding-inline:14px!important','padding-block:7px!important',
+ 'height:36px!important','min-height:36px!important','padding-inline:12px!important','font-size:13px!important',
+ 'gap:9px!important','margin-bottom:11px!important','margin-bottom:8px!important']){
+ assert.ok(compactNav.includes(token),'manual page heading and toolbar settings must generate CSS: '+token);
 }
-assert.ok(f.spacingCSS({...compactBuiltin,'spacing.desktop.global.moduleGap':5},'desktop','tasksView').includes(compactNavHeight),'custom values keep the compact baseline');
+const compactFiles=f.spacingCSS({
+ ...compactBuiltin,
+ 'spacing.desktop.filesView.headingActionHeight':38,
+ 'spacing.desktop.filesView.headingActionPadX':13,
+ 'spacing.desktop.filesView.headingActionFontSize':12.5,
+ 'spacing.desktop.filesView.toolbarGap':7
+},'desktop','filesView');
+assert.ok(!compactFiles.includes('height:28px!important')&&!compactFiles.includes('min-height:38px!important'),
+ 'file management compact layout must not override manually selected action dimensions');
+assert.ok(compactFiles.includes('height:38px!important')&&compactFiles.includes('padding-inline:13px!important')&&compactFiles.includes('font-size:12.5px!important'),
+ 'file management action controls must honor manual dimensions');
+const compactTerminal=f.spacingCSS({
+ ...compactBuiltin,
+ 'spacing.desktop.terminalHosts.headingActionHeight':40,
+ 'spacing.desktop.terminalHosts.toolbarGap':10
+},'desktop','terminalHosts');
+assert.ok(compactTerminal.includes('height:40px!important')&&compactTerminal.includes('gap:10px!important'),
+ 'terminal navigation must honor manual dimensions');
 console.log('compact module navigation regression passed');
