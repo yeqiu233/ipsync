@@ -484,10 +484,12 @@ function spacingMigrateCompactSidebar(){
 }
 function spacingEnsureCompactDefault(){
  const values=spacingRead(),snapshot=spacingBuiltinSnapshot('compact'),changes={};
- const legacyPreset=['standard','relaxed'].some(mode=>spacingBuiltinGlobalMatches(values,mode));
+ const legacyMode=['standard','relaxed'].find(mode=>spacingBuiltinGlobalMatches(values,mode))||null;
+ const legacySnapshot=legacyMode?spacingBuiltinSnapshot(legacyMode):null;
  for(const [key,value] of Object.entries(snapshot)){
   if(!key.startsWith('spacing.desktop.'))continue;
-  if(!Object.hasOwn(values,key)||legacyPreset&&key.startsWith('spacing.desktop.global.'))changes[key]=value;
+  const inheritedLegacy=legacySnapshot&&Object.hasOwn(values,key)&&values[key]===legacySnapshot[key];
+  if(!Object.hasOwn(values,key)||key.startsWith('spacing.desktop.global.')&&legacyMode||inheritedLegacy)changes[key]=value;
  }
  for(const key of Object.keys(values)){
   const slot=key.slice(key.lastIndexOf('.')+1);
