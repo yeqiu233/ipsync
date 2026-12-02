@@ -51,7 +51,7 @@ class ArchiveSettingsDialogTests(unittest.TestCase):
         self.assertIn("@media not all{.modernUnifiedDialog .archiveSettingsTiles{grid-template-columns:1fr}}", STYLE)
         self.assertIn("body{min-width:1280px!important;overflow-x:auto!important}", STYLE)
         live_width_breakpoints = [
-            rule for rule in re.findall(r"@media([^{}]*)\\{", STYLE)
+            rule for rule in re.findall(r"@media([^{}]*)\{", STYLE)
             if "max-width" in rule and "not all" not in rule
         ]
         self.assertEqual(live_width_breakpoints, [], "main UI must keep the same fixed layout at narrow viewports")
