@@ -87,15 +87,26 @@ assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),geom);
 assert.equal(geometryFns.spacingGlobalApply(geom,{})['spacing.desktop.tasksView.cardColumns'],null);
 assert.equal(geometryFns.spacingPageSnapshot(geom,'desktop','tasksView').moduleWidth,90);
 console.log('module geometry regression passed');
-const detailedValues={...compactBuiltin,'spacing.desktop.overviewSync.headingPadY':4,'spacing.desktop.overviewSync.rowIconSize':40,'spacing.desktop.tasksView.taskCardRadius':14,'spacing.desktop.tasksView.taskHeadTitleSize':16};
+const detailedValues={...compactBuiltin,
+ 'spacing.desktop.overviewSync.headingPadY':4,'spacing.desktop.overviewSync.headingActionHeight':34,'spacing.desktop.overviewSync.headingActionGap':7,'spacing.desktop.overviewSync.rowIconSize':40,
+ 'spacing.desktop.tasksView.taskCardRadius':14,'spacing.desktop.tasksView.taskHeadTitleSize':16,'spacing.desktop.tasksView.taskInfoGap':6.5,
+ 'spacing.desktop.tasksView.taskInfoLabelSize':10.5,'spacing.desktop.tasksView.taskMetricValueSize':14.5,'spacing.desktop.tasksView.taskFooterActionHeight':32,'spacing.desktop.tasksView.taskFooterActionPadX':9.5};
 const overviewDetailed=f.spacingCSS(detailedValues,'desktop','overview');
 assert.ok(overviewDetailed.includes('padding-block:4px!important'));
 assert.ok(overviewDetailed.includes('width:40px!important'));
+assert.ok(overviewDetailed.includes('.moduleHeadingActions{gap:7px!important}'));
+assert.ok(overviewDetailed.includes('.moduleHeadingActions :is(button,a){height:34px!important}'));
 const taskDetailed=f.spacingCSS(detailedValues,'desktop','tasksView');
 assert.ok(taskDetailed.includes('border-radius:14px!important'));
 assert.ok(taskDetailed.includes('font-size:16px!important'));
+assert.ok(taskDetailed.includes('.taskCardInfo{gap:6.5px!important}'));
+assert.ok(taskDetailed.includes('.taskCardPair small{font-size:10.5px!important}'));
+assert.ok(taskDetailed.includes('.taskCardMetrics .ipMetric > strong{font-size:14.5px!important}'));
+assert.ok(taskDetailed.includes('.taskCardFooter button{height:32px!important}'));
+assert.ok(taskDetailed.includes('.taskCardFooter button{padding-inline:9.5px!important}'));
 assert.ok(f.spacingPages.overviewSync.fields.includes('headingPadX')&&f.spacingPages.overviewSync.fields.includes('rowIconSize'));
 assert.ok(f.spacingPages.tasksView.fields.includes('taskCardRadius')&&f.spacingPages.tasksView.fields.includes('taskHeadTitleSize'));
+assert.ok(f.spacingPages.tasksView.fields.includes('taskInfoGap')&&f.spacingPages.tasksView.fields.includes('taskFooterActionHeight'));
 
 
 
@@ -286,7 +297,7 @@ assert.deepEqual([vp('desktop',{size:'qhd',systemScale:175}).width,vp('desktop',
 assert.deepEqual([vp('desktop',{size:'qhd',systemScale:200}).width,vp('desktop',{size:'qhd',systemScale:200}).height],[1280,720]);
 assert.deepEqual([vp('desktop',{size:'fhd',systemScale:125}).width,vp('desktop',{size:'fhd',systemScale:125}).height],[1536,864]);
 assert.deepEqual([vp('desktop',{size:'uhd',systemScale:150}).width,vp('desktop',{size:'uhd',systemScale:150}).height],[2560,1440]);
-assert.equal(vp('desktop',{size:'fhd',systemScale:300}).layoutDevice,'mobile');
+assert.equal(vp('desktop',{size:'fhd',systemScale:300}).layoutDevice,'desktop','narrow CSS viewports keep the fixed desktop layout');
 assert.equal(vp('mobile',{size:'normal'}).width,390);
 const one=geo('desktop',{size:'qhd',systemScale:100,zoom:'25'},320),two=geo('desktop',{size:'qhd',systemScale:125,zoom:'25'},320);
 assert.equal(one.displayWidth,two.displayWidth);
@@ -347,7 +358,9 @@ const current=geo('desktop',{size:'qhd',systemScale:125,zoom:'auto'},500,Infinit
 assert.equal(current.width,1536);assert.equal(current.height,804);assert.equal(current.transformX,current.transformY);
 assert.ok(previewSource.includes("'data-system-density'"));
 assert.ok(previewSource.includes("live.root"));
-assert.ok(previewSource.includes("layoutPreviewNavigation(doc,spacingDevice==='desktop'?901:680"));
+assert.ok(previewSource.includes("layoutPreviewNavigation(doc,1280"));
+assert.ok(previewSource.includes("layoutDevice:'desktop'"));
+assert.ok(previewSource.includes('固定紧凑布局'));
 assert.ok(previewSource.includes("layoutPreviewChromeViewport(window.screen"));
 console.log('viewport, density and real-root parity regression passed');
 
