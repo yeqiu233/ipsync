@@ -490,7 +490,7 @@ function spacingEnsureCompactDefault(){
   if(!Object.hasOwn(values,key)||legacyPreset&&key.startsWith('spacing.desktop.global.'))changes[key]=value;
  }
  for(const key of Object.keys(values)){
-  if(/^spacing\\.globalPreset\\.[123]$/.test(key)||/^spacing\\.pagePreset\\.(desktop|mobile)\\.global\\.[123]$/.test(key))changes[key]=null;
+  if(key.startsWith('spacing.mobile.')||/^spacing\\.globalPreset\\.[123]$/.test(key)||/^spacing\\.pagePreset\\.mobile\\./.test(key)||/^spacing\\.pagePreset\\.desktop\\.global\\.[123]$/.test(key))changes[key]=null;
  }
  if(Object.keys(changes).length)spacingSave(changes);
  return Object.keys(changes).length;
