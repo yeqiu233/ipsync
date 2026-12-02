@@ -188,6 +188,31 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
                     store.update({"action": "save", "changes": invalid})
             self.assertEqual(store.read()["settings"][g], snapshot)
 
+    def test_detailed_module_frame_heading_rows_and_task_cards_are_persisted(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = DisplayPreferencesStore(Path(root) / "prefs.json")
+            values = {
+                "spacing.desktop.overviewSync.headingPadY": 5,
+                "spacing.desktop.overviewSync.headingTitleSize": 16,
+                "spacing.desktop.overviewSync.rowIconSize": 38,
+                "spacing.desktop.overviewDns.tableHeadHeight": 30,
+                "spacing.desktop.tasksView.taskCardRadius": 14,
+                "spacing.desktop.tasksView.taskHeadTitleSize": 16,
+                "spacing.desktop.tasksView.taskBodyPadX": 18,
+                "spacing.desktop.global.moduleBorderWidth": 2,
+            }
+            store.update({"action": "save", "changes": values})
+            self.assertEqual(store.read()["settings"], values)
+            for invalid in (
+                {"spacing.desktop.overviewSync.taskCardRadius": 12},
+                {"spacing.desktop.tasksView.headingPadY": 5.5},
+                {"spacing.desktop.tasksView.taskHeadTitleSize": 40},
+                {"spacing.desktop.global.moduleBorderWidth": 6.5},
+            ):
+                with self.assertRaises(ValueError):
+                    store.update({"action": "save", "changes": invalid})
+            self.assertEqual(store.read()["settings"], values)
+
     def test_invalid_values_do_not_overwrite_saved_preferences(self):
         with tempfile.TemporaryDirectory() as root:
             store = DisplayPreferencesStore(Path(root) / "prefs.json")
