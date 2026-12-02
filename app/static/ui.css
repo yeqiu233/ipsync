@@ -3074,7 +3074,8 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .spacingCompactStudio .spacingManagementBody{gap:6px}
 .spacingCompactStudio .spacingManagementCard{padding:6px 9px;gap:5px}
 .spacingCompactStudio .spacingControlBar{gap:5px}
-.spacingCompactStudio .layoutPreviewStage{height:min(72dvh,900px);min-height:360px;max-height:none;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.spacingCompactStudio .spacingPreview{width:100%;min-width:0}
+.spacingCompactStudio .layoutPreviewStage{width:100%;height:min(82dvh,1100px);min-height:420px;max-height:none;overflow:hidden;display:flex;align-items:center;justify-content:center}
 .spacingCompactStudio .layoutPreviewExpanded .layoutPreviewStage{height:auto;max-height:none;overflow:hidden}
 @container spacing-editor (max-width:0px){
  .spacingCompactStudio .spacingEditorGrid{padding:0 8px 5px;gap:6px}
@@ -3106,7 +3107,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
  .spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard{padding:8px 9px;gap:6px}
 }
 
-/* V1.13.31: remove excess vertical whitespace around the three layout cards. */
+/* V1.13.31: remove excess vertical whitespace around the four layout cards. */
 .spacingStudio.spacingCompactStudio .spacingWorkspace>.spacingFoldBody{gap:3px}
 .spacingStudio.spacingCompactStudio .spacingEditorGrid{padding-bottom:0}
 .spacingStudio .spacingManagement[data-layout-management="unified"]{padding:0 12px 3px}

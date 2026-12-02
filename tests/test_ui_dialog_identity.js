@@ -246,7 +246,9 @@ assert.ok(ui.includes("fmState.scope.branch=$('fmBranch').value;fmReset();await 
 const spacingSource=fs.readFileSync('app/static/layout-preferences.js','utf8');
 const spacingFns=new Function('matchMedia',spacingSource.slice(0,spacingSource.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS};')(()=>({matches:false}));
 const spacingTestValues={'spacing.desktop.global.moduleGap':4,'spacing.desktop.overview.rowGap':6,'spacing.desktop.overviewSync.rowGap':0,'spacing.mobile.overviewSync.rowGap':8};
-const compactCss=spacingFns.spacingCSS({},'desktop','overview');assert.ok(compactCss.includes('display:flex!important'),'compact navigation keeps its fixed structural flow');assert.ok(!compactCss.includes('height:28px!important')&&!compactCss.includes('min-height:38px!important'),'manual navigation dimensions are not overridden by hard-coded compact values');
+const defaultOverviewCss=spacingFns.spacingCSS({},'desktop','overview');
+assert.ok(defaultOverviewCss.includes('display:flex!important'),'compact navigation keeps its structural flow before persisted overrides load');
+assert.ok(!defaultOverviewCss.includes('height:28px!important')&&!defaultOverviewCss.includes('min-height:38px!important'),'default compact navigation does not hard-code dimensions over manual controls');
 assert.equal(spacingFns.spacingResolved(spacingTestValues,'desktop','overviewSync','rowGap').value,0);
 assert.equal(spacingFns.spacingResolved({...spacingTestValues,'spacing.desktop.overviewSync.rowGap':null},'desktop','overviewSync','rowGap').value,6);
 assert.equal(spacingFns.spacingResolved(spacingTestValues,'mobile','overviewSync','rowGap').value,8);

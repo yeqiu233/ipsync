@@ -11,6 +11,7 @@ on:
       - 'app/static/layout-preview.js'
       - 'app/unified_sync.py'
       - 'tests/test_spacing_preferences.js'
+      - 'tests/test_layout_management_ui.py'
       - 'tests/test_layout_browser_parity.py'
       - 'app/static/ui.js'
       - 'app/static/terminal.js'
@@ -42,6 +43,7 @@ on:
       - 'app/static/layout-preview.js'
       - 'app/unified_sync.py'
       - 'tests/test_spacing_preferences.js'
+      - 'tests/test_layout_management_ui.py'
       - 'tests/test_layout_browser_parity.py'
       - 'app/static/ui.js'
       - 'app/static/index.html'
@@ -79,6 +81,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p 'test_help_assets.py' -v
       - run: python -m unittest discover -s tests -p 'test_ui_layout_store.py' -v
+      - run: python -m unittest discover -s tests -p 'test_layout_management_ui.py' -v
       - run: node tests/test_ui_dialog_identity.js
       - run: node tests/test_spacing_preferences.js
       - run: python -m unittest discover -s tests -p 'test_webui.py' -v

@@ -203,7 +203,9 @@ function spacingActiveScope(){
  return Object.hasOwn(spacingPages,activeView)?activeView:'overview';
 }
 function spacingCSS(values,device,scope){
- const root=spacingPages[scope]?.root;if(!root)return '';
+ let root=spacingPages[scope]?.root;
+ for(let parent=spacingPages[scope]?.parent;!root&&parent;parent=spacingPages[parent]?.parent)root=spacingPages[parent]?.root;
+ if(!root)return '';
  const prefix='body[data-spacing-active]:has('+root+':not([hidden]))',scoped=prefix+' '+root,declarations=[],rules=[];
  function selector(sel){return sel==='main'?prefix+' main':sel.startsWith('@')?prefix+' '+sel.slice(1):scoped+sel;}
  function put(sel,prop,field,owner=scope){
@@ -248,7 +250,7 @@ function spacingCSS(values,device,scope){
   const width=layoutValue('moduleWidth',owner),height=layoutValue('moduleMinHeight',owner),workHeight=layoutValue('workHeight',owner);
   if(width!==null)rule(sel,'width:'+width+'%!important;min-width:min(100%,320px)!important;max-width:100%!important;box-sizing:border-box;align-self:center;justify-self:center;margin-inline:auto!important');
   if(height>0)rule(sel,'min-height:'+height+'px!important;box-sizing:border-box;align-content:start');
-  if(work&&workHeight>0)rule(sel,'flex:0 1 '+workHeight+'px!important;max-height:'+workHeight+'px!important;overflow:auto');
+  if(work&&workHeight>0)rule(sel,'flex:0 1 '+workHeight+'px!important;max-height:'+workHeight+'px!important;min-height:0!important;overflow:auto');
  }
  function minimum(sel,field,owner=scope){const value=layoutValue(field,owner);if(value>0)rule(sel,'min-height:'+value+'px!important;box-sizing:border-box');}
  function rowMinimum(sel,owner=scope){const value=layoutValue('rowMinHeight',owner);if(value>0)rule(sel,'height:auto!important;min-height:'+value+'px!important');}
@@ -257,10 +259,12 @@ function spacingCSS(values,device,scope){
   if(options.moduleGrid){count=layoutValue('moduleColumns',owner);width=null;}
   else if(count===null&&width===null&&layoutValue('moduleWidth',owner)!==null)count=options.autoColumns??0;
   if(options.maxAutoColumns&&!count&&(count!==null||width!==null))count=options.maxAutoColumns;
-  const customGap=layoutValue(options.moduleGrid?'moduleGap':'cardX',owner);
-  const template=spacingGridTemplate(count,width,floor,customGap??defaultGap);
+  const customColumnGap=layoutValue(options.moduleGrid?'moduleGap':'cardX',owner);
+  const customRowGap=layoutValue(options.moduleGrid?'moduleGap':'cardY',owner);
+  const columnGap=customColumnGap??defaultGap,rowGap=customRowGap??defaultGap;
+  const template=spacingGridTemplate(count,width,floor,columnGap);
   if(template!==null){
-   rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+(customGap??defaultGap)+'px!important;align-items:stretch;min-width:0');
+   rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+columnGap+'px!important;row-gap:'+rowGap+'px!important;align-items:stretch;min-width:0');
    if(width>0)rule(items,'min-width:'+width+'px!important');
    if(options.resetPlacement)rule(items,'grid-column:auto!important;grid-row:auto!important');
    if(options.tasks){
@@ -269,6 +273,12 @@ function spacingCSS(values,device,scope){
     rule(items+' .taskCardDetails','display:flex!important;flex-direction:column!important;align-items:stretch!important');
     rule(items+' .taskCardFooter','border-left:0!important;border-top:1px solid var(--line)!important');
    }
+  }else if(customColumnGap!==null||customRowGap!==null){
+   // Preserve the page's existing fixed columns and untouched gap dimension.
+   const gapRules=[];
+   if(customColumnGap!==null)gapRules.push('column-gap:'+columnGap+'px!important');
+   if(customRowGap!==null)gapRules.push('row-gap:'+rowGap+'px!important');
+   rule(sel,gapRules.join(';'));
   }
   if(!options.moduleGrid)minimum(items,'cardMinHeight',owner);
  }
@@ -321,15 +331,17 @@ function spacingCSS(values,device,scope){
   put(list+' > .task .taskCardDetails','gap','fieldGap');put(' > .taskPageActions','gap','toolbarGap');
  }else if(scope==='filesView'){
   container(' #fmStorageHost');container(' #fmDock');
-  put(' > :is(#fmStorageHost,#fmDesktop)','margin-bottom','moduleGap');
+  if(spacingDetectedBuiltin(values)!=='compact'){
+   put(' > :is(#fmStorageHost,#fmWindowActions)','margin-bottom','moduleGap');put(' > #fmDock','margin-top','moduleGap');
+  }
   put(' > .pageHead','padding','cardPadding');put(' #fmStorageHost .fmStoragePanel','padding','cardPadding');put(' #fmDock','padding','cardPadding');
   put(' :is(.fmPageHead,.fmToolbar,.fmDesktopActions,.fmStoragePanel)','gap','toolbarGap');
-  // The desktop action bar is sized by applyToolbar(); no fixed compact override is applied.
+  if(spacingDetectedBuiltin(values)==='compact')rule(' > #fmWindowActions .fmDesktopActions','gap:5px!important;padding:0!important;margin:0!important');
   put(' .fmWindow .fmTable td','padding-block','rowPadding');
  }else if(scope.startsWith('terminal')){
   container(' #termAux');container(' #serverPanel');container(' .serverOverview');
   put(' #serverPanel .serverOverviewItem','padding','cardPadding');
-  put(' #termMain','gap','moduleGap');put(' :is(#termAux,#serverPanel)','margin-top','moduleGap');
+  put(' #termMain','gap','moduleGap');if(spacingDetectedBuiltin(values)!=='compact')put(' :is(#termAux,#serverPanel)','margin-top','moduleGap');
   put(' :is(.termTabBar,.termCommandBar,.termHostToolbar,.terminalSettingsActions)','gap','toolbarGap');
   cards(' .terminalSettingsGrid');put(' .terminalSettingsForm','gap','fieldGap');put(' .terminalSettingsCard','padding','cardPadding');
   if(scope==='terminalHosts')put(' #serverPanel','padding','cardPadding');
@@ -352,7 +364,7 @@ function spacingCSS(values,device,scope){
  function applyFrame(sel,owner=scope){px(sel,'padding-inline','modulePadX',owner);px(sel,'padding-block','modulePadY',owner);px(sel,'border-radius','moduleRadius',owner);px(sel,'border-width','moduleBorderWidth',owner);rule(sel,'border-style:solid!important');}
  function applyHeading(sel,owner=scope){
   px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','headingActionGap',owner);
-  px(sel+' h2','font-size','headingTitleSize',owner);px(sel+' p','font-size','headingDescSize',owner);px(sel+' p','margin-top','headingDescGap',owner);
+  px(sel+' :is(h2,h3)','font-size','headingTitleSize',owner);px(sel+' :is(p,.muted)','font-size','headingDescSize',owner);px(sel+' :is(p,.muted)','margin-top','headingDescGap',owner);
   px(sel+' .moduleHeadingActions','gap','headingActionGap',owner);
   for(const target of [sel+' > button',sel+' .moduleHeadingActions :is(button,a)']){
    px(target,'height','headingActionHeight',owner);px(target,'min-height','headingActionHeight',owner);px(target,'padding-inline','headingActionPadX',owner);px(target,'font-size','headingActionFontSize',owner);
@@ -477,14 +489,22 @@ function spacingCSS(values,device,scope){
    settingWebdav:' #globals > [data-profile-service=webdav]',settingGithub:' #globals > [data-profile-service=github]',settingCloudflare:' #globals > [data-profile-service=cloudflare]',
    settingMonitor:' #monitorTool',settingEditor:' #editorTool',settingAdvanced:' #systemPreferences',settingLayout:' #layoutPreferences',settingHelp:' #helpPreferences'
   };
-  const target=settingTargets[scope];if(target)geometry(target);
-  if(scope==='settingAdvanced')geometry(' #advancedPanel');
+  const target=settingTargets[scope];
+  if(target){
+   geometry(target);applyFrame(target,scope);
+   applyHeading(target+' .heading',scope);applyHeading(target+' .systemPrefHeading',scope);
+  }
+  if(scope==='settingAdvanced'){
+   geometry(' #advancedPanel');applyFrame(' #advancedPanel',scope);applyHeading(' #advancedPanel .heading',scope);
+  }
   const settingGrids={
    settingWebdav:[[' .configCardGrid',' .configCardGrid > *']],settingGithub:[[' .configCardGrid',' .configCardGrid > *']],settingCloudflare:[[' .configCardGrid',' .configCardGrid > *']],
    settingMonitor:[[' .monitorTopGrid',' .monitorTopGrid > *'],[' .monitorManagementGrid',' .monitorManagementGrid > *']],
    settingEditor:[[' .editorSettingsStudio',' .editorSettingsStudio > *']],settingAdvanced:[[' #systemPreferences',' #systemPreferences > .systemPrefCard']]
   };
   for(const [container,items] of settingGrids[scope]||[])grid(container,items,scope,265,8,{autoColumns:scope==='settingAdvanced'?1:2});
+  const settingCards=' :is(.systemPrefCard,.configCard,.monitorSettingsCard,.helpPrefCard,.externalEditorCard,.webdavOptionsCard,.webdavAuthCard,.monitorAssignmentsCard,.monitorRulesCard,.monitorPlanCard,.serverFormCard,.editorStudioCard,.studioCard,.themePreviewCard,.spacingManagementCard,.spacingProfileCard)';
+  put(settingCards,'padding','cardPadding');applyCard(settingCards,scope);
   if(scope==='settingLayout'&&layoutValue('moduleWidth')!==null)rule(' #layoutPreferences','container:spacing-editor / inline-size');
  }else if(scope==='logsView'){
   geometry(' .logManagement',scope,true);tableRows(' .logDataTable tr');

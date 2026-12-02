@@ -3,7 +3,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const source=fs.readFileSync(path.join(__dirname,'../app/static/layout-preferences.js'),'utf8');
 const f=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS,spacingBuiltinSnapshot,spacingBuiltinGlobalMatches,spacingDetectedBuiltin};')(()=>({matches:false}));
 const values={'spacing.desktop.global.moduleGap':4,'spacing.desktop.overview.rowGap':6,'spacing.desktop.overviewSync.rowGap':0,'spacing.mobile.overviewSync.rowGap':8};
-const compactSpacingCss=f.spacingCSS({},'desktop','overview');assert.ok(compactSpacingCss.includes('display:flex!important'),'compact navigation keeps its fixed structural flow');assert.ok(!compactSpacingCss.includes('height:28px!important')&&!compactSpacingCss.includes('min-height:38px!important'),'manual navigation dimensions are not overridden by hard-coded compact values');
+const compactSpacingCss=f.spacingCSS({},'desktop','overview');
+assert.ok(compactSpacingCss.includes('display:flex!important'),'compact navigation keeps its structural flow before persisted overrides load');
+assert.ok(!compactSpacingCss.includes('height:28px!important')&&!compactSpacingCss.includes('min-height:38px!important'),'default compact navigation does not hard-code dimensions over manual controls');
 assert.equal(f.spacingResolved(values,'desktop','overviewSync','rowGap').value,0);
 assert.equal(f.spacingResolved({...values,'spacing.desktop.overviewSync.rowGap':null},'desktop','overviewSync','rowGap').value,6);
 assert.equal(f.spacingResolved(values,'mobile','overviewSync','rowGap').value,8);
@@ -46,6 +48,18 @@ assert.ok(terminalManual.includes('.termHostTableWrap tbody tr button{height:35p
 const logManual=f.spacingCSS({'spacing.desktop.logsView.rowPadX':14.5,'spacing.desktop.logsView.headingActionHeight':34},'desktop','logsView');
 assert.ok(logManual.includes('.logDataTable tbody tr td{padding-inline:14.5px!important}'));
 assert.ok(logManual.includes('.pageHead > button{height:34px!important}'));
+const settingsManual=f.spacingCSS({
+ 'spacing.desktop.settingMonitor.modulePadX':20,'spacing.desktop.settingMonitor.headingTitleSize':18,
+ 'spacing.desktop.settingMonitor.cardY':17,'spacing.desktop.settingMonitor.cardPaddingX':22,
+ 'spacing.desktop.settingMonitor.cardPaddingY':13,'spacing.desktop.settingMonitor.cardRadius':14,
+ 'spacing.desktop.settingMonitor.cardBorderWidth':2
+},'desktop','settingMonitor');
+assert.ok(settingsManual.includes('#monitorTool{padding-inline:20px!important}'),'settings module frame padding must apply');
+assert.ok(settingsManual.includes('.monitorTopGrid{')&&settingsManual.includes('row-gap:17px!important'),'setting grid vertical gap must apply');
+assert.ok(settingsManual.includes(':is(.systemPrefCard,.configCard,.monitorSettingsCard')&&settingsManual.includes('padding-inline:22px!important'),'all settings card families must receive manual horizontal padding');
+assert.ok(settingsManual.includes('border-radius:14px!important')&&settingsManual.includes('border-width:2px!important'),'settings card radius and border controls must apply');
+assert.ok(settingsManual.includes(':is(h2,h3){font-size:18px!important}'),'settings heading controls must include h3 headings');
+assert.ok(settingsManual.includes('body[data-spacing-active]:has(#settings:not([hidden]))'),'settings child scopes must inherit the settings root');
 console.log('spacing preferences regression passed');
 
 const compactBuiltin=f.spacingBuiltinSnapshot('compact'),standardBuiltin=f.spacingBuiltinSnapshot('standard'),relaxedBuiltin=f.spacingBuiltinSnapshot('relaxed');
@@ -304,12 +318,14 @@ assert.equal(previewFns.layoutPreviewNormalize('desktop',{}).browserScale,100);
 previewStorage['ipsync.layoutPreview.v1']=JSON.stringify({desktop:{size:'qhd',zoom:'physical'},mobile:{size:'normal',zoom:'physical'}});
 assert.equal(previewFns.layoutPreviewState('desktop').zoom,'auto','legacy physical default migrates to proportional fit');
 assert.equal(JSON.parse(previewStorage['ipsync.layoutPreview.v1']).mobile.zoom,'auto','both saved preview profiles migrate together');
-assert.equal(previewStorage['ipsync.layoutPreview.fit.v1'],'1');
+assert.equal(previewStorage['ipsync.layoutPreview.fit.v2'],'2');
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({availWidth:1920,availHeight:1040},{width:1920,height:1080},{width:1920,height:969}),{width:1920,height:929});
 assert.deepEqual(previewFns.layoutPreviewChromeViewport({width:2560,height:1440},{width:1600,height:900},{width:1584,height:789}),{width:2544,height:1329});
 assert.equal(previewFns.layoutPreviewChromeViewport({}, {}, {}),null);
 assert.equal(previewFns.layoutPreviewTarget('overviewSync'),'overview');
 assert.equal(previewFns.layoutPreviewTarget('qualityRank'),'quality');
+assert.equal(previewFns.layoutPreviewTarget('settingMonitor'),'settingMonitor');
+assert.equal(previewFns.layoutPreviewTarget('settingLayout'),'settingLayout');
 assert.equal(previewFns.layoutPreviewTarget('global','dnsView'),'dnsView');
 assert.equal(previewFns.layoutPreviewTarget('sidebar','settingEditor'),'settingEditor');
 assert.equal(previewFns.layoutPreviewTarget('terminalView'),'terminalMain');
@@ -359,6 +375,14 @@ assert.equal(fit.width,2048);
 assert.equal(fit.displayWidth,256);
 assert.equal(fit.displayHeight,144);
 assert.equal(fit.previewScale,.1);
+const fill=geo('desktop',{size:'fhd',systemScale:100,zoom:'auto'},2560,1440);
+assert.equal(fill.previewScale,4/3,'automatic preview should use spare space to enlarge the real page');
+assert.equal(fill.displayWidth,2560);assert.equal(fill.displayHeight,1440);
+const actualFill=geo('desktop',{zoom:'auto'},2000,1000,{width:1000,height:500});
+assert.equal(actualFill.previewScale,2,'current browser viewport should scale to fill the preview stage');
+assert.equal(actualFill.displayWidth,2000);assert.equal(actualFill.displayHeight,1000);
+assert.ok(previewSource.includes("layoutPreviewFitMigration='ipsync.layoutPreview.fit.v2'"));
+assert.ok(previewSource.includes("localStorage.getItem(layoutPreviewFitMigration)!=='2'"));
 const physicalFit=geo('desktop',{size:'qhd',systemScale:125,diagonal:27,zoom:'physical'},512,288);
 assert.ok(physicalFit.displayWidth<=512&&physicalFit.displayHeight<=288,'physical comparison must fit both axes without a scroll bar');
 assert.equal(physicalFit.width,2048);assert.equal(physicalFit.height,1152);
@@ -422,24 +446,41 @@ assert.match(compactCss,/body\[data-spacing-preset="compact"\]\[data-spacing-act
 assert.ok(compactCss.includes('min-height:48px!important;padding-block:4px!important;align-items:center'));
 assert.ok(compactCss.includes('main{padding-bottom:4px!important}'));
 
-const compactNav=f.spacingCSS(compactBuiltin,'desktop','tasksView');
-const compactNavHeight='min-height:38px!important;padding:4px 8px!important;gap:5px!important';
-const compactButtonHeight='height:28px!important;min-height:28px!important;padding:3px 9px!important';
-const compactSubnav='padding:5px 8px!important;gap:5px!important;min-height:0!important';
-assert.ok(compactNav.includes(compactNavHeight), 'compact module navigation uses the unified compact height');
-assert.ok(compactNav.includes(compactButtonHeight), 'compact first-level navigation buttons share a compact height');
-assert.ok(compactNav.includes(compactSubnav), 'compact second-level action bars use compact padding and gaps');
-assert.ok(compactNav.includes('min-width:76px!important'), 'compact second-level action buttons use a reasonable minimum width');
-assert.ok(compactNav.includes('#termActions'), 'compact terminal action navigation is included');
-assert.ok(compactNav.includes('margin-block-end:4px!important'), 'compact top-level module spacing is exactly 4px');
-const compactFiles=f.spacingCSS(compactBuiltin,'desktop','filesView');
-assert.ok(compactFiles.includes('min-height:38px!important;padding:4px 8px!important;gap:5px!important'), 'file management primary navigation uses compact dimensions');
-assert.ok(compactFiles.includes('#fmWindowActions .fmDesktopActions'), 'file management secondary navigation is explicitly covered');
-assert.ok(compactFiles.includes('gap:4px!important'), 'file management module spacing uses a 4px flex gap');
-assert.ok(compactFiles.includes('gap:5px!important;padding:0!important;margin:0!important'), 'file management secondary controls use the compact 5px gap');
-for(const mode of ['standard','relaxed']){
- const navCss=f.spacingCSS(f.spacingBuiltinSnapshot(mode),'desktop','tasksView');
- assert.ok(navCss.includes(compactNavHeight), mode+' legacy density still uses the fixed compact navigation baseline');
+const compactNav=f.spacingCSS({
+ ...compactBuiltin,
+ 'spacing.desktop.tasksView.headingMinHeight':42,
+ 'spacing.desktop.tasksView.headingPadX':14,
+ 'spacing.desktop.tasksView.headingPadY':7,
+ 'spacing.desktop.tasksView.headingActionHeight':36,
+ 'spacing.desktop.tasksView.headingActionPadX':12,
+ 'spacing.desktop.tasksView.headingActionFontSize':13,
+ 'spacing.desktop.tasksView.toolbarGap':9,
+ 'spacing.desktop.tasksView.navGap':11,
+ 'spacing.desktop.tasksView.moduleGap':8
+},'desktop','tasksView');
+assert.ok(!compactNav.includes('height:28px!important')&&!compactNav.includes('min-height:38px!important'),
+ 'compact layout must not hard-code navigation dimensions over manual settings');
+for(const token of ['min-height:42px!important','padding-inline:14px!important','padding-block:7px!important',
+ 'height:36px!important','min-height:36px!important','padding-inline:12px!important','font-size:13px!important',
+ 'gap:9px!important','--layout-tasksView-navGap:11px','--layout-tasksView-moduleGap:8px','margin-bottom:var(--layout-tasksView-navGap)!important','margin-bottom:var(--layout-tasksView-moduleGap)!important']){
+ assert.ok(compactNav.includes(token),'manual page heading and toolbar settings must generate CSS: '+token);
 }
-assert.ok(f.spacingCSS({...compactBuiltin,'spacing.desktop.global.moduleGap':5},'desktop','tasksView').includes(compactNavHeight),'custom values keep the compact baseline');
+const compactFiles=f.spacingCSS({
+ ...compactBuiltin,
+ 'spacing.desktop.filesView.headingActionHeight':39,
+ 'spacing.desktop.filesView.headingActionPadX':13,
+ 'spacing.desktop.filesView.headingActionFontSize':12.5,
+ 'spacing.desktop.filesView.toolbarGap':7
+},'desktop','filesView');
+assert.ok(!compactFiles.includes('min-height:38px!important'),
+ 'file management compact layout must not override manually selected action dimensions');
+assert.ok(compactFiles.includes('height:39px!important')&&compactFiles.includes('padding-inline:13px!important')&&compactFiles.includes('font-size:12.5px!important'),
+ 'file management action controls must honor manual dimensions');
+const compactTerminal=f.spacingCSS({
+ ...compactBuiltin,
+ 'spacing.desktop.terminalHosts.headingActionHeight':40,
+ 'spacing.desktop.terminalHosts.toolbarGap':10
+},'desktop','terminalHosts');
+assert.ok(compactTerminal.includes('height:40px!important')&&compactTerminal.includes('gap:10px!important'),
+ 'terminal navigation must honor manual dimensions');
 console.log('compact module navigation regression passed');
