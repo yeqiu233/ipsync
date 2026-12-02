@@ -158,13 +158,13 @@ function spacingBuiltinGlobalMatches(values,mode){
 }
 function spacingDetectedBuiltin(values){return 'compact';}
 function spacingGlobalSnapshot(values){
- return Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
+ return Object.fromEntries(Object.entries(values).filter(([k,v])=>k.startsWith('spacing.desktop.')&&v!==null&&spacingScalarValid(k,v,true)));
 }
 function spacingGlobalApply(values,snapshot){
- if(!spacingValid(spacingGlobalProfileKey(1),snapshot)||snapshot===null)throw Error('全局布局方案无效');
- // Restore the entire layout (both devices), including removing overrides absent from the snapshot.
+ if(!spacingValid(spacingGlobalProfileKey(1),snapshot)||snapshot===null)throw Error('手动全局布局无效');
+ // Replace every active desktop layout override in one operation; saved per-scope profiles remain untouched.
  const {name,...layout}=snapshot;
-  return {...Object.fromEntries(Object.keys(spacingGlobalSnapshot(values)).map(k=>[k,null])),...layout};
+ return {...Object.fromEntries(Object.keys(spacingGlobalSnapshot(values)).map(k=>[k,null])),...layout};
 }
 function spacingPageSnapshot(values,device,scope){
  return Object.fromEntries(spacingPages[scope].fields.map(f=>[f,spacingResolved(values,device,scope,f).value]).filter(([,v])=>v!==null));
@@ -192,7 +192,7 @@ function spacingResolved(values,device,scope,field){
 const spacingStorage='ipsync.spacing.v1';
 function spacingRead(){try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(spacingStorage)||'{}')).filter(([k,v])=>spacingValid(k,v)));}catch(_){return {};}}
 function spacingAccept(values){localStorage.setItem(spacingStorage,JSON.stringify(Object.fromEntries(Object.entries(values).filter(([k,v])=>spacingValid(k,v)&&v!==null))));}
-let spacingDevice='desktop',spacingScope='overview',spacingEditMode='spacing',spacingStyle=null,spacingSaveStatus=null;
+let spacingDevice='desktop',spacingScope='global',spacingEditMode='spacing',spacingStyle=null,spacingSaveStatus=null;
 function spacingActiveScope(){
  if(activeView==='overview')return document.getElementById('qualityStatusModule').hidden?'overview':'quality';
  if(activeView==='settings')return 'setting'+activeSetting[0].toUpperCase()+activeSetting.slice(1);
@@ -245,12 +245,10 @@ function spacingCSS(values,device,scope){
  function layoutValue(field,owner=scope){return spacingResolved(values,device,owner,field).value;}
  function rule(sel,style){rules.push(scoped+sel+'{'+style+'}');}
  function geometry(sel,owner=scope,work=false){
-  const width=layoutValue('moduleWidth',owner),height=layoutValue(work?'workHeight':'moduleMinHeight',owner);
+  const width=layoutValue('moduleWidth',owner),height=layoutValue('moduleMinHeight',owner),workHeight=layoutValue('workHeight',owner);
   if(width!==null)rule(sel,'width:'+width+'%!important;min-width:min(100%,320px)!important;max-width:100%!important;box-sizing:border-box;align-self:center;justify-self:center;margin-inline:auto!important');
-  if(height>0){
-   if(work)rule(sel,'flex:0 1 '+height+'px!important;max-height:'+height+'px!important;min-height:0!important;overflow:auto');
-   else rule(sel,'min-height:'+height+'px!important;box-sizing:border-box;align-content:start');
-  }
+  if(height>0)rule(sel,'min-height:'+height+'px!important;box-sizing:border-box;align-content:start');
+  if(work&&workHeight>0)rule(sel,'flex:0 1 '+workHeight+'px!important;max-height:'+workHeight+'px!important;min-height:0!important;overflow:auto');
  }
  function minimum(sel,field,owner=scope){const value=layoutValue(field,owner);if(value>0)rule(sel,'min-height:'+value+'px!important;box-sizing:border-box');}
  function rowMinimum(sel,owner=scope){const value=layoutValue('rowMinHeight',owner);if(value>0)rule(sel,'height:auto!important;min-height:'+value+'px!important');}
@@ -380,43 +378,80 @@ function spacingCSS(values,device,scope){
   }
   px(sel+' .pill','font-size','headingBadgeFontSize',owner);px(sel+' .pill','padding-inline','headingBadgePadX',owner);px(sel+' .pill','padding-block','headingBadgePadY',owner);
  }
- function applyCard(sel,owner=scope){px(sel,'padding-inline','cardPaddingX',owner);px(sel,'padding-block','cardPaddingY',owner);px(sel,'border-radius','cardRadius',owner);px(sel,'border-width','cardBorderWidth',owner);}
- function applyTableHead(sel,owner=scope){px(sel,'min-height','tableHeadHeight',owner);px(sel,'padding-inline','tableHeadPadX',owner);px(sel,'padding-block','tableHeadPadY',owner);px(sel,'font-size','tableHeadFontSize',owner);}
+ function applyCard(sel,owner=scope){
+  px(sel,'padding-inline','cardPaddingX',owner);px(sel,'padding-block','cardPaddingY',owner);px(sel,'border-radius','cardRadius',owner);px(sel,'border-width','cardBorderWidth',owner);
+  rule(sel,'border-style:solid!important');
+ }
+ function applyTableHead(sel,owner=scope){
+  px(sel,'min-height','tableHeadHeight',owner);px(sel,'height','tableHeadHeight',owner);px(sel,'padding-inline','tableHeadPadX',owner);px(sel,'padding-block','tableHeadPadY',owner);px(sel,'font-size','tableHeadFontSize',owner);
+  px(sel+' th','height','tableHeadHeight',owner);px(sel+' th','padding-inline','tableHeadPadX',owner);px(sel+' th','padding-block','tableHeadPadY',owner);px(sel+' th','font-size','tableHeadFontSize',owner);
+ }
  function applyRows(sel,owner=scope){
-  px(sel,'min-height','rowMinHeight',owner);px(sel,'padding-inline','rowPadX',owner);px(sel,'padding-block','rowPadY',owner);px(sel,'border-radius','rowRadius',owner);px(sel,'border-width','rowBorderWidth',owner);
+  px(sel,'min-height','rowMinHeight',owner);px(sel,'padding-inline','rowPadX',owner);px(sel,'padding-block','rowPadY',owner);px(sel,'border-radius','rowRadius',owner);px(sel,'border-width','rowBorderWidth',owner);rule(sel,'border-style:solid!important');
   px(sel+' .stateName strong','font-size','rowTitleSize',owner);px(sel+' .stateName p','font-size','rowDescSize',owner);px(sel+' .ipMetric strong','font-size','rowMetricSize',owner);
   px(sel+' .taskIcon','width','rowIconSize',owner);px(sel+' .taskIcon','height','rowIconSize',owner);
   px(sel+' .actions','gap','rowActionGap',owner);px(sel+' .actions button','height','rowActionHeight',owner);px(sel+' .actions button','min-height','rowActionHeight',owner);px(sel+' .actions button','padding-inline','rowActionPadX',owner);
  }
+ function applyTableRows(sel,owner=scope){
+  px(sel,'height','rowMinHeight',owner);px(sel+' td','padding-inline','rowPadX',owner);px(sel+' td','padding-block','rowPadY',owner);px(sel+' td','border-radius','rowRadius',owner);
+  px(sel+' td','border-width','rowBorderWidth',owner);px(sel+' td','font-size','rowDescSize',owner);px(sel+' td strong','font-size','rowTitleSize',owner);
+  px(sel+' td .ipMetric strong','font-size','rowMetricSize',owner);px(sel+' button','height','rowActionHeight',owner);px(sel+' button','min-height','rowActionHeight',owner);
+  px(sel+' button','padding-inline','rowActionPadX',owner);px(sel+' .actions','gap','rowActionGap',owner);rule(sel+' td','border-style:solid!important');
+ }
+ function applyToolbar(sel,owner=scope){
+  px(sel,'min-height','headingMinHeight',owner);px(sel,'padding-inline','headingPadX',owner);px(sel,'padding-block','headingPadY',owner);px(sel,'gap','headingActionGap',owner);
+  px(sel+' :is(button,select)','height','headingActionHeight',owner);px(sel+' :is(button,select)','min-height','headingActionHeight',owner);
+  px(sel+' :is(button,select)','padding-inline','headingActionPadX',owner);px(sel+' :is(button,select)','font-size','headingActionFontSize',owner);
+ }
+ function applyQualityRankRows(sel,owner=scope){
+  px(sel,'min-height','rowMinHeight',owner);px(sel,'padding-inline','rowPadX',owner);px(sel,'padding-block','rowPadY',owner);px(sel,'border-radius','rowRadius',owner);px(sel,'border-width','rowBorderWidth',owner);rule(sel,'border-style:solid!important');
+  px(sel+' .qualityRankName','font-size','rowTitleSize',owner);px(sel+' .qualityRankShare','font-size','rowDescSize',owner);px(sel+' .qualityRankCount','font-size','rowMetricSize',owner);
+  px(sel+' .qualityRankNumber','width','rowIconSize',owner);px(sel+' .qualityRankNumber','height','rowIconSize',owner);
+  px(sel+' .qualityRankActions','gap','rowActionGap',owner);px(sel+' .qualityRankActions button','height','rowActionHeight',owner);px(sel+' .qualityRankActions button','min-height','rowActionHeight',owner);px(sel+' .qualityRankActions button','padding-inline','rowActionPadX',owner);
+ }
  function applyTaskCards(list,owner=scope){
-  const cardsSel=list+' > .task';
-  px(cardsSel,'min-height','taskCardMinHeight',owner);px(cardsSel,'border-radius','taskCardRadius',owner);px(cardsSel,'border-width','taskCardBorderWidth',owner);
+  const cardsSel=list+' > .task',metrics=cardsSel+' .taskCardMetrics';
+  px(cardsSel,'min-height','taskCardMinHeight',owner);px(cardsSel,'border-radius','taskCardRadius',owner);px(cardsSel,'border-width','taskCardBorderWidth',owner);rule(cardsSel,'border-style:solid!important');
+  applyCard(metrics,owner);minimum(metrics,'cardMinHeight',owner);
   px(cardsSel+' .taskHead','min-height','taskHeadMinHeight',owner);px(cardsSel+' .taskHead','padding-inline','taskHeadPadX',owner);px(cardsSel+' .taskHead','padding-block','taskHeadPadY',owner);
   px(cardsSel+' .taskIdentity strong','font-size','taskHeadTitleSize',owner);px(cardsSel+' .taskIdentity small','font-size','taskHeadDescSize',owner);
   px(cardsSel+' .taskHead .actions','gap','taskHeadActionGap',owner);px(cardsSel+' .taskHead .actions button','height','taskHeadActionHeight',owner);px(cardsSel+' .taskHead .actions button','min-height','taskHeadActionHeight',owner);
-  px(cardsSel+' .taskBody','padding-inline','taskBodyPadX',owner);px(cardsSel+' .taskBody','padding-block','taskBodyPadY',owner);
-  px(cardsSel+' .taskCardDetails','padding-inline','taskBodyPadX',owner);px(cardsSel+' .taskCardDetails','padding-block','taskBodyPadY',owner);
+  px(cardsSel+' .taskBody','padding-inline','taskBodyPadX',owner);px(cardsSel+' .taskBody','padding-block','taskBodyPadY',owner);rule(cardsSel+' .taskCardDetails','padding:0!important');
   px(cardsSel+' .taskCardInfo','gap','taskInfoGap',owner);px(cardsSel+' .taskCardPair small','font-size','taskInfoLabelSize',owner);px(cardsSel+' .taskCardPair > span','font-size','taskInfoValueSize',owner);
-  px(cardsSel+' .taskCardRun','gap','taskRunGap',owner);px(cardsSel+' .taskCardRun','font-size','taskStatusSize',owner);
-  px(cardsSel+' .taskCardMetrics','gap','taskMetricGap',owner);px(cardsSel+' .taskCardMetrics .ipMetric > span','font-size','taskMetricLabelSize',owner);px(cardsSel+' .taskCardMetrics .ipMetric > strong','font-size','taskMetricValueSize',owner);
+  px(cardsSel+' .taskCardRun','gap','taskRunGap',owner);px(cardsSel+' .taskCardRun > span','font-size','taskStatusSize',owner);
+  px(metrics,'gap','taskMetricGap',owner);px(metrics+' .ipMetricLabel','font-size','taskMetricLabelSize',owner);px(metrics+' .ipMetric > strong','font-size','taskMetricValueSize',owner);
   px(cardsSel+' .taskCardFooter','padding-inline','taskFooterPadX',owner);px(cardsSel+' .taskCardFooter','padding-block','taskFooterPadY',owner);px(cardsSel+' .taskCardFooter','gap','taskFooterActionGap',owner);
   px(cardsSel+' .taskCardFooter button','height','taskFooterActionHeight',owner);px(cardsSel+' .taskCardFooter button','min-height','taskFooterActionHeight',owner);px(cardsSel+' .taskCardFooter button','padding-inline','taskFooterActionPadX',owner);px(cardsSel+' .taskCardFooter button','font-size','taskFooterActionFontSize',owner);
  }
  if(scope==='overview'){
-  applyFrame(' #statusPanel','overview');applyCard(' > .metrics > .metric','overviewMetrics');
+  applyHeading(' > .pageHead','overview');applyFrame(' #statusPanel','overview');applyCard(' > .metrics > .metric','overviewMetrics');geometry(' #statusPanel','overview');
   for(const [id,owner,group,list] of [['#syncStatusModule','overviewSync','#syncStatusGroup','#statusList'],['#dnsStatusModule','overviewDns','#dnsStatusGroup','#dnsStatusList']]){
    applyFrame(' '+id,owner);applyHeading(' '+id+' .moduleHeading',owner);applyTableHead(' '+group+' .tableHead',owner);applyRows(' '+list+' > .stateRow',owner);
   }
  }else if(scope==='quality'){
-  applyFrame(' #qualityStatusModule','quality');applyHeading(' #qualityStatusModule .moduleHeading','quality');applyCard(' #qualityStatusModule .qualityMetric','qualityMetrics');applyCard(' #qualityStatusModule .qualityRankRow','qualityRank');
+  applyHeading(' > .pageHead','quality');applyFrame(' #qualityStatusModule','quality');applyHeading(' #qualityStatusModule .moduleHeading','quality');
+  applyCard(' #qualityStatusModule .qualityMetric','qualityMetrics');applyQualityRankRows(' #qualityStatusModule .qualityRankRow','qualityRank');
+  applyFrame(' #qualityStatusModule .qualityToolbar','qualityToolbar');applyToolbar(' #qualityStatusModule .qualityToolbar','qualityToolbar');
+  geometry(' #qualityStatusModule','quality');geometry(' #qualityStatusModule .qualityToolbar','qualityToolbar');
  }else if(scope==='overviewMetrics'){applyCard(' > .metrics > .metric',scope);
- }else if(scope==='tasksView'||scope==='dnsView'){applyTaskCards(scope==='tasksView'?' #tasks':' #dnsTasks',scope);
+ }else if(scope==='tasksView'||scope==='dnsView'){
+  applyHeading(' > .pageHead',scope);const list=scope==='tasksView'?' #tasks':' #dnsTasks';applyFrame(list,scope);applyTaskCards(list,scope);
  }else if(scope==='filesView'){
-  applyFrame(' #fmDesktop',scope);applyFrame(' #fmStorageHost',scope);applyFrame(' #fmDock',scope);applyTableHead(' .fmWindow .fmTable thead',scope);
- }else if(scope.startsWith('terminal')){applyFrame(' #termMain',scope);applyFrame(' #termAux',scope);applyFrame(' #serverPanel',scope);
- }else if(scope.startsWith('unified')){applyFrame(' > .unifiedPanel',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
- }else if(scope.startsWith('setting')){applyHeading(' .settingsPanel > .heading',scope);applyFrame(' .settingsPanel',scope);applyCard(' .configCard',scope);
- }else if(scope==='logsView'){applyFrame(' .logManagement',scope);applyTableHead(' .logDataTable thead',scope);}
+  applyHeading(' > .pageHead',scope);applyFrame(' #fmDesktop',scope);applyFrame(' #fmStorageHost',scope);applyFrame(' #fmDock',scope);
+  applyTableHead(' .fmWindow .fmTable thead',scope);applyTableRows(' .fmWindow .fmTable tbody tr',scope);
+ }else if(scope.startsWith('terminal')){
+  applyHeading(' > .pageHead',scope);applyFrame(' #termMain',scope);applyFrame(' #termAux',scope);applyFrame(' #serverPanel',scope);
+  if(scope==='terminalHosts'){applyTableHead(' #serverPanel .termHostTableWrap thead',scope);applyTableRows(' #serverPanel .termHostTableWrap tbody tr',scope);}
+  else if(scope==='terminalCommands'){applyTableHead(' #termAux .termHostTableWrap thead',scope);applyTableRows(' #termAux .termHostTableWrap tbody tr',scope);}
+  else if(scope==='terminalSettings')applyCard(' #termAux .terminalSettingsCard',scope);
+ }else if(scope.startsWith('unified')){
+  applyHeading(' > .pageHead',scope);applyFrame(' > .unifiedPanel',scope);applyToolbar(' .unifiedToolbar',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
+ }else if(scope.startsWith('setting')){
+  applyHeading(' > .pageHead',scope);applyHeading(' .settingsPanel > .heading',scope);applyFrame(' .settingsPanel',scope);applyCard(' .configCard',scope);
+ }else if(scope==='logsView'){
+  applyHeading(' > .pageHead',scope);applyFrame(' .logManagement',scope);applyToolbar(' .logToolbar',scope);
+  applyTableHead(' .logDataTable thead',scope);applyTableRows(' .logDataTable tbody tr',scope);
+ }
  // Geometry is scoped to the active main page, never dialogs.
  if(scope==='overview'){
   geometry(' > .metrics','overviewMetrics');
@@ -491,19 +526,20 @@ function spacingMigrateCompactSidebar(){
  return Object.keys(changes).length;
 }
 function spacingEnsureCompactDefault(){
- const values=spacingRead(),snapshot=spacingBuiltinSnapshot('compact'),changes={};
+ const values=spacingRead(),full=spacingBuiltinSnapshot('compact'),base=Object.fromEntries(Object.entries(full).filter(([key])=>key.startsWith('spacing.desktop.global.'))),changes={};
  const legacyMode=['standard','relaxed'].find(mode=>spacingBuiltinGlobalMatches(values,mode))||null;
- const legacySnapshot=legacyMode?spacingBuiltinSnapshot(legacyMode):null;
- for(const [key,value] of Object.entries(snapshot)){
-  if(!key.startsWith('spacing.desktop.'))continue;
-  const inheritedLegacy=legacySnapshot&&Object.hasOwn(values,key)&&values[key]===legacySnapshot[key];
-  if(!Object.hasOwn(values,key)||key.startsWith('spacing.desktop.global.')&&legacyMode||inheritedLegacy)changes[key]=value;
+ const legacy=spacingBuiltinSnapshot(legacyMode||'compact');
+ // Only the base profile is seeded. Every page and module inherits it until the user creates an explicit override.
+ for(const [key,value] of Object.entries(base)){
+  const inheritedLegacy=legacyMode&&Object.hasOwn(values,key)&&values[key]===legacy[key];
+  if(!Object.hasOwn(values,key)||inheritedLegacy)changes[key]=value;
  }
- for(const key of Object.keys(values)){
+ for(const [key,value] of Object.entries(values)){
+  if(key.startsWith('spacing.mobile.')){changes[key]=null;continue;}
+  // Remove old generated per-page defaults so these pages truly inherit the single global base.
+  if(key.startsWith('spacing.desktop.')&&!key.startsWith('spacing.desktop.global.')&&Object.hasOwn(legacy,key)&&value===legacy[key])changes[key]=null;
   const slot=key.slice(key.lastIndexOf('.')+1);
-  if(key.startsWith('spacing.mobile.')||
-     key.startsWith('spacing.globalPreset.')&&['1','2','3'].includes(slot)||
-     key.startsWith('spacing.pagePreset.mobile.')||
+  if(key.startsWith('spacing.pagePreset.mobile.')||
      key.startsWith('spacing.pagePreset.desktop.global.')&&['1','2','3'].includes(slot))changes[key]=null;
  }
  if(Object.keys(changes).length)spacingSave(changes);
@@ -586,12 +622,8 @@ function renderSpacingPreferences(){
  const fields=spacingPages[spacingScope].fields,visibleFields=fields.filter(f=>Object.hasOwn(moduleFields,f)===(spacingEditMode==='module')),key=f=>spacingKey(spacingDevice,spacingScope,f);
  const update=changes=>{spacingSave(changes);renderSpacingPreferences();};
  const toolbar=el('div',undefined,'spacingFieldToolbar'),density=el('div',undefined,'spacingDensity');
- if(spacingEditMode==='spacing'){
-  density.append(el('span','快速预设','spacingControlLabel'));
-  const choices=el('div',undefined,'spacingSegmented');
-  for(const [mode,label] of [['compact','紧凑'],['standard','标准'],['relaxed','宽松']])choices.append(button(label,()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),spacingPreset(mode,f)]))),'spacingSegment'));
-  density.append(choices);
- }else density.append(el('p','固定布局：列数按设置值执行，不会随窗口宽度自动增减；0 表示使用固定默认列数。','muted'));
+ if(spacingEditMode==='spacing')density.append(el('p','基础参数由所有页面统一继承；单独调整的页面或模块会覆盖对应参数。','muted'));
+ else density.append(el('p','列数按手动设置固定执行，不随窗口宽度自动增减；0 表示使用固定默认列数。','muted'));
  const reset=button(spacingEditMode==='module'?'恢复模块布局':'恢复当前间距',()=>update(Object.fromEntries(visibleFields.map(f=>[key(f),null]))),'spacingQuietButton');reset.prepend(spacingGlyph('reset'));reset.disabled=!visibleFields.length;
  toolbar.append(density,reset);
  const editor=el('div',undefined,'spacingEditorGrid'),left=el('div',undefined,'spacingEditorControls'),list=el('div',undefined,'spacingFields'),preview=el('aside',undefined,'spacingPreview');
@@ -602,12 +634,12 @@ function renderSpacingPreferences(){
  function drawPreview(){realPreview.update({...spacingRead(),...draft});}
  function addField(f,container){
   const [name,min,max,ref]=spacingFields[f],row=el('div',undefined,'spacingField'),meta=el('div',undefined,'spacingFieldMeta'),label=el('span',name,'spacingFieldName'),range=el('input'),number=el('input'),hint=el('small',undefined,'spacingFieldHint'),valueBox=el('div',undefined,'spacingValueBox'),unit=moduleFields[f]?.[4]||'px';
-  range.type='range';range.min=min;range.max=max;range.step=1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=spacingIntegerFields.has(f)?1:0.1;number.setAttribute('aria-label',name+' '+unit);valueBox.append(number,el('span',unit));
+  range.type='range';range.min=min;range.max=max;range.step=spacingIntegerFields.has(f)?1:0.1;range.setAttribute('aria-label',name+'滑块');number.type='number';number.min=min;number.max=max;number.step=spacingIntegerFields.has(f)?1:0.1;number.setAttribute('aria-label',name+' '+unit);valueBox.append(number,el('span',unit));
   function paintRange(){range.style.setProperty('--range-fill',((Number(range.value)-min)/(max-min)*100)+'%');}
   const inherit=button('继承',()=>{delete draft[key(f)];spacingSave({[key(f)]:null});show();drawPreview();},'spacingInheritButton');inherit.title='取消独立设置并继承上级或原样式';
   function show(){
    const values=spacingRead(),own=values[key(f)],r=spacingResolved(values,spacingDevice,spacingScope,f),custom=own!==null&&own!==undefined;
-   const current=r.value??ref;range.value=String(Math.round(current));number.value=String(Number(Number(current).toFixed(1)));paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
+   const current=r.value??ref;range.value=String(Number(Number(current).toFixed(1)));number.value=String(Number(Number(current).toFixed(1)));paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
    hint.textContent=custom?'独立设置':r.value!==null?'继承 '+spacingPages[r.source].label.trim():'原样式 · 参考值';
   }
   function save(n){const integer=spacingIntegerFields.has(f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){delete draft[key(f)];show();spacingRefresh(draft);drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}delete draft[key(f)];spacingSave({[key(f)]:n});show();drawPreview();}
