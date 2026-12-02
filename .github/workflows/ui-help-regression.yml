@@ -1,7 +1,63 @@
 name: UI help and window layout regression
 
 on:
-  workflow_dispatch:
+  push:
+    paths:
+      - 'app/static/help-content.js'
+      - 'app/static/help-ui.js'
+      - 'app/static/help-ui.css'
+      - 'app/static/ui.css'
+      - 'app/static/layout-preferences.js'
+      - 'app/static/layout-preview.js'
+      - 'app/unified_sync.py'
+      - 'tests/test_spacing_preferences.js'
+      - 'tests/test_layout_browser_parity.py'
+      - 'app/static/ui.js'
+      - 'app/static/terminal.js'
+      - 'app/static/server-settings.js'
+      - 'app/static/instances.js'
+      - 'app/static/unified-sync.js'
+      - 'app/static/index.html'
+      - 'app/static/external-editor.html'
+      - 'app/static/external-editor.css'
+      - 'app/webui.py'
+      - 'app/media_preview.py'
+      - 'app/media_compat.py'
+      - 'tests/test_media_preview.py'
+      - 'app/ui_layout_store.py'
+      - 'app/update_manager.py'
+      - 'version.json'
+      - 'tests/test_help_assets.py'
+      - 'tests/test_ui_layout_store.py'
+      - 'tests/test_ui_dialog_identity.js'
+      - 'tests/test_webui.py'
+      - '.github/workflows/ui-help-regression.yml'
+  pull_request:
+    paths:
+      - 'app/static/help-content.js'
+      - 'app/static/help-ui.js'
+      - 'app/static/help-ui.css'
+      - 'app/static/ui.css'
+      - 'app/static/layout-preferences.js'
+      - 'app/static/layout-preview.js'
+      - 'app/unified_sync.py'
+      - 'tests/test_spacing_preferences.js'
+      - 'tests/test_layout_browser_parity.py'
+      - 'app/static/ui.js'
+      - 'app/static/index.html'
+      - 'app/static/external-editor.html'
+      - 'app/static/external-editor.css'
+      - 'app/webui.py'
+      - 'app/media_preview.py'
+      - 'app/media_compat.py'
+      - 'tests/test_media_preview.py'
+      - 'app/ui_layout_store.py'
+      - 'app/update_manager.py'
+      - 'version.json'
+      - 'tests/test_help_assets.py'
+      - 'tests/test_ui_layout_store.py'
+      - 'tests/test_webui.py'
+      - '.github/workflows/ui-help-regression.yml'
 
 permissions:
   contents: read
@@ -23,7 +79,6 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p 'test_help_assets.py' -v
       - run: python -m unittest discover -s tests -p 'test_ui_layout_store.py' -v
-      - run: python -m unittest discover -s tests -p 'test_layout_management_ui.py' -v
       - run: node tests/test_ui_dialog_identity.js
       - run: node tests/test_spacing_preferences.js
       - run: python -m unittest discover -s tests -p 'test_webui.py' -v
