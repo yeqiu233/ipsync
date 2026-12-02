@@ -46,6 +46,30 @@ class ReleaseVersionConsistencyTests(unittest.TestCase):
         self.assertIn("app/webui.py", source)
         self.assertIn("version.json", source)
 
+    def test_release_is_newer_than_the_1_13_41_installed_base(self):
+        manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
+        version_tuple = tuple(int(part) for part in manifest["version"].split("."))
+        self.assertGreater(version_tuple, (1, 13, 41), "release must upgrade existing 1.13.41 installations")
+
+    def test_host_updater_checks_manifest_and_staged_source_versions(self):
+        source = (ROOT / "updater" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn("version(self.git('show', sha+':app/webui.py').decode()) != target", source)
+        self.assertIn("version((folder/'app/webui.py').read_text())!=target", source)
+
+    def test_host_updater_refuses_equal_or_older_versions(self):
+        from updater.agent import Agent
+
+        updater = Agent.__new__(Agent)
+        updater.current = lambda: "1.13.42"
+        reports = []
+        updater.report = lambda **fields: reports.append(fields)
+
+        updater.install("0" * 40, "1.13.41")
+        updater.install("0" * 40, "1.13.42")
+
+        self.assertEqual([entry["phase"] for entry in reports], ["ready", "ready"])
+        self.assertTrue(all(entry["current"] == "1.13.42" for entry in reports))
+
 
 if __name__ == "__main__":
     unittest.main()
