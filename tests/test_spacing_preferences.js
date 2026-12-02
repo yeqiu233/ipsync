@@ -57,6 +57,7 @@ assert.ok(settingsManual.includes('.monitorTopGrid{')&&settingsManual.includes('
 assert.ok(settingsManual.includes(':is(.systemPrefCard,.configCard,.monitorSettingsCard')&&settingsManual.includes('padding-inline:22px!important'),'all settings card families must receive manual horizontal padding');
 assert.ok(settingsManual.includes('border-radius:14px!important')&&settingsManual.includes('border-width:2px!important'),'settings card radius and border controls must apply');
 assert.ok(settingsManual.includes(':is(h2,h3){font-size:18px!important}'),'settings heading controls must include h3 headings');
+assert.ok(settingsManual.includes('body[data-spacing-active]:has(#settings:not([hidden]))'),'settings child scopes must inherit the settings root');
 console.log('spacing preferences regression passed');
 
 const compactBuiltin=f.spacingBuiltinSnapshot('compact'),standardBuiltin=f.spacingBuiltinSnapshot('standard'),relaxedBuiltin=f.spacingBuiltinSnapshot('relaxed');
@@ -321,6 +322,8 @@ assert.deepEqual(previewFns.layoutPreviewChromeViewport({width:2560,height:1440}
 assert.equal(previewFns.layoutPreviewChromeViewport({}, {}, {}),null);
 assert.equal(previewFns.layoutPreviewTarget('overviewSync'),'overview');
 assert.equal(previewFns.layoutPreviewTarget('qualityRank'),'quality');
+assert.equal(previewFns.layoutPreviewTarget('settingMonitor'),'settingMonitor');
+assert.equal(previewFns.layoutPreviewTarget('settingLayout'),'settingLayout');
 assert.equal(previewFns.layoutPreviewTarget('global','dnsView'),'dnsView');
 assert.equal(previewFns.layoutPreviewTarget('sidebar','settingEditor'),'settingEditor');
 assert.equal(previewFns.layoutPreviewTarget('terminalView'),'terminalMain');
