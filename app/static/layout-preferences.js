@@ -266,12 +266,6 @@ function spacingCSS(values,device,scope){
   if(template!==null){
    rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+columnGap+'px!important;row-gap:'+rowGap+'px!important;align-items:stretch;min-width:0');
    if(width>0)rule(items,'min-width:'+width+'px!important');
-  }else if(customColumnGap!==null||customRowGap!==null){
-   // Preserve the page's existing fixed columns while still applying manually selected gaps.
-   rule(sel,'column-gap:'+columnGap+'px!important;row-gap:'+rowGap+'px!important');
-  }
-  if(template!==null){
-
    if(options.resetPlacement)rule(items,'grid-column:auto!important;grid-row:auto!important');
    if(options.tasks){
     rule(items,'display:flex!important;flex-direction:column!important;min-width:0;overflow-wrap:anywhere');
@@ -279,6 +273,9 @@ function spacingCSS(values,device,scope){
     rule(items+' .taskCardDetails','display:flex!important;flex-direction:column!important;align-items:stretch!important');
     rule(items+' .taskCardFooter','border-left:0!important;border-top:1px solid var(--line)!important');
    }
+  }else if(customColumnGap!==null||customRowGap!==null){
+   // Preserve the page's existing fixed columns while still applying manually selected gaps.
+   rule(sel,'column-gap:'+columnGap+'px!important;row-gap:'+rowGap+'px!important');
   }
   if(!options.moduleGrid)minimum(items,'cardMinHeight',owner);
  }
