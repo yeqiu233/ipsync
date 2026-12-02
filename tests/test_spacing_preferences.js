@@ -411,3 +411,21 @@ for(const mode of ['standard','relaxed']){
 }
 assert.ok(f.spacingCSS({...compactBuiltin,'spacing.desktop.global.moduleGap':5},'desktop','tasksView').includes(compactNavHeight),'custom values keep the compact baseline');
 console.log('compact module navigation regression passed');
+
+const allControls=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingCSS,spacingEditableFields,spacingPages,spacingFields,spacingFieldChanges,spacingValid};')(()=>({matches:false}));
+let checkedControls=0;
+for(const device of ['desktop','mobile'])for(const [scope,definition] of Object.entries(allControls.spacingPages)){
+ if(scope.startsWith('preset'))continue;
+ const targets=Object.entries(allControls.spacingPages).filter(([k,p])=>p.root&&!['settings','terminalView'].includes(k)).map(([k])=>k).filter(k=>{
+  if(scope==='global'||scope==='sidebar'||scope===k)return true;
+  for(let a=k;a;a=allControls.spacingPages[a]?.parent)if(a===scope)return true;
+  return scope.startsWith('overview')&&k==='overview'||scope.startsWith('quality')&&k==='quality';
+ });
+ for(const field of allControls.spacingEditableFields(scope,device)){
+  const [,lo,hi]=allControls.spacingFields[field],low=allControls.spacingFieldChanges({},device,scope,field,lo),high=allControls.spacingFieldChanges({},device,scope,field,hi);
+  assert.ok(Object.entries({...low,...high}).every(([k,v])=>allControls.spacingValid(k,v)),device+'/'+scope+'/'+field+' validation');
+  assert.ok(targets.some(target=>allControls.spacingCSS(low,device,target)!==allControls.spacingCSS(high,device,target)),device+'/'+scope+'/'+field+' does not change generated rules');
+  checkedControls++;
+ }
+}
+console.log('Per-control rule mutation audit passed: '+checkedControls+' device/scope/field combinations');

@@ -1318,8 +1318,8 @@ function renderQuality(){
   if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));
 }
 
-function rankCapacity(width,height,total,mobile=false,gap=0,requestedColumns=0,requestedRowHeight=0){
-  const desired=Math.max(1,Math.min(4,Number(requestedColumns)||(mobile?1:2))),columns=mobile?Math.min(desired,Math.max(1,Math.floor((width+gap)/(250+gap)))):desired,rows=10,minRowHeight=requestedRowHeight>0?requestedRowHeight:(mobile?46:54);
+function rankCapacity(width,height,total,mobile=false,gap=0,requestedColumns=0,requestedRowHeight=null,columnGap=gap){
+  const desired=Math.max(1,Math.min(4,Number(requestedColumns)||(mobile?1:2))),columns=mobile?Math.min(desired,Math.max(1,Math.floor((width+columnGap)/(250+columnGap)))):desired,rows=10,minRowHeight=requestedRowHeight==null?(mobile?46:54):Math.max(0,requestedRowHeight);
   const rowHeight=Math.max(minRowHeight,(height-(rows-1)*gap)/rows);
   return {columns,rows,size:columns*rows,rowHeight,gap};
 }

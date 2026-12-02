@@ -140,6 +140,30 @@ def check_manual_layout(page):
     print("Actual computed CSS, zero, inheritance and global archive restoration passed")
 
 
+def check_control_effects(page):
+    page.set_viewport_size({"width": 1536, "height": 1000})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    result=page.evaluate("""() => {
+      window.activeView='tasksView';window.activeSetting='layout';
+      window.scheduleQualityRank=()=>{};window.queueDisplayPreferences=()=>{};
+      for(const n of document.querySelectorAll('main > .view'))n.hidden=n.id!=='tasksView';
+      const list=document.querySelector('#tasks');
+      list.innerHTML='<article class="task"><div class="taskHead"><div class="taskIdentity"><strong>测试任务</strong><small>说明</small></div><div class="actions"><button>设置</button></div></div><div class="taskCardDetails"><div class="taskCardInfo"><div class="taskCardPair"><small>标签</small><span>内容</span></div></div><div class="taskCardRun"><span class="tag">运行</span></div><div class="taskCardMetrics"><div class="ipMetric"><small>指标</small><strong>12</strong></div></div></div><div class="taskCardFooter"><button>执行</button></div></article><article class="task" hidden>隐藏任务</article>';
+      localStorage.removeItem(spacingStorage);spacingRefresh();
+      const css=(selector,property)=>getComputedStyle(document.querySelector(selector))[property];
+      const changes={'spacing.desktop.tasksView.cardColumns':0,'spacing.desktop.tasksView.taskHeadPadY':0,'spacing.desktop.tasksView.taskCardBorderWidth':3,'spacing.desktop.tasksView.taskMetricLabelSize':17,'spacing.desktop.tasksView.taskFooterActionHeight':41,'spacing.desktop.tasksView.taskCardMinHeight':350};
+      spacingSave(changes);
+      const saved=spacingRead();
+      spacingRefresh();
+      return {columns:css('#tasks','gridTemplateColumns').split(' ').length,hidden:css('#tasks > .task[hidden]','display'),head:css('#tasks .taskHead','paddingTop'),border:css('#tasks > .task','borderTopWidth'),label:css('#tasks .ipMetric small','fontSize'),button:css('#tasks .taskCardFooter button','height'),minimum:css('#tasks > .task','minHeight'),saved};
+    }""")
+    assert result["columns"] == 3 and result["hidden"] == "none", result
+    assert (result["head"],result["border"],result["label"],result["button"],result["minimum"]) == ("0px","3px","17px","41px","350px"), result
+    assert result["saved"]["spacing.desktop.tasksView.taskHeadPadY"] == 0, result
+    print("Task card computed styles, zero columns, hidden cards and saved parameters passed")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -174,6 +198,7 @@ def main():
         print(f"Chromium DOM/CSS parity passed: {total} page/viewport cases")
         check_canvas_resize(page)
         check_manual_layout(page)
+        check_control_effects(page)
         browser.close()
 
 if __name__=="__main__":

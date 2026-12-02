@@ -321,9 +321,10 @@ function layoutPreviewAppearance(){
 }
 // Shared geometry calculation for production and preview.
 function layoutQualityGeometry(doc,win,listing,grid,pager,values,mobile,total,height=win.innerHeight){
- const device=mobile?'mobile':'desktop',rowGap=Math.max(0,parseFloat(win.getComputedStyle(grid).rowGap)||0);
+ const device=mobile?'mobile':'desktop',style=win.getComputedStyle(grid),rowGap=Math.max(0,parseFloat(style.rowGap)||0),columnGap=Math.max(0,parseFloat(style.columnGap)||0);
  const requested=spacingResolved(values,device,'qualityRank','workHeight').value||0,actualHeight=requested||(mobile?Math.max(460,height-240):600);
- const capacity=rankCapacity(listing.clientWidth,actualHeight,total,mobile,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||(mobile?1:2),spacingResolved(values,device,'qualityRank','rowMinHeight').value||(mobile?46:54));
+ const availableWidth=Math.max(1,(grid.clientWidth||listing.clientWidth)-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0));
+ const capacity=rankCapacity(availableWidth,actualHeight,total,mobile,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||(mobile?1:2),spacingResolved(values,device,'qualityRank','rowMinHeight').value??(mobile?46:54),columnGap);
  return {capacity,rowGap,actualHeight,...rankSpacing(actualHeight,capacity)};
 }
 function layoutPreviewRank(doc,win,values,device,height,live){
