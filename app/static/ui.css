@@ -1550,7 +1550,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .fmLocalMoveDialog .fmExchangeList{height:clamp(120px,32dvh,300px)}
 .fmLocalMoveDialog .fmExchangeRow{grid-template-columns:minmax(0,1fr) auto}
 .fmLocalMoveDialog .fmExchangeRow>input[hidden]{display:none!important}
-@media not all{.fmExchangeGrid{grid-template-columns:1fr;gap:8px}.fmExchangePane{padding:9px;gap:6px}.fmExchangeList{height:clamp(110px,25dvh,240px)}.fmExchangeActions button{flex:1}.fmExchangePane input:not([type=checkbox]),.fmExchangePane select{font-size:calc(16px * var(--system-font-scale,1))}.fmExchangeRow{gap:4px}.fmExchangeRow .fmDocIcon{width:24px;height:24px}}
+@media not all{.fmExchangeGrid{grid-template-columns:1fr;gap:8px}.fmExchangePane{padding:9px;gap:6px}.fmExchangeList{height:240px}.fmExchangeActions button{flex:1}.fmExchangePane input:not([type=checkbox]),.fmExchangePane select{font-size:calc(16px * var(--system-font-scale,1))}.fmExchangeRow{gap:4px}.fmExchangeRow .fmDocIcon{width:24px;height:24px}}
 
 /* V1.10.41: keep the exchange pane counters clear of the operation status. */
 .fmExchangeDialog .fmExchangeGrid{flex:none;min-height:auto}
@@ -2255,7 +2255,7 @@ dialog.windowedDialog[open]>.externalEditorBody{min-height:0;min-width:0}
  .taskConfigCard.taskRunProtectionCard .taskRunSwitchGrid{grid-template-columns:minmax(0,1fr)}
 }
 
-/* V1.12.34 · intrinsic modal sizing; former default dimensions are auto-fit caps.
+/* V1.12.34 · intrinsic modal sizing; former default dimensions were viewport-adaptive caps.
    Explicit manual bounds still win because this only applies to unsized dialogs.
    The file text workspace already calculates its size from editor contents. */
 dialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace){
