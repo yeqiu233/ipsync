@@ -460,7 +460,7 @@ assert.ok(!compactNav.includes('height:28px!important')&&!compactNav.includes('m
  'compact layout must not hard-code navigation dimensions over manual settings');
 for(const token of ['min-height:42px!important','padding-inline:14px!important','padding-block:7px!important',
  'height:36px!important','min-height:36px!important','padding-inline:12px!important','font-size:13px!important',
- 'gap:9px!important','margin-bottom:11px!important','margin-bottom:8px!important']){
+ 'gap:9px!important','--layout-tasksView-navGap:11px','--layout-tasksView-moduleGap:8px','margin-bottom:var(--layout-tasksView-navGap)!important','margin-bottom:var(--layout-tasksView-moduleGap)!important']){
  assert.ok(compactNav.includes(token),'manual page heading and toolbar settings must generate CSS: '+token);
 }
 const compactFiles=f.spacingCSS({
