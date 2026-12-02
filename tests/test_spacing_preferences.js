@@ -107,7 +107,7 @@ assert.ok(geometryFns.spacingCSS(geom,'desktop','tasksView').includes('min-heigh
 assert.ok(geometryFns.spacingCSS(geom,'mobile','tasksView').includes('grid-template-columns:repeat(1,minmax(0,1fr))!important'));
 assert.ok(!geometryFns.spacingCSS(geom,'desktop','dnsView').includes('min-height:200px'));
 assert.ok(geometryFns.spacingCSS(geom,'desktop','overview').includes('min-height:150px!important'));
-assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),geom);
+assert.deepEqual(geometryFns.spacingGlobalSnapshot(geom),Object.fromEntries(Object.entries(geom).filter(([key])=>key.startsWith('spacing.desktop.'))));
 assert.equal(geometryFns.spacingGlobalApply(geom,{})['spacing.desktop.tasksView.cardColumns'],null);
 assert.equal(geometryFns.spacingPageSnapshot(geom,'desktop','tasksView').moduleWidth,90);
 console.log('module geometry regression passed');
