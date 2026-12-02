@@ -3,9 +3,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const source=fs.readFileSync(path.join(__dirname,'../app/static/layout-preferences.js'),'utf8');
 const f=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingFields,spacingPages,spacingValid,spacingResolved,spacingCSS,spacingBuiltinSnapshot,spacingBuiltinGlobalMatches,spacingDetectedBuiltin};')(()=>({matches:false}));
 const values={'spacing.desktop.global.moduleGap':4,'spacing.desktop.overview.rowGap':6,'spacing.desktop.overviewSync.rowGap':0,'spacing.mobile.overviewSync.rowGap':8};
-const compactDefaultCss=f.spacingCSS({},'desktop','overview');
-assert.ok(compactDefaultCss.includes('display:flex!important'),'compact navigation keeps its structural flow before persisted overrides load');
-assert.ok(!compactDefaultCss.includes('height:28px!important')&&!compactDefaultCss.includes('min-height:38px!important'),'default compact navigation does not hard-code dimensions over manual controls');
+const compactSpacingCss=f.spacingCSS({},'desktop','overview');
+assert.ok(compactSpacingCss.includes('display:flex!important'),'compact navigation keeps its structural flow before persisted overrides load');
+assert.ok(!compactSpacingCss.includes('height:28px!important')&&!compactDefaultCss.includes('min-height:38px!important'),'default compact navigation does not hard-code dimensions over manual controls');
 assert.equal(f.spacingResolved(values,'desktop','overviewSync','rowGap').value,0);
 assert.equal(f.spacingResolved({...values,'spacing.desktop.overviewSync.rowGap':null},'desktop','overviewSync','rowGap').value,6);
 assert.equal(f.spacingResolved(values,'mobile','overviewSync','rowGap').value,8);
