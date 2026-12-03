@@ -406,6 +406,16 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    put(' > :is(#fmStorageHost,#fmWindowActions)','margin-bottom','moduleGap');put(' > #fmDock','margin-top','moduleGap');
   }
   put(' > .pageHead','padding','cardPadding');put(' #fmStorageHost .fmStoragePanel','padding','cardPadding');put(' #fmDock','padding','cardPadding');
+  if(device==='desktop'){
+   // Match the expanded window actions bar; keep explicitly configured panel padding.
+   if(spacingResolved(values,device,scope,'cardPadding').builtin)rule(' #fmStorageHost .fmStoragePanel','padding:5px 8px!important');
+   rule(' #fmStorageHost [data-fm-id="fmConnections"]','padding:0!important;gap:5px!important;align-items:center!important');
+   rule(' #fmStorageHost .fmConnectionGroup','gap:4px!important;padding-right:5px!important');
+   rule(' #fmStorageHost .fmConnectionGroup:last-child','padding-right:0!important');
+   rule(' #fmStorageHost .fmConnection','height:28px!important;min-height:28px!important;padding:3px 9px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important;flex:none;align-items:center');
+   rule(' #fmStorageHost :is(.fmInlineGithub,.fmLocation) select','height:28px!important;min-height:28px!important;padding:3px 7px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important');
+   rule(' #fmStorageHost .fmConnection svg','width:14px;height:14px');
+  }
   put(' :is(.fmPageHead,.fmToolbar,.fmDesktopActions,.fmStoragePanel)','gap','toolbarGap');
   if(spacingDetectedBuiltin(values)==='compact')rule(' > #fmWindowActions .fmDesktopActions','gap:'+layoutValue('toolbarGap')+'px!important;padding:0!important;margin:0!important');
   put(' .fmWindow .fmTable td','padding-block','rowPadding');
@@ -488,7 +498,20 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  }else if(scope==='overviewMetrics'){applyCard(' > .metrics > .metric',scope);
  }else if(scope==='tasksView'||scope==='dnsView'){const list=scope==='tasksView'?' #tasks':' #dnsTasks';applyFrame(list,scope);applyTaskCards(list,scope);
  }else if(scope==='filesView'){
-  applyFrame(' #fmDesktop',scope);applyFrame(' #fmStorageHost',scope);applyFrame(' #fmDock',scope);applyTableHead(' .fmWindow .fmTable th',scope);px(' .fmWindow .fmTable td','padding-inline','rowPadX');px(' .fmWindow .fmTable td','padding-block','rowPadY');
+  applyFrame(' #fmDesktop',scope);applyFrame(' #fmStorageHost',scope);applyFrame(' #fmDock',scope);
+  if(device==='desktop'){
+   // The dock must fit its tallest tab, including borders and the active indicator.
+   // Avoid a fixed height or vertical clipping; allow horizontal overflow for many windows.
+   const dock=' #fmDock',padding=spacingResolved(values,device,scope,'cardPadding');
+   for(const [prop,field,defaultValue] of [['padding-inline','modulePadX',8],['padding-block','modulePadY',3]]){
+    if(spacingResolved(values,device,scope,field).builtin)rule(dock,prop+':'+(padding.builtin?defaultValue:padding.value)+'px!important');
+   }
+   rule(dock,'min-height:44px!important;box-sizing:border-box!important;align-items:center!important;flex-shrink:0!important;gap:8px');
+   rule(dock+' .fmDockLabel','margin-inline-start:2px;align-self:center;white-space:nowrap');
+   rule(dock+' .fmWindowTabs','min-height:38px!important;padding:2px 1px!important;align-items:center!important;overflow-x:auto;overflow-y:hidden;box-sizing:border-box!important');
+   rule(dock+' .fmWindowTab','min-height:34px!important;height:auto!important;padding:5px 10px!important;line-height:20px!important;box-sizing:border-box!important;flex-shrink:0!important');
+  }
+  applyTableHead(' .fmWindow .fmTable th',scope);px(' .fmWindow .fmTable td','padding-inline','rowPadX');px(' .fmWindow .fmTable td','padding-block','rowPadY');
  }else if(scope.startsWith('terminal')){const panel=scope==='terminalMain'?' #termMain':scope==='terminalHosts'?' #serverPanel':' #termAux';applyFrame(panel,scope);if(scope==='terminalHosts'||scope==='terminalCommands'){applyTableHead(' .termHostTableWrap th');px(' .termHostTableWrap td','padding-inline','rowPadX');px(' .termHostTableWrap td','padding-block','rowPadY');}if(scope==='terminalSettings')applyCard(' .terminalSettingsCard');
  }else if(scope.startsWith('unified')){applyFrame(' > .unifiedPanel',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
  }else if(scope.startsWith('setting')){

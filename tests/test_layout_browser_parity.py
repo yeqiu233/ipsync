@@ -253,6 +253,37 @@ def check_unified_task_rows(page):
     print("Unified archive, one-way and two-way horizontal results and fixed eight-task pages",result)
 
 
+def check_file_navigation_bars(page):
+    page.set_viewport_size({"width":2048,"height":1050})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    result=page.evaluate("""() => {
+      for(const n of document.querySelectorAll('main > .view'))n.hidden=n.id!=='filesView';
+      document.body.classList.add('navPinned');
+      document.body.dataset.spacingActive='filesView';
+      const host=document.getElementById('fmStorageHost'),actions=document.getElementById('fmWindowActions'),dock=document.getElementById('fmDock');
+      const panel=document.getElementById('fmWindowTemplate').content.querySelector('.fmStoragePanel').cloneNode(true);
+      for(const e of panel.querySelectorAll('[id]'))e.dataset.fmId=e.id;
+      const connections=panel.querySelector('[data-fm-id="fmConnections"]');
+      connections.innerHTML=['WebDAV','GitHub','服务器'].map(group=>'<div class="fmConnectionGroup"><div class="fmGroupTitle">'+group+'</div><button class="fmConnection active"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16"/></svg><span>测试连接</span></button></div>').join('');
+      host.append(panel);host.hidden=actions.hidden=false;
+      const tabs=document.getElementById('fmWindowTabs');
+      tabs.innerHTML='<button class="fmWindowTab active"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16"/></svg><span>openlist / 根目录</span></button>';
+      const style=document.createElement('style');style.textContent=spacingCSS({},'desktop','filesView');document.head.append(style);
+      const rect=n=>n.getBoundingClientRect(),tab=tabs.firstElementChild,label=dock.querySelector('.fmDockLabel');
+      const result={storage:rect(host).height,actions:rect(actions).height,connection:rect(connections.querySelector('button')).height,action:rect(actions.querySelector('button')).height,dock:rect(dock).height,tab:rect(tab).height,leftInset:rect(label).left-rect(dock).left,topInset:rect(tab).top-rect(dock).top,bottomInset:rect(dock).bottom-rect(tab).bottom,tabClip:tabs.clientHeight<tab.offsetHeight};
+      host.hidden=true;
+      result.storageHidden=getComputedStyle(host).display;
+      return result;
+    }""")
+    assert abs(result["storage"]-result["actions"]) <= 1, result
+    assert result["connection"] == result["action"] == 28, result
+    assert result["dock"] >= 44 and result["tab"] >= 34, result
+    assert result["leftInset"] >= 8 and min(result["topInset"],result["bottomInset"]) >= 2, result
+    assert not result["tabClip"] and result["storageHidden"] == "none", result
+    print("File management: matching secondary navigation heights and unclipped window dock",result)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -290,6 +321,7 @@ def main():
         check_control_effects(page)
         check_fixed_task_rows(page)
         check_unified_task_rows(page)
+        check_file_navigation_bars(page)
         browser.close()
 
 if __name__=="__main__":

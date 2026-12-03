@@ -468,3 +468,14 @@ for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayVie
  assert.ok(!f.spacingCSS({},'mobile',scope).includes('height:var(--task-page-row-height,auto)!important'));
 }
 assert.ok(!f.spacingCSS({'spacing.desktop.tasksView.cardHeight':180},'desktop','tasksView').includes('height:var(--task-page-row-height,auto)!important'));
+
+const compactFileBars=f.spacingCSS({},'desktop','filesView');
+assert.ok(compactFileBars.includes('#fmStorageHost .fmStoragePanel{padding:5px 8px!important}'));
+assert.ok(compactFileBars.includes('#fmStorageHost .fmConnection{height:28px!important;min-height:28px!important'));
+assert.ok(compactFileBars.includes('#fmDock{padding-inline:8px!important}'));
+assert.ok(compactFileBars.includes('#fmDock{padding-block:3px!important}'));
+assert.ok(compactFileBars.includes('#fmDock{min-height:44px!important'));
+assert.ok(compactFileBars.includes('#fmDock .fmWindowTabs{min-height:38px!important;padding:2px 1px!important'));
+assert.ok(!f.spacingCSS({'spacing.desktop.filesView.modulePadY':7},'desktop','filesView').includes('#fmDock{padding-block:3px!important}'));
+assert.ok(!f.spacingCSS({'spacing.desktop.filesView.cardPadding':9},'desktop','filesView').includes('#fmStorageHost .fmStoragePanel{padding:5px 8px!important}'));
+assert.ok(!f.spacingCSS({},'mobile','filesView').includes('#fmDock{min-height:44px!important'));
