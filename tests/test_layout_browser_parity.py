@@ -215,6 +215,40 @@ def check_adaptive_task_rows(page):
     print("Sync and DNS: adaptive rows, pagination, resize, 4px footer", result, resized)
 
 
+def check_unified_task_rows(page):
+    page.set_viewport_size({"width":2048,"height":1050})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    ui=(STATIC/"ui.js").read_text(encoding="utf-8")
+    page.add_script_tag(content=ui[ui.index("function listPager("):ui.index("function selectOverviewPage(")])
+    result=page.evaluate("""() => {
+      window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+      window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.onclick=fn;return n;};
+      window.uiPageState=()=>({page:1,size:20});window.readSystemPreferences=()=>({rememberPage:false});
+      window.activeSetting='layout';window.scheduleQualityRank=()=>{};window.queueDisplayPreferences=()=>{};
+      localStorage.removeItem(spacingStorage);
+      for(const n of document.querySelectorAll('main > .view'))n.hidden=n.id!=='unifiedView';
+      const root=document.querySelector('#unifiedContent'),panel=root.closest('.unifiedPanel'),results=[];
+      for(const mode of ['Archive','Oneway','Twoway']){
+       window.activeView='unified'+mode+'View';root.dataset.pageKey='unifiedContent.'+mode;
+       root.innerHTML=Array.from({length:30},(_,i)=>'<article class="unifiedCard"><div class="unifiedCardHead"><strong>任务 '+(i+1)+'</strong><span class="tag">已完成</span></div><div class="unifiedRoute"><div class="unifiedEndpoint"><small>源端</small><span>服务器 · /opt/backup</span></div><strong class="unifiedArrow">→</strong><div class="unifiedEndpoint"><small>目标端</small><span>WebDAV · /backup</span></div></div><div class="unifiedCardStatus"><p>最近执行 · 12 个变更</p><p>同步完成</p></div><div class="actions unifiedActions"><button>立即执行</button><button>编辑</button><button>暂停</button><button>历史记录</button><button>删除</button></div></article>').join('');
+       spacingRefresh();paginateRendered(root);
+       const visible=()=>[...root.querySelectorAll('.unifiedCard:not([hidden])')],first=visible(),pager=root.nextElementSibling,capacity=Number(pager.querySelector('select').value);
+       const before={mode,capacity,count:first.length,columns:getComputedStyle(root).gridTemplateColumns.split(' ').length,display:getComputedStyle(first[0]).display,panelBottom:panel.getBoundingClientRect().bottom,hidden:getComputedStyle(root.querySelector('.unifiedCard[hidden]')).display};
+       [...pager.querySelectorAll('button')].find(n=>n.textContent==='›').click();
+       results.push({...before,next:visible()[0].querySelector('strong').textContent,secondCount:visible().length});
+      }
+      return results;
+    }""")
+    for item in result:
+        assert item["capacity"] > 6 and item["count"] == item["capacity"], item
+        assert item["columns"] == 1 and item["display"] == "grid" and item["hidden"] == "none", item
+        assert item["next"] == "任务 "+str(item["capacity"]+1),item
+        assert item["secondCount"] == min(item["capacity"],30-item["capacity"]), item
+        assert abs(item["panelBottom"]-1046) <= 1,item
+    print("Unified archive, one-way and two-way horizontal results and independent adaptive pages",result)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -251,6 +285,7 @@ def main():
         check_manual_layout(page)
         check_control_effects(page)
         check_adaptive_task_rows(page)
+        check_unified_task_rows(page)
         browser.close()
 
 if __name__=="__main__":

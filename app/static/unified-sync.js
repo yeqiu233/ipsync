@@ -29,8 +29,8 @@
   $('unifiedRestores').hidden=tab!=='archive';
   $('unifiedHint').textContent=tab==='archive'?'SFTP/SSH 源端原地 TAR.GZ 压缩；FTP 流式 TAR.GZ；其他源端流式 ZIP。支持上传策略、保留规则及重试。':tab==='oneway'?'智能监听与按需检查；开启增量同步时保留目标端已删除的源文件。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
   const allJobs=jobs.filter(j=>j.mode===tab),groupFilter=taskGroupFilter('unified',allJobs,render),rows=allJobs.filter(j=>taskGroupMatches(j,groupFilter)),mount=$('unifiedContent');
-  groupFilters[tab]=groupFilter;mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
-  if(!rows.length){mount.append(el('p','暂无任务，展开「任务管理」后点击「添加'+labels[tab]+'任务」开始。','muted'));return;}
+  groupFilters[tab]=groupFilter;mount.dataset.pageKey='unifiedContent.'+tab;mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
+  if(!rows.length){mount.append(el('p','暂无任务，展开「任务管理」后点击「添加'+labels[tab]+'任务」开始。','muted'));paginateRendered(mount);return;}
   for(const j of rows){
    const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),badge=el('span',!j.enabled&&j.state!=='running'&&j.state!=='blocked'?'已暂停':states[j.state]||j.state,'tag '+({success:'good',error:'bad',conflict:'warn',blocked:'warn',running:'busy'}[j.state]||''));head.append(title,badge);
    const route=el('div',undefined,'unifiedRoute'),a=el('div',undefined,'unifiedEndpoint'),b=el('div',undefined,'unifiedEndpoint');
@@ -51,8 +51,11 @@
     if(j.sync_progress){const p=j.sync_progress;card.append(el('p',p.stage+(p.path?' · '+p.path:'')+(p.total>0?' · '+(100*p.done/p.total).toFixed(1)+'%':'')+(p.average_bps>0?' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s':''),'muted'));}
     if(j.delete_guard){const g=j.delete_guard;card.append(el('p','删除保护：'+g.count+' 项，A '+g.a+' / B '+g.b+'，'+(g.bytes/1048576).toFixed(2)+' MiB','errorText'));const approve=button('核对后允许删除',async()=>{if(await uiConfirm('确认本次删除 '+g.count+' 项？仅批准当前删除计划，变化后会重新检查。执行完成后任务仍暂停。',{title:'批量删除保护',confirmText:'允许本次删除',tone:'danger'})){await call('approve_delete',{id:j.id,token:g.token,confirm:true});await refresh();}},'danger');approve.disabled=j.state==='running'||j.enabled;actions.append(approve);}
     actions.append(button('传输队列',()=>openSyncQueue(j)),button('保护历史',()=>openSyncHistory(j)));if(!j.extra_peers?.length&&(j.mode==='oneway'?[j.a]:[j.a,j.b]).some(x=>x.service==='server'&&connections?.server?.find(c=>c.id===x.profile_id)?.protocol==='sftp'))actions.append(button('监听诊断',()=>openWatchTools(j)));
-   }actions.append(del);card.append(actions);mount.append(card);
+   }actions.append(del);
+   const status=el('div',undefined,'unifiedCardStatus');for(const node of [...card.children])if(node!==head&&node!==route)status.append(node);
+   card.append(status,actions);mount.append(card);
   }
+  paginateRendered(mount);
  }
  async function openSyncQueue(j){
   const {d,body,footer}=editorModal('同步传输队列','当前或最近一轮同步的文件传输记录，最多显示200项；程序重启后清空。',false,'archiveHistoryDialog');

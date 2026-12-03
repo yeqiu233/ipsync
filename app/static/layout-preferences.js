@@ -113,7 +113,7 @@ function spacingScalarValid(key,value,activeOnly=false){
  return value===null||(validNumber&&value>=lo&&value<=hi);
 }
 function spacingValid(key,value){
- if(key==='spacing.schemaVersion')return value===null||value===2||value===3;
+ if(key==='spacing.schemaVersion')return value===null||value===2||value===3||value===4;
  if(/^spacing\.globalPreset\.[123]$/.test(key))return value===null||(spacingObject(value)&&Object.keys(value).length<=4097&&(!Object.hasOwn(value,'name')||spacingProfileNameValid(value.name))&&Object.entries(value).filter(([k])=>k!=='name').length<=4096&&Object.entries(value).filter(([k])=>k!=='name').every(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
  const page=/^spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])$/.exec(key);
  if(page){
@@ -145,7 +145,10 @@ function spacingBuiltinSnapshot(mode){
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
-  for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'])put(scope,{cardColumns:taskCols,cardMinWidth:taskWidth});
+  for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
+   put(scope,{cardColumns:1,cardMinWidth:0});
+   if(device==='desktop'&&mode==='compact')put(scope,{bottom:4,cardY:4,cardPaddingX:8,cardPaddingY:5,modulePadX:0,modulePadY:0});
+  }
   for(const scope of ['tasksView','dnsView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
    if(device==='desktop'&&mode==='compact')put(scope,{bottom:4,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
@@ -538,6 +541,18 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   if(layoutValue('cardColumns')!==null||layoutValue('cardMinWidth')!==null||layoutValue('moduleWidth')!==null)rule(' .settingsStudio','grid-template-rows:auto!important;grid-auto-rows:auto!important');
  }else if(scope.startsWith('unified')){
   geometry(' > .unifiedPanel');grid(' .unifiedContent',' .unifiedContent > .unifiedCard',scope,300,10,{autoColumns:1});
+  const count=layoutValue('cardColumns')||1;
+  if(device==='desktop'&&count===1){
+   const card=' .unifiedContent > .unifiedCard';
+   rule(card+':not([hidden])','display:grid!important;grid-template-columns:minmax(150px,1fr) minmax(0,2.4fr) minmax(0,1.5fr) minmax(190px,1.25fr)!important;align-items:center!important;gap:8px;min-width:0');
+   rule(card+' .unifiedCardHead','flex-direction:column;align-items:flex-start;justify-content:center;margin:0;gap:4px;min-width:0;overflow-wrap:anywhere');
+   rule(card+' .unifiedRoute','gap:4px;min-width:0');
+   rule(card+' .unifiedEndpoint','padding:4px 6px;gap:2px;font-size:12px;line-height:1.35');
+   rule(card+' .unifiedCardStatus','display:grid;gap:3px;min-width:0;overflow-wrap:anywhere');
+   rule(card+' .unifiedCardStatus p','margin:0!important;line-height:1.35');
+   rule(card+' .unifiedActions','display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;align-content:center');
+   rule(card+' .unifiedActions button','min-width:0;min-height:26px;padding:3px 5px;font-size:11px;white-space:normal');
+  }
  }else if(scope.startsWith('setting')){
   const settingTargets={
    settingWebdav:' #globals > [data-profile-service=webdav]',settingGithub:' #globals > [data-profile-service=github]',settingCloudflare:' #globals > [data-profile-service=cloudflare]',
@@ -587,12 +602,16 @@ function taskPageViewport(root,win){
  const workspace=root.closest('.workspace'),main=root.closest('main');
  const scroll=(win.scrollY||0)+(workspace?.scrollTop||0);
  const bottom=Math.max(0,parseFloat(main?win.getComputedStyle(main).paddingBottom:'4')||0);
- return {scroll,limit:win.innerHeight-bottom};
+ // A unified result pager is inside a panel; reserve the panel's trailing border,
+ // padding and margin as well so its outer edge also respects the page bottom.
+ const panel=root.id==='unifiedContent'?root.closest('.unifiedPanel'):null,style=panel?win.getComputedStyle(panel):null;
+ const trailing=style?['paddingBottom','borderBottomWidth','marginBottom'].reduce((sum,k)=>sum+(parseFloat(style[k])||0),0):0;
+ return {scroll,limit:win.innerHeight-bottom-trailing};
 }
 function taskPageFit(root,pager,win){
  if(win.innerWidth<=900)return 6;
  if(!root.getClientRects().length||!pager?.getClientRects().length)return null;
- const rows=[...root.children].filter(n=>n.matches('.task'));
+ const rows=[...root.children].filter(n=>n.matches('.task,.unifiedCard'));
  if(!rows.length)return null;
  const hidden=rows.map(n=>n.hidden);
  // Restore hidden flags before returning; measurement runs synchronously without a painted intermediate state.
@@ -616,6 +635,9 @@ function taskPageFooter(root,pager,win){
  const {scroll,limit}=taskPageViewport(root,win);
  const extra=Math.max(0,limit-pager.getBoundingClientRect().bottom-scroll);
  pager.style.setProperty('margin-block-start',extra+'px','important');
+ // Correct for layout/scroll anchoring shifts after growing the footer margin.
+ const after=taskPageViewport(root,win),delta=after.limit-pager.getBoundingClientRect().bottom-after.scroll;
+ if(Math.abs(delta)>.5)pager.style.setProperty('margin-block-start',Math.max(0,extra+delta)+'px','important');
 }
 function spacingRefresh(draft={}){
  const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop';
@@ -635,14 +657,14 @@ function spacingSave(changes){
 // Migrate the previous built-in compact sidebar width only. Other custom widths and saved profiles remain untouched.
 function spacingMigrateCompactSidebar(){return 0;}
 function spacingEnsureCompactDefault(){
- const values=spacingRead();if(values['spacing.schemaVersion']===3)return 0;
- const changes={'spacing.schemaVersion':3};
- if(values['spacing.schemaVersion']!==2){
+ const values=spacingRead();if(values['spacing.schemaVersion']===4)return 0;
+ const changes={'spacing.schemaVersion':4};
+ if(![2,3].includes(values['spacing.schemaVersion'])){
   const snapshot=spacingBuiltinSnapshot('compact');
   const matching=Object.keys(snapshot).filter(k=>Object.hasOwn(values,k)&&values[k]===snapshot[k]);
   if(matching.length>=70)for(const k of matching)changes[k]=null;
  }
- for(const scope of ['tasksView','dnsView']){
+ for(const scope of [...(values['spacing.schemaVersion']===3?[]:['tasksView','dnsView']),'unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
   const key=spacingKey('desktop',scope,'cardColumns'),global=spacingKey('desktop','global','cardColumns');
   const current=changes[key]===null?undefined:values[key],inherited=changes[global]===null?undefined:values[global];
   if((current??inherited??1)>1)changes[key]=1;

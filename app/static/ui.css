@@ -3199,3 +3199,11 @@ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel
 
 /* Measured preview values are distinct from configurable minimum limits. */
 .spacingStudio .spacingActualValue{display:block;color:var(--muted);font-size:10px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+
+/* Keep the three unified result lists and ordinary task lists stable while their pager is measured. */
+#unifiedContent>.unifiedCard[hidden]{display:none!important}
+#unifiedContent+.listPager{margin-top:4px;border:1px solid var(--line);border-radius:var(--card-radius,10px)}
+.unifiedCardStatus{min-width:0;overflow-wrap:anywhere}
+@media(min-width:901px){
+ body:has(:is(#tasksView,#dnsView,#unifiedView):not([hidden])),body:has(:is(#tasksView,#dnsView,#unifiedView):not([hidden])) .workspace{overflow-anchor:none}
+}

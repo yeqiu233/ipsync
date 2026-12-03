@@ -277,7 +277,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  else if(target.startsWith('unified')){
   const mode={unifiedArchiveView:'archive',unifiedOnewayView:'oneway',unifiedTwowayView:'twoway'}[target],jobs=(live.jobs||[]).filter(j=>j.mode===mode);
   text('unifiedSummary',jobs.length+' 项任务');
-  set('unifiedContent',jobs.length?jobs.map(j=>'<article class="unifiedCard"><div class="unifiedCardHead"><strong>'+lpEscape(j.name)+'</strong><span class="tag">'+lpEscape(j.enabled?j.state:'已暂停')+'</span></div><div class="unifiedRoute"><div class="unifiedEndpoint"><small>源端</small><span>'+lpEscape(j.a?.path)+'</span></div><div class="unifiedEndpoint"><small>目标端</small><span>'+lpEscape(j.b?.path)+'</span></div></div><div class="actions">'+lpButtons('执行','历史记录','设置')+'</div></article>').join(''):lpEmpty(live.error||'暂无任务'));
+  set('unifiedContent',jobs.length?jobs.map(j=>'<article class="unifiedCard"><div class="unifiedCardHead"><strong>'+lpEscape(j.name)+'</strong><span class="tag">'+lpEscape(j.enabled?j.state:'已暂停')+'</span></div><div class="unifiedRoute"><div class="unifiedEndpoint"><small>源端</small><span>'+lpEscape(j.a?.path)+'</span></div><div class="unifiedEndpoint"><small>目标端</small><span>'+lpEscape(j.b?.path)+'</span></div></div><div class="unifiedCardStatus"><p class="muted">'+lpEscape(j.message||'')+'</p></div><div class="actions unifiedActions">'+lpButtons('立即执行','编辑','暂停','历史记录','删除')+'</div></article>').join(''):lpEmpty(live.error||'暂无任务'));
  }else if(target==='filesView'){
   copy('fmDesktop',lpEmpty('暂无已打开的文件窗口'));copy('fmWindowTabs');copy('fmDockCount');
  }else if(target.startsWith('terminal')){
@@ -338,10 +338,14 @@ function layoutPreviewRank(doc,win,values,device,height,live){
  const auto=pager.querySelector('option[value=auto]');if(auto)auto.textContent='自动 · '+cap.columns*cap.rows+' 项/页';
 }
 function layoutPreviewTaskPagination(doc,win,target){
- const root=doc.getElementById(target==='tasksView'?'tasks':'dnsTasks'),pager=root?.nextElementSibling;
- if(!root||!pager?.classList.contains('listPager'))return;
- const rows=[...root.children].filter(n=>n.matches('.task'));
+ const root=doc.getElementById(target.startsWith('unified')?'unifiedContent':target==='tasksView'?'tasks':'dnsTasks');
+ if(!root)return;
+ const rows=[...root.children].filter(n=>n.matches('.task,.unifiedCard'));
  if(!rows.length)return;
+ let pager=root.nextElementSibling;
+ if(!pager?.classList.contains('listPager')){
+  pager=doc.createElement('div');pager.className='listPager';pager.innerHTML='<span class="muted">共 '+rows.length+' 条</span><select aria-label="每页数量"></select><button>‹</button><strong>1 / 1</strong><button>›</button><span class="muted">前往</span><input type="number" aria-label="跳转页码" min="1" value="1"><span class="muted">页</span>';root.after(pager);
+ }
  const first=Math.max(0,rows.findIndex(n=>!n.hidden)),size=taskPageFit(root,pager,win);
  if(size===null)return;
  const page=Math.floor(first/size)+1,pages=Math.max(1,Math.ceil(rows.length/size));
@@ -476,7 +480,7 @@ function createLayoutRealPreview(container,scope,device,onMeasurements=()=>{}){
   // Preview uses the same breakpoint and layout profile as the actual console.
   layoutPreviewNavigation(doc,viewport.width,layoutPreviewAppearance().navPinned);
   doc.body.dataset.spacingPreset=spacingDetectedBuiltin(values);doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,viewport.layoutDevice,target);
-  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(disposed||!loaded)return;if(target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height,live);if(target==='tasksView'||target==='dnsView')layoutPreviewTaskPagination(doc,iframe.contentWindow,target);onMeasurements(spacingMeasurements(doc,iframe.contentWindow,values,viewport.layoutDevice,target,scope));});
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(disposed||!loaded)return;if(target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height,live);if(target==='tasksView'||target==='dnsView'||target.startsWith('unified'))layoutPreviewTaskPagination(doc,iframe.contentWindow,target);onMeasurements(spacingMeasurements(doc,iframe.contentWindow,values,viewport.layoutDevice,target,scope));});
  }
  iframe.onload=()=>{
   if(disposed||iframe.contentDocument?.documentElement?.dataset.layoutPreview!==target)return;
