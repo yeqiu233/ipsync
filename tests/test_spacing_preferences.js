@@ -169,7 +169,7 @@ assert.equal(migrationFns({...seeded,'spacing.schemaVersion':4},[]).spacingEnsur
 const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top':5,'spacing.globalPreset.1':{name:'旧全局方案'},'spacing.mobile.global.top':6},customChanges);
 preserveCustom.spacingEnsureCompactDefault();
 assert.deepEqual(customChanges,[{'spacing.schemaVersion':4}],'manual global archives and custom settings survive reload');
-assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingRefresh();try{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();}finally{spacingRefresh();}"));
+assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
 async function studioRegression(){

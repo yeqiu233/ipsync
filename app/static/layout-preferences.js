@@ -1020,4 +1020,4 @@ function renderSpacingPreferences(){
  local.hidden=spacingScope==='global';managementBody.append(local,manual,copy,restore);tools.append(managementBody);workBody.append(tools);panel.append(workspace);
  mount.append(panel);drawPreview();
 }
-window.addEventListener('ipSharedDisplayLoaded',()=>{spacingRefresh();try{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();}finally{spacingRefresh();}if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
+window.addEventListener('ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});

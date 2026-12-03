@@ -21,7 +21,7 @@ def main():
         url='http://127.0.0.1:'+str(server.server_port)
         try:
             with sync_playwright() as p:
-                browser=p.chromium.launch()
+                browser=p.chromium.launch(args=['--host-resolver-rules=MAP ipsync.test 127.0.0.1','--no-proxy-server'])
                 # Even without JavaScript, the first paint must be compact.
                 fallback=browser.new_context(viewport={'width':2048,'height':1152},java_script_enabled=False)
                 assert fallback.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
@@ -30,16 +30,21 @@ def main():
                 assert first.locator('main').evaluate("n=>getComputedStyle(n).paddingBottom")=='3px'
                 assert first.locator('#systemOverviewRefresh').evaluate("n=>getComputedStyle(n).height")=='28px'
                 fallback.close()
-                for stalled in (False,True):
+                for lan,stalled in ((False,False),(False,True),(True,False),(True,True)):
+                    origin=url.replace('127.0.0.1','ipsync.test') if lan else url
                     context=browser.new_context(viewport={'width':1320,'height':880})
                     login=context.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'})
                     assert login.ok,login.status
+                    if lan:
+                        cookies=context.cookies(url)
+                        context.add_cookies([{'name':c['name'],'value':c['value'],'url':origin,'httpOnly':c['httpOnly'],'secure':False,'sameSite':c['sameSite']} for c in cookies])
                     page=context.new_page();errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
                     page.on('console',lambda msg:errors.append(msg.text) if msg.type=='error' and msg.text.startswith('IP Sync:') else None)
                     if stalled:
                         page.route('**/api/ui-preferences',lambda route:route.abort('timedout'))
-                    page.goto(url+'/',wait_until='domcontentloaded')
+                    page.goto(origin+'/',wait_until='domcontentloaded')
+                    assert page.evaluate('isSecureContext') is (not lan)
                     page.wait_for_function("document.getElementById('customSpacingRules')?.textContent===spacingCSS({},'desktop','overview')")
                     assert page.locator('main').evaluate("n=>getComputedStyle(n).paddingLeft")=='4px'
                     assert page.locator('main').evaluate("n=>getComputedStyle(n).paddingBottom")=='3px'

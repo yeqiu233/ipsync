@@ -711,8 +711,6 @@ function terminalPreferenceParts(raw){
 function legacyTerminalPreferences(){try{return terminalPreferenceParts(JSON.parse(localStorage.getItem('ipsync.terminalPrefs')||'{}'));}catch(_){return {};}}
 function applySharedDisplayPreferences(values){
  spacingAccept(values);
- // Apply shared geometry before optional theme, window and legacy preference handling.
- spacingRefresh();
  const p={...systemDefaults},layout=readSystemLayout();
  for(const k of Object.keys(layout))if(displayLayoutKey(k))delete layout[k];
  for(const [k,v] of Object.entries(values)){if(displaySystemKey(k))p[k]=v;else if(displayLayoutKey(k))layout[k]=v;}
@@ -728,16 +726,14 @@ function applySharedDisplayPreferences(values){
 }
 async function loadDisplayPreferences(){
  try{
-  const legacy=legacyDisplayPreferences(),cachedSpacing=spacingRead();let response=await api('/api/ui-preferences');
-  if(response.settings===null&&Object.keys({...legacy,...cachedSpacing}).length)response=await api('/api/ui-preferences',{action:'initialize',settings:{...legacy,...cachedSpacing}});
-  // Server settings are authoritative when present; do not wait for optional migrations.
-  if(response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});
+  const legacy=legacyDisplayPreferences();let response=await api('/api/ui-preferences');
+  if(response.settings===null&&Object.keys(legacy).length)response=await api('/api/ui-preferences',{action:'initialize',settings:legacy});
   if(!response.settings?.extrasInitialized){const extras=Object.fromEntries(Object.entries(legacy).filter(([k])=>['qualityRankSize','collapseSync','collapseDns','quality.detailPageSize','audioQueue.mode','fm.actions'].includes(k)||k.startsWith('panel.')||k.startsWith('terminal.')||k.endsWith('.sort')||k.endsWith('.expanded')));if(Object.keys(extras).length)response=await api('/api/ui-preferences',{action:'initialize_extras',changes:extras});}
   const terminal=legacyTerminalPreferences(),missing=Object.fromEntries(Object.entries(terminal).filter(([k])=>!Object.hasOwn(response.settings||{},k)));
   if(Object.keys(missing).length)response=await api('/api/ui-preferences',{action:'initialize_terminal',changes:missing});
   if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});else {spacingAccept({...spacingRead(),...displayPending});spacingRefresh();}
  }catch(e){notice('界面偏好暂未同步：'+e.message,true);}
- finally{consoleBootStep('紧凑布局',()=>spacingRefresh());displayLoaded=true;flushDisplayPreferences();}
+ finally{displayLoaded=true;flushDisplayPreferences();}
 }
 async function resetSharedDisplay(action){
  await displayPreferencesReady;await flushDisplayPreferences();
@@ -1690,9 +1686,8 @@ function theme(dark,persist=true){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.
 // Navigation is bound before optional layout setup and before waiting for any API.
 function consoleBootStep(label,fn){try{return fn();}catch(e){console.error('IP Sync: '+label,e);try{notice(label+'失败，请重新加载界面或检查日志。',true);}catch(_){}}}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view).catch(fail)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go).catch(fail)));
-consoleBootStep('侧边栏',initNavigation);
-consoleBootStep('初始紧凑布局',()=>spacingRefresh());
 consoleBootStep('主题',()=>{let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark',false);let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);applySystemPreferences();});
+consoleBootStep('侧边栏',initNavigation);
 const displayPreferencesReady=loadDisplayPreferences();
 consoleBootStep('概览折叠状态',setupOverviewCollapse);
 consoleBootStep('概览布局',()=>selectOverviewPage(sessionRead('overviewGroup'),false));
@@ -2125,7 +2120,7 @@ $('qualityDays').addEventListener('change',()=>{qualityPeriodValue=$('qualityDay
 on('qualityAddSource',qualitySourceDialog);on('qualityLayout',qualityLayoutDialog);on('qualityRemoveSource',async()=>{if(!(await uiConfirm('移除手动来源及其统计缓存？不会删除实际文件。',{"title":"移除统计来源","confirmText":"移除来源","tone":"danger"})))return;await qualityAction({action:'remove_source',source:qualitySource,confirm:true});});
 loadQuality().catch(fail);
 window.addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});
-let consoleConfigReady=false,consoleBootLoading=false;
+let consoleConfigReady=false,consoleBootLoading=false,consoleStartupReady=false;
 async function loadConsoleConfig(){
  if(consoleConfigReady||consoleBootLoading||dirty||saving||loadingConfig)return;
  consoleBootLoading=true;
@@ -2136,15 +2131,16 @@ async function loadConsoleConfig(){
 async function startConsole(){
  const navigationAtStart=viewRequest;
  // Preserve preferred initial layout if quick, but never wait indefinitely for optional preferences.
- await Promise.race([Promise.allSettled([displayPreferencesReady,uiWindowLayoutsReady]),new Promise(resolve=>setTimeout(resolve,2000))]);
+ await Promise.allSettled([displayPreferencesReady,uiWindowLayoutsReady]);
+ consoleStartupReady=true;
  await loadConsoleConfig();
  if(viewRequest===navigationAtStart){
   const pref=readSystemPreferences();let initial=pref.startView;const saved=normalizeView(sessionRead('activeView'));if(pref.rememberView&&Object.hasOwn(titles,saved))initial=saved;
   await view(initial).catch(fail);
  }
 }
-refresh().catch(fail);logs().catch(fail);startConsole().catch(fail);
-function scheduleInterfaceRefresh(){setTimeout(()=>{if(!consoleConfigReady)loadConsoleConfig().catch(fail);refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);scheduleInterfaceRefresh();},readSystemPreferences().refreshSeconds*1000);}scheduleInterfaceRefresh();
+startConsole().catch(fail);displayPreferencesReady.then(()=>{refresh().catch(fail);logs().catch(fail);});
+function scheduleInterfaceRefresh(){setTimeout(()=>{if(consoleStartupReady&&!consoleConfigReady)loadConsoleConfig().catch(fail);refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);scheduleInterfaceRefresh();},readSystemPreferences().refreshSeconds*1000);}scheduleInterfaceRefresh();
 
 function dnsSelectionText(r){const lines=r.speed_column&&Array.isArray(r.selection_details)?r.selection_details.map(x=>`${x.date.replaceAll('-','/')}  ${x.ip}  ${x.speed===null?'无有效网速':x.speed+' MB/S'}`):r.ips.slice();if(r.bad_speeds)lines.push('',`提示：${r.bad_speeds} 行网速为空或无效，已按同日末位处理。`);if(r.fallback_ips?.length)lines.push('',`旧 DNS 补足 ${r.fallback_ips.length} 条（不代表重新通过筛选）：`,...r.fallback_ips);if(Number.isInteger(r.total))lines.push('',`预计最终记录 ${r.total} 条`);return lines.join('\n');}
 
