@@ -21,8 +21,11 @@ const moduleFields={
  rowPadX:['数据行左右内边距',0,48,12,'px'],rowPadY:['数据行上下内边距',0,32,8,'px'],rowRadius:['数据行圆角',0,32,9,'px'],rowBorderWidth:['数据行边框粗细',0,6,1,'px'],rowTitleSize:['数据行主标题字号',8,24,13,'px'],rowDescSize:['数据行说明文字字号',8,22,11,'px'],rowMetricSize:['数据行指标数字字号',8,32,14,'px'],rowIconSize:['数据行图标尺寸',0,72,34,'px'],rowActionHeight:['数据行操作按钮高度',18,60,30,'px'],rowActionPadX:['数据行操作按钮左右内边距',0,24,8,'px'],rowActionGap:['数据行操作按钮间距',0,24,5,'px'],
  taskCardMinHeight:['任务卡片最小高度',0,900,0,'px'],taskCardRadius:['任务卡片圆角',0,32,10,'px'],taskCardBorderWidth:['任务卡片边框粗细',0,6,1,'px'],taskHeadMinHeight:['任务卡片标题区最小高度',0,180,0,'px'],taskHeadPadX:['任务卡片标题区左右内边距',0,64,14,'px'],taskHeadPadY:['任务卡片标题区上下内边距',0,48,10,'px'],taskHeadTitleSize:['任务卡片标题字号',8,28,14,'px'],taskHeadDescSize:['任务卡片说明字号',8,22,11,'px'],taskHeadActionHeight:['任务卡片操作按钮高度',18,64,30,'px'],taskHeadActionGap:['任务卡片操作按钮间距',0,24,6,'px'],taskBodyPadX:['任务卡片内容区左右内边距',0,64,14,'px'],taskBodyPadY:['任务卡片内容区上下内边距',0,64,12,'px'],taskFooterPadX:['任务卡片底栏左右内边距',0,64,12,'px'],taskFooterPadY:['任务卡片底栏上下内边距',0,48,8,'px'],taskInfoGap:['任务卡片信息项间距',0,24,6,'px'],taskInfoLabelSize:['任务卡片信息标签字号',8,20,10,'px'],taskInfoValueSize:['任务卡片信息内容字号',8,24,12,'px'],taskRunGap:['任务卡片状态间距',0,24,6,'px'],taskStatusSize:['任务卡片运行状态字号',8,20,11,'px'],taskMetricGap:['任务卡片指标间距',0,24,6,'px'],taskMetricLabelSize:['任务卡片指标标签字号',8,20,10,'px'],taskMetricValueSize:['任务卡片指标数值字号',8,28,14,'px'],taskFooterActionHeight:['任务卡片底栏按钮高度',18,64,30,'px'],taskFooterActionPadX:['任务卡片底栏按钮左右内边距',0,28,9,'px'],taskFooterActionGap:['任务卡片底栏按钮间距',0,24,6,'px'],taskFooterActionFontSize:['任务卡片底栏按钮字号',8,24,11,'px']
 };
+const spacingIntegratedFields={"navBarHeight":["一级导航最小高度",0,120,38],"navBarPadX":["一级导航左右内边距",0,48,8],"navBarPadY":["一级导航上下内边距",0,32,4],"navButtonHeight":["导航按钮高度",0,80,28],"navButtonPadX":["导航按钮左右内边距",0,48,9],"navButtonPadY":["导航按钮上下内边距",0,32,3],"navButtonSize":["导航按钮字号",8,24,12],"navButtonLineHeight":["导航按钮文字行高",0,48,20],"subnavPadX":["二级导航左右内边距",0,48,8],"subnavPadY":["二级导航上下内边距",0,32,5],"subnavButtonMinWidth":["二级导航按钮最小宽度",0,240,76],"emptyPadX":["空任务提示左右内边距",0,64,12],"emptyPadY":["空任务提示上下内边距",0,64,8],"storagePadX":["存储导航左右内边距",0,64,8],"storagePadY":["存储导航上下内边距",0,64,5],"storageGap":["存储连接间距",0,32,4],"storageGroupGap":["存储分组间距",0,32,5],"storageButtonHeight":["存储连接控件高度",0,80,28],"storageButtonPadX":["存储连接按钮左右内边距",0,48,9],"storageSelectPadX":["存储下拉框左右内边距",0,48,7],"storageButtonPadY":["存储控件上下内边距",0,32,3],"storageButtonSize":["存储控件字号",8,24,12],"storageButtonLineHeight":["存储控件文字行高",0,48,20],"storageIconSize":["存储连接图标尺寸",0,48,14],"dockHeight":["底部窗口栏最小高度",0,120,44],"dockPadX":["底部窗口栏左右内边距",0,48,8],"dockPadY":["底部窗口栏上下内边距",0,32,3],"dockGap":["底部窗口栏控件间距",0,32,8],"dockLabelInset":["窗口文字额外左间距",0,32,2],"dockTabsHeight":["窗口标签区最小高度",0,100,38],"dockTabsPadX":["窗口标签区左右内边距",0,32,1],"dockTabsPadY":["窗口标签区上下内边距",0,32,2],"dockTabHeight":["窗口标签最小高度",0,100,34],"dockTabPadX":["窗口标签左右内边距",0,48,10],"dockTabPadY":["窗口标签上下内边距",0,32,5],"dockTabLineHeight":["窗口标签文字行高",0,48,20],"toolbarControlHeight":["数据来源控件高度",0,80,34],"toolbarSourceMinWidth":["数据来源最小宽度",0,800,160],"toolbarPeriodInset":["统计周期分组左间距",0,48,6],"taskPageCount":["任务每页数量",1,30,8,"条"],"overviewPageCount":["概览每页任务数量",1,20,5,"条"],"rankRowCount":["国家分布每列行数",1,30,10,"行"],"taskAutoMinHeight":["自动任务行高下限",0,300,72]};
+Object.assign(moduleFields,spacingIntegratedFields);
 Object.assign(spacingFields,moduleFields);
 for(const [field,definition] of Object.entries(spacingFields))if(!['navWidth','moduleWidth'].includes(field)&&!field.endsWith('Size'))definition[1]=0;
+for(const field of ['taskPageCount','overviewPageCount','rankRowCount']){spacingFields[field][1]=1;spacingIntegerFields.add(field);}
 const spacingBase=['top','left','right','bottom','navGap','moduleGap','toolbarGap'],spacingCards=['cardX','cardY','cardPadding'],spacingRows=['rowGap','rowPadding'];
 const spacingPages={
  global:{label:'全局默认',fields:Object.keys(spacingFields)},
@@ -89,6 +92,8 @@ const moduleScopeFields={
  logsView:[...moduleWork,...moduleTable]
 };
 for(const [scope,fields] of Object.entries(moduleScopeFields))spacingPages[scope].fields=[...new Set([...spacingPages[scope].fields,...fields])];
+const spacingIntegratedScopes={"overview":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","overviewPageCount"],"quality":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","rankRowCount"],"tasksView":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","taskPageCount","taskAutoMinHeight"],"dnsView":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","taskPageCount","taskAutoMinHeight"],"filesView":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","storagePadX","storagePadY","storageGap","storageGroupGap","storageButtonHeight","storageButtonPadX","storageSelectPadX","storageButtonPadY","storageButtonSize","storageButtonLineHeight","storageIconSize","dockHeight","dockPadX","dockPadY","dockGap","dockLabelInset","dockTabsHeight","dockTabsPadX","dockTabsPadY","dockTabHeight","dockTabPadX","dockTabPadY","dockTabLineHeight"],"terminalView":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"terminalMain":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"terminalHosts":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"terminalCommands":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"terminalSettings":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"unifiedArchiveView":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","taskPageCount","taskAutoMinHeight"],"unifiedOnewayView":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","taskPageCount","taskAutoMinHeight"],"unifiedTwowayView":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","taskPageCount","taskAutoMinHeight"],"settings":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"settingWebdav":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"settingGithub":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"settingCloudflare":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"settingMonitor":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"settingEditor":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"settingLayout":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"settingHelp":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"settingAdvanced":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"logsView":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"],"overviewSync":["emptyPadX","emptyPadY","overviewPageCount"],"overviewDns":["emptyPadX","emptyPadY","overviewPageCount"],"qualityToolbar":["toolbarControlHeight","toolbarSourceMinWidth","toolbarPeriodInset"],"qualityRank":["rankRowCount"],"global":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","storagePadX","storagePadY","storageGap","storageGroupGap","storageButtonHeight","storageButtonPadX","storageSelectPadX","storageButtonPadY","storageButtonSize","storageButtonLineHeight","storageIconSize","dockHeight","dockPadX","dockPadY","dockGap","dockLabelInset","dockTabsHeight","dockTabsPadX","dockTabsPadY","dockTabHeight","dockTabPadX","dockTabPadY","dockTabLineHeight","toolbarControlHeight","toolbarSourceMinWidth","toolbarPeriodInset","taskPageCount","overviewPageCount","rankRowCount","taskAutoMinHeight"],"preset1":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","storagePadX","storagePadY","storageGap","storageGroupGap","storageButtonHeight","storageButtonPadX","storageSelectPadX","storageButtonPadY","storageButtonSize","storageButtonLineHeight","storageIconSize","dockHeight","dockPadX","dockPadY","dockGap","dockLabelInset","dockTabsHeight","dockTabsPadX","dockTabsPadY","dockTabHeight","dockTabPadX","dockTabPadY","dockTabLineHeight","toolbarControlHeight","toolbarSourceMinWidth","toolbarPeriodInset","taskPageCount","overviewPageCount","rankRowCount","taskAutoMinHeight"],"preset2":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","storagePadX","storagePadY","storageGap","storageGroupGap","storageButtonHeight","storageButtonPadX","storageSelectPadX","storageButtonPadY","storageButtonSize","storageButtonLineHeight","storageIconSize","dockHeight","dockPadX","dockPadY","dockGap","dockLabelInset","dockTabsHeight","dockTabsPadX","dockTabsPadY","dockTabHeight","dockTabPadX","dockTabPadY","dockTabLineHeight","toolbarControlHeight","toolbarSourceMinWidth","toolbarPeriodInset","taskPageCount","overviewPageCount","rankRowCount","taskAutoMinHeight"],"preset3":["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth","emptyPadX","emptyPadY","storagePadX","storagePadY","storageGap","storageGroupGap","storageButtonHeight","storageButtonPadX","storageSelectPadX","storageButtonPadY","storageButtonSize","storageButtonLineHeight","storageIconSize","dockHeight","dockPadX","dockPadY","dockGap","dockLabelInset","dockTabsHeight","dockTabsPadX","dockTabsPadY","dockTabHeight","dockTabPadX","dockTabPadY","dockTabLineHeight","toolbarControlHeight","toolbarSourceMinWidth","toolbarPeriodInset","taskPageCount","overviewPageCount","rankRowCount","taskAutoMinHeight"]};
+for(const [scope,fields] of Object.entries(spacingIntegratedScopes))spacingPages[scope].fields=[...new Set([...spacingPages[scope].fields,...fields])];
 function spacingFormat(f,v){
  if(['moduleColumns','cardColumns','rankColumns'].includes(f)&&v===0)return '0（默认列数）';
  return v+' '+(moduleFields[f]?.[4]||'px');
@@ -142,6 +147,8 @@ function spacingBuiltinSnapshot(mode){
    tableHeadHeight:28,tableHeadPadX:10,tableHeadPadY:5,tableHeadFontSize:11,
    rowPadX:12,rowPadY:8,rowRadius:9,rowBorderWidth:1,rowTitleSize:13,rowDescSize:11,rowMetricSize:14,rowIconSize:34,rowActionHeight:30,rowActionPadX:8,rowActionGap:5,
    taskCardMinHeight:0,taskCardRadius:10,taskCardBorderWidth:1,taskHeadMinHeight:0,taskHeadPadX:14,taskHeadPadY:10,taskHeadTitleSize:14,taskHeadDescSize:11,taskHeadActionHeight:30,taskHeadActionGap:6,taskBodyPadX:14,taskBodyPadY:12,taskInfoGap:6,taskInfoLabelSize:10,taskInfoValueSize:12,taskRunGap:6,taskStatusSize:11,taskMetricGap:6,taskMetricLabelSize:10,taskMetricValueSize:14,taskFooterPadX:12,taskFooterPadY:8,taskFooterActionHeight:30,taskFooterActionPadX:9,taskFooterActionGap:6,taskFooterActionFontSize:11});
+  put('global',Object.fromEntries(Object.entries(spacingIntegratedFields).map(([field,definition])=>[field,definition[3]])));
+  if(device==='mobile')put('global',{taskPageCount:6});
   if(device==='desktop'&&mode==='compact'){put('overview',{bottom:3});put('quality',{bottom:3});}
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
@@ -211,6 +218,14 @@ function spacingAlias(scope,field){
 }
 function spacingEffectiveResolved(values,device,scope,field){
  const detail=spacingResolved(values,device,scope,field),alias=spacingAlias(scope,field);
+ if(scope==='filesView'&&detail.builtin&&['storagePadX','storagePadY','dockPadX','dockPadY'].includes(field)){
+  if(field.startsWith('dock')){
+   const module=spacingResolved(values,device,scope,field.endsWith('X')?'modulePadX':'modulePadY');
+   if(!module.builtin&&module.value!==null)return module;
+  }
+  const legacy=spacingResolved(values,device,scope,'cardPadding');
+  if(!legacy.builtin&&legacy.value!==null)return legacy;
+ }
  if(!alias)return detail;
  const legacy=spacingResolved(values,device,scope,alias);
  for(let p=scope;p;p=spacingPages[p]?.parent||(p==='global'?null:'global')){if(p===detail.source&&!detail.builtin)return detail;if(p===legacy.source&&!legacy.builtin)return legacy;}
@@ -295,6 +310,18 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  container('');
  function layoutValue(field,owner=scope){audit(owner,field);return spacingResolved(values,device,owner,field).value;}
  function rule(sel,style){rules.push(scoped+sel+'{'+style+'}');}
+ function integrated(field,sel,prop,owner=scope){
+  audit(owner,field,selector(sel),prop);
+  return spacingEffectiveResolved(values,device,owner,field).value;
+ }
+ function countRule(sel,field,owner=scope){
+  const variable='--layout-'+field;
+  rule(sel,variable+':'+integrated(field,sel,variable,owner));
+ }
+ function emptyStyle(sel,owner=scope,leading=''){
+  const x=integrated('emptyPadX',sel,'padding-left',owner),y=integrated('emptyPadY',sel,'padding-top',owner);
+  rule(sel,leading+'padding:'+y+'px '+x+'px!important;margin:0!important;line-height:1.5;text-align:left;overflow-wrap:anywhere');
+ }
  function geometry(sel,owner=scope,work=false){
   const width=layoutValue('moduleWidth',owner),height=layoutValue(work?'workHeight':'moduleMinHeight',owner);
   audit(owner,'moduleWidth',selector(sel),'width','box');audit(owner,work?'workHeight':'moduleMinHeight',selector(sel),'height','box');
@@ -348,13 +375,19 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  // The same sizing applies to the expanded second-level action bars.
  if(spacingDetectedBuiltin(values)==='compact'){
   // Compact navigation dimensions must win over page-specific spacing controls.
-  const nav='height:28px!important;min-height:28px!important;padding:3px 9px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important';
-  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)','display:flex!important;align-items:center!important;flex-wrap:wrap!important;min-height:38px!important;padding:4px 8px!important;gap:5px!important;box-sizing:border-box!important');
-  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead) > :is(.moduleNavButton,.taskNavButton,.fmStorageToggle)',nav);
-  rule(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)','padding:5px 8px!important;gap:5px!important;min-height:0!important;box-sizing:border-box!important');
-  rule(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions) button','height:28px!important;min-height:28px!important;padding:3px 9px!important;min-width:76px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important');
-  rule(' #termActions','padding:5px 8px!important;gap:5px!important');
-  rule(' #termActions > :is(button,select)','height:28px!important;min-height:28px!important;padding:3px 9px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important');
+  const bar=' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)',sub=' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)';
+  const navStyle=(sel,subButton=false)=>{
+   const h=integrated('navButtonHeight',sel,'height'),x=integrated('navButtonPadX',sel,'padding-left'),y=integrated('navButtonPadY',sel,'padding-top'),lh=integrated('navButtonLineHeight',sel,'line-height'),font=integrated('navButtonSize',sel,'font-size');
+   return 'height:'+h+'px!important;min-height:'+h+'px!important;padding:'+y+'px '+x+'px!important;'+(subButton?'min-width:'+integrated('subnavButtonMinWidth',sel,'min-width')+'px!important;':'')+'line-height:'+lh+'px!important;font-size:'+font+'px!important;box-sizing:border-box!important';
+  };
+  rule(bar,'display:flex!important;align-items:center!important;flex-wrap:wrap!important;min-height:'+integrated('navBarHeight',bar,'min-height')+'px!important;padding:'+integrated('navBarPadY',bar,'padding-top')+'px '+integrated('navBarPadX',bar,'padding-left')+'px!important;gap:5px!important;box-sizing:border-box!important');
+  const nav=bar+' > :is(.moduleNavButton,.taskNavButton,.fmStorageToggle)';
+  rule(nav,navStyle(nav));
+  const subStyle=sel=>'padding:'+integrated('subnavPadY',sel,'padding-top')+'px '+integrated('subnavPadX',sel,'padding-left')+'px!important;gap:5px!important';
+  rule(sub,subStyle(sub)+';min-height:0!important;box-sizing:border-box!important');
+  rule(sub+' button',navStyle(sub+' button',true));
+  rule(' #termActions',subStyle(' #termActions'));
+  rule(' #termActions > :is(button,select)',navStyle(' #termActions > :is(button,select)'));
   // Every visible top-level module is separated by exactly 4px. File management is a flex column,
   // so use its native gap instead of margins (storage/action panels can open independently).
   if(scope==='filesView'){
@@ -385,7 +418,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
     put(' '+id+' > .stateRow .stateName > div','row-gap','rowGap',owner);
    }
    put(' '+id,'padding','cardPadding',owner);
-   rule(' '+id+' > .empty','padding:8px 12px!important;margin:0!important;line-height:1.5;text-align:left;overflow-wrap:anywhere');
+   emptyStyle(' '+id+' > .empty',owner);if(device==='desktop')countRule(' '+id,'overviewPageCount',owner);
   }
   put(' #statusPanel .moduleHeading','padding','cardPadding','overview');
  }else if(scope==='quality'){
@@ -402,16 +435,17 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    const toolbar=' #qualityStatusModule .qualityToolbar';
    // The source field consumes spare width; action groups retain their intrinsic size.
    rule(toolbar,'display:flex!important;flex-wrap:nowrap!important;align-items:center!important;min-width:0;box-sizing:border-box');
-   rule(toolbar+' .qualitySourceField','display:flex;flex:1 1 0;min-width:160px;align-items:center;margin:0');
+   rule(toolbar+' .qualitySourceField','display:flex;flex:1 1 0;min-width:'+integrated('toolbarSourceMinWidth',toolbar+' .qualitySourceField','min-width','qualityToolbar')+'px;align-items:center;margin:0');
    rule(toolbar+' .qualitySourceControl','flex:1 1 0;min-width:0;flex-wrap:nowrap');
    rule(toolbar+' #qualitySource','flex:1 1 0;min-width:0;max-width:100%;text-overflow:ellipsis');
    rule(toolbar+' .qualitySourceActions','flex:0 0 auto;flex-wrap:nowrap;align-items:center;margin:0');
-   rule(toolbar+' .qualityPeriod','display:flex;flex:0 0 auto;align-items:center;margin:0;padding-inline-start:6px');
+   rule(toolbar+' .qualityPeriod','display:flex;flex:0 0 auto;align-items:center;margin:0;padding-inline-start:'+integrated('toolbarPeriodInset',toolbar+' .qualityPeriod','padding-inline-start','qualityToolbar')+'px');
    put(toolbar+' :is(.qualitySourceField,.qualityPeriod)','gap','toolbarGap','qualityToolbar');
-   rule(toolbar+' :is(button,select)','box-sizing:border-box;height:34px;min-height:34px;margin:0;align-self:center');
+   const controls=toolbar+' :is(button,select)',h=integrated('toolbarControlHeight',controls,'height','qualityToolbar');rule(controls,'box-sizing:border-box;height:'+h+'px;min-height:'+h+'px;margin:0;align-self:center');
    rule(toolbar+' button','flex:0 0 auto;white-space:nowrap');
   }else put(' #qualityStatusModule .qualityToolbar','padding','cardPadding','qualityToolbar');
   put(' #qualityStatusModule .qualityListing','padding','cardPadding','qualityRank');
+  countRule(' #qualityStatusModule .qualityRankGrid','rankRowCount','qualityRank');
   put(' #qualityStatusModule .qualityRankGrid','column-gap','cardX','qualityRank');put(' #qualityStatusModule .qualityRankGrid','row-gap','rowGap','qualityRank');
   put(' #qualityStatusModule .qualityRankDetail','row-gap','rowGap','qualityRank');
   put(' #qualityStatusModule .qualityRankRow','padding-block','rowPadding','qualityRank');
@@ -419,7 +453,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  }else if(scope==='tasksView'||scope==='dnsView'){
   const list=scope==='tasksView'?' #tasks':' #dnsTasks';cards(list);container(list+' > .task');
   rule(list+' > :is(.empty,.panel:has(>p.empty))','grid-column:1/-1');
-  rule(list+' .empty','padding:8px 12px!important;margin:0!important;line-height:1.5;text-align:left;overflow-wrap:anywhere');
+  emptyStyle(list+' .empty');countRule(list,'taskPageCount');if(device==='desktop')countRule(list,'taskAutoMinHeight');
   put(list+' > .task :is(.taskHead,.taskCardDetails,.taskCardFooter)','padding','cardPadding');
   container(list+' > .task .taskCardDetails');container(list+' > .task .taskCardMetrics');
   put(list+' .taskCardInfo','padding','cardPadding');put(list+' .ipMetric','padding','cardPadding');
@@ -433,13 +467,15 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   put(' > .pageHead','padding','cardPadding');put(' #fmStorageHost .fmStoragePanel','padding','cardPadding');put(' #fmDock','padding','cardPadding');
   if(device==='desktop'){
    // Match the expanded window actions bar; keep explicitly configured panel padding.
-   if(spacingResolved(values,device,scope,'cardPadding').builtin)rule(' #fmStorageHost .fmStoragePanel','padding:5px 8px!important');
-   rule(' #fmStorageHost [data-fm-id="fmConnections"]','padding:0!important;gap:5px!important;align-items:center!important');
-   rule(' #fmStorageHost .fmConnectionGroup','gap:4px!important;padding-right:5px!important');
-   rule(' #fmStorageHost .fmConnectionGroup:last-child','padding-right:0!important');
-   rule(' #fmStorageHost .fmConnection','height:28px!important;min-height:28px!important;padding:3px 9px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important;flex:none;align-items:center');
-   rule(' #fmStorageHost :is(.fmInlineGithub,.fmLocation) select','height:28px!important;min-height:28px!important;padding:3px 7px!important;line-height:20px!important;font-size:12px!important;box-sizing:border-box!important');
-   rule(' #fmStorageHost .fmConnection svg','width:14px;height:14px');
+   const storage=' #fmStorageHost .fmStoragePanel',group=' #fmStorageHost .fmConnectionGroup',connection=' #fmStorageHost .fmConnection',select=' #fmStorageHost :is(.fmInlineGithub,.fmLocation) select',connections=' #fmStorageHost [data-fm-id="fmConnections"]';
+   rule(storage,'padding:'+integrated('storagePadY',storage,'padding-top')+'px '+integrated('storagePadX',storage,'padding-left')+'px!important');
+   rule(connections,'padding:0!important;gap:'+integrated('storageGroupGap',connections,'gap')+'px!important;align-items:center!important');
+   rule(group,'gap:'+integrated('storageGap',group,'gap')+'px!important;padding-right:'+integrated('storageGroupGap',group,'padding-right')+'px!important');
+   rule(group+':last-child','padding-right:0!important');
+   const storageControl=(sel,padField)=>{const h=integrated('storageButtonHeight',sel,'height');return 'height:'+h+'px!important;min-height:'+h+'px!important;padding:'+integrated('storageButtonPadY',sel,'padding-top')+'px '+integrated(padField,sel,'padding-left')+'px!important;line-height:'+integrated('storageButtonLineHeight',sel,'line-height')+'px!important;font-size:'+integrated('storageButtonSize',sel,'font-size')+'px!important;box-sizing:border-box!important';};
+   rule(connection,storageControl(connection,'storageButtonPadX')+';flex:none;align-items:center');
+   rule(select,storageControl(select,'storageSelectPadX'));
+   const icon=connection+' svg',size=integrated('storageIconSize',icon,'width');rule(icon,'width:'+size+'px;height:'+size+'px');
   }
   put(' :is(.fmPageHead,.fmToolbar,.fmDesktopActions,.fmStoragePanel)','gap','toolbarGap');
   if(spacingDetectedBuiltin(values)==='compact')rule(' > #fmWindowActions .fmDesktopActions','gap:'+layoutValue('toolbarGap')+'px!important;padding:0!important;margin:0!important');
@@ -534,14 +570,13 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    rule(title,'box-sizing:border-box;flex:0 0 auto;align-items:center');
    rule(control,'box-sizing:border-box;padding-block:0;line-height:1');
    // The workspace already grows into the remaining height. Do not change the window geometry or file row sizes.
-   const dock=' #fmDock',padding=spacingResolved(values,device,scope,'cardPadding');
-   for(const [prop,field,defaultValue] of [['padding-inline','modulePadX',8],['padding-block','modulePadY',3]]){
-    if(spacingResolved(values,device,scope,field).builtin)rule(dock,prop+':'+(padding.builtin?defaultValue:padding.value)+'px!important');
-   }
-   rule(dock,'min-height:44px!important;box-sizing:border-box!important;align-items:center!important;flex-shrink:0!important;gap:8px');
-   rule(dock+' .fmDockLabel','margin-inline-start:2px;align-self:center;white-space:nowrap');
-   rule(dock+' .fmWindowTabs','min-height:38px!important;padding:2px 1px!important;align-items:center!important;overflow-x:auto;overflow-y:hidden;box-sizing:border-box!important');
-   rule(dock+' .fmWindowTab','min-height:34px!important;height:auto!important;padding:5px 10px!important;line-height:20px!important;box-sizing:border-box!important;flex-shrink:0!important');
+   const dock=' #fmDock',label=dock+' .fmDockLabel',tabs=dock+' .fmWindowTabs',tab=dock+' .fmWindowTab';
+   rule(dock,'padding-inline:'+integrated('dockPadX',dock,'padding-left')+'px!important');
+   rule(dock,'padding-block:'+integrated('dockPadY',dock,'padding-top')+'px!important');
+   rule(dock,'min-height:'+integrated('dockHeight',dock,'min-height')+'px!important;box-sizing:border-box!important;align-items:center!important;flex-shrink:0!important;gap:'+integrated('dockGap',dock,'gap')+'px');
+   rule(label,'margin-inline-start:'+integrated('dockLabelInset',label,'margin-inline-start')+'px;align-self:center;white-space:nowrap');
+   rule(tabs,'min-height:'+integrated('dockTabsHeight',tabs,'min-height')+'px!important;padding:'+integrated('dockTabsPadY',tabs,'padding-top')+'px '+integrated('dockTabsPadX',tabs,'padding-left')+'px!important;align-items:center!important;overflow-x:auto;overflow-y:hidden;box-sizing:border-box!important');
+   rule(tab,'min-height:'+integrated('dockTabHeight',tab,'min-height')+'px!important;height:auto!important;padding:'+integrated('dockTabPadY',tab,'padding-top')+'px '+integrated('dockTabPadX',tab,'padding-left')+'px!important;line-height:'+integrated('dockTabLineHeight',tab,'line-height')+'px!important;box-sizing:border-box!important;flex-shrink:0!important');
   }
   applyTableHead(' .fmWindow .fmTable th',scope);px(' .fmWindow .fmTable td','padding-inline','rowPadX');px(' .fmWindow .fmTable td','padding-block','rowPadY');
  }else if(scope.startsWith('terminal')){const panel=scope==='terminalMain'?' #termMain':scope==='terminalHosts'?' #serverPanel':' #termAux';applyFrame(panel,scope);if(scope==='terminalHosts'||scope==='terminalCommands'){applyTableHead(' .termHostTableWrap th');px(' .termHostTableWrap td','padding-inline','rowPadX');px(' .termHostTableWrap td','padding-block','rowPadY');}if(scope==='terminalSettings')applyCard(' .terminalSettingsCard');
@@ -604,7 +639,8 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   if(layoutValue('cardColumns')!==null||layoutValue('cardMinWidth')!==null||layoutValue('moduleWidth')!==null)rule(' .settingsStudio','grid-template-rows:auto!important;grid-auto-rows:auto!important');
  }else if(scope.startsWith('unified')){
   geometry(' > .unifiedPanel');grid(' .unifiedContent',' .unifiedContent > .unifiedCard',scope,300,10,{autoColumns:1});
-  rule(' .unifiedContent > p.muted','grid-column:1/-1;margin:0!important;padding:8px 12px!important;line-height:1.5;overflow-wrap:anywhere');
+  const empty=' .unifiedContent > p.muted',x=integrated('emptyPadX',empty,'padding-left'),y=integrated('emptyPadY',empty,'padding-top');rule(empty,'grid-column:1/-1;margin:0!important;padding:'+y+'px '+x+'px!important;line-height:1.5;overflow-wrap:anywhere');
+  countRule(' .unifiedContent','taskPageCount');if(device==='desktop')countRule(' .unifiedContent','taskAutoMinHeight');
   const count=layoutValue('cardColumns')||1;
   if(device==='desktop')rule(' .unifiedContent > .unifiedCard','height:var(--task-page-row-height,auto)!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');
   if(device==='desktop'&&count===1){
@@ -657,7 +693,7 @@ function spacingMeasurements(doc,win,values,device,target,scope){
    if(!node.getClientRects().length||node.closest('[hidden]'))continue;
    const cs=win.getComputedStyle(node);if(cs.display==='none')continue;
    let n;
-   if(kind==='box'){const rect=node.getBoundingClientRect();n=prop==='width'?rect.width:rect.height;}
+   if(kind==='box'){const rect=node.getBoundingClientRect();n=prop==='width'?rect.width:rect.height;if(field==='moduleWidth'){const parent=node.parentElement,w=parent?.clientWidth;if(w){const ps=win.getComputedStyle(parent);n=n/Math.max(1,w-(parseFloat(ps.paddingLeft)||0)-(parseFloat(ps.paddingRight)||0))*100;}}}
    else if(kind==='columns'){const tracks=cs.gridTemplateColumns;n=tracks&&tracks!=='none'?tracks.trim().split(/\s+/).length:NaN;}
    else n=parseFloat(cs.getPropertyValue(prop));
    if(!Number.isFinite(n))continue;
@@ -679,11 +715,18 @@ function taskPageViewport(root,win){
  const trailing=style?['paddingBottom','borderBottomWidth','marginBottom'].reduce((sum,k)=>sum+(parseFloat(style[k])||0),0):0;
  return {scroll,limit:win.innerHeight-bottom-trailing};
 }
-function taskPageFit(root,pager,win){return win.innerWidth<=900?6:8;}
-function taskPageRowHeight(availableHeight,gap,columns=1){
- const rows=Math.ceil(taskPageFit(null,null,{innerWidth:901})/Math.max(1,columns));
- // Keep controls usable on very short desktop windows; the page may scroll.
- return Math.max(72,Math.floor((availableHeight-Math.max(0,gap)*(rows-1))/rows*100)/100);
+function taskPageFit(root,pager,win){
+ const n=root&&win.getComputedStyle?Number(win.getComputedStyle(root).getPropertyValue('--layout-taskPageCount')):0;
+ return Number.isInteger(n)&&n>=1&&n<=30?n:win.innerWidth<=900?6:8;
+}
+function overviewPageFit(root,win){
+ if(win.innerWidth<=900)return null;
+ const n=root&&win.getComputedStyle?Number(win.getComputedStyle(root).getPropertyValue('--layout-overviewPageCount')):0;
+ return Number.isInteger(n)&&n>=1&&n<=20?n:5;
+}
+function taskPageRowHeight(availableHeight,gap,columns=1,count=8,minimum=72){
+ const rows=Math.ceil(count/Math.max(1,columns));
+ return Math.max(minimum,Math.floor((availableHeight-Math.max(0,gap)*(rows-1))/rows*100)/100);
 }
 function taskPageResizeRows(root,pager,win){
  if(win.innerWidth<=900){root.style.removeProperty('--task-page-row-height');return;}
@@ -693,7 +736,8 @@ function taskPageResizeRows(root,pager,win){
  const gap=Math.max(0,parseFloat(cs.rowGap)||0),{scroll,limit}=taskPageViewport(root,win);
  const top=root.getBoundingClientRect().top+scroll;
  const overhead=(parseFloat(cs.paddingTop)||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0)+pager.getBoundingClientRect().height;
- const height=taskPageRowHeight(limit-top-overhead,gap,columns);
+ const configured=cs.getPropertyValue('--layout-taskAutoMinHeight').trim(),minimum=configured===''?72:Number(configured);
+ const height=taskPageRowHeight(limit-top-overhead,gap,columns,taskPageFit(root,pager,win),minimum);
  root.style.setProperty('--task-page-row-height',height+'px');
 }
 function taskPageFooter(root,pager,win){
@@ -727,17 +771,17 @@ function overviewStatusResize(doc,win){
   const gap=Math.max(0,parseFloat(cs.rowGap)||0);
   const note=[...list.children].some(n=>!n.hidden&&!n.matches('.stateRow')&&n.getClientRects().length);
   for(const row of shown)row.hidden=true;
-  return {list,shown,min,gap,note};
+  return {list,shown,min,gap,note,slots:overviewPageFit(list,win)};
  });
  const {scroll,limit}=taskPageViewport(visible[0],win);
  const panelBottom=panel.getBoundingClientRect().bottom+scroll;
  const share=Math.max(0,(limit-panelBottom)/visible.length);
  for(const item of data)item.base=item.list.getBoundingClientRect().height;
- for(const {list,shown,min,gap,note,base} of data){
+ for(const {list,shown,min,gap,note,base,slots} of data){
   const available=Math.max(0,share-(note?gap:0));
-  const height=Math.max(min,overviewStatusRowHeight(available,gap));
+  const height=Math.max(min,overviewStatusRowHeight(available,gap,slots));
   list.style.setProperty('--overview-task-row-height',height+'px');
-  list.style.setProperty('--overview-task-list-height',(base+5*height+4*gap+(note?gap:0))+'px');
+  list.style.setProperty('--overview-task-list-height',(base+slots*height+(slots-1)*gap+(note?gap:0))+'px');
   for(const row of shown)row.hidden=false;
  }
 }
@@ -795,6 +839,11 @@ const spacingFieldGroups=[
  {label:'任务卡片内容与状态',description:'分别调整内容区留白、信息项间距、标签/内容字号、运行状态字号，以及指标标签和数值字号。',fields:['taskBodyPadX','taskBodyPadY','taskInfoGap','taskInfoLabelSize','taskInfoValueSize','taskRunGap','taskStatusSize','taskMetricGap','taskMetricLabelSize','taskMetricValueSize']},
  {label:'任务卡片底栏',description:'控制底栏留白、操作按钮高度、左右内边距、按钮间距和文字字号。',fields:['taskFooterPadX','taskFooterPadY','taskFooterActionHeight','taskFooterActionPadX','taskFooterActionGap','taskFooterActionFontSize']},
  {label:'侧边导航',description:'菜单尺寸与间距。',fields:['menuGap','menuHeight','navWidth']},
+ {label:'导航栏详细尺寸',description:'一级与二级导航的独立尺寸，保持当前紧凑默认值。',fields:["navBarHeight","navBarPadX","navBarPadY","navButtonHeight","navButtonPadX","navButtonPadY","navButtonSize","navButtonLineHeight","subnavPadX","subnavPadY","subnavButtonMinWidth"]},
+ {label:'空任务提示',description:'无任务时的实际留白。',fields:["emptyPadX","emptyPadY"]},
+ {label:'文件管理 · 存储导航与窗口栏',description:'存储连接及底部窗口栏的独立尺寸。',fields:["storagePadX","storagePadY","storageGap","storageGroupGap","storageButtonHeight","storageButtonPadX","storageSelectPadX","storageButtonPadY","storageButtonSize","storageButtonLineHeight","storageIconSize","dockHeight","dockPadX","dockPadY","dockGap","dockLabelInset","dockTabsHeight","dockTabsPadX","dockTabsPadY","dockTabHeight","dockTabPadX","dockTabPadY","dockTabLineHeight"]},
+ {label:'优选统计 · 工具栏尺寸',description:'数据来源及统计周期控件尺寸。',fields:["toolbarControlHeight","toolbarSourceMinWidth","toolbarPeriodInset"]},
+ {label:'分页与自动行高',description:'固定分页容量；剩余高度按数量分配，自动行高下限避免内容遮挡。',fields:["taskPageCount","overviewPageCount","rankRowCount","taskAutoMinHeight"]},
  {label:'排列方式',description:'模块列数、卡片列数和国家分布列数按设置值固定；0 使用固定默认列数。',fields:['moduleColumns','rankColumns']}
 ];
 function spacingGlyph(name){
@@ -874,7 +923,7 @@ function renderSpacingPreferences(){
   const actual=el('small','实际：等待预览测量','spacingActualValue');
   let editing=false;
   function showMeasurement(){
-   const m=measurements[f],actualUnit=['moduleColumns','cardColumns','rankColumns'].includes(f)?'列':'px';
+   const m=measurements[f],actualUnit=moduleFields[f]?.[4]||'px';
    actual.textContent=m?'实际：'+m.min+(m.max!==m.min?'–'+m.max:'')+' '+actualUnit:'实际：当前预览无对应元素';
    if(f==='cardHeight'&&!editing&&!Object.hasOwn(draft,key(f))){const r=spacingEffectiveResolved(spacingRead(),spacingDevice,spacingScope,f);if(r.value===0||r.value===null){const n=m?.max;if(Number.isFinite(n)){range.value=String(Math.min(max,Math.max(min,n)));number.value=String(n);paintRange();}hint.textContent=(r.source&&!r.builtin&&r.source!==spacingScope?'继承 · ':'')+'自动高度 · 0 恢复自动';}}
   }

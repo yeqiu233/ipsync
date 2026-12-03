@@ -270,6 +270,18 @@ class ActualCardHeightTests(unittest.TestCase):
                 validate_display_preferences({key: height})
 
 
+class IntegratedCompactLayoutTests(unittest.TestCase):
+    def test_integrated_values_and_profiles(self):
+        from ui_layout_store import validate_display_preferences
+        for scope, field, value in (("tasksView", "taskPageCount", 8), ("overviewDns", "overviewPageCount", 5), ("qualityRank", "rankRowCount", 10), ("filesView", "dockHeight", 44), ("qualityToolbar", "toolbarControlHeight", 34), ("dnsView", "emptyPadX", 12)):
+            key = f"spacing.desktop.{scope}.{field}"
+            values = {key: value, "spacing.globalPreset.1": {key: value}, f"spacing.pagePreset.desktop.{scope}.1": {field: value}}
+            self.assertEqual(validate_display_preferences(values), values)
+        for value in (0, 8.5, 31):
+            with self.assertRaises(ValueError):
+                validate_display_preferences({"spacing.desktop.tasksView.taskPageCount": value})
+
+
 class ManualGlobalLayoutTests(unittest.TestCase):
     def test_large_manual_layout_and_zero_values(self):
         from ui_layout_store import _SPACING_SCOPES, _SPACING_BOUNDS, validate_display_preferences

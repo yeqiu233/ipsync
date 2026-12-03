@@ -474,6 +474,26 @@ def check_advanced_backup_alignment(page):
     print("Advanced settings: restore defaults and backup headings have matching insets, typography and fold buttons")
 
 
+def check_integrated_layout_defaults(page):
+    page.set_viewport_size({"width":2048,"height":1050})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    result=page.evaluate("""() => {
+      const style=document.createElement('style');document.head.append(style);
+      const show=(scope,values)=>{const root=document.querySelector(spacingPages[scope].root);for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==root;document.body.dataset.spacingActive=scope;style.textContent=spacingCSS(values,'desktop',scope);};
+      show('tasksView',{});const tasks=document.getElementById('tasks');tasks.innerHTML='<p class="empty">暂无任务</p>';
+      const read=()=>({count:taskPageFit(tasks,null,window),padding:getComputedStyle(tasks.firstElementChild).paddingLeft,nav:getComputedStyle(document.querySelector('#tasksView .pageHead')).minHeight});
+      const before=read();show('tasksView',{'spacing.desktop.tasksView.taskPageCount':9,'spacing.desktop.tasksView.emptyPadX':18,'spacing.desktop.tasksView.navBarHeight':44});const after=read();
+      show('overview',{});const dns=document.getElementById('dnsStatusList'),defaultOverview=overviewPageFit(dns,window);
+      show('overview',{'spacing.desktop.overviewDns.overviewPageCount':7});const customOverview=overviewPageFit(dns,window);
+      return {before,after,defaultOverview,customOverview};
+    }""")
+    assert result["before"]=={"count":8,"padding":"12px","nav":"38px"},result
+    assert result["after"]=={"count":9,"padding":"18px","nav":"44px"},result
+    assert result["defaultOverview"]==5 and result["customOverview"]==7,result
+    print("Integrated layout defaults and live parameter overrides",result)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -518,6 +538,7 @@ def main():
         check_quality_toolbar_spacing(page)
         check_file_window_title_height(page)
         check_advanced_backup_alignment(page)
+        check_integrated_layout_defaults(page)
         browser.close()
 
 if __name__=="__main__":

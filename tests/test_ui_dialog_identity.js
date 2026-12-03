@@ -264,3 +264,5 @@ require('./test_spacing_preferences.js');
 
 // Include full layout editor regression in the existing CI entrypoint.
 require('./test_spacing_preferences.js');
+
+assert.equal(rankFns.rankCapacity(1600,650,25,false,4,2,54,4,12).size,24);

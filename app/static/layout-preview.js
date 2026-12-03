@@ -333,7 +333,7 @@ function layoutQualityGeometry(doc,win,listing,grid,pager,values,mobile,total,he
  const actualHeight=requested||(mobile?Math.max(460,height-240):Math.max(0,Math.floor(available*64)/64));
  const availableWidth=Math.max(1,(grid.clientWidth||listing.clientWidth)-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0));
  const insets=['paddingTop','paddingBottom','borderTopWidth','borderBottomWidth'].reduce((sum,k)=>sum+(parseFloat(style[k])||0),0);
- const capacity=rankCapacity(availableWidth,Math.max(0,actualHeight-insets),total,mobile,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||(mobile?1:2),spacingResolved(values,device,'qualityRank','rowMinHeight').value??(mobile?46:54),columnGap);
+ const capacity=rankCapacity(availableWidth,Math.max(0,actualHeight-insets),total,mobile,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||(mobile?1:2),spacingResolved(values,device,'qualityRank','rowMinHeight').value??(mobile?46:54),columnGap,spacingResolved(values,device,'qualityRank','rankRowCount').value);
  const gridHeight=!mobile&&!requested?Math.max(actualHeight,capacity.rowHeight*capacity.rows+rowGap*(capacity.rows-1)+insets):Math.max(actualHeight,capacity.rowHeight+insets);
  return {capacity,rowGap,actualHeight,rowHeight:capacity.rowHeight,gridHeight};
 }
@@ -351,10 +351,10 @@ function layoutPreviewOverviewPagination(doc,win){
  if(win.innerWidth>900)for(const id of ['statusList','dnsStatusList']){
   const list=doc.getElementById(id);if(!list)continue;
   const rows=[...list.children].filter(n=>n.matches('.stateRow')),pager=list.nextElementSibling;
-  const first=Math.max(0,rows.findIndex(n=>!n.hidden)),page=Math.floor(first/5)+1,pages=Math.max(1,Math.ceil(rows.length/5));
-  rows.forEach((n,i)=>n.hidden=i<(page-1)*5||i>=page*5);
+  const size=overviewPageFit(list,win),first=Math.max(0,rows.findIndex(n=>!n.hidden)),page=Math.floor(first/size)+1,pages=Math.max(1,Math.ceil(rows.length/size));
+  rows.forEach((n,i)=>n.hidden=i<(page-1)*size||i>=page*size);
   if(!pager?.classList.contains('listPager'))continue;
-  const select=pager.querySelector('select');if(select){const option=doc.createElement('option');option.value='5';option.textContent='5条/页';select.replaceChildren(option);select.value='5';select.disabled=true;}
+  const select=pager.querySelector('select');if(select){const option=doc.createElement('option');option.value=String(size);option.textContent=size+'条/页';select.replaceChildren(option);select.value=String(size);select.disabled=true;}
   const count=pager.querySelector('strong');if(count)count.textContent=page+' / '+pages;
   const input=pager.querySelector('input[type=number]');if(input){input.value=String(page);input.max=String(pages);}
   const buttons=pager.querySelectorAll('button');if(buttons[0])buttons[0].disabled=page<=1;if(buttons[1])buttons[1].disabled=page>=pages;

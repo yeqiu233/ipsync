@@ -540,3 +540,16 @@ for(const [property,value] of [['padding-inline',10],['padding-block',5]]){
 const customAdvancedSpacing=f.spacingCSS({'spacing.desktop.settingAdvanced.cardPaddingX':18,'spacing.desktop.settingAdvanced.headingPadY':7},'desktop','settingAdvanced');
 assert.ok(customAdvancedSpacing.includes('#advancedPanel{padding-inline:18px!important}'));
 assert.ok(customAdvancedSpacing.includes('#advancedPanel > .systemPrefBackupHeading{padding-block:7px!important}'));
+
+const integrationCases=[['tasksView','taskPageCount',8,9,'tasksView','--layout-taskPageCount:9'],['overviewDns','overviewPageCount',5,7,'overview','--layout-overviewPageCount:7'],['qualityRank','rankRowCount',10,12,'quality','--layout-rankRowCount:12'],['filesView','dockHeight',44,48,'filesView','min-height:48px!important'],['filesView','storagePadX',8,13,'filesView','padding:5px 13px!important'],['qualityToolbar','toolbarControlHeight',34,38,'quality','height:38px;min-height:38px'],['dnsView','emptyPadX',12,18,'dnsView','padding:8px 18px!important'],['tasksView','navBarHeight',38,44,'tasksView','min-height:44px!important']];
+for(const [scope,field,baseline,value,target,css] of integrationCases){
+ const key='spacing.desktop.'+scope+'.'+field;
+ assert.equal(f.spacingResolved({},'desktop',scope,field).value,baseline);
+ assert.ok(f.spacingValid(key,value));assert.ok(f.spacingCSS({[key]:value},'desktop',target).includes(css),key);
+ assert.ok(profileFns.spacingValid('spacing.pagePreset.desktop.'+scope+'.1',{[field]:value}));
+ assert.ok(profileFns.spacingValid('spacing.globalPreset.1',{[key]:value}));
+}
+assert.equal(fixedTaskPaging.taskPageRowHeight(936,4,1,10),90);
+assert.equal(fixedTaskPaging.taskPageFit({},null,{innerWidth:2048,getComputedStyle:()=>({getPropertyValue:()=> '12'})}),12);
+assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',0));
+assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',8.5));
