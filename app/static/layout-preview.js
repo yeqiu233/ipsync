@@ -337,7 +337,7 @@ function layoutPreviewRank(doc,win,values,device,height,live){
  const jump=pager.querySelector('input[type=number]');if(jump){jump.value=page;jump.max=pages;}
  const auto=pager.querySelector('option[value=auto]');if(auto)auto.textContent='自动 · '+cap.columns*cap.rows+' 项/页';
 }
-function createLayoutRealPreview(container,scope,device){
+function createLayoutRealPreview(container,scope,device,onMeasurements=()=>{}){
  if(layoutPreviewDispose)layoutPreviewDispose();
  let state=layoutPreviewState(device),target=layoutPreviewTarget(scope,layoutPreviewLastPage),values=spacingRead(),live={nodes:{},countries:[],total:0},actualViewport=null,loaded=false,revision=0,disposed=false,observer=null,raf=0;
  const box=el('div',undefined,'layoutRealPreview'),bar=el('div',undefined,'layoutPreviewControls'),size=el('select'),diagonalSelect=el('select'),systemScale=el('select'),browserScale=el('select'),zoom=el('select'),stage=el('div',undefined,'layoutPreviewStage'),holder=el('div',undefined,'layoutPreviewScaled'),iframe=el('iframe'),status=el('p','正在加载页面模板…','muted layoutPreviewMessage'),dimension=el('small','','muted layoutPreviewDimensions');
@@ -461,7 +461,7 @@ function createLayoutRealPreview(container,scope,device){
   // Preview uses the same breakpoint and layout profile as the actual console.
   layoutPreviewNavigation(doc,viewport.width,layoutPreviewAppearance().navPinned);
   doc.body.dataset.spacingPreset=spacingDetectedBuiltin(values);doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,viewport.layoutDevice,target);
-  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(!disposed&&loaded&&target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height,live);});
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(disposed||!loaded)return;if(target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height,live);onMeasurements(spacingMeasurements(doc,iframe.contentWindow,values,viewport.layoutDevice,target,scope));});
  }
  iframe.onload=()=>{
   if(disposed||iframe.contentDocument?.documentElement?.dataset.layoutPreview!==target)return;
@@ -470,7 +470,7 @@ function createLayoutRealPreview(container,scope,device){
   iframe.contentDocument.fonts?.ready.then(()=>{if(!disposed&&loaded)apply();});
  };
  async function build(){
-  const serial=++revision;loaded=false;iframe.hidden=true;status.textContent='正在加载页面模板…';resize();
+  const serial=++revision;loaded=false;iframe.hidden=true;onMeasurements({});status.textContent='正在加载页面模板…';resize();
   try{const [html,data]=await Promise.all([layoutPreviewTemplate(),layoutPreviewCollect(target)]);if(disposed||serial!==revision||!container.isConnected)return;live=data;iframe.srcdoc=layoutPreviewDocument(html,target,previewGeometry().layoutDevice,layoutPreviewAppearance(),live);}
   catch(e){if(!disposed&&serial===revision)status.textContent='预览加载失败：'+e.message;}
  }

@@ -293,6 +293,7 @@ _SPACING_BOUNDS = {
     "cardColumns": (0, 6),
     "cardMinWidth": (0, 800),
     "cardMinHeight": (0, 500),
+    "cardHeight": (0, 2400),
     "rowMinHeight": (0, 180),
     "workHeight": (0, 1200),
     "rankColumns": (0, 4),
@@ -408,6 +409,9 @@ _EXTENDED_SCOPE_FIELDS = {
 }
 for _scope, _fields in _EXTENDED_SCOPE_FIELDS.items():
     _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES.get(_scope, []) + _fields))
+
+for _scope in ("global", "tasksView", "dnsView", "preset1", "preset2", "preset3"):
+    _SPACING_SCOPES[_scope].append("cardHeight")
 
 for _field, (_low, _high) in list(_SPACING_BOUNDS.items()):
     if _field not in {"navWidth", "moduleWidth"} and not _field.endswith("Size"):

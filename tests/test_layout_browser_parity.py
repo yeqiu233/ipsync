@@ -156,12 +156,23 @@ def check_control_effects(page):
       spacingSave(changes);
       const saved=spacingRead();
       spacingRefresh();
-      return {columns:css('#tasks','gridTemplateColumns').split(' ').length,hidden:css('#tasks > .task[hidden]','display'),head:css('#tasks .taskHead','paddingTop'),border:css('#tasks > .task','borderTopWidth'),label:css('#tasks .ipMetric small','fontSize'),button:css('#tasks .taskCardFooter button','height'),minimum:css('#tasks > .task','minHeight'),saved};
+      const original={columns:css('#tasks','gridTemplateColumns').split(' ').length,hidden:css('#tasks > .task[hidden]','display'),head:css('#tasks .taskHead','paddingTop'),border:css('#tasks > .task','borderTopWidth'),label:css('#tasks .ipMetric small','fontSize'),button:css('#tasks .taskCardFooter button','height'),minimum:css('#tasks > .task','minHeight'),saved};
+      const measure=()=>spacingMeasurements(document,window,spacingRead(),'desktop','tasksView','tasksView');
+      const baseline=measure(),card=list.querySelector('.task'),actual=card.getBoundingClientRect().height;
+      spacingSave({'spacing.desktop.tasksView.cardHeight':180});const smaller=measure().cardHeight;
+      spacingSave({'spacing.desktop.tasksView.cardHeight':600});const larger=measure().cardHeight;
+      const profile=spacingGlobalSnapshot(spacingRead());spacingSave({'spacing.desktop.tasksView.cardHeight':0});const restored=measure().cardHeight;
+      spacingSave(spacingGlobalApply(spacingRead(),profile));const reapplied=measure().cardHeight;
+      return {...original,baseline,actual,smaller,larger,restored,reapplied};
     }""")
     assert result["columns"] == 3 and result["hidden"] == "none", result
     assert (result["head"],result["border"],result["label"],result["button"],result["minimum"]) == ("0px","3px","17px","41px","350px"), result
     assert result["saved"]["spacing.desktop.tasksView.taskHeadPadY"] == 0, result
-    print("Task card computed styles, zero columns, hidden cards and saved parameters passed")
+    assert result["baseline"]["cardHeight"]["max"] == round(result["actual"],1) and result["actual"] >= 350, result
+    assert result["smaller"]["max"] == 180 and result["larger"]["max"] == 600, result
+    assert result["restored"]["max"] == result["baseline"]["cardHeight"]["max"] and result["reapplied"]["max"] == 600, result
+    assert result["baseline"]["taskHeadPadY"]["max"] == 0 and result["baseline"]["taskMetricLabelSize"]["max"] == 17, result
+    print("Task card computed styles, measured height, shrinking, growing, auto restoration and saved parameters passed")
 
 
 def main():

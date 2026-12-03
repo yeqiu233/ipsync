@@ -3196,3 +3196,6 @@ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel
 .spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard .spacingControlBar{flex-wrap:wrap}
 .spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementCard[data-layout-card="restore"]{grid-column:auto}
 @media(max-width:900px){.spacingStudio .spacingManagement[data-layout-management="unified"] .spacingManagementBody{grid-template-columns:1fr}}
+
+/* Measured preview values are distinct from configurable minimum limits. */
+.spacingStudio .spacingActualValue{display:block;color:var(--muted);font-size:10px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}

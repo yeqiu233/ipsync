@@ -429,3 +429,7 @@ for(const device of ['desktop','mobile'])for(const [scope,definition] of Object.
  }
 }
 console.log('Per-control rule mutation audit passed: '+checkedControls+' device/scope/field combinations');
+
+assert.ok(allControls.spacingEditableFields('tasksView','desktop').includes('cardHeight'));
+assert.ok(!allControls.spacingEditableFields('tasksView','desktop').includes('cardMinHeight'));
+assert.ok(allControls.spacingCSS({'spacing.desktop.tasksView.cardHeight':180},'desktop','tasksView').includes('height:180px!important;min-height:0!important;max-height:180px!important'));

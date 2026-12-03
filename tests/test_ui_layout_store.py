@@ -258,6 +258,18 @@ class UiMigrationValidationTests(unittest.TestCase):
             self.assertEqual(values["theme"], "dark")
 
 
+class ActualCardHeightTests(unittest.TestCase):
+    def test_card_height_and_archives(self):
+        from ui_layout_store import validate_display_preferences
+        key = "spacing.desktop.tasksView.cardHeight"
+        for height in (0, 180.5, 2400):
+            values = {key: height, "spacing.globalPreset.1": {key: height, "name": "实际高度"}, "spacing.pagePreset.desktop.tasksView.1": {"cardHeight": height}}
+            self.assertEqual(validate_display_preferences(values), values)
+        for height in (-1, 2400.1, 180.55):
+            with self.assertRaises(ValueError):
+                validate_display_preferences({key: height})
+
+
 class ManualGlobalLayoutTests(unittest.TestCase):
     def test_large_manual_layout_and_zero_values(self):
         from ui_layout_store import _SPACING_SCOPES, _SPACING_BOUNDS, validate_display_preferences
