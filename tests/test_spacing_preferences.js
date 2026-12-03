@@ -117,6 +117,7 @@ class StudioNode{
  prepend(n){this.children.unshift(n);n.parentElement=this;}
  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
  setAttribute(k,v){this.attrs[k]=String(v);}
+ removeAttribute(k){delete this.attrs[k];}
  get isConnected(){return true;}
  get selectedOptions(){return studioWalk(this).filter(n=>n.tag==='option'&&n.value===this.value).slice(0,1);}
 }
@@ -553,3 +554,54 @@ assert.equal(fixedTaskPaging.taskPageRowHeight(936,4,1,10),90);
 assert.equal(fixedTaskPaging.taskPageFit({},null,{innerWidth:2048,getComputedStyle:()=>({getPropertyValue:()=> '12'})}),12);
 assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',0));
 assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',8.5));
+
+// Immutable V1.13.64 desktop/mobile default CSS baseline (FNV-1a regression fingerprints).
+const compact64Fingerprints={
+  "desktop:overview": "a2e61489",
+  "desktop:quality": "aa6cade9",
+  "desktop:tasksView": "86c18cad",
+  "desktop:dnsView": "bf4ae331",
+  "desktop:filesView": "294b3274",
+  "desktop:terminalMain": "c1e53710",
+  "desktop:terminalHosts": "14875a42",
+  "desktop:terminalCommands": "cc9ab37a",
+  "desktop:terminalSettings": "cd68bf8a",
+  "desktop:unifiedArchiveView": "ddfd444f",
+  "desktop:unifiedOnewayView": "81d4067c",
+  "desktop:unifiedTwowayView": "51c92256",
+  "desktop:settingWebdav": "b6a067f2",
+  "desktop:settingGithub": "5586d88c",
+  "desktop:settingCloudflare": "7fa3ec00",
+  "desktop:settingMonitor": "a780f370",
+  "desktop:settingEditor": "617add46",
+  "desktop:settingLayout": "425c2908",
+  "desktop:settingHelp": "375f047a",
+  "desktop:settingAdvanced": "519a578b",
+  "desktop:logsView": "17c58332",
+  "mobile:overview": "01d65b95",
+  "mobile:quality": "5c2df330",
+  "mobile:tasksView": "5e13122f",
+  "mobile:dnsView": "4317739d",
+  "mobile:filesView": "60465be1",
+  "mobile:terminalMain": "eba1156e",
+  "mobile:terminalHosts": "ebd8804f",
+  "mobile:terminalCommands": "519a159f",
+  "mobile:terminalSettings": "c008f5ac",
+  "mobile:unifiedArchiveView": "74605acb",
+  "mobile:unifiedOnewayView": "daa2acfa",
+  "mobile:unifiedTwowayView": "ffb452d8",
+  "mobile:settingWebdav": "c0aa83f2",
+  "mobile:settingGithub": "e001ffe8",
+  "mobile:settingCloudflare": "2a1922f4",
+  "mobile:settingMonitor": "79fbff32",
+  "mobile:settingEditor": "e40af65a",
+  "mobile:settingLayout": "b3293fd4",
+  "mobile:settingHelp": "48ecb0ec",
+  "mobile:settingAdvanced": "09e23056",
+  "mobile:logsView": "9fe34231"
+};
+function compactFingerprint(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619)>>>0;return h.toString(16).padStart(8,'0');}
+for(const [key,expected] of Object.entries(compact64Fingerprints)){const [device,scope]=key.split(':');assert.equal(compactFingerprint(f.spacingCSS({},device,scope)),expected,'V1.13.64 default layout changed: '+key);}
+const startup=fs.readFileSync(path.join(__dirname,'../app/static/compact-startup.css'),'utf8');
+for(const device of ['desktop','mobile'])assert.ok(startup.includes(f.spacingCSS({},device,'overview').replaceAll('body[data-spacing-active]','body[data-spacing-bootstrap][data-spacing-active="overview"]')),'startup CSS differs from the compact baseline');
+console.log('V1.13.64 default layout baseline: '+Object.keys(compact64Fingerprints).length+' exact fingerprints passed');

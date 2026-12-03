@@ -8,6 +8,9 @@ python windows/generate_icons.py
 if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
 dotnet publish windows/IPSync.csproj -c Release -r win-x64 --self-contained true -o $out
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
+# Native dialog geometry and credential masking are checked only during a manual Windows build.
+$dialogSmoke = Start-Process -FilePath "$out/IPSync.exe" -ArgumentList '--dialog-smoke' -Wait -PassThru
+if ($dialogSmoke.ExitCode -ne 0) { throw 'Windows native dialog smoke test failed' }
 $pythonRoot = python -c "import sys; print(sys.base_prefix)"
 $runtime = Join-Path $out 'runtime'
 robocopy $pythonRoot $runtime /E /XD Scripts __pycache__ /XF '*.pyc' | Out-Null

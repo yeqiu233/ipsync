@@ -6,7 +6,7 @@ import re
 import tempfile
 import time
 
-VERSION = '1.13.70'
+VERSION = '1.13.71'
 
 
 def clean_release_notes(value):
@@ -36,7 +36,7 @@ def state(data):
             raw=f.read(262145)
         if len(raw)>262144:raise ValueError('更新状态文件超出限制')
         result=json.loads(raw)
-        if not isinstance(result,dict) or result.get('phase') not in ('checking','installing','available','ready','success','error','rolled_back') or not isinstance(result.get('heartbeat'),(int,float)):raise ValueError()
+        if not isinstance(result,dict) or result.get('phase') not in ('checking','installing','available','package_required','ready','success','error','rolled_back') or not isinstance(result.get('heartbeat'),(int,float)):raise ValueError()
     except FileNotFoundError:
         return {'current':VERSION,'phase':'unconfigured','message':'Windows 升级服务尚未启动' if os.name=='nt' and os.getenv('IPSYNC_WINDOWS')=='1' else '未安装宿主机升级服务，请按首次安装说明启用'}
     except (OSError,ValueError):
