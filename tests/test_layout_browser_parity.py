@@ -391,6 +391,31 @@ def check_quality_rank_fill(page):
     print("Quality rank: ten rows, 3px bottom, 4px upper gap, unchanged chrome and sparse last page",result)
 
 
+def check_quality_toolbar_spacing(page):
+    for width in (2048,1536):
+        page.set_viewport_size({"width":width,"height":1050})
+        page.goto("http://ipsync.test/")
+        page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+        result=page.evaluate("""() => {
+          const show=document.getElementById('overview');for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==show;
+          for(const id of ['overviewMetrics','syncStatusModule','dnsStatusModule'])document.getElementById(id).hidden=true;
+          document.getElementById('qualityStatusModule').hidden=false;document.body.dataset.spacingActive='quality';document.body.classList.add('navPinned');
+          const style=document.createElement('style');style.textContent=spacingCSS({},'desktop','quality');document.head.append(style);
+          const bar=document.querySelector('.qualityToolbar'),source=document.getElementById('qualitySource'),layout=document.getElementById('qualityLayout');
+          source.innerHTML='<option>优质IP保留联通表格 · local-tables/优质IP保留联通.xlsx</option>';layout.hidden=false;layout.textContent='表格字段设置';
+          const rect=n=>n.getBoundingClientRect(),br=rect(bar),controls=[...bar.querySelectorAll('button,select')].filter(n=>n.getClientRects().length).map(rect),label=rect(bar.querySelector('.qualityToolbarLabel')),cs=getComputedStyle(bar);
+          const gaps=controls.slice(1).map((r,i)=>r.left-controls[i].right);
+          return {paddingX:cs.paddingLeft,paddingY:cs.paddingTop,left:label.left-br.left,right:br.right-controls.at(-1).right,centers:controls.map(r=>(r.top+r.bottom)/2),heights:controls.map(r=>r.height),gaps,sourceWidth:rect(source).width,hidden:getComputedStyle(document.getElementById('qualityRemoveSource')).display};
+        }""")
+        assert result["paddingX"]=="8px" and result["paddingY"]=="4px",result
+        assert min(result["left"],result["right"])>=8,result
+        assert max(result["centers"])-min(result["centers"])<=0.5,result
+        assert all(abs(h-34)<=0.1 for h in result["heights"]),result
+        assert all(g>=5.9 for g in result["gaps"]) and result["sourceWidth"]>100,result
+        assert result["hidden"]=="none",result
+    print("Quality source toolbar: inset labels, aligned controls and non-overlapping actions",result)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -432,6 +457,7 @@ def main():
         check_management_spacing(page)
         check_overview_five_slots(page)
         check_quality_rank_fill(page)
+        check_quality_toolbar_spacing(page)
         browser.close()
 
 if __name__=="__main__":

@@ -506,3 +506,15 @@ assert.ok(f.spacingCSS({},'desktop','quality').includes('#qualityResults > :is(.
 
 assert.ok(compactCss.includes('#qualityStatusModule .qualityListHead{background:transparent;'));
 assert.ok(!compactCss.includes('#qualityStatusModule .qualityListHead{background:var(--surface)'));
+
+const qualityToolbarCSS=f.spacingCSS({},'desktop','quality');
+assert.equal(f.spacingResolved({},'desktop','qualityToolbar','modulePadX').value,8);
+assert.equal(f.spacingResolved({},'desktop','qualityToolbar','modulePadY').value,4);
+assert.equal(f.spacingResolved({},'desktop','qualityToolbar','toolbarGap').value,6);
+assert.ok(qualityToolbarCSS.includes('.qualityToolbar{padding-inline:8px!important}'));
+assert.ok(qualityToolbarCSS.includes('.qualityToolbar{padding-block:4px!important}'));
+assert.ok(qualityToolbarCSS.includes('.qualityToolbar{display:flex!important;flex-wrap:nowrap!important;align-items:center!important'));
+assert.ok(qualityToolbarCSS.includes('.qualityToolbar :is(.qualitySourceField,.qualityPeriod){gap:var(--layout-qualityToolbar-toolbarGap)!important}'));
+assert.ok(f.spacingCSS({'spacing.desktop.qualityToolbar.modulePadX':11,'spacing.desktop.qualityToolbar.modulePadY':7},'desktop','quality').includes('.qualityToolbar{padding-inline:11px!important}'));
+assert.ok(f.spacingCSS({'spacing.desktop.qualityToolbar.cardPadding':9},'desktop','quality').includes('.qualityToolbar{padding-block:9px!important}'));
+assert.ok(!f.spacingCSS({},'mobile','quality').includes('.qualityToolbar{display:flex!important;flex-wrap:nowrap!important'));

@@ -145,6 +145,7 @@ function spacingBuiltinSnapshot(mode){
   if(device==='desktop'&&mode==='compact'){put('overview',{bottom:3});put('quality',{bottom:3});}
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
+  if(device==='desktop'&&mode==='compact')put('qualityToolbar',{modulePadX:8,modulePadY:4,toolbarGap:6});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
   for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
@@ -204,8 +205,11 @@ function spacingResolved(values,device,scope,field){
  return {value:null,source:null};
 }
 const spacingAliases={cardPaddingX:'cardPadding',cardPaddingY:'cardPadding',rowPadY:'rowPadding',rowPadX:'cardPadding',taskCardMinHeight:'cardMinHeight',taskHeadPadX:'cardPadding',taskHeadPadY:'cardPadding',taskBodyPadX:'cardPadding',taskBodyPadY:'cardPadding',taskFooterPadX:'cardPadding',taskFooterPadY:'cardPadding'};
+function spacingAlias(scope,field){
+ return scope==='qualityToolbar'&&['modulePadX','modulePadY'].includes(field)?'cardPadding':spacingAliases[field];
+}
 function spacingEffectiveResolved(values,device,scope,field){
- const detail=spacingResolved(values,device,scope,field),alias=spacingAliases[field];
+ const detail=spacingResolved(values,device,scope,field),alias=spacingAlias(scope,field);
  if(!alias)return detail;
  const legacy=spacingResolved(values,device,scope,alias);
  for(let p=scope;p;p=spacingPages[p]?.parent||(p==='global'?null:'global')){if(p===detail.source&&!detail.builtin)return detail;if(p===legacy.source&&!legacy.builtin)return legacy;}
@@ -213,7 +217,7 @@ function spacingEffectiveResolved(values,device,scope,field){
 }
 function spacingFieldChanges(values,device,scope,field,value){
  const key=spacingKey(device,scope,field),out={[key]:value};
- for(const [detail,alias] of Object.entries(spacingAliases))if(alias===field&&spacingPages[scope].fields.includes(detail)){
+ for(const detail of spacingPages[scope].fields)if(spacingAlias(scope,detail)===field){
   const k=spacingKey(device,scope,detail);
   if(value!==null||Object.hasOwn(values,key)&&values[k]===values[key])out[k]=value;
  }
@@ -392,7 +396,20 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   rule(' #qualityResults > :is(.qualityMetrics,.qualityListing,.qualityHint,.qualityNotes)','margin-block:0!important');
   rule(' #qualityStatusModule .qualityRankGrid','box-sizing:border-box');
   cards(' #qualityStatusModule .qualityMetrics','qualityMetrics');put(' #qualityStatusModule .qualityMetric','padding','cardPadding','qualityMetrics');
-  put(' #qualityStatusModule :is(.qualityToolbar,.qualitySourceActions,.qualitySourceControl)','gap','toolbarGap','qualityToolbar');put(' #qualityStatusModule .qualityToolbar','padding','cardPadding','qualityToolbar');
+  put(' #qualityStatusModule :is(.qualityToolbar,.qualitySourceActions,.qualitySourceControl)','gap','toolbarGap','qualityToolbar');
+  if(device==='desktop'){
+   const toolbar=' #qualityStatusModule .qualityToolbar';
+   // The source field consumes spare width; action groups retain their intrinsic size.
+   rule(toolbar,'display:flex!important;flex-wrap:nowrap!important;align-items:center!important;min-width:0;box-sizing:border-box');
+   rule(toolbar+' .qualitySourceField','display:flex;flex:1 1 0;min-width:160px;align-items:center;margin:0');
+   rule(toolbar+' .qualitySourceControl','flex:1 1 0;min-width:0;flex-wrap:nowrap');
+   rule(toolbar+' #qualitySource','flex:1 1 0;min-width:0;max-width:100%;text-overflow:ellipsis');
+   rule(toolbar+' .qualitySourceActions','flex:0 0 auto;flex-wrap:nowrap;align-items:center;margin:0');
+   rule(toolbar+' .qualityPeriod','display:flex;flex:0 0 auto;align-items:center;margin:0;padding-inline-start:6px');
+   put(toolbar+' :is(.qualitySourceField,.qualityPeriod)','gap','toolbarGap','qualityToolbar');
+   rule(toolbar+' :is(button,select)','box-sizing:border-box;height:34px;min-height:34px;margin:0;align-self:center');
+   rule(toolbar+' button','flex:0 0 auto;white-space:nowrap');
+  }else put(' #qualityStatusModule .qualityToolbar','padding','cardPadding','qualityToolbar');
   put(' #qualityStatusModule .qualityListing','padding','cardPadding','qualityRank');
   put(' #qualityStatusModule .qualityRankGrid','column-gap','cardX','qualityRank');put(' #qualityStatusModule .qualityRankGrid','row-gap','rowGap','qualityRank');
   put(' #qualityStatusModule .qualityRankDetail','row-gap','rowGap','qualityRank');
@@ -451,7 +468,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  }
  function px(sel,prop,field,owner=scope){
   const sizeProp=prop==='min-height'?'height':prop,kind=prop==='min-height'?'box':undefined;
-  audit(owner,field,selector(sel),sizeProp,kind);const alias=spacingAliases[field];if(alias)audit(owner,alias,selector(sel),sizeProp,kind);const resolved=spacingEffectiveResolved(values,device,owner,field),n=resolved.value;
+  audit(owner,field,selector(sel),sizeProp,kind);const alias=spacingAlias(owner,field);if(alias)audit(owner,alias,selector(sel),sizeProp,kind);const resolved=spacingEffectiveResolved(values,device,owner,field),n=resolved.value;
   if(n!==null){
    rule(sel,prop+':'+n+'px!important');
    // A nonzero manually requested border must remain visible even on originally borderless elements.
