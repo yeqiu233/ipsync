@@ -22,6 +22,14 @@ def main():
         try:
             with sync_playwright() as p:
                 browser=p.chromium.launch()
+                # Even without JavaScript, the first paint must be compact.
+                fallback=browser.new_context(viewport={'width':2048,'height':1152},java_script_enabled=False)
+                assert fallback.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
+                first=fallback.new_page();first.goto(url+'/')
+                assert first.locator('main').evaluate("n=>getComputedStyle(n).paddingLeft")=='4px'
+                assert first.locator('main').evaluate("n=>getComputedStyle(n).paddingBottom")=='3px'
+                assert first.locator('#systemOverviewRefresh').evaluate("n=>getComputedStyle(n).height")=='28px'
+                fallback.close()
                 for stalled in (False,True):
                     context=browser.new_context(viewport={'width':1320,'height':880})
                     login=context.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'})
@@ -32,12 +40,20 @@ def main():
                     if stalled:
                         page.route('**/api/ui-preferences',lambda route:route.abort('timedout'))
                     page.goto(url+'/',wait_until='domcontentloaded')
+                    page.wait_for_function("document.getElementById('customSpacingRules')?.textContent===spacingCSS({},'desktop','overview')")
+                    assert page.locator('main').evaluate("n=>getComputedStyle(n).paddingLeft")=='4px'
+                    assert page.locator('main').evaluate("n=>getComputedStyle(n).paddingBottom")=='3px'
+                    assert page.locator('#systemOverviewRefresh').evaluate("n=>getComputedStyle(n).height")=='28px'
                     page.locator('[data-view="tasksView"]').click(timeout=10000)
                     page.wait_for_function("!document.getElementById('tasksView').hidden")
+                    page.wait_for_function("document.getElementById('customSpacingRules').textContent===spacingCSS({},'desktop','tasksView')")
+                    assert page.locator('#tasks').evaluate("n=>taskPageFit(n,null,window)")==8
                     page.wait_for_function("document.getElementById('autoSaveStatus').dataset.state==='saved'",timeout=30000)
                     page.wait_for_function("document.getElementById('sideStatus').textContent!=='正在连接'",timeout=30000)
                     page.locator('[data-view="dnsView"]').click(timeout=10000)
                     page.wait_for_function("!document.getElementById('dnsView').hidden")
+                    page.wait_for_function("document.getElementById('customSpacingRules').textContent===spacingCSS({},'desktop','dnsView')")
+                    assert page.locator('#dnsTasks').evaluate("n=>taskPageFit(n,null,window)")==8
                     assert not errors,errors
                     context.close()
                 browser.close()

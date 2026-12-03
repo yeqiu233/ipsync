@@ -711,6 +711,8 @@ function terminalPreferenceParts(raw){
 function legacyTerminalPreferences(){try{return terminalPreferenceParts(JSON.parse(localStorage.getItem('ipsync.terminalPrefs')||'{}'));}catch(_){return {};}}
 function applySharedDisplayPreferences(values){
  spacingAccept(values);
+ // Apply shared geometry before optional theme, window and legacy preference handling.
+ spacingRefresh();
  const p={...systemDefaults},layout=readSystemLayout();
  for(const k of Object.keys(layout))if(displayLayoutKey(k))delete layout[k];
  for(const [k,v] of Object.entries(values)){if(displaySystemKey(k))p[k]=v;else if(displayLayoutKey(k))layout[k]=v;}
@@ -726,14 +728,16 @@ function applySharedDisplayPreferences(values){
 }
 async function loadDisplayPreferences(){
  try{
-  const legacy=legacyDisplayPreferences();let response=await api('/api/ui-preferences');
-  if(response.settings===null&&Object.keys(legacy).length)response=await api('/api/ui-preferences',{action:'initialize',settings:legacy});
+  const legacy=legacyDisplayPreferences(),cachedSpacing=spacingRead();let response=await api('/api/ui-preferences');
+  if(response.settings===null&&Object.keys({...legacy,...cachedSpacing}).length)response=await api('/api/ui-preferences',{action:'initialize',settings:{...legacy,...cachedSpacing}});
+  // Server settings are authoritative when present; do not wait for optional migrations.
+  if(response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});
   if(!response.settings?.extrasInitialized){const extras=Object.fromEntries(Object.entries(legacy).filter(([k])=>['qualityRankSize','collapseSync','collapseDns','quality.detailPageSize','audioQueue.mode','fm.actions'].includes(k)||k.startsWith('panel.')||k.startsWith('terminal.')||k.endsWith('.sort')||k.endsWith('.expanded')));if(Object.keys(extras).length)response=await api('/api/ui-preferences',{action:'initialize_extras',changes:extras});}
   const terminal=legacyTerminalPreferences(),missing=Object.fromEntries(Object.entries(terminal).filter(([k])=>!Object.hasOwn(response.settings||{},k)));
   if(Object.keys(missing).length)response=await api('/api/ui-preferences',{action:'initialize_terminal',changes:missing});
-  if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});else {spacingAccept(displayPending);spacingRefresh();}
+  if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});else {spacingAccept({...spacingRead(),...displayPending});spacingRefresh();}
  }catch(e){notice('界面偏好暂未同步：'+e.message,true);}
- finally{displayLoaded=true;flushDisplayPreferences();}
+ finally{consoleBootStep('紧凑布局',()=>spacingRefresh());displayLoaded=true;flushDisplayPreferences();}
 }
 async function resetSharedDisplay(action){
  await displayPreferencesReady;await flushDisplayPreferences();
@@ -1687,6 +1691,7 @@ function theme(dark,persist=true){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.
 function consoleBootStep(label,fn){try{return fn();}catch(e){console.error('IP Sync: '+label,e);try{notice(label+'失败，请重新加载界面或检查日志。',true);}catch(_){}}}
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view).catch(fail)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go).catch(fail)));
 consoleBootStep('侧边栏',initNavigation);
+consoleBootStep('初始紧凑布局',()=>spacingRefresh());
 consoleBootStep('主题',()=>{let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark',false);let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);applySystemPreferences();});
 const displayPreferencesReady=loadDisplayPreferences();
 consoleBootStep('概览折叠状态',setupOverviewCollapse);
@@ -2124,7 +2129,7 @@ let consoleConfigReady=false,consoleBootLoading=false;
 async function loadConsoleConfig(){
  if(consoleConfigReady||consoleBootLoading||dirty||saving||loadingConfig)return;
  consoleBootLoading=true;
- try{await load(true);consoleConfigReady=!!cfg;if(!consoleConfigReady)throw Error('配置未返回');}
+ try{await load(true);consoleConfigReady=!!cfg;if(!consoleConfigReady)throw Error('配置未返回');consoleBootStep('配置加载后布局',()=>spacingRefresh());}
  catch(e){const badge=$('autoSaveStatus');if(badge){badge.textContent='加载失败 · 自动重试';badge.dataset.state='error';badge.title=e.message;}fail(e);}
  finally{consoleBootLoading=false;}
 }
