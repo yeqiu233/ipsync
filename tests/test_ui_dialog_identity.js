@@ -111,7 +111,7 @@ assert.ok(css.includes('dialog.windowedDialog.updateConfirmDialog[open]:not(.dia
 assert.ok(updateJS.includes('notes:systemUpdate.release_notes'), 'confirmation receives latest release notes');
 assert.ok(updateHTML.includes('id="updateReleaseList"'), 'update panel includes release notes');
 assert.ok(ui.includes("api('/api/ui-preferences',{action:'save',changes:batch})"), 'display changes persist on the authenticated server');
-assert.ok(ui.includes("response.settings===null&&Object.keys(legacy).length"), 'empty browser does not overwrite migrated preferences');
+assert.ok(ui.includes("response.settings===null&&Object.keys({...legacy,...cachedSpacing}).length"), 'empty browser does not overwrite migrated preferences');
 assert.ok(ui.includes("applySharedDisplayPreferences({...response.settings,...displayPending})"), 'server preferences win over stale local caches');
 assert.ok(ui.includes("Promise.race([Promise.allSettled([displayPreferencesReady,uiWindowLayoutsReady])"), 'optional preferences must not block startup');
 assert.ok(ui.includes("refresh().catch(fail);logs().catch(fail);startConsole().catch(fail);"), 'status and navigation are independent of configuration loading');
