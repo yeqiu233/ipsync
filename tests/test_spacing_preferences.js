@@ -117,6 +117,7 @@ class StudioNode{
  prepend(n){this.children.unshift(n);n.parentElement=this;}
  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
  setAttribute(k,v){this.attrs[k]=String(v);}
+ removeAttribute(k){delete this.attrs[k];}
  get isConnected(){return true;}
  get selectedOptions(){return studioWalk(this).filter(n=>n.tag==='option'&&n.value===this.value).slice(0,1);}
 }
