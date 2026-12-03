@@ -314,3 +314,30 @@ async function compactFailureRegression(){
  console.log('Compact failure summaries and complete history detail passed');
 }
 compactFailureRegression().catch(e=>{console.error(e);process.exitCode=1;});
+
+ 
+// A pending editor/confirmation must never trigger a background config write.
+async function autoSaveScopeRegression(){
+ const start=ui.indexOf('function autoSaveBlocked('),end=ui.indexOf('function noteConfigChange(',start);
+ assert.ok(start>=0&&end>start);
+ let modal=false,editor=null,writes=0,closed;
+ const doc={querySelector:()=>modal?{}:null,addEventListener:(event,fn)=>{if(event==='close')closed=fn;},activeElement:null};
+ const win={addEventListener(){}};
+ const make=new Function('document','window','save','setTimeout','queueMicrotask',
+  "let cfg={},dirty=true,autoSaveRequested=false,autoSaveTimer=null,loadingConfig=false,saving=false,editingConfigField=null,taskEditor=null;"+ui.slice(start,end)+
+  "\nreturn {queueAutoSave,setEditor:v=>{taskEditor=v;}};");
+ const callbacks=[];
+ const state=make(doc,win,async()=>{writes++;},fn=>{callbacks.push(fn);return callbacks.length;},fn=>fn());
+ const run=async()=>{while(callbacks.length)await callbacks.shift()();};
+ state.queueAutoSave();await run();assert.equal(writes,1,'page edits save normally');
+ modal=true;state.queueAutoSave();await run();assert.equal(writes,1,'modal edits do not save');
+ modal=false;closed();await run();assert.equal(writes,2,'confirmed modal publication may save after close');
+ state.setEditor({closing:false});state.queueAutoSave();await run();assert.equal(writes,2,'task editor draft is blocked');
+ state.setEditor(null);closed();await run();assert.equal(writes,3);
+ assert.ok(ui.includes("if(taskEditor&&!taskEditor.closing&&dirty)"));
+ assert.ok(ui.includes('async function saveTaskOption(){if(!taskEditor)await ensureSaved();}'));
+ assert.ok(ui.includes('cfg=JSON.parse(before)'),'cancel restores the task draft');
+ assert.ok(ui.includes("button('取消',cancel)")&&ui.includes("button('完成',finish"));
+ console.log('Page auto-save and modal deferral regression passed');
+}
+autoSaveScopeRegression().catch(e=>{console.error(e);process.exitCode=1;});

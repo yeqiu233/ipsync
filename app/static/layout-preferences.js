@@ -807,7 +807,16 @@ function spacingRefresh(draft={}){
  if(typeof scheduleQualityRank==='function')scheduleQualityRank();if(typeof scheduleTaskPagination==='function')scheduleTaskPagination();
 }
 if(spacingMedia.addEventListener)spacingMedia.addEventListener('change',()=>{spacingDevice=spacingMedia.matches?'mobile':'desktop';spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
-function spacingStatusUpdate(){if(spacingSaveStatus?.isConnected){const pending=Object.keys(displayPending).some(k=>k.startsWith('spacing.'));spacingSaveStatus.textContent=pending?(displayWriting?'同步中':typeof displaySaveError!=='undefined'&&displaySaveError?'同步失败':'待同步'):'已保存';spacingSaveStatus.parentElement.title=pending?(typeof displaySaveError!=='undefined'&&displaySaveError||'等待服务端同步（自动重试）'):'已保存到服务端';spacingSaveStatus.parentElement.dataset.pending=String(pending);}}
+// Unsaved adjustments belong to the current scope/device and never enter browser storage or the server queue.
+const spacingDrafts=new Map();
+function spacingDraftFor(device=spacingDevice,scope=spacingScope){const key=device+':'+scope;if(!spacingDrafts.has(key))spacingDrafts.set(key,{});return spacingDrafts.get(key);}
+function spacingDiscardDrafts(){spacingDrafts.clear();spacingStatusUpdate();}
+function spacingStageDraft(draft,changes){
+ const saved=spacingRead();
+ for(const [k,v] of Object.entries(changes)){if(!spacingValid(k,v))throw Error('布局参数无效');if(JSON.stringify(saved[k]??null)===JSON.stringify(v??null))delete draft[k];else draft[k]=v;}
+ spacingStatusUpdate();
+}
+function spacingStatusUpdate(){if(spacingSaveStatus?.isConnected){const pending=Object.keys(displayPending).some(k=>k.startsWith('spacing.')),preview=Object.keys(spacingDraftFor()).length>0;spacingSaveStatus.textContent=preview?'预览中 · 未保存':pending?(displayWriting?'同步中':typeof displaySaveError!=='undefined'&&displaySaveError?'同步失败':'待同步'):'已保存';spacingSaveStatus.parentElement.title=preview?'仅实时预览，点击保存并应用才保存当前范围':pending?(typeof displaySaveError!=='undefined'&&displaySaveError||'等待服务端同步（自动重试）'):'已保存到服务端';spacingSaveStatus.parentElement.dataset.pending=String(pending||preview);}}
 function spacingSave(changes){
  for(const [k,v] of Object.entries(changes))if(!spacingValid(k,v))throw Error('布局参数无效');
  spacingAccept({...spacingRead(),...changes});spacingRefresh();queueDisplayPreferences(changes);
@@ -893,7 +902,7 @@ function renderSpacingPreferences(){
  const basePanel=el('section',undefined,'spacingGlobalProfiles spacingBaseInfo'),baseHead=sectionHead('默认布局：紧凑布局',null,'layers');
  baseHead.append(status);
  basePanel.append(baseHead,el('p','所有页面统一使用一套手动尺寸与列数，基础默认参数作为所有页面的继承起点；需要单独调整时，在“设置范围”中选择具体页面或模块。窄屏设备将保留固定布局并允许横向滚动。','muted'));
- basePanel.append(el('p','移动端仍使用独立的自适应布局参数。参数下方显示实时预览测得的实际尺寸（CSS px），自动尺寸与最小限制不会被当作实际尺寸。','muted'));panel.append(basePanel);
+ basePanel.append(el('p','移动端使用独立布局参数。调整仅预览，不自动保存；保存并应用只提交当前设备和范围。离开界面布局将放弃未保存预览。','muted'));panel.append(basePanel);
  const workspace=el('section',undefined,'spacingWorkspace'),bar=el('div',undefined,'spacingScopeBar'),scopeWrap=el('label',undefined,'spacingScopeControl'),scope=el('select');
  const scopeTitle=el('span','设置范围','spacingControlLabel');scopeWrap.append(scopeTitle,scope);
  const roots=[['基础默认',['global']],['系统状态',['overview','overviewMetrics','overviewSync','overviewDns','quality','qualityMetrics','qualityRank','qualityToolbar']],['业务页面',['tasksView','dnsView','filesView','terminalView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']],['高级设置',['settings','settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced']],['其他',['logsView','sidebar']]];
@@ -910,8 +919,11 @@ function renderSpacingPreferences(){
  }
  const pathNote=el('span','基础默认 / 页面 / 模块','spacingInheritance');tabs.append(tabGroup,pathNote);workBody.append(tabs);
  const fields=spacingEditableFields(spacingScope,spacingDevice),visibleFields=fields.filter(f=>Object.hasOwn(moduleFields,f)===(spacingEditMode==='module')),key=f=>spacingKey(spacingDevice,spacingScope,f);
- const update=changes=>{spacingSave(changes);renderSpacingPreferences();};
- const changesFor=(field,value)=>spacingFieldChanges(spacingRead(),spacingDevice,spacingScope,field,value);
+ const draft=spacingDraftFor(),values=()=>({...spacingRead(),...draft});
+ const stage=changes=>spacingStageDraft(draft,changes);
+ const update=changes=>{stage(changes);renderSpacingPreferences();};
+ const apply=changes=>{for(const k of Object.keys(changes))delete draft[k];spacingSave(changes);renderSpacingPreferences();};
+ const changesFor=(field,value)=>spacingFieldChanges(values(),spacingDevice,spacingScope,field,value);
  const changesForFields=(fields,getValue)=>Object.assign({},...fields.map(f=>changesFor(f,getValue(f))));
  const toolbar=el('div',undefined,'spacingFieldToolbar'),density=el('div',undefined,'spacingDensity');
  if(spacingEditMode==='spacing'){
@@ -921,10 +933,9 @@ function renderSpacingPreferences(){
   density.append(choices);
  }else density.append(el('p',spacingDevice==='mobile'?'移动端：按可用宽度自动减少列数，0 使用默认列数。':'固定布局：列数按设置值执行，不会随窗口宽度自动增减；0 表示使用固定默认列数。','muted'));
  const reset=button(spacingEditMode==='module'?'恢复模块布局':'恢复当前间距',()=>update(changesForFields(visibleFields,()=>null)),'spacingQuietButton');reset.prepend(spacingGlyph('reset'));reset.disabled=!visibleFields.length;
- toolbar.append(density,reset,button('保存并应用',async()=>{if(Object.keys(draft).length){spacingSave(draft);draft={};}spacingRefresh();drawPreview();if(typeof flushDisplayPreferences==='function'){await flushDisplayPreferences();if(Object.keys(displayPending).some(k=>k.startsWith('spacing.'))){notice('布局已在本机应用，服务端同步失败，请重试',true);return;}}notice('布局已保存并应用');},'primary spacingApplyButton'));
+ toolbar.append(density,reset,button('保存并应用',async()=>{if(Object.keys(draft).length){const changes={...draft};spacingSave(changes);for(const k of Object.keys(changes))delete draft[k];}spacingRefresh();spacingStatusUpdate();drawPreview();if(typeof flushDisplayPreferences==='function'){await flushDisplayPreferences();if(Object.keys(displayPending).some(k=>k.startsWith('spacing.'))){notice('布局已在本机应用，服务端同步失败，请重试',true);return;}}notice('布局已保存并应用');},'primary spacingApplyButton'));
  const editor=el('div',undefined,'spacingEditorGrid'),left=el('div',undefined,'spacingEditorControls'),list=el('div',undefined,'spacingFields'),preview=el('aside',undefined,'spacingPreview');
  left.append(toolbar,list);
- let draft={};
  const previewHead=sectionHead('实时预览',null,spacingDevice==='mobile'?'mobile':'desktop'),previewBody=el('div',undefined,'spacingFoldBody');preview.append(previewHead,fold(preview,'preview',previewHead,previewBody,()=>realPreview.update({...spacingRead(),...draft}))); 
  const measuredFields=new Map();let measurements={};
  const realPreview=createLayoutRealPreview(previewBody,spacingScope,spacingDevice,(result)=>{measurements=result;for(const refresh of measuredFields.values())refresh();});
@@ -938,18 +949,18 @@ function renderSpacingPreferences(){
   function showMeasurement(){
    const m=measurements[f],actualUnit=moduleFields[f]?.[4]||'px';
    actual.textContent=m?'实际：'+m.min+(m.max!==m.min?'–'+m.max:'')+' '+actualUnit:'实际：当前预览无对应元素';
-   if(f==='cardHeight'&&!editing&&!Object.hasOwn(draft,key(f))){const r=spacingEffectiveResolved(spacingRead(),spacingDevice,spacingScope,f);if(r.value===0||r.value===null){const n=m?.max;if(Number.isFinite(n)){range.value=String(Math.min(max,Math.max(min,n)));number.value=String(n);paintRange();}hint.textContent=(r.source&&!r.builtin&&r.source!==spacingScope?'继承 · ':'')+'自动高度 · 0 恢复自动';}}
+   if(f==='cardHeight'&&!editing&&!Object.hasOwn(draft,key(f))){const r=spacingEffectiveResolved(values(),spacingDevice,spacingScope,f);if(r.value===0||r.value===null){const n=m?.max;if(Number.isFinite(n)){range.value=String(Math.min(max,Math.max(min,n)));number.value=String(n);paintRange();}hint.textContent=(r.source&&!r.builtin&&r.source!==spacingScope?'继承 · ':'')+'自动高度 · 0 恢复自动';}}
   }
   measuredFields.set(f,showMeasurement);
-  const inherit=button('继承',()=>{for(const k of Object.keys(changesFor(f,null)))delete draft[k];spacingSave(changesFor(f,null));show();drawPreview();},'spacingInheritButton');inherit.title='取消独立设置并继承上级或原样式';
+  const inherit=button('继承',()=>{stage(changesFor(f,null));show();drawPreview();},'spacingInheritButton');inherit.title='取消独立设置并继承上级或原样式';
   function show(){
-   const values=spacingRead(),own=values[key(f)],r=spacingEffectiveResolved(values,spacingDevice,spacingScope,f),custom=own!==null&&own!==undefined;
+   const currentValues=values(),own=currentValues[key(f)],r=spacingEffectiveResolved(currentValues,spacingDevice,spacingScope,f),custom=own!==null&&own!==undefined;
    const current=r.value;range.value=String(current??min);number.value=current===null?'':String(Number(Number(current).toFixed(1)));paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
    hint.textContent=custom?'独立设置':r.value!==null?(r.builtin?'默认 · ':'继承 ')+spacingPages[r.source].label.trim():'未配置 · 等待测量';
    if(measurements[f])showMeasurement();
   }
-  function save(n){const integer=spacingIntegerFields.has(f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){for(const k of Object.keys(changesFor(f,null)))delete draft[k];show();spacingRefresh(draft);drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}const changes=changesFor(f,n);for(const k of Object.keys(changes))delete draft[k];spacingSave(changes);show();drawPreview();}
-  range.oninput=()=>{editing=true;Object.assign(draft,changesFor(f,Number(range.value)));number.value=range.value;paintRange();hint.textContent='预览 · '+spacingFormat(f,Number(range.value));spacingRefresh(draft);drawPreview();};
+  function save(n){const integer=spacingIntegerFields.has(f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){show();drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}const changes=changesFor(f,n);stage(changes);show();drawPreview();}
+  range.oninput=()=>{editing=true;stage(changesFor(f,Number(range.value)));number.value=range.value;paintRange();hint.textContent='预览 · '+spacingFormat(f,Number(range.value));drawPreview();};
   range.onchange=()=>{editing=false;save(Number(range.value));};number.onfocus=()=>{editing=true;};number.onblur=()=>{editing=false;};number.onchange=()=>{editing=false;save(number.value===''?NaN:Number(number.value));};
   meta.append(label,hint,actual);row.append(meta,range,valueBox,inherit);show();container.append(row);
  }
@@ -968,11 +979,11 @@ function renderSpacingPreferences(){
  const slots=el('select');slots.setAttribute('aria-label','当前范围独立方案');
  const pageSlotLabel=i=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,i),name=p?.saved?.name;return (spacingProfileNameValid(name)?name:'方案 '+i)+(p?p.legacy?' · 旧版模板':' · 已保存':' · 未保存');};
  for(let i=1;i<=3;i++)opt(slots,String(i),pageSlotLabel(i));slots.value=spacingLocalSlot;slots.onchange=()=>{spacingLocalSlot=slots.value;syncLocal();};
- const applyLocal=button('应用',()=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);if(!p){notice('该范围尚未保存方案');return;}update(spacingPageApply(spacingDevice,spacingScope,p));},'primary');
+ const applyLocal=button('应用',()=>{const p=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);if(!p){notice('该范围尚未保存方案');return;}apply(spacingPageApply(spacingDevice,spacingScope,p));},'primary');
  function syncLocal(){const profile=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slots.value);applyLocal.disabled=!profile;renameLocal.disabled=!profile;}
  const localBar=el('div',undefined,'spacingControlBar');
   const saveLocal=button('保存',async()=>{
-   const slot=slots.value,k=spacingPageProfileKey(spacingDevice,spacingScope,slot),existing=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slot),snapshot=spacingPageSnapshot(spacingRead(),spacingDevice,spacingScope);
+   const slot=slots.value,k=spacingPageProfileKey(spacingDevice,spacingScope,slot),existing=spacingPageProfile(spacingRead(),spacingDevice,spacingScope,slot),snapshot=spacingPageSnapshot(values(),spacingDevice,spacingScope);
    if(!await uiConfirm('仅保存当前设备、当前设置范围到「'+(existing?.saved?.name||'方案 '+slot)+'」？不会覆盖其他页面或全局方案。',{title:'保存独立布局',confirmText:'保存'}))return;
    if(existing?.saved?.name)snapshot.name=existing.saved.name;
    spacingSave({[k]:snapshot});slots.selectedOptions[0].textContent=pageSlotLabel(slot);syncLocal();
@@ -995,7 +1006,7 @@ function renderSpacingPreferences(){
  manualSlots.onchange=()=>{spacingGlobalSlot=manualSlots.value;syncManual();};
  const manualSave=button('保存整套布局',async()=>{
   const k=spacingGlobalProfileKey(manualSlots.value),old=manualSaved();if(!await uiConfirm('保存当前所有页面和模块布局？原方案将被覆盖。',{title:'保存手动全局布局',confirmText:'保存'}))return;
-  const snapshot=spacingGlobalSnapshot(spacingRead());if(old?.name)snapshot.name=old.name;
+  const snapshot=spacingGlobalSnapshot(values());if(old?.name)snapshot.name=old.name;
   spacingSave({[k]:snapshot});manualSlots.selectedOptions[0].textContent=manualLabel(manualSlots.value);syncManual();notice('整套布局已保存');
  });
  const manualRename=button('重命名',async()=>{
@@ -1003,21 +1014,21 @@ function renderSpacingPreferences(){
   const clean=name.trim();if(!spacingProfileNameValid(clean)||[1,2,3].some(i=>String(i)!==manualSlots.value&&spacingRead()[spacingGlobalProfileKey(i)]?.name?.toLocaleLowerCase()===clean.toLocaleLowerCase())){notice('名称无效或已重复，最多24个字符',true);return;}
   spacingSave({[spacingGlobalProfileKey(manualSlots.value)]:{...saved,name:clean}});manualSlots.selectedOptions[0].textContent=manualLabel(manualSlots.value);syncManual();
  });
- const manualApply=button('应用整套布局',async()=>{const saved=manualSaved();if(!saved||!await uiConfirm('应用整套布局？将覆盖所有页面当前的手动参数，保留其他已保存方案。',{title:'应用手动全局布局',confirmText:'应用'}))return;update(spacingGlobalApply(spacingRead(),saved));notice('已应用整套布局');},'primary');
+ const manualApply=button('应用整套布局',async()=>{const saved=manualSaved();if(!saved||!await uiConfirm('应用整套布局？将覆盖所有页面当前的手动参数，保留其他已保存方案。',{title:'应用手动全局布局',confirmText:'应用'}))return;spacingDiscardDrafts();apply(spacingGlobalApply(spacingRead(),saved));notice('已应用整套布局');},'primary');
  manualBar.append(manualSlots,manualSave,manualRename,manualApply);manualBody.append(manualBar);syncManual();
  const copyHead=sectionHead('复制布局'),copyBody=el('div',undefined,'spacingFoldBody systemPrefBody');copy.append(copyHead,copyBody);
  const copies=el('div',undefined,'spacingControlBar'),dest=el('select');dest.setAttribute('aria-label','复制目标页面');
  for(const [v,p] of Object.entries(spacingPages))if(v!==spacingScope&&v!=='global'&&spacingIsPage(v))opt(dest,v,p.label);
  copies.append(dest,button('复制到此页面',async()=>{
   const t=dest.value;if(!t||!await uiConfirm('复制到「'+spacingPages[t].label.trim()+'」？仅覆盖共同支持的自定义字段。',{title:'复制布局',confirmText:'复制'}))return;
-  const values=spacingRead(),changes={};for(const f of fields)if(spacingPages[t].fields.includes(f)){const n=spacingEffectiveResolved(values,spacingDevice,spacingScope,f).value;if(n!==null)changes[spacingKey(spacingDevice,t,f)]=n;}
-  if(Object.keys(changes).length)update(changes);else notice('没有可复制的自定义参数');
+  const sourceValues=values(),changes={};for(const f of fields)if(spacingPages[t].fields.includes(f)){const n=spacingEffectiveResolved(sourceValues,spacingDevice,spacingScope,f).value;if(n!==null)changes[spacingKey(spacingDevice,t,f)]=n;}
+  if(Object.keys(changes).length){const targetDraft=spacingDraftFor(spacingDevice,t);for(const k of Object.keys(changes))delete targetDraft[k];apply(changes);}else notice('没有可复制的自定义参数');
  }));copyBody.append(copies);
  const restore=el('div',undefined,'spacingManagementCard');restore.setAttribute('data-layout-card','restore');
  const restoreHead=sectionHead('恢复全部布局默认','清除电脑端及移动端的自定义间距、模块布局、页面方案和手动全局方案；其他系统设置不受影响。'),restoreBody=el('div',undefined,'spacingFoldBody systemPrefBody spacingRestoreActions');
  restore.append(restoreHead,restoreBody);
- restoreBody.append(button('全部恢复',async()=>{if(await uiConfirm('清除电脑端及移动端的全部自定义间距、模块布局、页面方案和手动全局方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'}))update(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));},'danger'));
+ restoreBody.append(button('全部恢复',async()=>{if(await uiConfirm('清除电脑端及移动端的全部自定义间距、模块布局、页面方案和手动全局方案？其他系统设置不受影响。',{title:'恢复默认',confirmText:'恢复',tone:'warning'})){spacingDiscardDrafts();apply(Object.fromEntries(Object.keys(spacingRead()).map(k=>[k,null])));}},'danger'));
  local.hidden=spacingScope==='global';managementBody.append(local,manual,copy,restore);tools.append(managementBody);workBody.append(tools);panel.append(workspace);
- mount.append(panel);drawPreview();
+ mount.append(panel);spacingStatusUpdate();drawPreview();
 }
 window.addEventListener('ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});

@@ -125,7 +125,7 @@ const studioWalk=n=>[n,...n.children.flatMap(studioWalk)],studioMount=new Studio
 const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElement:tag=>new StudioNode(tag),body:new StudioNode('body'),head:new StudioNode('head'),getElementById:()=>({hidden:true})};
 const studioStorage={},studioQueued=[];let studioPromptResult='概览宽松布局';
 const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},createLayoutRealPreview(){return {update(){}}},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,uiPrompt:async()=>studioPromptResult,notice(){}};
-const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingEditableFields,spacingRead,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
+const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingEditableFields,spacingRead,spacingDraftFor,spacingDiscardDrafts,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
 const builtinFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {spacingBuiltinSnapshot,spacingBuiltinMatches,spacingBuiltinGlobalMatches,spacingValid,spacingGlobalApply,spacingBuiltins};')(()=>({matches:false}));
 for(const mode of ['compact','standard','relaxed']){
  const snapshot=builtinFns.spacingBuiltinSnapshot(mode);
@@ -221,12 +221,21 @@ assert.ok(source.includes("matchMedia('(max-width:900px)')"),'runtime selects a 
  const range=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
  const number=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距 px');
  assert.equal(range.step,0.1);assert.equal(number.step,0.1);
- number.value='8.5';number.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],8.5);
- range.value='12';range.oninput();range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
+ const queuedBefore=studioQueued.length,storedBefore=studioStorage['ipsync.spacing.v1'];
+ number.value='8.5';number.onchange();assert.equal(studio.spacingDraftFor()['spacing.desktop.overview.top'],8.5);
+ range.value='12';range.oninput();range.onchange();assert.equal(studio.spacingDraftFor()['spacing.desktop.overview.top'],12);
+ assert.equal(studioStorage['ipsync.spacing.v1'],storedBefore,'preview does not change persistent browser storage');
+ assert.equal(studioQueued.length,queuedBefore,'preview does not queue a server save');
+ assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],undefined);
+ assert.equal(studioWalk(studioMount).find(n=>n.className==='spacingSaveText').textContent,'预览中 · 未保存');
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存并应用').click();
+ assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
+ assert.equal(studioQueued.length,queuedBefore+1);
+ assert.equal(Object.keys(studio.spacingDraftFor()).length,0);
  assert.ok(!studioWalk(studioMount).some(n=>n.textContent==='全局布局方案'),'global layout plans are removed');
  assert.ok(studioWalk(studioMount).some(n=>n.textContent==='保存整套布局'),'manual global archive is available');
  assert.ok(studioWalk(studioMount).some(n=>n.className==='spacingDeviceControl'),'desktop/mobile layout editing is independent');
- range.value='20';range.onchange();
+ range.value='20';range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存').click();assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
  const localSelect=studioWalk(studioMount).find(n=>n.tag==='select'&&n.attrs['aria-label']==='当前范围独立方案');
  studioPromptResult='概览宽松布局';const rename=studioWalk(studioMount).find(n=>n.tag==='button'&&n.className==='secondary'&&n.textContent==='重命名');assert.equal(rename.disabled,false);await rename.click();
@@ -239,10 +248,24 @@ assert.ok(source.includes("matchMedia('(max-width:900px)')"),'runtime selects a 
  assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存整套布局').click();
  assert.equal(studio.spacingRead()['spacing.globalPreset.1']['spacing.desktop.overview.top'],20);
- range.value='0';range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],0);
+ range.value='0';range.onchange();assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],12);assert.equal(studio.spacingDraftFor()['spacing.desktop.overview.top'],0);
  await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='应用整套布局').click();
  assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],20);
  assert.equal(studio.spacingRead()['spacing.pagePreset.desktop.overview.1'].top,20);
+ // Scope/device switching must not persist or submit another scope's preview.
+ studio.setScope('overview','desktop','spacing');studio.renderSpacingPreferences();
+ const previewRange=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
+ previewRange.value='6';previewRange.onchange();
+ studio.setScope('overview','mobile','spacing');studio.renderSpacingPreferences();
+ const mobileRange=studioWalk(studioMount).find(n=>n.tag==='input'&&n.attrs['aria-label']==='页面顶部边距滑块');
+ mobileRange.value='9';mobileRange.onchange();
+ await studioWalk(studioMount).find(n=>n.tag==='button'&&n.textContent==='保存并应用').click();
+ assert.equal(studio.spacingRead()['spacing.mobile.overview.top'],9);
+ assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],20);
+ assert.equal(studio.spacingDraftFor('desktop','overview')['spacing.desktop.overview.top'],6);
+ studio.spacingDiscardDrafts();
+ assert.equal(Object.keys(studio.spacingDraftFor('desktop','overview')).length,0);
+ assert.equal(studio.spacingRead()['spacing.desktop.overview.top'],20);
  console.log('layout studio render and interactions passed: '+renders+' combinations');
 }
 studioRegression().catch(e=>{console.error(e);process.exitCode=1;});
