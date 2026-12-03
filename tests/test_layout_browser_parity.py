@@ -165,7 +165,7 @@ def check_control_effects(page):
       spacingSave(spacingGlobalApply(spacingRead(),profile));const reapplied=measure().cardHeight;
       return {...original,baseline,actual,smaller,larger,restored,reapplied};
     }""")
-    assert result["columns"] == 3 and result["hidden"] == "none", result
+    assert result["columns"] == 1 and result["hidden"] == "none", result
     assert (result["head"],result["border"],result["label"],result["button"],result["minimum"]) == ("0px","3px","17px","41px","350px"), result
     assert result["saved"]["spacing.desktop.tasksView.taskHeadPadY"] == 0, result
     assert result["baseline"]["cardHeight"]["max"] == round(result["actual"],1) and result["actual"] >= 350, result
@@ -173,6 +173,41 @@ def check_control_effects(page):
     assert result["restored"]["max"] == result["baseline"]["cardHeight"]["max"] and result["reapplied"]["max"] == 600, result
     assert result["baseline"]["taskHeadPadY"]["max"] == 0 and result["baseline"]["taskMetricLabelSize"]["max"] == 17, result
     print("Task card computed styles, measured height, shrinking, growing, auto restoration and saved parameters passed")
+
+
+def check_six_task_rows(page):
+    # Exercise the real pager and generated styles with representative sync/DNS cards.
+    page.set_viewport_size({"width": 2048, "height": 1050})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    ui=(STATIC/"ui.js").read_text(encoding="utf-8")
+    pager=ui[ui.index("function listPager("):ui.index("function selectOverviewPage(")]
+    page.add_script_tag(content=pager)
+    result=page.evaluate("""() => {
+      window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+      window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.onclick=fn;return n;};
+      window.uiPageState=()=>({page:1,size:20});window.readSystemPreferences=()=>({rememberPage:false});
+      window.activeSetting='layout';window.scheduleQualityRank=()=>{};window.queueDisplayPreferences=()=>{};
+      localStorage.removeItem(spacingStorage);
+      const result=[];
+      for(const [scope,id,pairs,metrics] of [['tasksView','tasks',4,4],['dnsView','dnsTasks',6,5]]){
+       window.activeView=scope;for(const n of document.querySelectorAll('main > .view'))n.hidden=n.id!==scope;
+       const root=document.getElementById(id);root.innerHTML=Array.from({length:8},(_,i)=>'<article class="task"><div class="taskHead"><div class="taskIdentity"><span class="taskIcon">◎</span><div><strong>测试任务 '+(i+1)+'</strong><small>WebDAV / DNS 同步</small></div><button class="taskDragHandle">⋮</button></div><div class="actions taskCardHeadActions"><label class="check"><input type="checkbox" checked>启用任务</label><button>复制</button><button>删除</button></div></div><div class="taskCardDetails"><div class="taskCardInfo">'+Array.from({length:pairs},()=>'<div class="taskCardPair"><small>数据来源</small><span>示例任务路径与配置</span></div>').join('')+'</div><div class="taskCardRun"><span class="tag">运行正常</span><span class="muted">最近 12:00 · 下次 13:00</span></div><div class="taskCardMetrics">'+Array.from({length:metrics},()=>'<div class="ipMetric"><small class="ipMetricLabel">新增记录</small><strong>123</strong></div>').join('')+'</div></div><div class="taskCardFooter"><button>执行</button><button>预览</button><button>历史记录</button><button>设置</button></div></article>').join('');
+       spacingRefresh();paginateRendered(root);
+       const rows=()=>[...root.querySelectorAll('.task:not([hidden])')],first=rows(),pager=root.nextElementSibling;
+       const firstPage={scope,count:first.length,columns:getComputedStyle(root).gridTemplateColumns.split(' ').length,cardDisplay:getComputedStyle(first[0]).display,pagerBottom:pager.getBoundingClientRect().bottom,heights:first.map(n=>n.getBoundingClientRect().height),positions:first.map(n=>n.getBoundingClientRect().top),pageSize:pager.querySelector('select').value};
+       [...pager.querySelectorAll('button')].find(n=>n.textContent==='›').click();
+       result.push({...firstPage,second:rows().length,firstOnSecond:rows()[0].querySelector('strong').textContent});
+      }
+      return result;
+    }""")
+    for item in result:
+        assert item["count"] == 6 and item["second"] == 2 and item["pageSize"] == "6", item
+        assert item["columns"] == 1 and item["cardDisplay"] == "grid", item
+        assert item["firstOnSecond"] == "测试任务 7", item
+        assert item["pagerBottom"] <= 1050, item
+        assert all(b>a for a,b in zip(item["positions"],item["positions"][1:])), item
+    print("Sync and DNS: six horizontal task rows plus pagination fit 2048x1050", result)
 
 
 def main():
@@ -210,6 +245,7 @@ def main():
         check_canvas_resize(page)
         check_manual_layout(page)
         check_control_effects(page)
+        check_six_task_rows(page)
         browser.close()
 
 if __name__=="__main__":

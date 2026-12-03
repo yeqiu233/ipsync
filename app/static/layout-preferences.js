@@ -113,7 +113,7 @@ function spacingScalarValid(key,value,activeOnly=false){
  return value===null||(validNumber&&value>=lo&&value<=hi);
 }
 function spacingValid(key,value){
- if(key==='spacing.schemaVersion')return value===null||value===2;
+ if(key==='spacing.schemaVersion')return value===null||value===2||value===3;
  if(/^spacing\.globalPreset\.[123]$/.test(key))return value===null||(spacingObject(value)&&Object.keys(value).length<=4097&&(!Object.hasOwn(value,'name')||spacingProfileNameValid(value.name))&&Object.entries(value).filter(([k])=>k!=='name').length<=4096&&Object.entries(value).filter(([k])=>k!=='name').every(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
  const page=/^spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])$/.exec(key);
  if(page){
@@ -145,7 +145,11 @@ function spacingBuiltinSnapshot(mode){
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
-  for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'])put(scope,{cardColumns:taskCols,cardMinWidth:taskWidth});
+  for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'])put(scope,{cardColumns:taskCols,cardMinWidth:taskWidth});
+  for(const scope of ['tasksView','dnsView']){
+   put(scope,{cardColumns:1,cardMinWidth:0});
+   if(device==='desktop'&&mode==='compact')put(scope,{cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
+  }
   for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','terminalSettings'])put(scope,{cardColumns:device==='mobile'?1:mode==='relaxed'?1:2,cardMinWidth:device==='mobile'?265:mode==='compact'?265:300});
  }
  return snapshot;
@@ -305,10 +309,23 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    if(width!==null)rule(items,'min-width:'+(device==='mobile'?'min(100%,'+width+'px)':width+'px')+'!important');
    if(options.resetPlacement)rule(items,'grid-column:auto!important;grid-row:auto!important');
    if(options.tasks){
-    rule(items+':not([hidden])','display:flex!important;flex-direction:column!important;min-width:0;overflow-wrap:anywhere');
-    rule(items+' .taskHead','border-right:0!important;justify-content:flex-start!important');
-    rule(items+' .taskCardDetails','display:flex!important;flex-direction:column!important;align-items:stretch!important');
-    rule(items+' .taskCardFooter','border-left:0!important;border-top:1px solid var(--line)!important');
+    const horizontal=device==='desktop'&&count===1;
+    if(horizontal){
+     rule(items+':not([hidden])','display:grid!important;grid-template-columns:minmax(215px,1fr) minmax(0,3.2fr) 172px!important;align-items:stretch!important;min-width:0;overflow-wrap:anywhere');
+     rule(items+' .taskHead','justify-content:center!important;border-right:1px solid var(--line)!important;border-bottom:0!important;gap:5px!important');
+     rule(items+' .taskCardDetails','display:grid!important;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)!important;align-items:center!important;align-content:center!important;min-width:0');
+     rule(items+' .taskCardInfo','grid-row:1/3;grid-template-columns:repeat('+(scope==='dnsView'?3:2)+',minmax(0,1fr))!important;min-width:0;padding:4px 6px!important;align-content:center');
+     rule(items+' .taskCardPair','gap:1px!important;min-width:0');
+     rule(items+' .taskCardRun','grid-column:2;min-width:0');
+     rule(items+' .taskCardMetrics','grid-column:2;min-width:0;padding:0!important');
+     rule(items+' .taskCardMetrics > .ipMetric','padding:4px 3px!important;gap:2px!important;min-width:0');
+     rule(items+' .taskCardFooter','display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;align-content:center!important;border-left:1px solid var(--line)!important;border-top:0!important');
+    }else{
+     rule(items+':not([hidden])','display:flex!important;flex-direction:column!important;min-width:0;overflow-wrap:anywhere');
+     rule(items+' .taskHead','border-right:0!important;justify-content:flex-start!important');
+     rule(items+' .taskCardDetails','display:flex!important;flex-direction:column!important;align-items:stretch!important');
+     rule(items+' .taskCardFooter','border-left:0!important;border-top:1px solid var(--line)!important');
+    }
    }
   }
   if(!options.moduleGrid&&!options.tasks)minimum(items,'cardMinHeight',owner);
@@ -582,10 +599,18 @@ function spacingSave(changes){
 // Migrate the previous built-in compact sidebar width only. Other custom widths and saved profiles remain untouched.
 function spacingMigrateCompactSidebar(){return 0;}
 function spacingEnsureCompactDefault(){
- const values=spacingRead();if(values['spacing.schemaVersion']===2)return 0;
- const snapshot=spacingBuiltinSnapshot('compact'),changes={'spacing.schemaVersion':2};
- const matching=Object.keys(snapshot).filter(k=>Object.hasOwn(values,k)&&values[k]===snapshot[k]);
- if(matching.length>=70)for(const k of matching)changes[k]=null;
+ const values=spacingRead();if(values['spacing.schemaVersion']===3)return 0;
+ const changes={'spacing.schemaVersion':3};
+ if(values['spacing.schemaVersion']!==2){
+  const snapshot=spacingBuiltinSnapshot('compact');
+  const matching=Object.keys(snapshot).filter(k=>Object.hasOwn(values,k)&&values[k]===snapshot[k]);
+  if(matching.length>=70)for(const k of matching)changes[k]=null;
+ }
+ for(const scope of ['tasksView','dnsView']){
+  const key=spacingKey('desktop',scope,'cardColumns'),global=spacingKey('desktop','global','cardColumns');
+  const current=changes[key]===null?undefined:values[key],inherited=changes[global]===null?undefined:values[global];
+  if((current??inherited??1)>1)changes[key]=1;
+ }
  spacingSave(changes);return Object.keys(changes).length;
 }
 function spacingPreset(mode,f){
