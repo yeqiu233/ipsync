@@ -16,7 +16,6 @@ import zipfile
 import requests
 import yaml
 from urllib.parse import urlsplit
-from xml.etree import ElementTree
 
 ROOT = Path(sys.argv[1]).resolve()
 DATA = ROOT / 'data'
@@ -144,73 +143,33 @@ def update_proxy():
         except ValueError:raise RuntimeError('GitHub 更新代理地址无效') from None
     return mode,address
 
-class UpdateHttpError(RuntimeError):
-    def __init__(self, mode, status, retry_after=''):
-        self.status=status
-        hint='；请稍后重试，或在托盘配置只读更新令牌' if status in (403,429) else ''
-        if str(retry_after).isdigit():hint+=f'（建议等待 {min(int(retry_after),86400)} 秒）'
-        super().__init__(f'GitHub 更新请求失败（{mode}，HTTP {status}）{hint}')
-
-def update_get(url, headers=None, stream=False):
-    mode,address=update_proxy()
-    if mode=='relay':url=address+'/'+url
-    proxies={'http':address,'https':address} if mode=='forward' else None
-    last='未知错误'
-    for attempt in range(2):
-        try:
-            with requests.Session() as session:
-                if mode!='off':session.trust_env=False
-                response=session.get(url,headers=headers or {},proxies=proxies,timeout=(8,35),stream=stream)
-            if response.status_code==200:return response
-            status=response.status_code;retry_after=response.headers.get('Retry-After','');response.close()
-            if status not in (500,502,503,504) or attempt==1:raise UpdateHttpError(mode,status,retry_after)
-            last=f'HTTP {status}'
-        except requests.RequestException as exc:last=type(exc).__name__
-        if attempt==0:time.sleep(1)
-    raise RuntimeError(f'GitHub 更新请求失败（{mode}，{last}）')
-
 def github(path,stream=False):
     token_path=ROOT/'update-token.txt'
     token=token_path.read_text(encoding='utf-8-sig').strip() if token_path.is_file() else ''
-    mode,_=update_proxy()
-    headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'IP-Sync-Windows'}
+    mode,address=update_proxy()
+    headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Cache-Control':'no-cache'}
+    # Public repository updates do not require sending a token to a relay.
     if token and mode!='relay':headers['Authorization']='Bearer '+token
-    return update_get(API+path,headers,stream)
-
-def commit_sha():
-    try:
-        with github('/commits/main') as r:info=r.json()
-        sha=info.get('sha') if isinstance(info,dict) else None
-        if isinstance(sha,str) and re.fullmatch('[a-f0-9]{40}',sha):return sha
-        raise RuntimeError('GitHub 版本接口缺少有效提交标识')
-    except (RuntimeError,ValueError) as primary:
-        if isinstance(primary,UpdateHttpError) and primary.status==401:
-            raise RuntimeError('GitHub 更新令牌无效，请在托盘修改或清除令牌') from None
-        # The public commit feed is independent of the REST API quota. Never attach a token.
+    url=API+path
+    if mode=='relay':url=address+'/'+url
+    proxies={'http':address,'https':address} if mode=='forward' else None
+    last='未知错误'
+    for attempt in range(3):
         try:
-            with update_get('https://github.com/yeqiu233/ipsync/commits/main.atom',{'Accept':'application/atom+xml','User-Agent':'IP-Sync-Windows'},stream=True) as r:
-                content=bytearray()
-                for part in r.iter_content(16384):
-                    content.extend(part)
-                    if len(content)>2*1024*1024:raise RuntimeError('提交列表过大')
-            entry=ElementTree.fromstring(content).find('{http://www.w3.org/2005/Atom}entry')
-            if entry is None:raise RuntimeError('提交列表为空')
-            identifier=entry.findtext('{http://www.w3.org/2005/Atom}id','')
-            match=re.fullmatch(r'tag:github\.com,2008:Grit::Commit/([a-f0-9]{40})',identifier)
-            if match:return match.group(1)
-            for link in entry.findall('{http://www.w3.org/2005/Atom}link'):
-                match=re.fullmatch(r'https://github\.com/yeqiu233/ipsync/commit/([a-f0-9]{40})',link.get('href',''))
-                if match:return match.group(1)
-            raise RuntimeError('提交列表缺少有效提交标识')
-        except (RuntimeError,ValueError,ElementTree.ParseError,requests.RequestException):
-            raise RuntimeError(str(primary)+'；公共提交接口也暂不可用，请检查网络或 GitHub 代理') from None
+            with requests.Session() as session:
+                if mode!='off':session.trust_env=False
+                response=session.get(url,headers=headers,proxies=proxies,timeout=(10,60),stream=stream)
+            if response.status_code==200:return response
+            status=response.status_code;response.close()
+            last=f'HTTP {status}'
+            if status not in (429,500,502,503,504):break
+        except requests.RequestException as exc:last=type(exc).__name__
+        if attempt<2:time.sleep(2**attempt)
+    raise RuntimeError(f'GitHub 更新请求失败（{mode}，{last}）')
 
 def archive(sha):
-    if not re.fullmatch('[a-f0-9]{40}',sha):raise RuntimeError('更新提交标识无效')
-    # Immutable SHA on both endpoints. The public codeload endpoint does not consume API quota.
-    try:response=update_get('https://codeload.github.com/yeqiu233/ipsync/zip/'+sha,stream=True)
-    except RuntimeError:response=github('/zipball/'+sha,stream=True)
-    with response:
+    with github('/zipball/'+sha,stream=True) as response:
+        response.raise_for_status()
         buffer=io.BytesIO()
         for chunk in response.iter_content(1024*1024):
             if buffer.tell()+len(chunk)>128*1024*1024:raise RuntimeError('更新包过大')
@@ -223,26 +182,23 @@ def member(z,name):
     if len(roots)!=1:raise RuntimeError('更新包目录无效')
     return next(iter(roots))+'/'+name
 
-def package_change(z):
-    for name in ('requirements.txt','windows/requirements.txt','windows/host.py','windows/IPSync.csproj','windows/Program.cs'):
-        try:
-            if z.read(member(z,name)).replace(b'\r\n',b'\n')!=(ROOT/name).read_bytes().replace(b'\r\n',b'\n'):return name
-        except (OSError,KeyError):return name
-    return ''
-
 def check():
-    sha=commit_sha()
+    with github('/commits/main') as r:
+        try: info=r.json()
+        except ValueError: raise RuntimeError('GitHub 版本接口未返回有效 JSON，请检查 GitHub 代理或网络') from None
+    sha=info.get('sha') if isinstance(info,dict) else None
+    if not isinstance(sha,str) or not re.fullmatch('[a-f0-9]{40}',sha):raise RuntimeError('GitHub 版本接口缺少有效提交标识')
     with archive(sha) as z:
         try:manifest=json.loads(z.read(member(z,'version.json')))
         except KeyError:raise RuntimeError('下载的源码包缺少 version.json，请检查 GitHub 代理是否返回正确源码包') from None
         except (ValueError,UnicodeError):raise RuntimeError('下载的 version.json 内容无效') from None
         if not isinstance(manifest,dict) or manifest.get('channel')!='stable' or manifest.get('updater_protocol')!=1:raise RuntimeError('不兼容的更新协议')
         latest=manifest.get('version');vt(latest)
-        source=z.read(member(z,'app/webui.py')).decode('utf-8')
-        match=re.search(r"server_version\s*=\s*['\"]SyncConsole/(\d+\.\d+\.\d+)",source)
-        if not match or match.group(1)!=latest:raise RuntimeError('源码版本与版本清单不一致')
-        changed=package_change(z) if vt(latest)>vt(version()) else ''
-    return sha,latest,changed
+        if vt(latest)<=vt(version()):return sha,latest
+        # Runtime/launcher changes require a new portable ZIP, never overwrite executables in place.
+        for name in ('requirements.txt','windows/requirements.txt','windows/host.py','windows/IPSync.csproj','windows/Program.cs'):
+            if z.read(member(z,name)).replace(b'\r\n',b'\n')!=(ROOT/name).read_bytes().replace(b'\r\n',b'\n'):raise RuntimeError('运行环境或启动器有变化：'+name+'，请下载新版完整 Windows 包')
+    return sha,latest
 
 def extract_app(z,dest):
     prefix=member(z,'app/')
@@ -267,9 +223,7 @@ def install(proc,port,sha,latest):
     with tempfile.TemporaryDirectory(dir=ROOT,prefix='.update-') as tmp:
         stage=Path(tmp)/'app';stage.mkdir()
         step('下载并解压更新源码')
-        with archive(sha) as z:
-            if package_change(z):raise RuntimeError('运行环境或启动器有变化，请使用新版完整 Windows 包')
-            extract_app(z,stage)
+        with archive(sha) as z:extract_app(z,stage)
         if version(stage)!=latest:raise RuntimeError('源码版本不一致')
         step('检查 Python 源码语法')
         for source in stage.rglob('*.py'):
@@ -333,9 +287,8 @@ def main():
                     if not isinstance(obj,dict):continue
                     if obj.get('action')=='check':
                         report('checking',message='检查 GitHub 版本',steps=[],failure='')
-                        sha,latest,changed=check()
-                        phase='package_required' if changed else 'available' if vt(latest)>vt(version()) else 'ready'
-                        report(phase,sha=sha,latest=latest,last_check=int(time.time()),message='发现新版，需手动构建或下载完整 Windows 包（启动器或运行环境已变更）' if changed else '检查完成')
+                        sha,latest=check()
+                        report('available' if vt(latest)>vt(version()) else 'ready',sha=sha,latest=latest,last_check=int(time.time()),message='检查完成')
                     elif obj.get('action')=='install' and state.get('phase')=='available' and obj.get('sha')==state.get('sha'):
                         proc,port=install(proc,port,state['sha'],state['latest'])
                 except Exception as exc:

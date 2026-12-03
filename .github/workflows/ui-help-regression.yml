@@ -82,7 +82,6 @@ jobs:
       - run: node tests/test_ui_dialog_identity.js
       - run: node tests/test_spacing_preferences.js
       - run: python -m unittest discover -s tests -p 'test_webui.py' -v
-      - run: python -m unittest discover -s tests -p 'test_windows_update_check.py' -v
       - run: python -m pip install imageio-ffmpeg==0.6.0
       - run: python -m unittest discover -s tests -p 'test_media_preview.py' -v
       - run: python -m py_compile app/webui.py app/update_manager.py app/ui_layout_store.py
@@ -99,5 +98,4 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: npm install --prefix "$RUNNER_TEMP/ipsync-xterm-test" --no-save --no-package-lock --ignore-scripts @xterm/xterm@5.5.0 @xterm/addon-fit@0.10.0
       - run: python tests/test_terminal_viewport.py "$RUNNER_TEMP/ipsync-xterm-test/node_modules"
-      - run: python tests/test_console_startup.py
       - run: python tests/test_layout_browser_parity.py

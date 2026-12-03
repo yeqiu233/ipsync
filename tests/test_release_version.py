@@ -51,6 +51,10 @@ class ReleaseVersionConsistencyTests(unittest.TestCase):
         version_tuple = tuple(int(part) for part in manifest["version"].split("."))
         self.assertGreater(version_tuple, (1, 13, 41), "release must upgrade existing 1.13.41 installations")
 
+    def test_release_upgrades_1_13_69_installed_base(self):
+        manifest = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
+        self.assertGreater(tuple(map(int, manifest["version"].split("."))), (1, 13, 69))
+
     def test_host_updater_checks_manifest_and_staged_source_versions(self):
         source = (ROOT / "updater" / "agent.py").read_text(encoding="utf-8")
         self.assertIn("version(self.git('show', sha+':app/webui.py').decode()) != target", source)

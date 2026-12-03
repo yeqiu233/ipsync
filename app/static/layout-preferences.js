@@ -255,12 +255,8 @@ function spacingEditableFields(scope,device='desktop'){
  const fields=spacingPages[scope].fields.filter(f=>used.has(f)&&!(excluded[scope]||[]).includes(f)&&!(scope.startsWith('setting')&&['headingBadgeFontSize','headingBadgePadX','headingBadgePadY'].includes(f)));spacingEditableCache.set(k,fields);return fields;
 }
 const spacingStorage='ipsync.spacing.v1';
-let spacingMemory=null;
-function spacingRead(){try{return spacingMemory??Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(spacingStorage)||'{}')).filter(([k,v])=>spacingValid(k,v)&&v!==null));}catch(_){return spacingMemory||{};}}
-function spacingAccept(values){
- const clean=Object.fromEntries(Object.entries(values).filter(([k,v])=>spacingValid(k,v)&&v!==null));
- try{localStorage.setItem(spacingStorage,JSON.stringify(clean));spacingMemory=null;}catch(_){spacingMemory=clean;}
-}
+function spacingRead(){try{return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(spacingStorage)||'{}')).filter(([k,v])=>spacingValid(k,v)));}catch(_){return {};}}
+function spacingAccept(values){localStorage.setItem(spacingStorage,JSON.stringify(Object.fromEntries(Object.entries(values).filter(([k,v])=>spacingValid(k,v)&&v!==null))));}
 const spacingMedia=matchMedia('(max-width:900px)');
 let spacingDevice=spacingMedia.matches?'mobile':'desktop',spacingScope='overview',spacingEditMode='spacing',spacingStyle=null,spacingSaveStatus=null;
 function spacingActiveScope(){
@@ -790,21 +786,12 @@ function overviewStatusResize(doc,win){
  }
 }
 function spacingRefresh(draft={}){
- const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop',values=spacingRead();
- let css;
- try{css=spacingCSS({...values,...draft},device,scope);}
- catch(error){
-  // Do not persist a fallback or erase custom layouts when an override cannot be applied.
-  console.error('IP Sync: 布局参数应用失败，使用内置紧凑规则',error);
-  css=spacingCSS({},device,scope);
- }
- if(!css)throw Error('当前页面没有有效布局规则');
+ const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop';
  if(!spacingStyle){spacingStyle=document.createElement('style');spacingStyle.id='customSpacingRules';document.head.append(spacingStyle);}
- if(spacingStyle.textContent!==css)spacingStyle.textContent=css;
  document.body.dataset.spacingActive=scope;
- document.body.dataset.spacingPreset=spacingDetectedBuiltin(values);
- document.body.removeAttribute('data-spacing-bootstrap');
- if(typeof scheduleQualityRank==='function')scheduleQualityRank();if(typeof scheduleTaskPagination==='function')scheduleTaskPagination();
+ document.body.dataset.spacingPreset=spacingDetectedBuiltin(spacingRead());
+ const css=spacingCSS({...spacingRead(),...draft},device,scope);if(spacingStyle.textContent!==css)spacingStyle.textContent=css;
+ scheduleQualityRank();if(typeof scheduleTaskPagination==='function')scheduleTaskPagination();
 }
 if(spacingMedia.addEventListener)spacingMedia.addEventListener('change',()=>{spacingDevice=spacingMedia.matches?'mobile':'desktop';spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
 function spacingStatusUpdate(){if(spacingSaveStatus?.isConnected){const pending=Object.keys(displayPending).some(k=>k.startsWith('spacing.'));spacingSaveStatus.textContent=pending?(displayWriting?'同步中':typeof displaySaveError!=='undefined'&&displaySaveError?'同步失败':'待同步'):'已保存';spacingSaveStatus.parentElement.title=pending?(typeof displaySaveError!=='undefined'&&displaySaveError||'等待服务端同步（自动重试）'):'已保存到服务端';spacingSaveStatus.parentElement.dataset.pending=String(pending);}}

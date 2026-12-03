@@ -242,23 +242,10 @@ async function view(name,setting){
   if(unifiedMode){toggleUnifiedNav(true);sessionWrite('unifiedTab',unifiedMode);}
   document.querySelectorAll('.nav[data-view]').forEach(b=>{const current=b.dataset.view===name;b.classList.toggle('active',current);if(current)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   if(name==='settings'){toggleSettingsNav(true);selectSettingPage(nextSetting);}else for(const b of document.querySelectorAll('[data-setting]')){b.classList.remove('active');b.removeAttribute('aria-current');}
-  drawNavigation();consoleBootStep('界面布局',()=>spacingRefresh());dismissOverlay();window.scrollTo(0,0);
+  drawNavigation();spacingRefresh();dismissOverlay();window.scrollTo(0,0);
   if(name==='settings'&&activeSetting==='monitor'&&cfg)loadMonitorAssignments().catch(fail);if(name==='overview')scheduleQualityRank();if(name==='tasksView'&&cfg)renderTasks();if(name==='dnsView'&&cfg)renderDnsTasks();if(name==='logsView'&&!paused)logs().catch(fail);if(name==='filesView')openStorageManager().catch(fail);if(name==='terminalView')window.ipTerminal?.show();if(unifiedMode)window.ipUnified?.show(unifiedMode);window.ipHelp?.refresh();
 }
-async function api(path,data,signal){
- const opt=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(data)};
- // Bound bootstrap/read requests only; do not abort long-running file or task operations.
- const shortRequest=(data===undefined&&['/api/ui-preferences','/api/ui-layout','/api/config','/api/status','/api/logs'].includes(path))||path==='/api/credentials'||(path==='/api/ui-preferences'&&String(data?.action||'').startsWith('initialize'));
- const controller=!signal&&shortRequest?new AbortController():null;
- const timer=controller?setTimeout(()=>controller.abort(),15000):null;
- if(signal||controller)opt.signal=signal||controller.signal;
- if(path==='/api/ui-preferences'&&data?.action==='save'&&new TextEncoder().encode(opt.body).length<=48*1024)opt.keepalive=true;
- try{
-  const r=await fetch(path,opt);if(r.status===401){clearConsoleView();location.replace('/login');throw new Error('登录已失效');}
-  const j=await r.json();if(!r.ok)throw new Error(j.error||`HTTP ${r.status}`);return j;
- }catch(e){if(controller?.signal.aborted)throw new Error('本地服务请求超时，请重试');throw e;}
- finally{if(timer!==null)clearTimeout(timer);}
-}
+async function api(path,data,signal){const opt=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify(data)};if(signal)opt.signal=signal;if(path==='/api/ui-preferences'&&data?.action==='save'&&new TextEncoder().encode(opt.body).length<=48*1024)opt.keepalive=true;const r=await fetch(path,opt);if(r.status===401){clearConsoleView();location.replace('/login');throw new Error('登录已失效');}const j=await r.json();if(!r.ok)throw new Error(j.error||`HTTP ${r.status}`);return j;}
 function saveIndicator(){for(const id of ['save','saveTasks','saveDns'])$(id).disabled=!cfg||!dirty||saving;const badge=$('autoSaveStatus');if(badge){badge.dataset.state=saving?'saving':saveError?'error':dirty?'pending':cfg?'saved':'loading';badge.textContent=saving?'保存中…':saveError?'保存失败 · 重试':dirty?'待保存 · 完成后应用':cfg?'配置已保存':'加载中…';badge.disabled=!cfg||saving||!dirty;badge.title=saveError||'输入框失去焦点或完成操作后自动保存；点击可立即保存';}if(taskEditor){taskEditor.indicator.textContent=saving?'保存中…':saveError?'保存失败：'+saveError:dirty?'完成当前输入后自动保存':'已保存';taskEditor.indicator.classList.toggle('errorText',!!saveError);}$('configSource').textContent=dirty?'存在未保存的修改':managed?'当前使用 data/web-config.yaml（网页托管配置）':'当前使用 config.yaml（初始配置）';$('saveStatus').textContent=dirty?'● 配置尚未保存':'配置已加载';$('saveStatus').classList.toggle('dirty',dirty);}
 function changed(uiOnly=false){saveError='';refreshDnsTitles();recalcDirty();$('advanced').value=JSON.stringify(cfg,null,2);noteConfigChange();if(uiOnly)return;document.querySelectorAll('.connectionStatus').forEach(x=>{x.className='tag connectionStatus';x.textContent='配置已修改 · 待检测';});document.querySelectorAll('.connectionResults').forEach(x=>x.hidden=true);for(const fn of sampleInvalidators)fn();}
 function field(label,obj,key,type='text',fallback='',opts=[],after){const wrap=el('label',undefined,'field');wrap.append(el('span',label));let input;if(type==='select'){input=el('select');for(const [v,t] of opts){const o=el('option',t);o.value=v;input.append(o);}}else{input=el('input');input.type=type==='optionalNumber'?'number':type;if(type==='number'||type==='optionalNumber')input.step='1';}input.value=obj[key]??fallback;input.addEventListener('input',()=>{if(type==='optionalNumber'&&input.value==='')delete obj[key];else if(type==='number'||type==='optionalNumber')obj[key]=input.value===''?null:Number(input.value);else if(key==='sheet'||key==='target_sheet')obj[key]=/^\d+$/.test(input.value)?Number(input.value):input.value;else obj[key]=input.value;changed();if(after)Promise.resolve(after()).catch(fail);});wrap.append(input);return wrap;}
@@ -731,7 +718,7 @@ async function loadDisplayPreferences(){
   if(!response.settings?.extrasInitialized){const extras=Object.fromEntries(Object.entries(legacy).filter(([k])=>['qualityRankSize','collapseSync','collapseDns','quality.detailPageSize','audioQueue.mode','fm.actions'].includes(k)||k.startsWith('panel.')||k.startsWith('terminal.')||k.endsWith('.sort')||k.endsWith('.expanded')));if(Object.keys(extras).length)response=await api('/api/ui-preferences',{action:'initialize_extras',changes:extras});}
   const terminal=legacyTerminalPreferences(),missing=Object.fromEntries(Object.entries(terminal).filter(([k])=>!Object.hasOwn(response.settings||{},k)));
   if(Object.keys(missing).length)response=await api('/api/ui-preferences',{action:'initialize_terminal',changes:missing});
-  if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});else {spacingAccept({...spacingRead(),...displayPending});spacingRefresh();}
+  if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});else {spacingAccept(displayPending);spacingRefresh();}
  }catch(e){notice('界面偏好暂未同步：'+e.message,true);}
  finally{displayLoaded=true;flushDisplayPreferences();}
 }
@@ -1683,15 +1670,8 @@ function themePaletteDialog(){
 }
 
 function theme(dark,persist=true){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.5 0 0 1 9.7 3.5 8.5 8.5 0 1 0 20.5 14.3Z':'M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z');document.documentElement.dataset.theme=dark?'dark':'light';$('theme').setAttribute('aria-pressed',String(dark));if(persist){try{localStorage.setItem('ip-sync-theme',dark?'dark':'light');}catch(_){}queueDisplayPreferences({theme:dark?'dark':'light'});}syncSystemPreferenceControls();}
-// Navigation is bound before optional layout setup and before waiting for any API.
-function consoleBootStep(label,fn){try{return fn();}catch(e){console.error('IP Sync: '+label,e);try{notice(label+'失败，请重新加载界面或检查日志。',true);}catch(_){}}}
-document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view).catch(fail)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go).catch(fail)));
-consoleBootStep('主题',()=>{let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark',false);let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);applySystemPreferences();});
-consoleBootStep('侧边栏',initNavigation);
-const displayPreferencesReady=loadDisplayPreferences();
-consoleBootStep('概览折叠状态',setupOverviewCollapse);
-consoleBootStep('概览布局',()=>selectOverviewPage(sessionRead('overviewGroup'),false));
-for(const id of ['tasks','dnsTasks','statusList','dnsStatusList']){const node=$(id);new MutationObserver(()=>consoleBootStep('任务分页',()=>paginateRendered(node))).observe(node,{childList:true});}
+let initialTheme='light';try{initialTheme=localStorage.getItem('ip-sync-theme')||'light';}catch(_){}theme(initialTheme==='dark',false);let initialPalette='aurora';try{initialPalette=localStorage.getItem(themePaletteKey)||'aurora';}catch(_){}applyPalette(initialPalette,false);applySystemPreferences();initNavigation();const displayPreferencesReady=loadDisplayPreferences();setupOverviewCollapse();selectOverviewPage(sessionRead('overviewGroup'),false);for(const id of ['tasks','dnsTasks','statusList','dnsStatusList']){const node=$(id);new MutationObserver(()=>paginateRendered(node)).observe(node,{childList:true});}
+document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.view)));document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>view(b.dataset.go)));
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
 on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='advanced'){renderSystemPreferences();return;}if(key==='layout'){renderSpacingPreferences();return;}if(key==='help'){await window.ipHelp?.reloadSettings();renderHelpPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;if(activeSetting==='help')return helpFoldToolbar(expanded);setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}if(activeSetting==='help'){return helpFoldAll(i===0);}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
   const next=tab.dataset.logCategory;
@@ -2119,28 +2099,7 @@ $('qualitySourceActions').addEventListener('click',e=>{if(e.target.closest('butt
 $('qualityDays').addEventListener('change',()=>{qualityPeriodValue=$('qualityDays').value;});on('qualityRead',()=>refreshQuality(qualityPeriodValue==='all'?null:Number(qualityPeriodValue)));
 on('qualityAddSource',qualitySourceDialog);on('qualityLayout',qualityLayoutDialog);on('qualityRemoveSource',async()=>{if(!(await uiConfirm('移除手动来源及其统计缓存？不会删除实际文件。',{"title":"移除统计来源","confirmText":"移除来源","tone":"danger"})))return;await qualityAction({action:'remove_source',source:qualitySource,confirm:true});});
 loadQuality().catch(fail);
-window.addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});
-let consoleConfigReady=false,consoleBootLoading=false,consoleStartupReady=false;
-async function loadConsoleConfig(){
- if(consoleConfigReady||consoleBootLoading||dirty||saving||loadingConfig)return;
- consoleBootLoading=true;
- try{await load(true);consoleConfigReady=!!cfg;if(!consoleConfigReady)throw Error('配置未返回');consoleBootStep('配置加载后布局',()=>spacingRefresh());}
- catch(e){const badge=$('autoSaveStatus');if(badge){badge.textContent='加载失败 · 自动重试';badge.dataset.state='error';badge.title=e.message;}fail(e);}
- finally{consoleBootLoading=false;}
-}
-async function startConsole(){
- const navigationAtStart=viewRequest;
- // Preserve preferred initial layout if quick, but never wait indefinitely for optional preferences.
- await Promise.allSettled([displayPreferencesReady,uiWindowLayoutsReady]);
- consoleStartupReady=true;
- await loadConsoleConfig();
- if(viewRequest===navigationAtStart){
-  const pref=readSystemPreferences();let initial=pref.startView;const saved=normalizeView(sessionRead('activeView'));if(pref.rememberView&&Object.hasOwn(titles,saved))initial=saved;
-  await view(initial).catch(fail);
- }
-}
-startConsole().catch(fail);displayPreferencesReady.then(()=>{refresh().catch(fail);logs().catch(fail);});
-function scheduleInterfaceRefresh(){setTimeout(()=>{if(consoleStartupReady&&!consoleConfigReady)loadConsoleConfig().catch(fail);refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);scheduleInterfaceRefresh();},readSystemPreferences().refreshSeconds*1000);}scheduleInterfaceRefresh();
+window.addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});Promise.all([displayPreferencesReady,uiWindowLayoutsReady]).then(()=>load(true)).catch(fail).then(()=>{const pref=readSystemPreferences();let initial=pref.startView;const saved=normalizeView(sessionRead('activeView'));if(pref.rememberView&&Object.hasOwn(titles,saved))initial=saved;return view(initial);}).catch(fail);displayPreferencesReady.then(()=>{refresh().catch(fail);logs().catch(fail);});function scheduleInterfaceRefresh(){setTimeout(()=>{refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);scheduleInterfaceRefresh();},readSystemPreferences().refreshSeconds*1000);}scheduleInterfaceRefresh();
 
 function dnsSelectionText(r){const lines=r.speed_column&&Array.isArray(r.selection_details)?r.selection_details.map(x=>`${x.date.replaceAll('-','/')}  ${x.ip}  ${x.speed===null?'无有效网速':x.speed+' MB/S'}`):r.ips.slice();if(r.bad_speeds)lines.push('',`提示：${r.bad_speeds} 行网速为空或无效，已按同日末位处理。`);if(r.fallback_ips?.length)lines.push('',`旧 DNS 补足 ${r.fallback_ips.length} 条（不代表重新通过筛选）：`,...r.fallback_ips);if(Number.isInteger(r.total))lines.push('',`预计最终记录 ${r.total} 条`);return lines.join('\n');}
 
