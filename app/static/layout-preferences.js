@@ -142,6 +142,7 @@ function spacingBuiltinSnapshot(mode){
    tableHeadHeight:28,tableHeadPadX:10,tableHeadPadY:5,tableHeadFontSize:11,
    rowPadX:12,rowPadY:8,rowRadius:9,rowBorderWidth:1,rowTitleSize:13,rowDescSize:11,rowMetricSize:14,rowIconSize:34,rowActionHeight:30,rowActionPadX:8,rowActionGap:5,
    taskCardMinHeight:0,taskCardRadius:10,taskCardBorderWidth:1,taskHeadMinHeight:0,taskHeadPadX:14,taskHeadPadY:10,taskHeadTitleSize:14,taskHeadDescSize:11,taskHeadActionHeight:30,taskHeadActionGap:6,taskBodyPadX:14,taskBodyPadY:12,taskInfoGap:6,taskInfoLabelSize:10,taskInfoValueSize:12,taskRunGap:6,taskStatusSize:11,taskMetricGap:6,taskMetricLabelSize:10,taskMetricValueSize:14,taskFooterPadX:12,taskFooterPadY:8,taskFooterActionHeight:30,taskFooterActionPadX:9,taskFooterActionGap:6,taskFooterActionFontSize:11});
+  if(device==='desktop'&&mode==='compact')put('overview',{bottom:3});
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
@@ -379,6 +380,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
     put(' '+id+' > .stateRow .stateName > div','row-gap','rowGap',owner);
    }
    put(' '+id,'padding','cardPadding',owner);
+   rule(' '+id+' > .empty','padding:8px 12px!important;margin:0!important;line-height:1.5;text-align:left;overflow-wrap:anywhere');
   }
   put(' #statusPanel .moduleHeading','padding','cardPadding','overview');
  }else if(scope==='quality'){
@@ -395,6 +397,8 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   put(' #qualityStatusModule .qualityRankRow','padding-inline','cardPadding','qualityRank');
  }else if(scope==='tasksView'||scope==='dnsView'){
   const list=scope==='tasksView'?' #tasks':' #dnsTasks';cards(list);container(list+' > .task');
+  rule(list+' > :is(.empty,.panel:has(>p.empty))','grid-column:1/-1');
+  rule(list+' .empty','padding:8px 12px!important;margin:0!important;line-height:1.5;text-align:left;overflow-wrap:anywhere');
   put(list+' > .task :is(.taskHead,.taskCardDetails,.taskCardFooter)','padding','cardPadding');
   container(list+' > .task .taskCardDetails');container(list+' > .task .taskCardMetrics');
   put(list+' .taskCardInfo','padding','cardPadding');put(list+' .ipMetric','padding','cardPadding');
@@ -536,8 +540,10 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   geometry(' > .metrics','overviewMetrics');
   grid(' > .metrics',' > .metrics > .metric','overviewMetrics',device==='mobile'?145:160,8,{resetPlacement:true,autoColumns:device==='mobile'?2:4,maxAutoColumns:device==='mobile'?2:4});
   grid(' #statusPanel',' #statusPanel > .statusModule','overview',850,8,{moduleGrid:true});
+  if(device==='desktop')rule(' :is(#statusList,#dnsStatusList)','min-height:var(--overview-task-list-height,0px)!important;align-content:start;box-sizing:border-box');
   for(const [id,owner] of [['#syncStatusModule','overviewSync'],['#dnsStatusModule','overviewDns']]){
    geometry(' '+id,owner);rowMinimum(' '+id+' .stateRow',owner);
+   if(device==='desktop')rule(' '+id+' .stateRow','height:var(--overview-task-row-height,auto)!important;box-sizing:border-box');
    if(layoutValue('moduleWidth',owner)!==null||layoutValue('moduleColumns','overview')!==null)rule(' '+id,'container:spacing-status / inline-size');
   }
  }else if(scope==='quality'){
@@ -671,6 +677,37 @@ function taskPageFooter(root,pager,win){
  // Correct for layout/scroll anchoring shifts after growing the footer margin.
  const after=taskPageViewport(root,win),delta=after.limit-pager.getBoundingClientRect().bottom-after.scroll;
  if(Math.abs(delta)>.5)pager.style.setProperty('margin-block-start',Math.max(0,extra+delta)+'px','important');
+}
+// Reserve five task slots per expanded overview status list. Measure all other
+// content at its existing size; never distribute surplus to headings or pagers.
+function overviewStatusRowHeight(available,gap,slots=5){return Math.max(0,Math.floor((available-gap*(slots-1))/slots*100)/100);}
+function overviewStatusResize(doc,win){
+ const panel=doc.getElementById('statusPanel'),lists=['statusList','dnsStatusList'].map(id=>doc.getElementById(id)).filter(Boolean);
+ for(const list of lists){list.style.removeProperty('--overview-task-row-height');list.style.removeProperty('--overview-task-list-height');}
+ if(!panel||win.innerWidth<=900||doc.body.dataset.spacingActive!=='overview'||!panel.getClientRects().length)return;
+ const tracks=win.getComputedStyle(panel).gridTemplateColumns;
+ if(tracks&&tracks!=='none'&&tracks.trim().split(/\s+/).length>1)return; // respect an explicitly configured multi-column module layout
+ const visible=lists.filter(n=>n.getClientRects().length&&!n.closest('[hidden]'));
+ if(!visible.length)return;
+ const data=visible.map(list=>{
+  const rows=[...list.children].filter(n=>n.matches('.stateRow')),shown=rows.filter(n=>!n.hidden),cs=win.getComputedStyle(list);
+  const min=Math.max(0,...shown.map(n=>Math.max(n.getBoundingClientRect().height,parseFloat(win.getComputedStyle(n).minHeight)||0)));
+  const gap=Math.max(0,parseFloat(cs.rowGap)||0);
+  const note=[...list.children].some(n=>!n.hidden&&!n.matches('.stateRow')&&n.getClientRects().length);
+  for(const row of shown)row.hidden=true;
+  return {list,shown,min,gap,note};
+ });
+ const {scroll,limit}=taskPageViewport(visible[0],win);
+ const panelBottom=panel.getBoundingClientRect().bottom+scroll;
+ const share=Math.max(0,(limit-panelBottom)/visible.length);
+ for(const item of data)item.base=item.list.getBoundingClientRect().height;
+ for(const {list,shown,min,gap,note,base} of data){
+  const available=Math.max(0,share-(note?gap:0));
+  const height=Math.max(min,overviewStatusRowHeight(available,gap));
+  list.style.setProperty('--overview-task-row-height',height+'px');
+  list.style.setProperty('--overview-task-list-height',(base+5*height+4*gap+(note?gap:0))+'px');
+  for(const row of shown)row.hidden=false;
+ }
 }
 function spacingRefresh(draft={}){
  const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop';

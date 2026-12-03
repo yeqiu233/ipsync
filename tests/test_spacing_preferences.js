@@ -455,7 +455,7 @@ for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayVie
  assert.equal(f.spacingResolved({['spacing.desktop.'+scope+'.bottom']:9},'desktop',scope,'bottom').value,9);
  assert.ok(f.spacingCSS({},'desktop',scope).includes('--layout-'+scope+'-bottom:3px'));
 }
-assert.equal(f.spacingResolved({},'desktop','overview','bottom').value,4);
+assert.equal(f.spacingResolved({},'desktop','overview','bottom').value,3);
 
 const fixedTaskPaging=new Function(source.slice(source.indexOf('function taskPageFit('),source.indexOf('function taskPageResizeRows('))+'return {taskPageFit,taskPageRowHeight};')();
 for(const [width,height] of [[2048,1050],[2560,1440],[1536,650],[3840,2160]])assert.equal(fixedTaskPaging.taskPageFit(null,null,{innerWidth:width,innerHeight:height}),8);
@@ -490,3 +490,10 @@ assert.ok(webdavLayout.includes('.settingsBody{grid-template-columns:minmax(0,1f
 assert.ok(webdavLayout.includes('.webdavOptionsCard{grid-column:1/-1}'));
 assert.ok(!compactCss.includes('[data-profile-service=webdav] .configCardGrid{display:contents}'));
 for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'])assert.ok(f.spacingCSS({},'desktop',scope).includes('.unifiedContent > p.muted{grid-column:1/-1;margin:0!important;padding:8px 12px!important'));
+
+const statusSizing=new Function(source.slice(source.indexOf('function overviewStatusRowHeight('),source.indexOf('function overviewStatusResize('))+'return overviewStatusRowHeight;')();
+assert.equal(statusSizing(336,4),64);
+assert.equal(statusSizing(416,4),80);
+assert.ok(f.spacingCSS({},'desktop','overview').includes('height:var(--overview-task-row-height,auto)!important'));
+assert.ok(!f.spacingCSS({},'mobile','overview').includes('height:var(--overview-task-row-height,auto)!important'));
+for(const scope of ['tasksView','dnsView'])assert.ok(f.spacingCSS({},'desktop',scope).includes('.empty{padding:8px 12px!important'));

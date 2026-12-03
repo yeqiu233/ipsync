@@ -317,6 +317,41 @@ def check_management_spacing(page):
     print("Terminal toolbar insets, full-width WebDAV cards and unified empty state passed",result)
 
 
+def check_overview_five_slots(page):
+    page.set_viewport_size({"width":2048,"height":1050})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    ui=(STATIC/"ui.js").read_text(encoding="utf-8")
+    page.add_script_tag(content=ui[ui.index("function listPager("):ui.index("function selectOverviewPage(")])
+    result=page.evaluate("""() => {
+      window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+      window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.onclick=fn;return n;};
+      window.uiPageState=()=>({page:1,size:20});window.readSystemPreferences=()=>({rememberPage:false});
+      const style=document.createElement('style');document.head.append(style);
+      const show=scope=>{const root=document.querySelector(spacingPages[scope].root);for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==root;document.body.dataset.spacingActive=scope;style.textContent=spacingCSS({},'desktop',scope);};
+      show('overview');document.body.classList.add('navPinned');document.querySelector('#qualityStatusModule').hidden=true;
+      const lists=['statusList','dnsStatusList'].map(id=>document.getElementById(id)),rect=n=>n.getBoundingClientRect();
+      for(const [i,list] of lists.entries()){list.innerHTML=Array.from({length:i?6:2},(_,j)=>'<div class="stateRow"><div class="stateName"><span class="taskIcon">▤</span><div><strong>任务 '+(j+1)+'</strong><p class="muted">测试</p></div></div><span class="tag">正常</span><span>最近完成</span>'+Array.from({length:i?5:4},()=>'<div class="ipMetric"><strong>1</strong></div>').join('')+'<div class="actions"><button>执行</button></div></div>').join('');paginateRendered(list);}
+      const chrome=()=>[...document.querySelectorAll('#overview > .pageHead,#overviewMetrics,#syncStatusModule .moduleHeading,#dnsStatusModule .moduleHeading,#syncStatusGroup .tableHead,#dnsStatusGroup .tableHead,#statusPanel .statusPager')].map(n=>rect(n).height);
+      const before=chrome();overviewStatusResize(document,window);const after=chrome();
+      const snapshot=()=>lists.map(list=>({count:list.querySelectorAll('.stateRow:not([hidden])').length,size:list.nextElementSibling.querySelector('select').value,height:rect(list).height,row:rect(list.querySelector('.stateRow:not([hidden])')).height}));
+      const first=snapshot(),bottom=rect(document.getElementById('statusPanel')).bottom;
+      [...lists[1].nextElementSibling.querySelectorAll('button')].find(n=>n.textContent==='›').click();overviewStatusResize(document,window);const second=snapshot();
+      const empty=[];for(const [scope,id] of [['tasksView','tasks'],['dnsView','dnsTasks']]){show(scope);const list=document.getElementById(id);list.innerHTML='<p class="empty">暂无任务</p>';const cs=getComputedStyle(list.firstElementChild);empty.push([cs.paddingLeft,cs.paddingTop]);}
+      return {before,after,first,second,bottom,empty};
+    }""")
+    assert result["before"] == result["after"],result
+    assert [x["count"] for x in result["first"]]==[2,5],result
+    assert [x["count"] for x in result["second"]]==[2,1],result
+    assert all(x["size"]=="5" for x in result["first"]),result
+    assert abs(result["first"][0]["row"]-result["first"][1]["row"])<=0.1,result
+    assert abs(result["first"][0]["height"]-result["first"][1]["height"])<=0.5,result
+    assert abs(result["first"][1]["row"]-result["second"][1]["row"])<=0.1,result
+    assert abs(result["bottom"]-1047)<=1,result
+    assert result["empty"]==[["12px","8px"],["12px","8px"]],result
+    print("Overview five equal task slots, untouched chrome, 3px bottom and empty hints passed",result)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -356,6 +391,7 @@ def main():
         check_unified_task_rows(page)
         check_file_navigation_bars(page)
         check_management_spacing(page)
+        check_overview_five_slots(page)
         browser.close()
 
 if __name__=="__main__":
