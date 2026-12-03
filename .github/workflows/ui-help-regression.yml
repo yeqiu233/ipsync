@@ -98,4 +98,5 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: npm install --prefix "$RUNNER_TEMP/ipsync-xterm-test" --no-save --no-package-lock --ignore-scripts @xterm/xterm@5.5.0 @xterm/addon-fit@0.10.0
       - run: python tests/test_terminal_viewport.py "$RUNNER_TEMP/ipsync-xterm-test/node_modules"
+      - run: python tests/test_console_startup.py
       - run: python tests/test_layout_browser_parity.py

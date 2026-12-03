@@ -39,7 +39,9 @@ sealed class Desktop : Form {
         var menu=new ContextMenuStrip();
         menu.Items.Add("打开 IP Sync",null,(_,_)=>ShowWindow());
         menu.Items.Add("打开数据目录",null,(_,_)=>Process.Start(new ProcessStartInfo(data){UseShellExecute=true}));
+        menu.Items.Add("查看本地账号密码",null,(_,_)=>ShowCredentials());
         menu.Items.Add("更新令牌设置",null,(_,_)=>ConfigureToken());
+        menu.Items.Add("重新加载界面",null,(_,_)=>{ShowWindow();view.CoreWebView2?.Reload();});
         menu.Items.Add("退出",null,(_,_)=>{exiting=true;Close();});
         menu.Items.Add("返回本地后端",null,(_,_)=>{if(view.CoreWebView2!=null&&File.Exists(ready)){try{using var doc=JsonDocument.Parse(File.ReadAllText(ready));view.Source=new Uri("http://127.0.0.1:"+doc.RootElement.GetProperty("port").GetInt32()+"/");ShowWindow();}catch{}}});
         tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
@@ -70,14 +72,35 @@ sealed class Desktop : Form {
         if(dialog.Open(this)==DialogResult.OK)
             tray.ShowBalloonTip(1500,"IP Sync",dialog.Input!.Text.Trim().Length==0?"已恢复公开访问。":"更新令牌设置已保存。",ToolTipIcon.Info);
     }
+    // Match the supervisor's .env parser. Read credentials only in the native process,
+    // never through WebView messages or an unauthenticated HTTP endpoint.
+    void ShowCredentials(){
+        try{
+            string username="admin",password="";
+            foreach(var line in File.ReadLines(Path.Combine(root,".env"),Encoding.UTF8)){
+                if(line.TrimStart().StartsWith("#"))continue;
+                int split=line.IndexOf('=');if(split<0)continue;
+                string key=line[..split].Trim(),value=line[(split+1)..].Trim().Trim('"').Trim('\'');
+                if(key=="WEBUI_USERNAME")username=value;
+                if(key=="WEBUI_PASSWORD")password=value;
+            }
+            if(username.Length==0||password.Length==0){NativeDialog.Notice(this,"账号尚未设置","本地 .env 文件中没有有效登录信息。请检查程序目录。",error:true);return;}
+            using var dialog=NativeDialog.Credentials(this,username,password);
+            dialog.Open(this);
+        }catch(Exception){NativeDialog.Notice(this,"读取账号失败","无法读取本地 .env 文件，请检查程序目录和文件权限。",error:true);}
+    }
     async Task StartAsync(){
         try{
             string env=Path.Combine(root,".env");
             if(!File.Exists(env)){
-                string pwd=Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-                File.WriteAllText(env,"WEBUI_USERNAME=admin\nWEBUI_PASSWORD="+pwd+"\n",new UTF8Encoding(false));
-                using var login=NativeDialog.FirstLogin(this,"admin",pwd);
-                login.Open(this);
+                using var setup=NativeDialog.SetupLogin(this);
+                if(setup.Open(this)!=DialogResult.OK){exiting=true;Close();return;}
+                // Create only after validation and confirmation. Never replace an existing .env.
+                string tmp=env+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try{
+                    File.WriteAllText(tmp,"WEBUI_USERNAME="+setup.Username!.Text+"\nWEBUI_PASSWORD="+setup.Input!.Text+"\n",new UTF8Encoding(false));
+                    File.Move(tmp,env,false);
+                }finally{if(File.Exists(tmp))File.Delete(tmp);}
             }
             File.Delete(ready);
             var psi=new ProcessStartInfo(Path.Combine(root,"runtime","python.exe")){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true};
@@ -186,6 +209,8 @@ sealed class NativeDialog : Form {
     readonly Icon? ownedIcon;
     public Button Primary {get;}
     public TextBox? Input {get;private set;}
+    public TextBox? Username {get;private set;}
+    TextBox? Confirmation {get;set;}
 
     NativeDialog(Form? owner,string title,string description,string primaryText,string? cancelText,int height,bool error=false,bool autoClose=true){
         Text=title;
@@ -287,7 +312,7 @@ sealed class NativeDialog : Form {
         }
         AddContent(row);
         if(secret){
-            var reveal=new CheckBox{Text=readOnly?"显示密码":"显示令牌",AutoSize=true,Margin=new Padding(0,0,0,8)};
+            var reveal=new CheckBox{Text=label.Contains("令牌")?"显示令牌":"显示密码",AutoSize=true,Margin=new Padding(0,0,0,8)};
             reveal.CheckedChanged+=(_,_)=>input.UseSystemPasswordChar=!reveal.Checked;
             AddContent(reveal);
         }
@@ -313,12 +338,34 @@ sealed class NativeDialog : Form {
         base.Dispose(disposing);
         if(disposing){titleFont.Dispose();uiFont.Dispose();ownedIcon?.Dispose();}
     }
-    public static NativeDialog FirstLogin(Form? owner,string username,string password){
-        var d=new NativeDialog(owner,"首次启动 · 管理员账号","管理员账号已创建。请妥善保存登录信息，随后进入管理控制台。","已记录，继续",null,410);
-        d.Field("登录账号",username,false,true,true);
+    static bool EnvValueValid(string value)=>value.Length>0&&value==value.Trim()&&!value.Any(char.IsControl)&&value[0]!='"'&&value[^1]!='"'&&value[0]!='\''&&value[^1]!='\'';
+    static string? LoginError(string username,string password,string confirmation){
+        if(!EnvValueValid(username)||username.Contains(':')||username.Length>128)return "请输入有效账号（不含冒号、首尾空格或引号，最多128字符）。";
+        if(!EnvValueValid(password)||password.EnumerateRunes().Count()<12||password.Length>512)return "密码至少12个字符，不能含控制字符、首尾空格或首尾引号。";
+        if(password!=confirmation)return "两次输入的密码不一致。";
+        return null;
+    }
+    public static NativeDialog SetupLogin(Form? owner){
+        var d=new NativeDialog(owner,"首次启动 · 创建管理员账号","请设置本地管理控制台的登录账号和密码。创建后才会启动后台服务。","创建并启动","取消",480,autoClose:false);
+        d.Username=d.Field("登录账号","admin",false,false,false);
+        d.Input=d.Field("登录密码","",true,false,false);
+        d.Confirmation=d.Field("确认密码","",true,false,false);
+        d.Input.PlaceholderText="至少12个字符";d.Confirmation.PlaceholderText="再次输入密码";
+        d.Note("账号密码保存在本机 .env 文件中，之后可通过托盘查看。");
+        d.Primary.Click+=(_,_)=>{
+            var error=LoginError(d.Username.Text,d.Input.Text,d.Confirmation.Text);
+            if(error!=null){d.SetHint(error,true);return;}
+            d.DialogResult=DialogResult.OK;
+        };
+        d.AcceptButton=d.Primary;
+        d.Shown+=(_,_)=>{d.Input.Focus();};
+        return d;
+    }
+    public static NativeDialog Credentials(Form? owner,string username,string password){
+        var d=new NativeDialog(owner,"本地登录账号密码","以下是当前 Windows 本地后端的登录信息，不包含远程后端的密码。","关闭",null,410);
+        d.Username=d.Field("登录账号",username,false,true,true);
         d.Input=d.Field("登录密码",password,true,true,true);
-        d.Note("账号密码保存在 IPSync.exe 同目录的 .env 文件中，忘记时可查看或修改。请勿将密码发送给他人。");
-        d.Shown+=(_,_)=>d.Primary.Focus();
+        d.Note("密码默认隐藏，可显示或复制。账号密码保存在 IPSync.exe 同目录的 .env 文件中。");
         return d;
     }
     public static NativeDialog Token(Form? owner,string original){
@@ -345,13 +392,14 @@ sealed class NativeDialog : Form {
     // Run only in the manually triggered Windows build, using synthetic credentials.
     public static int SmokeTest(){
         try{
-            using var login=FirstLogin(null,"admin","synthetic-test-password");
+            using var login=Credentials(null,"admin","synthetic-test-password");
+            using var setup=SetupLogin(null);
             using var token=Token(null,"synthetic-token");
             using var confirm=new NativeDialog(null,"首次后端授权","确认信任此后端后继续。","信任并连接","取消",330);
             confirm.Detail("https://example.invalid");
             using var error=new NativeDialog(null,"启动失败","请检查运行环境。","我知道了",null,340,true);
             error.Detail(new string('x',600));
-            foreach(var d in new[]{login,token,confirm,error}){
+            foreach(var d in new[]{login,setup,token,confirm,error}){
                 d.Show();d.PerformLayout();Application.DoEvents();
                 var client=d.ClientRectangle;
                 var b=d.RectangleToClient(d.Primary.RectangleToScreen(d.Primary.ClientRectangle));
@@ -360,7 +408,8 @@ sealed class NativeDialog : Form {
                 if(d.Input!=null&&(!d.Input.UseSystemPasswordChar||d.Input.Width<80))throw new InvalidOperationException("Credential input layout: "+d.Text);
                 d.Hide();
             }
-            if(confirm.AcceptButton!=confirm.CancelButton||!login.Input!.ReadOnly||token.Input!.ReadOnly)return 1;
+            if(confirm.AcceptButton!=confirm.CancelButton||!login.Input!.ReadOnly||token.Input!.ReadOnly||setup.Input!.ReadOnly||setup.Input.Text.Length!=0||setup.Confirmation!.Text.Length!=0)return 1;
+            if(LoginError("admin","test-password-long","test-password-long")!=null||LoginError("admin","short","short")==null||LoginError("admin","test-password-long","different")==null)return 1;
             return 0;
         }catch{return 1;}
     }

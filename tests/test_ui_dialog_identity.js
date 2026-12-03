@@ -113,7 +113,8 @@ assert.ok(updateHTML.includes('id="updateReleaseList"'), 'update panel includes 
 assert.ok(ui.includes("api('/api/ui-preferences',{action:'save',changes:batch})"), 'display changes persist on the authenticated server');
 assert.ok(ui.includes("response.settings===null&&Object.keys(legacy).length"), 'empty browser does not overwrite migrated preferences');
 assert.ok(ui.includes("applySharedDisplayPreferences({...response.settings,...displayPending})"), 'server preferences win over stale local caches');
-assert.ok(ui.includes("Promise.all([displayPreferencesReady,uiWindowLayoutsReady]).then(()=>load(true))"), 'preferences load before initial task rendering');
+assert.ok(ui.includes("Promise.race([Promise.allSettled([displayPreferencesReady,uiWindowLayoutsReady])"), 'optional preferences must not block startup');
+assert.ok(ui.includes("refresh().catch(fail);logs().catch(fail);startConsole().catch(fail);"), 'status and navigation are independent of configuration loading');
 assert.ok(ui.includes("await resetSharedDisplay('reset')")&&ui.includes("await resetSharedDisplay('clear_pages')"), 'reset actions update the server');
 assert.ok(ui.includes("migrationServerUI=new Set(['uiPrefs','uiLayout','terminalPrefs','terminalFunctions'])"));
 assert.ok(ui.includes("await flushMigrationPreferences()"));
