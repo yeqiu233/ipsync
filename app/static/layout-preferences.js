@@ -427,6 +427,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   cards(' .terminalSettingsGrid');put(' .terminalSettingsForm','gap','fieldGap');put(' .terminalSettingsCard','padding','cardPadding');
   if(scope==='terminalHosts')put(' #serverPanel','padding','cardPadding');
   else if(scope==='terminalCommands')put(' #termAux','padding','cardPadding');
+  if(scope==='terminalHosts'||scope==='terminalCommands')put(' .termHostToolbar','padding','cardPadding');
   put(' .termHostTableWrap td','padding-block','rowPadding');
  }else if(scope.startsWith('unified')){
   put(' .unifiedContent','margin-top','moduleGap');cards(' .unifiedContent');container(' .unifiedPanel');put(' .unifiedPanel','padding','cardPadding');put(' .unifiedCard','padding','cardPadding');put(' > .taskPageActions','gap','toolbarGap');
@@ -565,6 +566,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   if(layoutValue('cardColumns')!==null||layoutValue('cardMinWidth')!==null||layoutValue('moduleWidth')!==null)rule(' .settingsStudio','grid-template-rows:auto!important;grid-auto-rows:auto!important');
  }else if(scope.startsWith('unified')){
   geometry(' > .unifiedPanel');grid(' .unifiedContent',' .unifiedContent > .unifiedCard',scope,300,10,{autoColumns:1});
+  rule(' .unifiedContent > p.muted','grid-column:1/-1;margin:0!important;padding:8px 12px!important;line-height:1.5;overflow-wrap:anywhere');
   const count=layoutValue('cardColumns')||1;
   if(device==='desktop')rule(' .unifiedContent > .unifiedCard','height:var(--task-page-row-height,auto)!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');
   if(device==='desktop'&&count===1){
@@ -584,6 +586,12 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    settingMonitor:' #monitorTool',settingEditor:' #editorTool',settingAdvanced:' #systemPreferences',settingLayout:' #layoutPreferences',settingHelp:' #helpPreferences'
   };
   const target=settingTargets[scope];if(target)geometry(target);
+  if(scope==='settingWebdav'){
+   // The outer body is a single column; only its inner card grid controls card columns.
+   rule(target+' > .settingsBody','grid-template-columns:minmax(0,1fr)!important');
+   rule(target+' .configCardGrid','grid-column:1/-1;align-self:stretch;justify-self:stretch;width:100%;max-width:none');
+   rule(target+' .webdavOptionsCard','grid-column:1/-1');
+  }
   if(scope==='settingAdvanced')geometry(' #advancedPanel');
   const settingGrids={
    settingWebdav:[[' .configCardGrid',' .configCardGrid > *']],settingGithub:[[' .configCardGrid',' .configCardGrid > *']],settingCloudflare:[[' .configCardGrid',' .configCardGrid > *']],

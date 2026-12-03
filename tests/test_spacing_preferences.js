@@ -479,3 +479,14 @@ assert.ok(compactFileBars.includes('#fmDock .fmWindowTabs{min-height:38px!import
 assert.ok(!f.spacingCSS({'spacing.desktop.filesView.modulePadY':7},'desktop','filesView').includes('#fmDock{padding-block:3px!important}'));
 assert.ok(!f.spacingCSS({'spacing.desktop.filesView.cardPadding':9},'desktop','filesView').includes('#fmStorageHost .fmStoragePanel{padding:5px 8px!important}'));
 assert.ok(!f.spacingCSS({},'mobile','filesView').includes('#fmDock{min-height:44px!important'));
+
+for(const scope of ['terminalHosts','terminalCommands']){
+ const css=f.spacingCSS({},'desktop',scope);
+ assert.ok(css.includes('.termHostToolbar{padding-block:var(--layout-'+scope+'-cardPadding)!important'));
+ assert.ok(f.spacingCSS({['spacing.desktop.'+scope+'.cardPadding']:10},'desktop',scope).includes('--layout-'+scope+'-cardPadding:10px'));
+}
+const webdavLayout=f.spacingCSS({},'desktop','settingWebdav');
+assert.ok(webdavLayout.includes('.settingsBody{grid-template-columns:minmax(0,1fr)!important}'));
+assert.ok(webdavLayout.includes('.webdavOptionsCard{grid-column:1/-1}'));
+assert.ok(!compactCss.includes('[data-profile-service=webdav] .configCardGrid{display:contents}'));
+for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'])assert.ok(f.spacingCSS({},'desktop',scope).includes('.unifiedContent > p.muted{grid-column:1/-1;margin:0!important;padding:8px 12px!important'));

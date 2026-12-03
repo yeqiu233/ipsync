@@ -219,7 +219,9 @@ function lpRealSettings(doc,target,live){
  const plain=values=>lpFields(Object.entries(values).map(([k,v])=>[lpEscape(k),lpEscape(String(v??''))]));
  if(['webdav','github','cloudflare'].includes(key)){
   const safe=Object.fromEntries(Object.entries(live.config||{}).filter(([k,v])=>['url','owner','repo','branch','label','timeout','proxy','proxy_url'].includes(k)&&['string','number','boolean'].includes(typeof v)));
-  copy('globals','<section class="panel settingsPanel" data-profile-service="'+key+'"><div class="heading"><h2>'+lpEscape(title?.textContent)+'</h2></div><div class="configCardGrid"><section class="panel configCard"><div class="formgrid">'+plain(safe)+'</div></section></div></section>');
+  const card=(label,fields,cls='')=>'<section class="configCard '+cls+'"><h3>'+label+'</h3><div class="configCardFields">'+plain(fields)+'</div></section>';
+  const cards=key==='webdav'?card('连接信息',{'组名称':safe.label||'默认','WebDAV 根地址':safe.url||''})+card('身份认证',{'WebDAV 账号':'','WebDAV 密码':''},'webdavAuthCard')+card('连接选项',{'验证 WebDAV TLS 证书':'','WebDAV 请求超时（秒）':safe.timeout??30,'最大下载 GB':live.config?.max_download_gb??5},'webdavOptionsCard'):card('连接配置',safe);
+  copy('globals','<section class="panel settingsPanel" data-profile-service="'+key+'"><div class="heading"><h2>'+lpEscape(title?.textContent)+'</h2></div><div class="settingsBody"><div class="formgrid configCardGrid">'+cards+'</div></div></section>');
  }else{
   show('settingsToolBody');
   const id={monitor:'monitorTool',editor:'editorTool',advanced:'systemPreferences',layout:'layoutPreferences',help:'helpPreferences'}[key];

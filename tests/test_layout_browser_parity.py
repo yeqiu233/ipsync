@@ -284,6 +284,39 @@ def check_file_navigation_bars(page):
     print("File management: matching secondary navigation heights and unclipped window dock",result)
 
 
+def check_management_spacing(page):
+    page.set_viewport_size({"width":2048,"height":1050})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    result=page.evaluate("""() => {
+      const style=document.createElement('style');document.head.append(style);
+      const show=(scope)=>{const root=document.querySelector(spacingPages[scope].root);for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==root;root.hidden=false;document.body.dataset.spacingActive=scope;style.textContent=spacingCSS({},'desktop',scope);};
+      const rect=n=>n.getBoundingClientRect();
+      const inset=(bar)=>({top:rect(bar.firstElementChild).top-rect(bar).top,left:rect(bar.firstElementChild).left-rect(bar).left});
+      show('logsView');const log=inset(document.querySelector('.logToolbar'));
+      show('terminalHosts');const host=document.querySelector('#serverPanel');host.hidden=false;document.querySelector('#termMain').hidden=true;
+      const hosts=inset(host.querySelector('.termHostToolbar'));host.hidden=true;
+      show('terminalCommands');const aux=document.querySelector('#termAux');aux.hidden=false;aux.classList.add('terminalCommandsPage');aux.innerHTML='<div class="termHostToolbar"><button>创建命令</button><input placeholder="搜索命令"></div>';
+      const commands=inset(aux.firstElementChild);
+      show('settingWebdav');const globals=document.getElementById('globals');globals.hidden=false;globals.innerHTML='<section class="settingsPanel" data-profile-service="webdav"><div class="settingsBody"><div class="formgrid configCardGrid"><section class="configCard">连接信息</section><section class="configCard webdavAuthCard">身份认证</section><section class="configCard webdavOptionsCard">连接选项</section></div></div></section>';
+      const body=globals.querySelector('.settingsBody'),grid=body.firstElementChild,[a,b,c]=grid.children;
+      const webdav={body:rect(body).width,grid:rect(grid).width,first:rect(a).width,second:rect(b).width,options:rect(c).width,right:rect(grid).right-rect(b).right,firstTop:rect(a).top,secondTop:rect(b).top};
+      const empty=[];
+      for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
+       show(scope);const root=document.getElementById('unifiedContent');root.innerHTML='<p class="muted">暂无任务，展开「任务管理」后点击添加任务开始。</p>';const note=root.firstElementChild,cs=getComputedStyle(note);empty.push({left:cs.paddingLeft,top:cs.paddingTop});
+      }
+      return {log,hosts,commands,webdav,empty};
+    }""")
+    assert result["hosts"]["top"] >= 5 and result["commands"]["top"] >= 5, result
+    assert result["hosts"]["left"] >= 5 and result["commands"]["left"] >= 5, result
+    assert abs(result["hosts"]["left"]-result["log"]["left"]) <= 1, result
+    w=result["webdav"]
+    assert w["body"]>1000 and abs(w["grid"]-w["body"])<=1 and abs(w["options"]-w["grid"])<=1, result
+    assert abs(w["first"]-w["second"])<=1 and abs(w["firstTop"]-w["secondTop"])<=1 and abs(w["right"])<=1, result
+    assert all(n=={"left":"12px","top":"8px"} for n in result["empty"]), result
+    print("Terminal toolbar insets, full-width WebDAV cards and unified empty state passed",result)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -322,6 +355,7 @@ def main():
         check_fixed_task_rows(page)
         check_unified_task_rows(page)
         check_file_navigation_bars(page)
+        check_management_spacing(page)
         browser.close()
 
 if __name__=="__main__":

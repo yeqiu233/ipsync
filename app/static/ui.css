@@ -645,8 +645,8 @@ body:has(#filesView:not([hidden])) .navFloat{bottom:calc(10px + env(safe-area-in
 }
 #statusPanel .qualityListing{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius);overflow:hidden;box-shadow:var(--shadow)}
 @media (min-width:901px), (min-width:681px) and (max-width:900px){
- #settings [data-profile-service=webdav]>.settingsBody{grid-template-columns:repeat(2,minmax(0,1fr))}
- #settings [data-profile-service=webdav] .configCardGrid{display:contents}
+ #settings [data-profile-service=webdav]>.settingsBody{grid-template-columns:minmax(0,1fr)}
+ #settings [data-profile-service=webdav] .configCardGrid{width:100%;min-width:0}
  #settings [data-profile-service=webdav]>.settingsBody>.connectionFooter{display:flex;align-items:center;justify-content:space-between}
  #settings [data-profile-service=webdav]>.settingsBody>.connectionResults{grid-column:1/-1}
 }
