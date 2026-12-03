@@ -32,10 +32,10 @@
   groupFilters[tab]=groupFilter;mount.dataset.pageKey='unifiedContent.'+tab;mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
   if(!rows.length){mount.append(el('p','暂无任务，展开「任务管理」后点击「添加'+labels[tab]+'任务」开始。','muted'));paginateRendered(mount);return;}
   for(const j of rows){
-   const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),badge=el('span',!j.enabled&&j.state!=='running'&&j.state!=='blocked'?'已暂停':states[j.state]||j.state,'tag '+({success:'good',error:'bad',conflict:'warn',blocked:'warn',running:'busy'}[j.state]||''));head.append(title,badge);
+   const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),presentation=unifiedTaskPresentation(j,states),badgeClass='tag taskStatusBadge '+({success:'good',error:'bad',conflict:'warn',blocked:'warn',running:'busy'}[j.state]||''),badge=presentation.failed?button(presentation.label,()=>openTaskError(j),badgeClass+' taskErrorBadge'):el('span',presentation.label,badgeClass);if(presentation.failed){badge.title='查看最近错误详情';badge.setAttribute('aria-label',presentation.label+'，查看最近错误详情');}head.append(title,badge);
    const route=el('div',undefined,'unifiedRoute'),a=el('div',undefined,'unifiedEndpoint'),b=el('div',undefined,'unifiedEndpoint');
    a.append(el('small',tab==='twoway'?'端 A':'源端','muted'),el('span',endpointText(j.a)+(j.selections?.length>1?' 等 '+j.selections.length+' 项':'')));b.append(el('small',tab==='twoway'?'端 B':'目标端','muted'),el('span',endpointText(j.b)));for(const e of j.extra_targets||[])b.append(el('span',endpointText(e)));for(const [i,e] of (j.extra_peers||[]).entries())b.append(el('span','端 '+String.fromCharCode(67+i)+' · '+endpointText(e)));route.append(a,el('strong',tab==='twoway'?'⇄':'→','unifiedArrow'),b);
-   const meta=el('p',(j.last?new Date(j.last*1000).toLocaleString()+' · ':'')+(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩')+(j.next_plan?' · 下次 '+new Date(j.next_plan*1000).toLocaleString():' · 手动执行'):(tab==='oneway'?(j.mirror?'同步删除':'增量同步')+' · ':'')+(j.monitor_mode||'智能增量')+' · 远程间隔 '+j.interval+' 秒')+' · '+(j.message||'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
+   const meta=el('p',(j.last?new Date(j.last*1000).toLocaleString()+' · ':'')+(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩')+(j.next_plan?' · 下次 '+new Date(j.next_plan*1000).toLocaleString():' · 手动执行'):(tab==='oneway'?(j.mirror?'同步删除':'增量同步')+' · ':'')+(j.monitor_mode||'智能增量')+' · 远程间隔 '+j.interval+' 秒')+(presentation.message?' · '+presentation.message:'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
    if(tab==='archive'&&j.archive_progress){const p=j.archive_progress;if(p.stage.includes('正在上传')&&p.average_bps>0)meta.append(document.createTextNode(' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s'));if(p.total>0){const progress=el('progress');progress.max=p.total;progress.value=Math.min(p.bytes,p.total);progress.setAttribute('aria-label','当前压缩包上传进度');progress.style.width='100%';meta.append(progress);}}
    const actions=el('div',undefined,'actions unifiedActions'),run=button('立即执行',async()=>{await call('run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
    for(const x of [run,edit,del])x.disabled=j.state==='running';actions.append(run,edit);
@@ -56,6 +56,10 @@
    card.append(status,actions);mount.append(card);
   }
   paginateRendered(mount);
+ }
+ async function openTaskError(j){
+  const {d,body,footer}=editorModal('任务错误详情',j.name+' · '+conciseTaskError(j.message),false,'archiveHistoryDialog');
+  body.append(el('pre',j.message||'暂无详细错误信息，请查看运行日志。','taskErrorDetail'));footer.append(button('完成',()=>d.close(),'primary'));
  }
  async function openSyncQueue(j){
   const {d,body,footer}=editorModal('同步传输队列','当前或最近一轮同步的文件传输记录，最多显示200项；程序重启后清空。',false,'archiveHistoryDialog');

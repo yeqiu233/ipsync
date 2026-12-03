@@ -276,7 +276,7 @@ assert.ok(terminal.includes('activate(key);fitSession(s);fit();term.onData'));
 
 async function compactFailureRegression(){
  const extract=(start,end)=>{const i=ui.indexOf(start),j=ui.indexOf(end,i);assert.ok(i>=0&&j>i);return ui.slice(i,j);};
- const source=extract('function refreshTaskCards(){','async function cardHistory(')+extract('function renderDnsOverview(','let historyName=')+extract('function updateDnsStatus(','const dnsTaskRecordCache=');
+ const source=extract('function conciseTaskError(','async function cardHistory(')+extract('function renderDnsOverview(','let historyName=')+extract('function updateDnsStatus(','const dnsTaskRecordCache=');
  class Node{
   constructor(tag,text='',cls=''){this.tag=tag;this.textContent=text;this.className=cls;this.children=[];this.dataset={};this.classList={toggle:(name,on)=>{this.className=this.className.split(' ').filter(c=>c&&c!==name).concat(on?[name]:[]).join(' ');}};}
   append(...nodes){this.children.push(...nodes);}
@@ -298,7 +298,14 @@ async function compactFailureRegression(){
  assert.ok(!all.includes('LONG_NETWORK_FAILURE'),'long errors never enter task cards or overview DOM');
  assert.equal(identity.textContent,'DNS 自动同步');assert.ok(!identity.className.includes('errorText'));
  assert.equal($('statusList').children.length,1);assert.equal($('dnsStatusList').children.length,1);
- assert.ok(all.includes('失败')&&all.includes('历史记录'));
+ assert.ok(all.includes('连接超时')&&all.includes('历史记录'));
+ const classify=new Function(extract('function conciseTaskError(','function refreshTaskCards(){')+'\nreturn {conciseTaskError,unifiedTaskPresentation};')();
+ const cases=[['WebDAV GET 返回 HTTP 401','认证失败'],['WebDAV GET 返回 HTTP 403','权限不足'],['WebDAV GET 返回 HTTP 404','文件不存在'],['Cloudflare HTTP 429','请求受限'],['网络请求异常: ReadTimeout','连接超时'],['网络请求异常: SSLError','证书异常'],['NameResolutionError','解析失败'],['连接中断或不可达','连接失败'],['服务器连接失败：AuthenticationException','认证失败'],['HTTP 503','服务异常'],['TargetLocked','文件占用'],['no space left','空间不足'],['文件格式无效','格式错误'],['unexpected long error '.repeat(100),'执行失败']];
+ for(const [error,label] of cases){assert.equal(classify.conciseTaskError(error),label);assert.ok(label.length<=5);}
+ assert.deepEqual(classify.unifiedTaskPresentation({enabled:true,state:'error',message:err},{}),{failed:true,label:'连接超时',message:''});
+ assert.deepEqual(classify.unifiedTaskPresentation({enabled:false,state:'error',message:err},{}),{failed:true,label:'已暂停',message:'连接超时'});
+ assert.deepEqual(classify.unifiedTaskPresentation({enabled:false,state:'blocked',message:'保护说明'},{blocked:'删除保护'}),{failed:false,label:'删除保护',message:'保护说明'});
+ const unified=fs.readFileSync('app/static/unified-sync.js','utf8');assert.ok(unified.includes('unifiedTaskPresentation(j,states)')&&unified.includes('()=>openTaskError(j)')&&unified.includes("el('pre',j.message"));
  assert.equal($('runningHint').textContent,'请查看运行日志');
  assert.ok(ui.includes("el('p',item.error"),'history still renders full errors');
  status.error='';for(const t of [...Object.values(status.tasks),...Object.values(status.dns_tasks)]){t.state='synced';delete t.error;}

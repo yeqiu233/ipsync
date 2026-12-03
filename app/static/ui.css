@@ -3208,3 +3208,9 @@ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel
 @media(min-width:901px){
  body:has(:is(#tasksView,#dnsView,#unifiedView):not([hidden])),body:has(:is(#tasksView,#dnsView,#unifiedView):not([hidden])) .workspace{overflow-anchor:none}
 }
+
+/* Compact task results: short labels only, no change to row/card geometry. */
+.taskStatusBadge{max-width:100%;min-width:0;white-space:nowrap;overflow:hidden;flex-shrink:0}
+.taskStatusBadge::before{flex-shrink:0}
+button.taskErrorBadge{min-height:0;line-height:inherit;box-shadow:none;cursor:pointer}
+.taskErrorDetail{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font:inherit;margin:0}

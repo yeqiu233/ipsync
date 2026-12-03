@@ -504,7 +504,7 @@ def check_error_card_geometry(page):
         start=ui.index(a)
         return ui[start:ui.index(b,start)]
     page.add_script_tag(content=part("function listPager(","function selectOverviewPage("))
-    page.add_script_tag(content=part("function refreshTaskCards(){","async function cardHistory(")+part("function renderDnsOverview(","let historyName=")+part("function updateDnsStatus(","const dnsTaskRecordCache="))
+    page.add_script_tag(content=part("function conciseTaskError(","async function cardHistory(")+part("function renderDnsOverview(","let historyName=")+part("function updateDnsStatus(","const dnsTaskRecordCache="))
     result=page.evaluate("""async () => {
       window.$=id=>document.getElementById(id);
       window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
