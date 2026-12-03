@@ -610,9 +610,9 @@ function taskPageViewport(root,win){
  const trailing=style?['paddingBottom','borderBottomWidth','marginBottom'].reduce((sum,k)=>sum+(parseFloat(style[k])||0),0):0;
  return {scroll,limit:win.innerHeight-bottom-trailing};
 }
-function taskPageFit(root,pager,win){return win.innerWidth<=900?6:10;}
+function taskPageFit(root,pager,win){return win.innerWidth<=900?6:8;}
 function taskPageRowHeight(availableHeight,gap,columns=1){
- const rows=Math.ceil(10/Math.max(1,columns));
+ const rows=Math.ceil(taskPageFit(null,null,{innerWidth:901})/Math.max(1,columns));
  // Keep controls usable on very short desktop windows; the page may scroll.
  return Math.max(72,Math.floor((availableHeight-Math.max(0,gap)*(rows-1))/rows*100)/100);
 }

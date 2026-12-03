@@ -458,11 +458,11 @@ for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayVie
 assert.equal(f.spacingResolved({},'desktop','overview','bottom').value,4);
 
 const fixedTaskPaging=new Function(source.slice(source.indexOf('function taskPageFit('),source.indexOf('function taskPageResizeRows('))+'return {taskPageFit,taskPageRowHeight};')();
-for(const [width,height] of [[2048,1050],[2560,1440],[1536,650],[3840,2160]])assert.equal(fixedTaskPaging.taskPageFit(null,null,{innerWidth:width,innerHeight:height}),10);
+for(const [width,height] of [[2048,1050],[2560,1440],[1536,650],[3840,2160]])assert.equal(fixedTaskPaging.taskPageFit(null,null,{innerWidth:width,innerHeight:height}),8);
 assert.equal(fixedTaskPaging.taskPageFit(null,null,{innerWidth:390}),6);
-assert.equal(fixedTaskPaging.taskPageRowHeight(936,4),90);
+assert.equal(fixedTaskPaging.taskPageRowHeight(936,4),113.5);
 assert.equal(fixedTaskPaging.taskPageRowHeight(536,4),72);
-assert.equal(fixedTaskPaging.taskPageRowHeight(516,4,2),100);
+assert.equal(fixedTaskPaging.taskPageRowHeight(516,4,2),126);
 for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
  assert.ok(f.spacingCSS({},'desktop',scope).includes('height:var(--task-page-row-height,auto)!important'));
  assert.ok(!f.spacingCSS({},'mobile',scope).includes('height:var(--task-page-row-height,auto)!important'));

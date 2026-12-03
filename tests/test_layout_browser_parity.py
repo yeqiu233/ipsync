@@ -192,7 +192,7 @@ def check_fixed_task_rows(page):
       const result=[];
       for(const [scope,id,pairs,metrics] of [['tasksView','tasks',4,4],['dnsView','dnsTasks',6,5]]){
        window.activeView=scope;for(const n of document.querySelectorAll('main > .view'))n.hidden=n.id!==scope;
-       const root=document.getElementById(id);root.innerHTML=Array.from({length:25},(_,i)=>'<article class="task"><div class="taskHead"><div class="taskIdentity"><span class="taskIcon">◎</span><div><strong>测试任务 '+(i+1)+'</strong><small>WebDAV / DNS 同步</small></div><button class="taskDragHandle">⋮</button></div><div class="actions taskCardHeadActions"><label class="check"><input type="checkbox" checked>启用任务</label><button>复制</button><button>删除</button></div></div><div class="taskCardDetails"><div class="taskCardInfo">'+Array.from({length:pairs},()=>'<div class="taskCardPair"><small>数据来源</small><span>示例任务路径与配置</span></div>').join('')+'</div><div class="taskCardRun"><span class="tag">运行正常</span><span class="muted">最近 12:00 · 下次 13:00</span></div><div class="taskCardMetrics">'+Array.from({length:metrics},()=>'<div class="ipMetric"><small class="ipMetricLabel">新增记录</small><strong>123</strong></div>').join('')+'</div></div><div class="taskCardFooter"><button>执行</button><button>预览</button><button>历史记录</button><button>设置</button></div></article>').join('');
+       const root=document.getElementById(id);root.innerHTML=Array.from({length:21},(_,i)=>'<article class="task"><div class="taskHead"><div class="taskIdentity"><span class="taskIcon">◎</span><div><strong>测试任务 '+(i+1)+'</strong><small>WebDAV / DNS 同步</small></div><button class="taskDragHandle">⋮</button></div><div class="actions taskCardHeadActions"><label class="check"><input type="checkbox" checked>启用任务</label><button>复制</button><button>删除</button></div></div><div class="taskCardDetails"><div class="taskCardInfo">'+Array.from({length:pairs},()=>'<div class="taskCardPair"><small>数据来源</small><span>示例任务路径与配置</span></div>').join('')+'</div><div class="taskCardRun"><span class="tag">运行正常</span><span class="muted">最近 12:00 · 下次 13:00</span></div><div class="taskCardMetrics">'+Array.from({length:metrics},()=>'<div class="ipMetric"><small class="ipMetricLabel">新增记录</small><strong>123</strong></div>').join('')+'</div></div><div class="taskCardFooter"><button>执行</button><button>预览</button><button>历史记录</button><button>设置</button></div></article>').join('');
        spacingRefresh();paginateRendered(root);
        const rows=()=>[...root.querySelectorAll('.task:not([hidden])')],first=rows(),pager=root.nextElementSibling;
        const firstPage={scope,count:first.length,columns:getComputedStyle(root).gridTemplateColumns.split(' ').length,cardDisplay:getComputedStyle(first[0]).display,pagerBottom:pager.getBoundingClientRect().bottom,heights:first.map(n=>n.getBoundingClientRect().height),positions:first.map(n=>n.getBoundingClientRect().top),pageSize:pager.querySelector('select').value};
@@ -204,9 +204,9 @@ def check_fixed_task_rows(page):
       return result;
     }""")
     for item in result:
-        assert item["count"] == 10 and item["pageSize"] == "10", item
+        assert item["count"] == 8 and item["pageSize"] == "8", item
         assert max(item["heights"])-min(item["heights"]) <= 0.1, item
-        assert item["second"] == 10 and item["lastCount"] == 5, item
+        assert item["second"] == 8 and item["lastCount"] == 5, item
         assert abs(item["lastHeight"]-item["heights"][0]) <= 0.1 and abs(item["lastBottom"]-1047) <= 0.75,item
         assert item["columns"] == 1 and item["cardDisplay"] == "grid", item
         assert item["firstOnSecond"] == "测试任务 "+str(item["count"]+1), item
@@ -215,8 +215,8 @@ def check_fixed_task_rows(page):
     page.set_viewport_size({"width":2048,"height":650})
     page.wait_for_function("""() => parseFloat(document.querySelector('#dnsTasks').style.getPropertyValue('--task-page-row-height')) == 72""")
     resized=page.evaluate("""() => {const root=document.querySelector('#dnsTasks'),p=root.nextElementSibling;return {capacity:Number(p.querySelector('select').value),visible:root.querySelectorAll('.task:not([hidden])').length};}""")
-    assert resized["capacity"] == 10 and resized["visible"] == 5,resized
-    print("Sync and DNS: fixed ten-task pages, equal row heights, resize and 3px footer", result, resized)
+    assert resized["capacity"] == 8 and resized["visible"] == 5,resized
+    print("Sync and DNS: fixed eight-task pages, equal row heights, resize and 3px footer", result, resized)
 
 
 def check_unified_task_rows(page):
@@ -245,12 +245,12 @@ def check_unified_task_rows(page):
       return results;
     }""")
     for item in result:
-        assert item["capacity"] == 10 and item["count"] == 10, item
+        assert item["capacity"] == 8 and item["count"] == 8, item
         assert item["columns"] == 1 and item["display"] == "grid" and item["hidden"] == "none", item
         assert item["next"] == "任务 "+str(item["capacity"]+1),item
         assert item["secondCount"] == min(item["capacity"],30-item["capacity"]), item
         assert abs(item["panelBottom"]-1047) <= 0.75,item
-    print("Unified archive, one-way and two-way horizontal results and fixed ten-task pages",result)
+    print("Unified archive, one-way and two-way horizontal results and fixed eight-task pages",result)
 
 
 def main():
