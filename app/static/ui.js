@@ -1334,7 +1334,7 @@ function rankCapacity(width,height,total,mobile=false,gap=0,requestedColumns=0,r
   const rowHeight=Math.max(minRowHeight,(height-(rows-1)*gap)/rows);
   return {columns,rows,size:columns*rows,rowHeight,gap};
 }
-function rankPageSize(mode,capacity){return mode==='auto'?capacity.size:Number(mode);}
+function rankPageSize(mode,capacity,fixed=false){return fixed||mode==='auto'?capacity.size:Number(mode);}
 function rankSpacing(height,capacity){
   const rowHeight=capacity.rowHeight,available=Math.max(rowHeight,Math.floor(height));
   // 固定保留10个等分位置；未使用的位置留空，不拉伸已有数据行。
@@ -1343,7 +1343,7 @@ function rankSpacing(height,capacity){
 function scheduleQualityRank(){cancelAnimationFrame(qualityRankFrame);qualityRankFrame=requestAnimationFrame(drawQualityRank);}
 function drawQualityRank(){
   const x=qualityRankLayout;if(!x||!x.listing.isConnected||!x.listing.clientWidth||$('overview').hidden||$('qualityStatusModule').hidden)return;
-  const mobile=qualityMobile.matches,layout=spacingRead(),g=layoutQualityGeometry(document,window,x.listing,x.rows,x.pager,layout,mobile,x.countries.length),{capacity,rowGap,rowHeight,gridHeight}=g,{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity);
+  const mobile=qualityMobile.matches,layout=spacingRead(),g=layoutQualityGeometry(document,window,x.listing,x.rows,x.pager,layout,mobile,x.countries.length),{capacity,rowGap,rowHeight,gridHeight}=g,{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity,!mobile);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
   const signature=[columns,rows,usedRows,rowHeight,gridHeight,rowGap,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
@@ -1362,8 +1362,8 @@ function drawQualityRank(){
   prev.disabled=qualityRankPage<=1;next.disabled=qualityRankPage>=pages;prev.setAttribute('aria-label','上一页');next.setAttribute('aria-label','下一页');
   jump.type='number';jump.min=1;jump.max=pages;jump.value=qualityRankPage;jump.setAttribute('aria-label','跳转页码');jump.onchange=()=>go(Number(jump.value));
   const sizeSelect=el('select');sizeSelect.setAttribute('aria-label','每页数量');
-  for(const value of qualityPageSizes){const option=el('option',value==='auto'?'自动 · '+capacity.size+' 项/页':value+' 项/页');option.value=value;sizeSelect.append(option);}
-  sizeSelect.value=qualityRankSize;sizeSelect.onchange=()=>{qualityRankSize=sizeSelect.value;qualityRankPage=1;try{localStorage.setItem('ipsync.qualityRankSize',qualityRankSize);}catch(_){}queueDisplayPreferences({qualityRankSize});drawQualityRank();};
+  for(const value of mobile?qualityPageSizes:['auto']){const option=el('option',value==='auto'?(mobile?'自动 · ':'')+capacity.size+' 项/页':value+' 项/页');option.value=value;sizeSelect.append(option);}
+  sizeSelect.value=mobile?qualityRankSize:'auto';sizeSelect.disabled=!mobile;sizeSelect.onchange=()=>{qualityRankSize=sizeSelect.value;qualityRankPage=1;try{localStorage.setItem('ipsync.qualityRankSize',qualityRankSize);}catch(_){}queueDisplayPreferences({qualityRankSize});drawQualityRank();};
   const count=el('span','共 '+x.countries.length+' 项','muted qualityPagerCount'),desktopPage=el('strong',qualityRankPage+' / '+pages,'qualityPagerDesktopPage'),jumpLabel=el('span','前往','muted qualityPagerJumpLabel'),jumpUnit=el('span','页','muted qualityPagerJumpLabel'),mobileTotal=el('span','/ '+pages,'qualityPagerMobileTotal');
   const controls=el('div',undefined,'qualityPagerControls');controls.append(count,sizeSelect,prev,desktopPage,next,jumpLabel,jump,jumpUnit,mobileTotal);
   x.pager.replaceChildren(qualityPagerNote(),controls);

@@ -142,7 +142,7 @@ function spacingBuiltinSnapshot(mode){
    tableHeadHeight:28,tableHeadPadX:10,tableHeadPadY:5,tableHeadFontSize:11,
    rowPadX:12,rowPadY:8,rowRadius:9,rowBorderWidth:1,rowTitleSize:13,rowDescSize:11,rowMetricSize:14,rowIconSize:34,rowActionHeight:30,rowActionPadX:8,rowActionGap:5,
    taskCardMinHeight:0,taskCardRadius:10,taskCardBorderWidth:1,taskHeadMinHeight:0,taskHeadPadX:14,taskHeadPadY:10,taskHeadTitleSize:14,taskHeadDescSize:11,taskHeadActionHeight:30,taskHeadActionGap:6,taskBodyPadX:14,taskBodyPadY:12,taskInfoGap:6,taskInfoLabelSize:10,taskInfoValueSize:12,taskRunGap:6,taskStatusSize:11,taskMetricGap:6,taskMetricLabelSize:10,taskMetricValueSize:14,taskFooterPadX:12,taskFooterPadY:8,taskFooterActionHeight:30,taskFooterActionPadX:9,taskFooterActionGap:6,taskFooterActionFontSize:11});
-  if(device==='desktop'&&mode==='compact')put('overview',{bottom:3});
+  if(device==='desktop'&&mode==='compact'){put('overview',{bottom:3});put('quality',{bottom:3});}
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
@@ -388,6 +388,9 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   container(' #qualityStatusModule .qualityListing');
   container(' #qualityStatusModule .qualityRankGrid','qualityRank');
   put(' #qualityStatusModule .qualityBody','gap','moduleGap');put(' #qualityResults','gap','moduleGap');
+  rule(' #qualityResults','display:grid;min-width:0;align-content:start');
+  rule(' #qualityResults > :is(.qualityMetrics,.qualityListing,.qualityHint,.qualityNotes)','margin-block:0!important');
+  rule(' #qualityStatusModule .qualityRankGrid','box-sizing:border-box');
   cards(' #qualityStatusModule .qualityMetrics','qualityMetrics');put(' #qualityStatusModule .qualityMetric','padding','cardPadding','qualityMetrics');
   put(' #qualityStatusModule :is(.qualityToolbar,.qualitySourceActions,.qualitySourceControl)','gap','toolbarGap','qualityToolbar');put(' #qualityStatusModule .qualityToolbar','padding','cardPadding','qualityToolbar');
   put(' #qualityStatusModule .qualityListing','padding','cardPadding','qualityRank');

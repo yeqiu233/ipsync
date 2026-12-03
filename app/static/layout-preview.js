@@ -324,20 +324,28 @@ function layoutPreviewAppearance(){
 // Shared geometry calculation for production and preview.
 function layoutQualityGeometry(doc,win,listing,grid,pager,values,mobile,total,height=win.innerHeight){
  const device=mobile?'mobile':'desktop',style=win.getComputedStyle(grid),rowGap=Math.max(0,parseFloat(style.rowGap)||0),columnGap=Math.max(0,parseFloat(style.columnGap)||0);
- const requested=spacingResolved(values,device,'qualityRank','workHeight').value||0,actualHeight=requested||(mobile?Math.max(460,height-240):600);
+ const requested=spacingResolved(values,device,'qualityRank','workHeight').value||0;
+ // Only resize the country grid; measure existing outer content (including the pager and any notes).
+ // The previous grid height cancels out so resizing is stable, including when the pager first renders.
+ const {scroll}=taskPageViewport(grid,win),main=grid.closest('main'),bottom=Math.max(0,parseFloat(main?win.getComputedStyle(main).paddingBottom:'3')||0);
+ const end=grid.closest('#statusPanel')||listing;
+ const available=grid.getBoundingClientRect().height+height-bottom-scroll-end.getBoundingClientRect().bottom;
+ const actualHeight=requested||(mobile?Math.max(460,height-240):Math.max(0,Math.floor(available*64)/64));
  const availableWidth=Math.max(1,(grid.clientWidth||listing.clientWidth)-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0));
- const capacity=rankCapacity(availableWidth,actualHeight,total,mobile,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||(mobile?1:2),spacingResolved(values,device,'qualityRank','rowMinHeight').value??(mobile?46:54),columnGap);
- return {capacity,rowGap,actualHeight,...rankSpacing(actualHeight,capacity)};
+ const insets=['paddingTop','paddingBottom','borderTopWidth','borderBottomWidth'].reduce((sum,k)=>sum+(parseFloat(style[k])||0),0);
+ const capacity=rankCapacity(availableWidth,Math.max(0,actualHeight-insets),total,mobile,rowGap,spacingResolved(values,device,'qualityRank','rankColumns').value||(mobile?1:2),spacingResolved(values,device,'qualityRank','rowMinHeight').value??(mobile?46:54),columnGap);
+ const gridHeight=!mobile&&!requested?Math.max(actualHeight,capacity.rowHeight*capacity.rows+rowGap*(capacity.rows-1)+insets):Math.max(actualHeight,capacity.rowHeight+insets);
+ return {capacity,rowGap,actualHeight,rowHeight:capacity.rowHeight,gridHeight};
 }
 function layoutPreviewRank(doc,win,values,device,height,live){
  const grid=doc.querySelector('.qualityRankGrid'),listing=doc.querySelector('.qualityListing'),pager=doc.querySelector('.qualityAutoPager');if(!grid||!listing||!pager||!listing.clientWidth||!live.countries.length)return;
  const g=layoutQualityGeometry(doc,win,listing,grid,pager,values,device==='mobile',live.countries.length,height);
- const mode=live.rankSize||'auto',size=mode==='auto'?g.capacity.size:Number(mode),pages=Math.max(1,Math.ceil(live.countries.length/size)),page=Math.min(pages,live.rankPage||1),start=(page-1)*size;
+ const mode=live.rankSize||'auto',size=rankPageSize(mode,g.capacity,device!=='mobile'),pages=Math.max(1,Math.ceil(live.countries.length/size)),page=Math.min(pages,live.rankPage||1),start=(page-1)*size;
  const visible=live.countries.slice(start,start+size),used=Math.max(1,Math.ceil(visible.length/g.capacity.columns)),cap={...g.capacity,size};
  grid.style.setProperty('--rank-cols',String(cap.columns));grid.style.setProperty('--rank-rows',String(Math.max(cap.rows,used)));grid.style.setProperty('--rank-row-height',g.rowHeight+'px');grid.style.height=g.gridHeight+'px';grid.style.minHeight='0';grid.innerHTML=lpRealRankRows(cap,visible,live.total,start);
  const count=pager.querySelector('.qualityPagerDesktopPage');if(count)count.textContent=page+' / '+pages;
  const jump=pager.querySelector('input[type=number]');if(jump){jump.value=page;jump.max=pages;}
- const auto=pager.querySelector('option[value=auto]');if(auto)auto.textContent='自动 · '+cap.columns*cap.rows+' 项/页';
+ const select=pager.querySelector('select');if(select&&device!=='mobile'){const option=doc.createElement('option');option.value='auto';option.textContent=cap.columns*cap.rows+' 项/页';select.replaceChildren(option);select.value='auto';select.disabled=true;}else{const auto=pager.querySelector('option[value=auto]');if(auto)auto.textContent='自动 · '+cap.columns*cap.rows+' 项/页';}
 }
 function layoutPreviewOverviewPagination(doc,win){
  if(win.innerWidth>900)for(const id of ['statusList','dnsStatusList']){

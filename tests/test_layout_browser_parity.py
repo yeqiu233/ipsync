@@ -352,6 +352,39 @@ def check_overview_five_slots(page):
     print("Overview five equal task slots, untouched chrome, 3px bottom and empty hints passed",result)
 
 
+def check_quality_rank_fill(page):
+    page.set_viewport_size({"width":2048,"height":1152})
+    page.goto("http://ipsync.test/")
+    for name in ("layout-preview.js","layout-preferences.js"):
+        page.add_script_tag(content=(STATIC/name).read_text(encoding="utf-8"))
+    ui=(STATIC/"ui.js").read_text(encoding="utf-8")
+    page.add_script_tag(content=ui[ui.index("function rankCapacity("):ui.index("function scheduleQualityRank()")])
+    result=page.evaluate("""() => {
+      const show=document.getElementById('overview');for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==show;
+      for(const id of ['overviewMetrics','syncStatusModule','dnsStatusModule'])document.getElementById(id).hidden=true;
+      document.getElementById('qualityStatusModule').hidden=false;document.body.dataset.spacingActive='quality';document.body.classList.add('navPinned');
+      const values={},style=document.createElement('style');style.textContent=spacingCSS(values,'desktop','quality');document.head.append(style);
+      document.getElementById('qualityResults').innerHTML='<div class="qualityMetrics"><article class="qualityMetric">统计1</article><article class="qualityMetric">统计2</article><article class="qualityMetric">统计3</article></div><div class="qualityListing"><div class="qualityListHead"><h3>国家 / 地区分布</h3></div><div class="qualityRankGrid"></div><div class="listPager qualityAutoPager"><span>统计说明</span><div><select><option value="50">50 项/页</option></select><button>‹</button><strong class="qualityPagerDesktopPage">1 / 1</strong><button>›</button><input type="number" value="1"></div></div></div>';
+      const listing=document.querySelector('.qualityListing'),grid=document.querySelector('.qualityRankGrid'),pager=document.querySelector('.qualityAutoPager'),metrics=document.querySelector('.qualityMetrics'),rect=n=>n.getBoundingClientRect();
+      const countries=Array.from({length:27},(_,i)=>({name:'地区'+(i+1),count:1}));
+      const chrome=()=>[metrics,document.querySelector('.qualityListHead'),pager,document.querySelector('.qualityToolbar')].map(n=>rect(n).height);
+      const live={countries,total:27,rankSize:'50',rankPage:1},before=chrome();
+      const read=()=>({bottom:rect(listing).bottom,gap:rect(listing).top-rect(metrics).bottom,rows:Number(grid.style.getPropertyValue('--rank-rows')),cols:Number(grid.style.getPropertyValue('--rank-cols')),count:grid.children.length,rowHeight:rect(grid.firstElementChild).height,gridHeight:rect(grid).height});
+      layoutPreviewRank(document,window,values,'desktop',window.innerHeight,live);
+      layoutPreviewRank(document,window,values,'desktop',window.innerHeight,live);
+      const first=read(),after=chrome();live.rankPage=2;layoutPreviewRank(document,window,values,'desktop',window.innerHeight,live);const last=read();
+      const manual=layoutQualityGeometry(document,window,listing,grid,pager,{'spacing.desktop.qualityRank.workHeight':610},false,27);
+      return {first,last,before,after,manual:manual.gridHeight};
+    }""")
+    assert result["first"]["count"]==20 and result["last"]["count"]==7,result
+    assert result["first"]["rows"]==result["last"]["rows"]==10 and result["first"]["cols"]==2,result
+    assert abs(result["first"]["bottom"]-1149)<=1 and abs(result["last"]["bottom"]-1149)<=1,result
+    assert abs(result["first"]["gap"]-4)<=0.1,result
+    assert abs(result["first"]["rowHeight"]-result["last"]["rowHeight"])<=0.1,result
+    assert result["before"]==result["after"] and result["manual"]==610,result
+    print("Quality rank: ten rows, 3px bottom, 4px upper gap, unchanged chrome and sparse last page",result)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -392,6 +425,7 @@ def main():
         check_file_navigation_bars(page)
         check_management_spacing(page)
         check_overview_five_slots(page)
+        check_quality_rank_fill(page)
         browser.close()
 
 if __name__=="__main__":

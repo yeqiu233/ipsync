@@ -497,3 +497,9 @@ assert.equal(statusSizing(416,4),80);
 assert.ok(f.spacingCSS({},'desktop','overview').includes('height:var(--overview-task-row-height,auto)!important'));
 assert.ok(!f.spacingCSS({},'mobile','overview').includes('height:var(--overview-task-row-height,auto)!important'));
 for(const scope of ['tasksView','dnsView'])assert.ok(f.spacingCSS({},'desktop',scope).includes('.empty{padding:8px 12px!important'));
+
+assert.equal(f.spacingResolved({},'desktop','quality','bottom').value,3);
+assert.equal(f.spacingResolved({},'mobile','quality','bottom').value,4);
+assert.equal(f.spacingResolved({},'desktop','quality','moduleGap').value,4);
+assert.ok(f.spacingCSS({},'desktop','quality').includes('#qualityResults{display:grid;min-width:0;align-content:start}'));
+assert.ok(f.spacingCSS({},'desktop','quality').includes('#qualityResults > :is(.qualityMetrics,.qualityListing,.qualityHint,.qualityNotes){margin-block:0!important}'));
