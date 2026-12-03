@@ -374,7 +374,12 @@ def check_quality_rank_fill(page):
       layoutPreviewRank(document,window,values,'desktop',window.innerHeight,live);
       const first=read(),after=chrome();live.rankPage=2;layoutPreviewRank(document,window,values,'desktop',window.innerHeight,live);const last=read();
       const manual=layoutQualityGeometry(document,window,listing,grid,pager,{'spacing.desktop.qualityRank.workHeight':610},false,27);
-      return {first,last,before,after,manual:manual.gridHeight};
+      const root=document.documentElement,header=listing.querySelector('.qualityListHead'),backgrounds=[];
+      for(const theme of ['light','dark'])for(const palette of ['classic','purple']){
+        root.dataset.theme=theme;root.dataset.palette=palette;
+        const cs=getComputedStyle(header);backgrounds.push({color:cs.backgroundColor,image:cs.backgroundImage});
+      }
+      return {first,last,before,after,manual:manual.gridHeight,backgrounds};
     }""")
     assert result["first"]["count"]==20 and result["last"]["count"]==7,result
     assert result["first"]["rows"]==result["last"]["rows"]==10 and result["first"]["cols"]==2,result
@@ -382,6 +387,7 @@ def check_quality_rank_fill(page):
     assert abs(result["first"]["gap"]-4)<=0.1,result
     assert abs(result["first"]["rowHeight"]-result["last"]["rowHeight"])<=0.1,result
     assert result["before"]==result["after"] and result["manual"]==610,result
+    assert all(b=={"color":"rgba(0, 0, 0, 0)","image":"none"} for b in result["backgrounds"]),result
     print("Quality rank: ten rows, 3px bottom, 4px upper gap, unchanged chrome and sparse last page",result)
 
 

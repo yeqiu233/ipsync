@@ -503,3 +503,6 @@ assert.equal(f.spacingResolved({},'mobile','quality','bottom').value,4);
 assert.equal(f.spacingResolved({},'desktop','quality','moduleGap').value,4);
 assert.ok(f.spacingCSS({},'desktop','quality').includes('#qualityResults{display:grid;min-width:0;align-content:start}'));
 assert.ok(f.spacingCSS({},'desktop','quality').includes('#qualityResults > :is(.qualityMetrics,.qualityListing,.qualityHint,.qualityNotes){margin-block:0!important}'));
+
+assert.ok(compactCss.includes('#qualityStatusModule .qualityListHead{background:transparent;'));
+assert.ok(!compactCss.includes('#qualityStatusModule .qualityListHead{background:var(--surface)'));
