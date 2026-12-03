@@ -6,7 +6,7 @@ IP Sync Windows 便携版使用与 Linux Docker 版相同的业务核心，提�
 
 1. 从 [最新已构建安装包](https://github.com/yeqiu233/ipsync/releases/latest) 下载 Windows x64 ZIP。
 2. 完整解压到可写目录，双击 `IPSync.exe`。
-3. 首次启动生成管理员账号 `admin` 和随机密码，保存在同目录 `.env` 中。
+3. 首次启动生成管理员账号 `admin` 和随机密码，保存在同目录 `.env` 中。原生账号窗口支持显示密码和分别复制账号、密码；请妥善保存。
 
 无需单独安装 Docker、Python 或 .NET。若缺少 WebView2 Runtime，可使用自动打开的浏览器。默认仅监听本机地址；关闭窗口隐藏至托盘，通过托盘菜单退出可停止本地后端。
 

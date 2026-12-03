@@ -6,14 +6,15 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 static class Program {
-    [STAThread] static void Main() {
+    [STAThread] static int Main(string[] args) {
         ApplicationConfiguration.Initialize();
+        if(args.Length==1&&args[0]=="--dialog-smoke")return NativeDialog.SmokeTest();
         string root=AppContext.BaseDirectory;
         string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToUpperInvariant())));
         using var mutex=new Mutex(true,@"Local\IPSync-"+key,out bool first);
-        if(!first){MessageBox.Show("此目录中的 IP Sync 已经运行。","IP Sync");return;}
-        try { Application.Run(new Desktop(root)); }
-        catch(Exception ex){MessageBox.Show(ex.Message,"IP Sync 启动失败",MessageBoxButtons.OK,MessageBoxIcon.Error);}
+        if(!first){NativeDialog.Notice(null,"IP Sync 已在运行","此目录中的 IP Sync 已经启动，可通过右下角托盘图标打开窗口。");return 0;}
+        try { Application.Run(new Desktop(root)); return 0; }
+        catch(Exception ex){NativeDialog.Notice(null,"IP Sync 启动失败","未能启动应用，请检查程序目录及运行环境。",ex.Message,error:true);return 1;}
     }
 }
 sealed class Desktop : Form {
@@ -51,78 +52,23 @@ sealed class Desktop : Form {
         string original;
         try{original=File.Exists(path)?File.ReadAllText(path,Encoding.UTF8).Trim():"";}
         catch(Exception){
-            MessageBox.Show(this,"无法读取已有更新令牌，请检查程序目录的访问权限。","更新令牌设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            NativeDialog.Notice(this,"读取令牌失败","无法读取已有更新令牌，请检查程序目录的访问权限。",error:true);
             return;
         }
-
-        // Native launcher dialog: logical dimensions, DPI scaling and flow layout
-        // prevent the clipping caused by the previous 150px docked form.
-        bool highContrast=SystemInformation.HighContrast;
-        var surface=SystemColors.Window;
-        var foreground=SystemColors.WindowText;
-        var muted=highContrast?foreground:Color.FromArgb(95,101,115);
-        var accent=highContrast?SystemColors.Highlight:Color.FromArgb(108,65,177);
-        using var font=new Font("Microsoft YaHei UI",10F);
-        using var headingFont=new Font(font.FontFamily,16F,FontStyle.Bold);
-        using var dialog=new Form(){
-            Text="GitHub 更新令牌",Icon=brandIcon,ClientSize=new Size(560,318),
-            StartPosition=Visible&&WindowState!=FormWindowState.Minimized?FormStartPosition.CenterParent:FormStartPosition.CenterScreen,
-            FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,
-            Font=font,BackColor=surface,ForeColor=foreground,
-            AutoScaleDimensions=new SizeF(96F,96F),AutoScaleMode=AutoScaleMode.Dpi
-        };
-        var layout=new TableLayoutPanel(){Dock=DockStyle.Fill,Padding=new Padding(24,20,24,18),ColumnCount=1,RowCount=7,BackColor=surface};
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        for(int i=0;i<5;i++)layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        Label Caption(string value,Color color,Padding margin)=>new(){
-            Text=value,AutoSize=true,MaximumSize=new Size(512,0),ForeColor=color,Margin=margin
-        };
-        var title=Caption("GitHub 更新令牌",foreground,new Padding(0,0,0,8));
-        title.Font=headingFont;
-        var description=Caption("公开仓库通常无需令牌。遇到 GitHub API 限流时，可配置只读令牌用于检查和下载更新。",foreground,new Padding(0,0,0,16));
-        var field=Caption("访问令牌（选填）",foreground,new Padding(0,0,0,6));
-        var inputRow=new TableLayoutPanel(){Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,RowCount=1,Margin=new Padding(0,0,0,8)};
-        inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        inputRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var input=new TextBox(){
-            Text=original,UseSystemPasswordChar=true,Anchor=AnchorStyles.Left|AnchorStyles.Right,
-            Margin=new Padding(0,0,12,0),AccessibleName="GitHub 更新访问令牌",
-            PlaceholderText="粘贴 GitHub Token，留空使用公开访问"
-        };
-        var reveal=new CheckBox(){Text="显示令牌",AutoSize=true,Anchor=AnchorStyles.Left,Margin=new Padding(0,2,0,2)};
-        reveal.CheckedChanged+=(_,_)=>input.UseSystemPasswordChar=!reveal.Checked;
-        inputRow.Controls.Add(input,0,0);inputRow.Controls.Add(reveal,1,0);
-        var hint=Caption(original.Length>0?"当前已配置令牌 · 默认隐藏":"当前未配置令牌 · 使用公开访问",muted,new Padding(0,0,0,8));
-        var note=Caption("权限建议：Contents（内容）只读。令牌保存在本机程序目录，请勿分享。清空后保存可恢复公开访问。",muted,new Padding(0,0,0,12));
-
-        var actions=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
-        var save=new Button(){Text="保存设置",Width=112,Height=36,Margin=new Padding(10,0,0,0),FlatStyle=FlatStyle.Flat,BackColor=accent,ForeColor=highContrast?SystemColors.HighlightText:Color.White,UseVisualStyleBackColor=false};
-        save.FlatAppearance.BorderSize=0;
-        var cancel=new Button(){Text="取消",Width=88,Height=36,Margin=Padding.Empty,DialogResult=DialogResult.Cancel};
-        actions.Controls.Add(save);actions.Controls.Add(cancel);
-
-        layout.Controls.Add(title,0,0);layout.Controls.Add(description,0,1);
-        layout.Controls.Add(field,0,2);layout.Controls.Add(inputRow,0,3);
-        layout.Controls.Add(hint,0,4);layout.Controls.Add(note,0,5);layout.Controls.Add(actions,0,6);
-        dialog.Controls.Add(layout);dialog.AcceptButton=save;dialog.CancelButton=cancel;
-        input.TextChanged+=(_,_)=>hint.Text=input.Text.Trim().Length==0?"保存后将使用公开访问":(input.Text.Trim()==original?"当前令牌未修改":"令牌已修改，保存后生效");
-        save.Click+=(_,_)=>{
-            string token=input.Text.Trim();
-            if(original.Length>0&&token.Length==0&&MessageBox.Show(dialog,"确定清除已有令牌，并恢复公开访问？","清除令牌",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+        using var dialog=NativeDialog.Token(this,original);
+        dialog.Primary.Click+=(_,_)=>{
+            string token=dialog.Input!.Text.Trim();
+            if(original.Length>0&&token.Length==0&&!NativeDialog.Confirm(dialog,"清除更新令牌","确定清除已有令牌，并恢复公开访问？","清除令牌"))return;
             try{
                 if(token.Length==0)File.Delete(path);
                 else if(token!=original)File.WriteAllText(path,token,new UTF8Encoding(false));
                 dialog.DialogResult=DialogResult.OK;
             }catch(Exception){
-                MessageBox.Show(dialog,"保存失败，请检查程序目录的写入权限后重试。","更新令牌设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                dialog.SetHint("保存失败，请检查程序目录的写入权限后重试。",true);
             }
         };
-        dialog.Shown+=(_,_)=>{input.Focus();input.SelectionStart=input.TextLength;};
-        if(dialog.ShowDialog(this)==DialogResult.OK)
-            tray.ShowBalloonTip(1500,"IP Sync",input.Text.Trim().Length==0?"已恢复公开访问。":"更新令牌设置已保存。",ToolTipIcon.Info);
+        if(dialog.Open(this)==DialogResult.OK)
+            tray.ShowBalloonTip(1500,"IP Sync",dialog.Input!.Text.Trim().Length==0?"已恢复公开访问。":"更新令牌设置已保存。",ToolTipIcon.Info);
     }
     async Task StartAsync(){
         try{
@@ -130,9 +76,8 @@ sealed class Desktop : Form {
             if(!File.Exists(env)){
                 string pwd=Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
                 File.WriteAllText(env,"WEBUI_USERNAME=admin\nWEBUI_PASSWORD="+pwd+"\n",new UTF8Encoding(false));
-                using var login=new Form(){Text="首次启动 · 管理员账号",Width=520,Height=180,StartPosition=FormStartPosition.CenterScreen};
-                var text=new TextBox(){Dock=DockStyle.Top,ReadOnly=true,Multiline=true,Height=65,Text="账号：admin\r\n密码："+pwd};
-                var ok=new Button(){Text="已记录，继续",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};login.Controls.Add(text);login.Controls.Add(ok);login.AcceptButton=ok;login.ShowDialog(this);
+                using var login=NativeDialog.FirstLogin(this,"admin",pwd);
+                login.Open(this);
             }
             File.Delete(ready);
             var psi=new ProcessStartInfo(Path.Combine(root,"runtime","python.exe")){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true};
@@ -155,7 +100,7 @@ sealed class Desktop : Form {
                 status.Text="WebView2 不可用，已在默认浏览器打开。安装 Microsoft Edge WebView2 Runtime 后可使用独立窗口。";
                 OpenExternal(origin+"/");
             }
-        }catch(Exception ex){status.Text=ex.Message;MessageBox.Show(ex.Message,"启动失败");}
+        }catch(Exception ex){status.Text="启动失败，请检查运行环境或日志。";NativeDialog.Notice(this,"后端启动失败","请检查程序目录、运行环境和 data/desktop.log。",ex.Message,error:true);}
     }
     async Task ConfigureWebView(WebView2 control,CoreWebView2Environment environment,string origin){
         var allowed=allowedBackends;allowed.Add(origin);
@@ -179,7 +124,7 @@ sealed class Desktop : Form {
                 }
                 if(!origins.Contains(from)||!origins.Contains(target))return false;
                 if(!allowed.Contains(target)&&!trustedBackends.Contains(target)){
-                    if(MessageBox.Show(this,"首次信任此后端？\n"+target+"\n后续切换不再询问。","首次后端授权",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return false;
+                    if(!NativeDialog.Confirm(this,"首次后端授权","请确认这是你信任的 IP Sync 后端。授权后，下次切换到此地址不再询问。","信任并连接",target))return false;
                     trustedBackends.Add(target);SaveTrust();
                 }
                 allowed.Add(target);return true;
@@ -220,7 +165,203 @@ sealed class Desktop : Form {
     void Closing(object? sender,FormClosingEventArgs e){
         if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();tray.ShowBalloonTip(1200,"IP Sync","仍在托盘后台运行，右键退出。",ToolTipIcon.Info);return;}
         tray.Visible=false;
-        if(host!=null&&!host.HasExited){try{host.StandardInput.Close();if(!host.WaitForExit(120000)){MessageBox.Show("后台仍在完成任务，请勿强制终止。");e.Cancel=true;exiting=false;tray.Visible=true;return;}}catch{}}
+        if(host!=null&&!host.HasExited){try{host.StandardInput.Close();if(!host.WaitForExit(120000)){NativeDialog.Notice(this,"后台任务尚未结束","后台仍在完成任务，请勿强制终止。任务结束后可再次尝试退出。");e.Cancel=true;exiting=false;tray.Visible=true;return;}}catch{}}
         tray.Dispose();host?.Dispose();
+    }
+}
+
+
+// Shared native dialog system. No dependency on the web frontend or network.
+sealed class NativeDialog : Form {
+    readonly TableLayoutPanel body;
+    readonly Panel scroll;
+    readonly FlowLayoutPanel actions;
+    readonly Label hint;
+    readonly Font uiFont, titleFont;
+    readonly Color surface=SystemColors.Window;
+    readonly Color foreground=SystemColors.WindowText;
+    readonly Color accent=SystemInformation.HighContrast?SystemColors.Highlight:Color.FromArgb(108,65,177);
+    readonly Color muted=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(95,101,115);
+    readonly Color danger=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(170,46,57);
+    readonly Icon? ownedIcon;
+    public Button Primary {get;}
+    public TextBox? Input {get;private set;}
+
+    NativeDialog(Form? owner,string title,string description,string primaryText,string? cancelText,int height,bool error=false,bool autoClose=true){
+        Text=title;
+        ownedIcon=owner==null?Icon.ExtractAssociatedIcon(Application.ExecutablePath):null;
+        Icon=owner?.Icon??ownedIcon??SystemIcons.Application;
+        FormBorderStyle=FormBorderStyle.FixedDialog;
+        MinimizeBox=MaximizeBox=ShowInTaskbar=false;
+        StartPosition=FormStartPosition.CenterScreen;
+        AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
+        uiFont=new Font("Microsoft YaHei UI",10F);
+        titleFont=new Font(uiFont.FontFamily,16F,FontStyle.Bold);
+        Font=uiFont;BackColor=surface;ForeColor=foreground;
+        ClientSize=new Size(600,height);
+
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=Padding.Empty,Padding=new Padding(24,18,24,16),BackColor=surface};
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,Margin=Padding.Empty,BackColor=surface};
+        body=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=0,Margin=Padding.Empty,BackColor=surface};
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        scroll.Controls.Add(body);
+        layout.Controls.Add(scroll,0,0);
+
+        Add(Caption("IP SYNC   /   "+(error?"异常提示":"系统提示"),accent,new Padding(0,0,0,5)));
+        var heading=Caption(title,error?danger:foreground,new Padding(0,0,0,8));
+        heading.Font=titleFont;Add(heading);
+        Add(Caption(description,muted,new Padding(0,0,0,16)));
+
+        hint=Caption("",muted,new Padding(0,6,0,8));
+        hint.Visible=false;
+        Add(hint);
+
+        actions=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0,12,0,0),BackColor=surface};
+        Primary=MakeButton(primaryText,true,132);
+        Primary.Margin=new Padding(10,0,0,0);
+        if(autoClose)Primary.DialogResult=DialogResult.OK;
+        actions.Controls.Add(Primary);
+        if(cancelText!=null){
+            var cancel=MakeButton(cancelText,false,88);
+            cancel.DialogResult=DialogResult.Cancel;
+            actions.Controls.Add(cancel);CancelButton=cancel;
+            AcceptButton=cancel; // Confirmation dialogs must not approve a trust decision by accident.
+        }else AcceptButton=Primary;
+        layout.Controls.Add(actions,0,1);
+        Controls.Add(layout);
+        scroll.SizeChanged+=(_,_)=>WrapLabels();
+        DpiChanged+=(_,_)=>BeginInvoke(new Action(WrapLabels));
+    }
+    Label Caption(string text,Color color,Padding margin)=>new(){
+        Text=text,AutoSize=true,ForeColor=color,Margin=margin,UseMnemonic=false,
+        MaximumSize=new Size(540,0)
+    };
+    void WrapLabels(){
+        int width=Math.Max(100,scroll.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-2);
+        foreach(var label in body.Controls.OfType<Label>())
+            if(label.MaximumSize.Width!=width)label.MaximumSize=new Size(width,0);
+    }
+    void Add(Control control){
+        int row=body.RowCount++;
+        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        body.Controls.Add(control,0,row);
+    }
+    void AddContent(Control control){
+        body.SuspendLayout();
+        // Keep the feedback label after all fields/notes.
+        body.Controls.Remove(hint);
+        int row=body.RowCount-1;
+        body.Controls.Add(control,0,row);
+        Add(hint);
+        body.ResumeLayout(true);
+    }
+    Button MakeButton(string text,bool primary,int width=94){
+        var b=new Button{Text=text,Width=width,Height=36,Margin=Padding.Empty,FlatStyle=FlatStyle.Flat,UseVisualStyleBackColor=false,
+            BackColor=primary?accent:SystemColors.Control,ForeColor=primary?(SystemInformation.HighContrast?SystemColors.HighlightText:Color.White):foreground};
+        b.FlatAppearance.BorderColor=SystemColors.ControlDark;
+        b.FlatAppearance.BorderSize=primary?0:1;
+        return b;
+    }
+    public void SetHint(string text,bool error=false){
+        hint.Text=text;hint.ForeColor=error?danger:muted;hint.Visible=true;
+    }
+    void Note(string text)=>AddContent(Caption(text,muted,new Padding(0,8,0,4)));
+    TextBox Field(string label,string value,bool secret,bool readOnly,bool copy){
+        AddContent(Caption(label,foreground,new Padding(0,0,0,6)));
+        var row=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=copy?2:1,RowCount=1,Margin=new Padding(0,0,0,8)};
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        if(copy)row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var input=new TextBox{Text=value,ReadOnly=readOnly,UseSystemPasswordChar=secret,Anchor=AnchorStyles.Left|AnchorStyles.Right,Margin=copy?new Padding(0,0,10,0):Padding.Empty,AccessibleName=label,BackColor=surface,ForeColor=foreground};
+        row.Controls.Add(input,0,0);
+        if(copy){
+            var button=MakeButton("复制",false,78);button.Anchor=AnchorStyles.Right;
+            button.Click+=(_,_)=>{
+                try{if(input.Text.Length>0){Clipboard.SetText(input.Text);SetHint(label+"已复制，请妥善保管。");}}
+                catch{SetHint("复制失败，请手动选中内容复制。",true);}
+            };
+            row.Controls.Add(button,1,0);
+        }
+        AddContent(row);
+        if(secret){
+            var reveal=new CheckBox{Text=readOnly?"显示密码":"显示令牌",AutoSize=true,Margin=new Padding(0,0,0,8)};
+            reveal.CheckedChanged+=(_,_)=>input.UseSystemPasswordChar=!reveal.Checked;
+            AddContent(reveal);
+        }
+        return input;
+    }
+    void Detail(string value){
+        if(string.IsNullOrWhiteSpace(value))return;
+        var box=new TextBox{Text=value,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,WordWrap=true,Height=90,Anchor=AnchorStyles.Left|AnchorStyles.Right,Margin=new Padding(0,0,0,8),BackColor=SystemColors.ControlLightLight,AccessibleName="详细信息"};
+        AddContent(box);
+    }
+    public DialogResult Open(Form? owner){
+        StartPosition=owner!=null&&owner.Visible&&owner.WindowState!=FormWindowState.Minimized?FormStartPosition.CenterParent:FormStartPosition.CenterScreen;
+        return StartPosition==FormStartPosition.CenterParent?ShowDialog(owner):ShowDialog();
+    }
+    protected override void OnLoad(EventArgs e){
+        base.OnLoad(e);
+        var work=Screen.FromControl(this).WorkingArea;
+        if(Width>work.Width-16)Width=Math.Max(280,work.Width-16);
+        if(Height>work.Height-16)Height=Math.Max(220,work.Height-16);
+        WrapLabels();
+    }
+    protected override void Dispose(bool disposing){
+        base.Dispose(disposing);
+        if(disposing){titleFont.Dispose();uiFont.Dispose();ownedIcon?.Dispose();}
+    }
+    public static NativeDialog FirstLogin(Form? owner,string username,string password){
+        var d=new NativeDialog(owner,"首次启动 · 管理员账号","管理员账号已创建。请妥善保存登录信息，随后进入管理控制台。","已记录，继续",null,410);
+        d.Field("登录账号",username,false,true,true);
+        d.Input=d.Field("登录密码",password,true,true,true);
+        d.Note("账号密码保存在 IPSync.exe 同目录的 .env 文件中，忘记时可查看或修改。请勿将密码发送给他人。");
+        d.Shown+=(_,_)=>d.Primary.Focus();
+        return d;
+    }
+    public static NativeDialog Token(Form? owner,string original){
+        var d=new NativeDialog(owner,"GitHub 更新令牌","公开仓库通常无需令牌。遇到 GitHub API 限流时，可配置只读令牌用于检查和下载更新。","保存设置","取消",350,autoClose:false);
+        var input=d.Field("访问令牌（选填）",original,true,false,false);
+        d.Input=input;input.PlaceholderText="粘贴 GitHub Token，留空使用公开访问";
+        d.Note("权限建议：Contents（内容）只读。令牌保存在本机程序目录，请勿分享。清空后保存可恢复公开访问。");
+        d.SetHint(original.Length>0?"当前已配置令牌 · 默认隐藏":"当前未配置令牌 · 使用公开访问");
+        input.TextChanged+=(_,_)=>d.SetHint(input.Text.Trim().Length==0?"保存后将使用公开访问":input.Text.Trim()==original?"当前令牌未修改":"令牌已修改，保存后生效");
+        d.AcceptButton=d.Primary;
+        d.Shown+=(_,_)=>{input.Focus();input.SelectionStart=input.TextLength;input.SelectionLength=0;};
+        return d;
+    }
+    public static bool Confirm(Form? owner,string title,string text,string primary,string? detail=null){
+        using var d=new NativeDialog(owner,title,text,primary,"取消",detail==null?225:330);
+        if(detail!=null)d.Detail(detail);
+        return d.Open(owner)==DialogResult.OK;
+    }
+    public static void Notice(Form? owner,string title,string text,string? detail=null,bool error=false){
+        using var d=new NativeDialog(owner,title,text,"我知道了",null,detail==null?225:340,error);
+        if(detail!=null)d.Detail(detail);
+        d.Open(owner);
+    }
+    // Run only in the manually triggered Windows build, using synthetic credentials.
+    public static int SmokeTest(){
+        try{
+            using var login=FirstLogin(null,"admin","synthetic-test-password");
+            using var token=Token(null,"synthetic-token");
+            using var confirm=new NativeDialog(null,"首次后端授权","确认信任此后端后继续。","信任并连接","取消",330);
+            confirm.Detail("https://example.invalid");
+            using var error=new NativeDialog(null,"启动失败","请检查运行环境。","我知道了",null,340,true);
+            error.Detail(new string('x',600));
+            foreach(var d in new[]{login,token,confirm,error}){
+                d.Show();d.PerformLayout();Application.DoEvents();
+                var client=d.ClientRectangle;
+                var b=d.RectangleToClient(d.Primary.RectangleToScreen(d.Primary.ClientRectangle));
+                if(b.Width<70||b.Height<24||!client.Contains(b))throw new InvalidOperationException("Dialog action bounds: "+d.Text);
+                if(d.body.Width<=0||d.scroll.Height<=0||d.actions.Height<d.Primary.Height)throw new InvalidOperationException("Dialog body bounds: "+d.Text);
+                if(d.Input!=null&&(!d.Input.UseSystemPasswordChar||d.Input.Width<80))throw new InvalidOperationException("Credential input layout: "+d.Text);
+                d.Hide();
+            }
+            if(confirm.AcceptButton!=confirm.CancelButton||!login.Input!.ReadOnly||token.Input!.ReadOnly)return 1;
+            return 0;
+        }catch{return 1;}
     }
 }
