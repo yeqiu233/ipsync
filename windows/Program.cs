@@ -47,14 +47,82 @@ sealed class Desktop : Form {
     }
     void ShowWindow(){Show();WindowState=FormWindowState.Normal;Activate();}
     void ConfigureToken(){
-        using var dialog=new Form(){Text="GitHub 更新令牌（可选，Contents 只读）",Width=510,Height=150,StartPosition=FormStartPosition.CenterScreen};
-        var input=new TextBox(){Dock=DockStyle.Top,UseSystemPasswordChar=true};
-        var save=new Button(){Text="保存（留空使用公开访问）",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};
-        dialog.Controls.Add(input);dialog.Controls.Add(save);dialog.AcceptButton=save;
-        if(dialog.ShowDialog(this)==DialogResult.OK){
-            var path=Path.Combine(root,"update-token.txt");
-            if(string.IsNullOrWhiteSpace(input.Text))File.Delete(path);else File.WriteAllText(path,input.Text.Trim(),new UTF8Encoding(false));
+        var path=Path.Combine(root,"update-token.txt");
+        string original;
+        try{original=File.Exists(path)?File.ReadAllText(path,Encoding.UTF8).Trim():"";}
+        catch(Exception){
+            MessageBox.Show(this,"无法读取已有更新令牌，请检查程序目录的访问权限。","更新令牌设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            return;
         }
+
+        // Native launcher dialog: logical dimensions, DPI scaling and flow layout
+        // prevent the clipping caused by the previous 150px docked form.
+        bool highContrast=SystemInformation.HighContrast;
+        var surface=SystemColors.Window;
+        var foreground=SystemColors.WindowText;
+        var muted=highContrast?foreground:Color.FromArgb(95,101,115);
+        var accent=highContrast?SystemColors.Highlight:Color.FromArgb(108,65,177);
+        using var font=new Font("Microsoft YaHei UI",10F);
+        using var headingFont=new Font(font.FontFamily,16F,FontStyle.Bold);
+        using var dialog=new Form(){
+            Text="GitHub 更新令牌",Icon=brandIcon,ClientSize=new Size(560,318),
+            StartPosition=Visible&&WindowState!=FormWindowState.Minimized?FormStartPosition.CenterParent:FormStartPosition.CenterScreen,
+            FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,
+            Font=font,BackColor=surface,ForeColor=foreground,
+            AutoScaleDimensions=new SizeF(96F,96F),AutoScaleMode=AutoScaleMode.Dpi
+        };
+        var layout=new TableLayoutPanel(){Dock=DockStyle.Fill,Padding=new Padding(24,20,24,18),ColumnCount=1,RowCount=7,BackColor=surface};
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        for(int i=0;i<5;i++)layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Label Caption(string value,Color color,Padding margin)=>new(){
+            Text=value,AutoSize=true,MaximumSize=new Size(512,0),ForeColor=color,Margin=margin
+        };
+        var title=Caption("GitHub 更新令牌",foreground,new Padding(0,0,0,8));
+        title.Font=headingFont;
+        var description=Caption("公开仓库通常无需令牌。遇到 GitHub API 限流时，可配置只读令牌用于检查和下载更新。",foreground,new Padding(0,0,0,16));
+        var field=Caption("访问令牌（选填）",foreground,new Padding(0,0,0,6));
+        var inputRow=new TableLayoutPanel(){Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,RowCount=1,Margin=new Padding(0,0,0,8)};
+        inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        inputRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        inputRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var input=new TextBox(){
+            Text=original,UseSystemPasswordChar=true,Anchor=AnchorStyles.Left|AnchorStyles.Right,
+            Margin=new Padding(0,0,12,0),AccessibleName="GitHub 更新访问令牌",
+            PlaceholderText="粘贴 GitHub Token，留空使用公开访问"
+        };
+        var reveal=new CheckBox(){Text="显示令牌",AutoSize=true,Anchor=AnchorStyles.Left,Margin=new Padding(0,2,0,2)};
+        reveal.CheckedChanged+=(_,_)=>input.UseSystemPasswordChar=!reveal.Checked;
+        inputRow.Controls.Add(input,0,0);inputRow.Controls.Add(reveal,1,0);
+        var hint=Caption(original.Length>0?"当前已配置令牌 · 默认隐藏":"当前未配置令牌 · 使用公开访问",muted,new Padding(0,0,0,8));
+        var note=Caption("权限建议：Contents（内容）只读。令牌保存在本机程序目录，请勿分享。清空后保存可恢复公开访问。",muted,new Padding(0,0,0,12));
+
+        var actions=new FlowLayoutPanel(){Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
+        var save=new Button(){Text="保存设置",Width=112,Height=36,Margin=new Padding(10,0,0,0),FlatStyle=FlatStyle.Flat,BackColor=accent,ForeColor=highContrast?SystemColors.HighlightText:Color.White,UseVisualStyleBackColor=false};
+        save.FlatAppearance.BorderSize=0;
+        var cancel=new Button(){Text="取消",Width=88,Height=36,Margin=Padding.Empty,DialogResult=DialogResult.Cancel};
+        actions.Controls.Add(save);actions.Controls.Add(cancel);
+
+        layout.Controls.Add(title,0,0);layout.Controls.Add(description,0,1);
+        layout.Controls.Add(field,0,2);layout.Controls.Add(inputRow,0,3);
+        layout.Controls.Add(hint,0,4);layout.Controls.Add(note,0,5);layout.Controls.Add(actions,0,6);
+        dialog.Controls.Add(layout);dialog.AcceptButton=save;dialog.CancelButton=cancel;
+        input.TextChanged+=(_,_)=>hint.Text=input.Text.Trim().Length==0?"保存后将使用公开访问":(input.Text.Trim()==original?"当前令牌未修改":"令牌已修改，保存后生效");
+        save.Click+=(_,_)=>{
+            string token=input.Text.Trim();
+            if(original.Length>0&&token.Length==0&&MessageBox.Show(dialog,"确定清除已有令牌，并恢复公开访问？","清除令牌",MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+            try{
+                if(token.Length==0)File.Delete(path);
+                else if(token!=original)File.WriteAllText(path,token,new UTF8Encoding(false));
+                dialog.DialogResult=DialogResult.OK;
+            }catch(Exception){
+                MessageBox.Show(dialog,"保存失败，请检查程序目录的写入权限后重试。","更新令牌设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
+        };
+        dialog.Shown+=(_,_)=>{input.Focus();input.SelectionStart=input.TextLength;};
+        if(dialog.ShowDialog(this)==DialogResult.OK)
+            tray.ShowBalloonTip(1500,"IP Sync",input.Text.Trim().Length==0?"已恢复公开访问。":"更新令牌设置已保存。",ToolTipIcon.Info);
     }
     async Task StartAsync(){
         try{
