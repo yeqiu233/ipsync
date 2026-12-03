@@ -215,7 +215,7 @@ function initNavigation(){initFloatingNav();
   document.addEventListener('keydown',e=>{if(!document.body.classList.contains('navOverlayOpen')||document.querySelector('dialog[open]'))return;if(e.key==='Escape'){e.preventDefault();dismissOverlay();}else if(e.key==='Tab'){const list=[...$('appSidebar').querySelectorAll('button:not(:disabled)')].filter(b=>b.getClientRects().length);const first=list[0],last=list.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
   drawNavigation();
 }
-function setModuleExpanded(buttonId,panelId,expanded){const b=$(buttonId),p=$(panelId);p.hidden=!expanded;b.setAttribute('aria-expanded',String(expanded));b.querySelector('span').textContent=expanded?'▴':'▾';b.classList.toggle('active',expanded);}
+function setModuleExpanded(buttonId,panelId,expanded){const b=$(buttonId),p=$(panelId);p.hidden=!expanded;b.setAttribute('aria-expanded',String(expanded));b.querySelector('span').textContent=expanded?'▴':'▾';b.classList.toggle('active',expanded);if(panelId==='syncTaskActions'||panelId==='dnsTaskActions')scheduleTaskPagination();}
 const settingModuleActions={webdav:['添加连接组',''],github:['添加连接组',''],cloudflare:['添加连接组',''],server:['添加服务器',''],monitor:['',''],editor:['',''],advanced:['全部展开','全部收起'],help:['全部展开','全部收起'],update:['检查更新','立即升级']};
 function settingActionTarget(key,index){if(['webdav','github','cloudflare'].includes(key))return document.querySelector('#globals>[data-profile-service="'+key+'"] .profileAdd');if(key==='server')return $('serverManage');if(key==='advanced')return $(index===0?'importConfig':'exportConfig');if(key==='update')return $(index===0?'updateCheck':'updateInstall');return null;}
 function drawSettingModule(){ $('settingsOverviewRefresh').textContent=settingTitles[activeSetting];const labels=settingModuleActions[activeSetting]||[];for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries()){const b=$(id);b.hidden=!labels[i];b.textContent=labels[i]||'';} $('settingsSaveAction').hidden=['editor','server','update','advanced','layout','help'].includes(activeSetting);$('settingsActionsToggle').hidden=activeSetting==='layout';const toggle=$('settingsActionsToggle');toggle.firstChild.textContent=['advanced','help'].includes(activeSetting)?'模块管理 ':'配置管理 ';}
@@ -625,7 +625,7 @@ function readSystemPreferences(){try{return normalizeSystemPreferences(JSON.pars
 function applySystemPreferences(){
  const p=readSystemPreferences(),root=document.documentElement;
  root.style.setProperty('--system-font-family',systemFonts[p.font]);root.style.setProperty('--system-font-scale',String(p.fontSize/14));
- root.dataset.systemDensity=p.gap;root.dataset.systemDialogMode=p.dialogMode;
+ root.dataset.systemDensity=p.gap;root.dataset.systemDialogMode=p.dialogMode;if(typeof scheduleTaskPagination==='function')scheduleTaskPagination();
  for(const [key,value] of [['--system-card-radius',p.radius],['--card-radius',p.radius],['--system-nav-width',p.navWidth]]){if(value)root.style.setProperty(key,value+'px');else root.style.removeProperty(key);}
  for(const [k] of systemDialogGroups)for(const axis of ['Width','Height']){const n=p[k+axis],key='--system-dialog-'+k+'-'+axis.toLowerCase();root.style.setProperty(key,n+'px');const custom=key+'-custom';if(n!==systemDefaults[k+axis])root.style.setProperty(custom,n+'px');else root.style.removeProperty(custom);}
 }
@@ -1127,20 +1127,23 @@ function taskCardDetails(kind,task,typeName){
   }
   const state=el('div',undefined,'taskCardRun'),metrics=el('div',undefined,'taskCardMetrics');box.append(details,state,metrics);return box;
 }
-function refreshTaskCards(){for(const box of document.querySelectorAll('.taskCardDetails')){const kind=box.dataset.cardKind,task=box.taskData,t=(kind==='dns'?dnsStatuses:syncStatuses)[task.name]||{};const state=box.querySelector('.taskCardRun'),metrics=box.querySelector('.taskCardMetrics');const cls=t.state==='error'?'bad':['running','retrying'].includes(t.state)?'busy':['synced','unchanged','baseline','recovered'].includes(t.state)?'good':['empty','no_records'].includes(t.state)?'warn':'';state.replaceChildren(el('span',task.enabled===false?'已停用':labels[t.state]||'等待执行','tag '+cls),el('span','最近 '+(t.finished?fmt(t.finished,'time'):'—')+' · 下次 '+(t.next_run?fmt(t.next_run,'time'):'—'),'muted'));if(t.error)state.title=t.error;else state.removeAttribute('title');const execute=box.parentElement?.querySelector('.taskCardExecute');if(execute){execute.disabled=task.enabled===false;execute.title=execute.disabled?'请先启用任务':'';}metrics.replaceChildren(...(kind==='dns'?[ipMetric('筛选 IP 数',t.selected_count),ipMetric('原有记录',t.old_count),ipMetric('删除记录',t.removed),ipMetric('新增记录',t.added),ipMetric('最终记录',t.total)]:[ipMetric('本地提取',t.extracted),ipMetric('去重',t.deduplicated),ipMetric('新增 IP 数',t.new_ips),ipMetric('总 IP 数',t.total_ips)]));}}
+function refreshTaskCards(){for(const box of document.querySelectorAll('.taskCardDetails')){const kind=box.dataset.cardKind,task=box.taskData,t=(kind==='dns'?dnsStatuses:syncStatuses)[task.name]||{};const state=box.querySelector('.taskCardRun'),metrics=box.querySelector('.taskCardMetrics');const cls=t.state==='error'?'bad':['running','retrying'].includes(t.state)?'busy':['synced','unchanged','baseline','recovered'].includes(t.state)?'good':['empty','no_records'].includes(t.state)?'warn':'';state.replaceChildren(el('span',task.enabled===false?'已停用':labels[t.state]||'等待执行','tag '+cls),el('span','最近 '+(t.finished?fmt(t.finished,'time'):'—')+' · 下次 '+(t.next_run?fmt(t.next_run,'time'):'—'),'muted'));if(t.error)state.title=t.error;else state.removeAttribute('title');const execute=box.parentElement?.querySelector('.taskCardExecute');if(execute){execute.disabled=task.enabled===false;execute.title=execute.disabled?'请先启用任务':'';}metrics.replaceChildren(...(kind==='dns'?[ipMetric('筛选 IP 数',t.selected_count),ipMetric('原有记录',t.old_count),ipMetric('删除记录',t.removed),ipMetric('新增记录',t.added),ipMetric('最终记录',t.total)]:[ipMetric('本地提取',t.extracted),ipMetric('去重',t.deduplicated),ipMetric('新增 IP 数',t.new_ips),ipMetric('总 IP 数',t.total_ips)]));}scheduleTaskPagination();}
 async function cardHistory(kind,task){await ensureSaved();await showHistory(task.name,1,false,kind);}
 async function cardDnsRun(task){await ensureSaved();if(!(await uiConfirm('立即更新「'+task.record_name+'」的 DNS 记录？', {title:'立即执行 DNS',confirmText:'立即执行',tone:'warning'})))return;await api('/api/dns/run',{name:task.name,confirm:true});notice('DNS 执行请求已加入队列。');await refresh();}
 function taskCardFooter(kind,task){const a=el('div',undefined,'taskCardFooter');a.append(button(kind==='dns'?'立即执行':'立即同步',()=>kind==='dns'?cardDnsRun(task):run(task.name),'secondary taskCardExecute'),button('预览',async()=>{await ensureSaved();return kind==='dns'?previewDnsOverview(task.name):previewSync(task.name);}),button('历史记录',()=>cardHistory(kind,task)),button('设置',()=>openTaskEditor(kind,task),'primary'));return a;}
 function listPager(total,state,redraw,showTotal=true){const n=el('div',undefined,'listPager'),size=el('select'),page=el('input');state.size=state.fixedSize||([5,10,20,50,100].includes(state.size)?state.size:20);const pages=Math.max(1,Math.ceil(total/state.size));state.page=Math.max(1,Math.min(pages,state.page||1));for(const v of state.fixedSize?[state.fixedSize]:[5,10,20,50,100]){const o=el('option',v+'条/页');o.value=v;size.append(o);}size.value=state.size;size.disabled=!!state.fixedSize;size.setAttribute('aria-label','每页数量');size.addEventListener('change',()=>{state.size=Number(size.value);state.page=1;if(state.storageKey){try{localStorage.setItem(state.storageKey,String(state.size));}catch(_){}}if(state.preferenceKey){uiRemember('pageSize.'+state.preferenceKey,state.size);uiRemember('page.'+state.preferenceKey,1);}redraw();});const persistPage=()=>{if(state.preferenceKey&&readSystemPreferences().rememberPage)uiRemember('page.'+state.preferenceKey,state.page);};const prev=button('‹',()=>{state.page--;persistPage();redraw();}),next=button('›',()=>{state.page++;persistPage();redraw();});prev.disabled=state.page<=1;next.disabled=state.page>=pages;page.type='number';page.min=1;page.max=pages;page.value=state.page;page.setAttribute('aria-label','跳转页码');page.addEventListener('change',()=>{state.page=Math.max(1,Math.min(pages,Math.trunc(Number(page.value)||1)));persistPage();redraw();});if(showTotal)n.append(el('span','共 '+total+' 条','muted'));n.append(size,prev,el('strong',state.page+' / '+pages),next,el('span','前往','muted'),page,el('span','页','muted'));return n;}
 function pageSlice(items,state){state.size=state.fixedSize||([5,10,20,50,100].includes(state.size)?state.size:20);state.page=Math.max(1,Math.min(Math.max(1,Math.ceil(items.length/state.size)),state.page||1));return items.slice((state.page-1)*state.size,state.page*state.size);}
 const sharedPageState={};
-function getSharedPageState(id){const state=sharedPageState[id]??=(uiPageState(id));if(id==='tasks'||id==='dnsTasks'){state.fixedSize=6;state.size=6;}return state;}
+function getSharedPageState(id){const state=sharedPageState[id]??=(uiPageState(id));if((id==='tasks'||id==='dnsTasks')&&!state.fixedSize){state.fixedSize=6;state.size=6;}return state;}
+var taskPaginationFrame=0;
+function scheduleTaskPagination(){cancelAnimationFrame(taskPaginationFrame);taskPaginationFrame=requestAnimationFrame(()=>{for(const id of ['tasks','dnsTasks']){const root=document.getElementById(id);if(root?.getClientRects().length)root.taskPaginationRefresh?.();}});}
+window.addEventListener('resize',scheduleTaskPagination);
 function paginateRendered(root){
  if(!root)return;
- const state=getSharedPageState(root.id),note=root.dataset.pagerNote;
+ const state=getSharedPageState(root.id),note=root.dataset.pagerNote,taskList=root.id==='tasks'||root.id==='dnsTasks';
  let p=root.nextElementSibling;if(!p?.classList.contains('listPager'))p=null;
  const rows=[...root.children].filter(x=>x.matches('.task,.stateRow'));
- if(!rows.length&&!note){p?.remove();return;}
+ if(!rows.length&&!note){p?.remove();if(taskList)delete root.taskPaginationRefresh;return;}
  const draw=()=>{
   const shown=new Set(pageSlice(rows,state));for(const row of rows)row.hidden=!shown.has(row);
   const next=listPager(rows.length,state,draw);
@@ -1151,8 +1154,15 @@ function paginateRendered(root){
    next.append(description,controls);
   }
   if(p)p.replaceWith(next);else root.after(next);p=next;
+  if(taskList)taskPageFooter(root,p,window);
  };
  draw();
+ if(taskList){
+  root.taskPaginationRefresh=()=>{
+   const size=taskPageFit(root,p,window);if(size!==null&&size!==state.fixedSize){const start=(state.page-1)*state.size;state.fixedSize=state.size=size;state.page=Math.floor(start/size)+1;draw();}else taskPageFooter(root,p,window);
+  };
+  root.taskPaginationRefresh();
+ }
 }
 function selectOverviewPage(name,persist=true){
   layoutPreviewCaptureCurrent();

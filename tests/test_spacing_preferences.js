@@ -440,3 +440,6 @@ const taskMigrationChanges=[];migrationFns({'spacing.schemaVersion':2,'spacing.d
 assert.deepEqual(taskMigrationChanges,[{'spacing.schemaVersion':3,'spacing.desktop.tasksView.cardColumns':1,'spacing.desktop.dnsView.cardColumns':1}]);
 assert.ok(allControls.spacingCSS({},'desktop','tasksView').includes('grid-template-columns:minmax(215px,1fr) minmax(0,3.2fr) 172px!important'));
 assert.ok(!allControls.spacingCSS({},'mobile','tasksView').includes('grid-template-columns:minmax(215px,1fr) minmax(0,3.2fr) 172px!important'));
+
+assert.equal(f.spacingResolved({},'desktop','tasksView','bottom').value,4);
+assert.equal(f.spacingResolved({},'desktop','dnsView','bottom').value,4);

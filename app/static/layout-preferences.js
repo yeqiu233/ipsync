@@ -148,7 +148,7 @@ function spacingBuiltinSnapshot(mode){
   for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'])put(scope,{cardColumns:taskCols,cardMinWidth:taskWidth});
   for(const scope of ['tasksView','dnsView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
-   if(device==='desktop'&&mode==='compact')put(scope,{cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
+   if(device==='desktop'&&mode==='compact')put(scope,{bottom:4,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
   }
   for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','terminalSettings'])put(scope,{cardColumns:device==='mobile'?1:mode==='relaxed'?1:2,cardMinWidth:device==='mobile'?265:mode==='compact'?265:300});
  }
@@ -581,13 +581,49 @@ function spacingMeasurements(doc,win,values,device,target,scope){
  });
  return found;
 }
+// Measure actual cards rather than assuming a particular resolution, DPI, or row height.
+// The helper is shared by the console and its read-only preview.
+function taskPageViewport(root,win){
+ const workspace=root.closest('.workspace'),main=root.closest('main');
+ const scroll=(win.scrollY||0)+(workspace?.scrollTop||0);
+ const bottom=Math.max(0,parseFloat(main?win.getComputedStyle(main).paddingBottom:'4')||0);
+ return {scroll,limit:win.innerHeight-bottom};
+}
+function taskPageFit(root,pager,win){
+ if(win.innerWidth<=900)return 6;
+ if(!root.getClientRects().length||!pager?.getClientRects().length)return null;
+ const rows=[...root.children].filter(n=>n.matches('.task'));
+ if(!rows.length)return null;
+ const hidden=rows.map(n=>n.hidden);
+ // Restore hidden flags before returning; measurement runs synchronously without a painted intermediate state.
+ for(const n of rows)n.hidden=false;
+ const cs=win.getComputedStyle(root),tracks=cs.gridTemplateColumns;
+ const columns=tracks&&tracks!=='none'?Math.max(1,tracks.trim().split(/\s+/).length):1;
+ const gap=Math.max(0,parseFloat(cs.rowGap)||0);
+ const height=Math.max(...rows.map(n=>n.getBoundingClientRect().height));
+ const {scroll,limit}=taskPageViewport(root,win);
+ const top=root.getBoundingClientRect().top+scroll;
+ const overhead=(parseFloat(cs.paddingTop)||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0)+pager.getBoundingClientRect().height;
+ rows.forEach((n,i)=>n.hidden=hidden[i]);
+ if(!height)return null;
+ return Math.max(1,Math.floor((limit-top-overhead+gap+0.01)/(height+gap)))*columns;
+}
+function taskPageFooter(root,pager,win){
+ if(!pager)return;
+ pager.style.removeProperty('margin-block-start');
+ if(win.innerWidth<=900||!root.getClientRects().length||!pager.getClientRects().length)return;
+ pager.style.setProperty('margin-block-start','0px','important');
+ const {scroll,limit}=taskPageViewport(root,win);
+ const extra=Math.max(0,limit-pager.getBoundingClientRect().bottom-scroll);
+ pager.style.setProperty('margin-block-start',extra+'px','important');
+}
 function spacingRefresh(draft={}){
  const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop';
  if(!spacingStyle){spacingStyle=document.createElement('style');spacingStyle.id='customSpacingRules';document.head.append(spacingStyle);}
  document.body.dataset.spacingActive=scope;
  document.body.dataset.spacingPreset=spacingDetectedBuiltin(spacingRead());
  const css=spacingCSS({...spacingRead(),...draft},device,scope);if(spacingStyle.textContent!==css)spacingStyle.textContent=css;
- scheduleQualityRank();
+ scheduleQualityRank();if(typeof scheduleTaskPagination==='function')scheduleTaskPagination();
 }
 if(spacingMedia.addEventListener)spacingMedia.addEventListener('change',()=>{spacingDevice=spacingMedia.matches?'mobile':'desktop';spacingRefresh();if(activeView==='settings'&&activeSetting==='layout')renderSpacingPreferences();});
 function spacingStatusUpdate(){if(spacingSaveStatus?.isConnected){const pending=Object.keys(displayPending).some(k=>k.startsWith('spacing.'));spacingSaveStatus.textContent=pending?(displayWriting?'同步中':typeof displaySaveError!=='undefined'&&displaySaveError?'同步失败':'待同步'):'已保存';spacingSaveStatus.parentElement.title=pending?(typeof displaySaveError!=='undefined'&&displaySaveError||'等待服务端同步（自动重试）'):'已保存到服务端';spacingSaveStatus.parentElement.dataset.pending=String(pending);}}

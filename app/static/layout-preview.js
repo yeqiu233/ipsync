@@ -337,6 +337,21 @@ function layoutPreviewRank(doc,win,values,device,height,live){
  const jump=pager.querySelector('input[type=number]');if(jump){jump.value=page;jump.max=pages;}
  const auto=pager.querySelector('option[value=auto]');if(auto)auto.textContent='自动 · '+cap.columns*cap.rows+' 项/页';
 }
+function layoutPreviewTaskPagination(doc,win,target){
+ const root=doc.getElementById(target==='tasksView'?'tasks':'dnsTasks'),pager=root?.nextElementSibling;
+ if(!root||!pager?.classList.contains('listPager'))return;
+ const rows=[...root.children].filter(n=>n.matches('.task'));
+ if(!rows.length)return;
+ const first=Math.max(0,rows.findIndex(n=>!n.hidden)),size=taskPageFit(root,pager,win);
+ if(size===null)return;
+ const page=Math.floor(first/size)+1,pages=Math.max(1,Math.ceil(rows.length/size));
+ rows.forEach((n,i)=>n.hidden=i<(page-1)*size||i>=page*size);
+ const select=pager.querySelector('select');if(select){const option=doc.createElement('option');option.value=String(size);option.textContent=size+'条/页';select.replaceChildren(option);select.value=String(size);select.disabled=true;}
+ const count=pager.querySelector('strong');if(count)count.textContent=page+' / '+pages;
+ const input=pager.querySelector('input[type=number]');if(input){input.value=String(page);input.max=String(pages);}
+ const buttons=pager.querySelectorAll('button');if(buttons[0])buttons[0].disabled=page<=1;if(buttons[1])buttons[1].disabled=page>=pages;
+ taskPageFooter(root,pager,win);
+}
 function createLayoutRealPreview(container,scope,device,onMeasurements=()=>{}){
  if(layoutPreviewDispose)layoutPreviewDispose();
  let state=layoutPreviewState(device),target=layoutPreviewTarget(scope,layoutPreviewLastPage),values=spacingRead(),live={nodes:{},countries:[],total:0},actualViewport=null,loaded=false,revision=0,disposed=false,observer=null,raf=0;
@@ -461,7 +476,7 @@ function createLayoutRealPreview(container,scope,device,onMeasurements=()=>{}){
   // Preview uses the same breakpoint and layout profile as the actual console.
   layoutPreviewNavigation(doc,viewport.width,layoutPreviewAppearance().navPinned);
   doc.body.dataset.spacingPreset=spacingDetectedBuiltin(values);doc.getElementById('layoutPreviewRules').textContent=spacingCSS(values,viewport.layoutDevice,target);
-  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(disposed||!loaded)return;if(target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height,live);onMeasurements(spacingMeasurements(doc,iframe.contentWindow,values,viewport.layoutDevice,target,scope));});
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(disposed||!loaded)return;if(target==='quality')layoutPreviewRank(doc,iframe.contentWindow,values,viewport.layoutDevice,viewport.height,live);if(target==='tasksView'||target==='dnsView')layoutPreviewTaskPagination(doc,iframe.contentWindow,target);onMeasurements(spacingMeasurements(doc,iframe.contentWindow,values,viewport.layoutDevice,target,scope));});
  }
  iframe.onload=()=>{
   if(disposed||iframe.contentDocument?.documentElement?.dataset.layoutPreview!==target)return;

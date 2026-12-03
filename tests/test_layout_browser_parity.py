@@ -175,7 +175,7 @@ def check_control_effects(page):
     print("Task card computed styles, measured height, shrinking, growing, auto restoration and saved parameters passed")
 
 
-def check_six_task_rows(page):
+def check_adaptive_task_rows(page):
     # Exercise the real pager and generated styles with representative sync/DNS cards.
     page.set_viewport_size({"width": 2048, "height": 1050})
     page.goto("http://ipsync.test/")
@@ -192,22 +192,27 @@ def check_six_task_rows(page):
       const result=[];
       for(const [scope,id,pairs,metrics] of [['tasksView','tasks',4,4],['dnsView','dnsTasks',6,5]]){
        window.activeView=scope;for(const n of document.querySelectorAll('main > .view'))n.hidden=n.id!==scope;
-       const root=document.getElementById(id);root.innerHTML=Array.from({length:8},(_,i)=>'<article class="task"><div class="taskHead"><div class="taskIdentity"><span class="taskIcon">◎</span><div><strong>测试任务 '+(i+1)+'</strong><small>WebDAV / DNS 同步</small></div><button class="taskDragHandle">⋮</button></div><div class="actions taskCardHeadActions"><label class="check"><input type="checkbox" checked>启用任务</label><button>复制</button><button>删除</button></div></div><div class="taskCardDetails"><div class="taskCardInfo">'+Array.from({length:pairs},()=>'<div class="taskCardPair"><small>数据来源</small><span>示例任务路径与配置</span></div>').join('')+'</div><div class="taskCardRun"><span class="tag">运行正常</span><span class="muted">最近 12:00 · 下次 13:00</span></div><div class="taskCardMetrics">'+Array.from({length:metrics},()=>'<div class="ipMetric"><small class="ipMetricLabel">新增记录</small><strong>123</strong></div>').join('')+'</div></div><div class="taskCardFooter"><button>执行</button><button>预览</button><button>历史记录</button><button>设置</button></div></article>').join('');
+       const root=document.getElementById(id);root.innerHTML=Array.from({length:25},(_,i)=>'<article class="task"><div class="taskHead"><div class="taskIdentity"><span class="taskIcon">◎</span><div><strong>测试任务 '+(i+1)+'</strong><small>WebDAV / DNS 同步</small></div><button class="taskDragHandle">⋮</button></div><div class="actions taskCardHeadActions"><label class="check"><input type="checkbox" checked>启用任务</label><button>复制</button><button>删除</button></div></div><div class="taskCardDetails"><div class="taskCardInfo">'+Array.from({length:pairs},()=>'<div class="taskCardPair"><small>数据来源</small><span>示例任务路径与配置</span></div>').join('')+'</div><div class="taskCardRun"><span class="tag">运行正常</span><span class="muted">最近 12:00 · 下次 13:00</span></div><div class="taskCardMetrics">'+Array.from({length:metrics},()=>'<div class="ipMetric"><small class="ipMetricLabel">新增记录</small><strong>123</strong></div>').join('')+'</div></div><div class="taskCardFooter"><button>执行</button><button>预览</button><button>历史记录</button><button>设置</button></div></article>').join('');
        spacingRefresh();paginateRendered(root);
        const rows=()=>[...root.querySelectorAll('.task:not([hidden])')],first=rows(),pager=root.nextElementSibling;
        const firstPage={scope,count:first.length,columns:getComputedStyle(root).gridTemplateColumns.split(' ').length,cardDisplay:getComputedStyle(first[0]).display,pagerBottom:pager.getBoundingClientRect().bottom,heights:first.map(n=>n.getBoundingClientRect().height),positions:first.map(n=>n.getBoundingClientRect().top),pageSize:pager.querySelector('select').value};
        [...pager.querySelectorAll('button')].find(n=>n.textContent==='›').click();
-       result.push({...firstPage,second:rows().length,firstOnSecond:rows()[0].querySelector('strong').textContent});
+       result.push({...firstPage,second:rows().length,firstOnSecond:rows()[0].querySelector('strong').textContent,secondPagerBottom:root.nextElementSibling.getBoundingClientRect().bottom,rootBottom:first.at(-1).getBoundingClientRect().bottom});
       }
       return result;
     }""")
     for item in result:
-        assert item["count"] == 6 and item["second"] == 2 and item["pageSize"] == "6", item
+        assert item["count"] > 6 and item["pageSize"] == str(item["count"]), item
+        assert item["second"] == min(item["count"],25-item["count"]), item
         assert item["columns"] == 1 and item["cardDisplay"] == "grid", item
-        assert item["firstOnSecond"] == "测试任务 7", item
-        assert item["pagerBottom"] <= 1050, item
+        assert item["firstOnSecond"] == "测试任务 "+str(item["count"]+1), item
+        assert abs(item["pagerBottom"]-1046) <= 1 and abs(item["secondPagerBottom"]-1046) <= 1, item
         assert all(b>a for a,b in zip(item["positions"],item["positions"][1:])), item
-    print("Sync and DNS: six horizontal task rows plus pagination fit 2048x1050", result)
+    page.set_viewport_size({"width":2048,"height":650})
+    page.wait_for_function("""() => Number(document.querySelector('#dnsTasks + .listPager select').value) < """+str(result[-1]["count"]))
+    resized=page.evaluate("""() => {const root=document.querySelector('#dnsTasks'),p=root.nextElementSibling;return {capacity:Number(p.querySelector('select').value),bottom:p.getBoundingClientRect().bottom,visible:root.querySelectorAll('.task:not([hidden])').length};}""")
+    assert 0<resized["visible"]<=resized["capacity"]<result[-1]["count"] and abs(resized["bottom"]-646)<=1,resized
+    print("Sync and DNS: adaptive rows, pagination, resize, 4px footer", result, resized)
 
 
 def main():
@@ -245,7 +250,7 @@ def main():
         check_canvas_resize(page)
         check_manual_layout(page)
         check_control_effects(page)
-        check_six_task_rows(page)
+        check_adaptive_task_rows(page)
         browser.close()
 
 if __name__=="__main__":
