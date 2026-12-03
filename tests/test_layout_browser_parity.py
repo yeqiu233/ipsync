@@ -494,6 +494,64 @@ def check_integrated_layout_defaults(page):
     print("Integrated layout defaults and live parameter overrides",result)
 
 
+def check_error_card_geometry(page):
+    """Use the real status renderers to verify long errors cannot resize task rows."""
+    page.set_viewport_size({"width":2048,"height":1050})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    ui=(STATIC/"ui.js").read_text(encoding="utf-8")
+    def part(a,b):
+        start=ui.index(a)
+        return ui[start:ui.index(b,start)]
+    page.add_script_tag(content=part("function listPager(","function selectOverviewPage("))
+    page.add_script_tag(content=part("function refreshTaskCards(){","async function cardHistory(")+part("function renderDnsOverview(","let historyName=")+part("function updateDnsStatus(","const dnsTaskRecordCache="))
+    result=page.evaluate("""async () => {
+      window.$=id=>document.getElementById(id);
+      window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+      window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.onclick=fn;return n;};
+      window.ipMetric=(label,value)=>{const n=el('div',undefined,'ipMetric');n.append(el('small',label,'muted ipMetricLabel'),el('strong',String(value??'—')));return n;};
+      window.uiPageState=()=>({page:1,size:20});window.readSystemPreferences=()=>({rememberPage:false});
+      window.activeSetting='webdav';window.scheduleQualityRank=()=>{};window.minuteValue=v=>v;window.fmt=()=> '12:00';
+      window.labels={synced:'处理完成',error:'失败',retrying:'等待重试'};
+      Object.assign(window,{refreshBusy:false,lastStatus:undefined,lastDnsOverview:'',syncStatuses:{},dnsStatuses:{}});
+      document.body.classList.add('navPinned');
+      const show=scope=>{window.activeView=scope;for(const n of document.querySelectorAll('main > .view'))n.hidden=n.id!==scope;spacingRefresh();};
+      const longError='NETWORK_FAILURE '+('Connection refused / timeout stack trace '.repeat(400));
+      const status={running:false,tasks:{},dns_tasks:{}};
+      for(let i=0;i<9;i++){
+        status.tasks['同步 '+i]={state:'synced',sync_type:'github',monitor:{interval:5},finished:1,next_run:1,extracted:1,deduplicated:1,new_ips:1,total_ips:1};
+        status.dns_tasks['DNS '+i]={state:'synced',poll_interval:5,finished:1,next_run:1,selected_count:1,old_count:1,removed:1,added:1,total:1};
+      }
+      window.api=async()=>status;
+      const setError=failed=>{status.error=failed?longError:'';for(const t of [...Object.values(status.tasks),...Object.values(status.dns_tasks)]){t.state=failed?'error':'synced';t.error=failed?longError:'';}};
+      const snapshot=(id,selector)=>{const list=$(id),rows=[...list.querySelectorAll(selector+':not([hidden])')];return {count:rows.length,heights:rows.map(n=>n.getBoundingClientRect().height),widths:rows.map(n=>n.getBoundingClientRect().width),bottom:list.nextElementSibling.getBoundingClientRect().bottom};};
+      const results=[];
+      show('overview');$('qualityStatusModule').hidden=true;spacingRefresh();
+      for(const failed of [false,true]){
+        setError(failed);await refresh();for(const id of ['statusList','dnsStatusList'])paginateRendered($(id));overviewStatusResize(document,window);
+        results.push(['overview',failed,snapshot('statusList','.stateRow'),snapshot('dnsStatusList','.stateRow')]);
+      }
+      for(const [scope,id,kind,states] of [['tasksView','tasks','sync',status.tasks],['dnsView','dnsTasks','dns',status.dns_tasks]]){
+        show(scope);const list=$(id);list.innerHTML=Object.keys(states).map(name=>'<article class="task"><div class="taskHead"><div class="taskIdentity"><span class="taskIcon">◎</span><div><strong>'+name+'</strong><small '+(kind==='dns'?'data-dns-status="'+name+'"':'')+'>任务</small></div></div><div class="actions taskCardHeadActions"><button>复制</button><button>删除</button></div></div><div class="taskCardDetails"><div class="taskCardInfo">'+Array.from({length:kind==='dns'?6:4},()=>'<div class="taskCardPair"><small>数据来源</small><span>示例任务路径与配置</span></div>').join('')+'</div><div class="taskCardRun"></div><div class="taskCardMetrics"></div></div><div class="taskCardFooter"><button>执行</button><button>预览</button><button>历史记录</button><button>设置</button></div></article>').join('');
+        [...list.querySelectorAll('.taskCardDetails')].forEach((box,i)=>{box.dataset.cardKind=kind;box.taskData={name:Object.keys(states)[i],enabled:true};});
+        for(const failed of [false,true]){
+          setError(failed);await refresh();paginateRendered(list);results.push([scope,failed,snapshot(id,'.task')]);
+        }
+      }
+      return {results,leaked:document.body.textContent.includes('NETWORK_FAILURE'),errorBadge:!!document.querySelector('.taskCardRun .tag.bad')};
+    }""")
+    assert not result["leaked"] and result["errorBadge"],result
+    for normal,failed in zip(result["results"][::2],result["results"][1::2]):
+        assert normal[0]==failed[0] and normal[1] is False and failed[1] is True,result
+        count=5 if normal[0]=="overview" else 8
+        for a,b in zip(normal[2:],failed[2:]):
+            assert a["count"]==b["count"]==count,(normal,failed)
+            for key in ("heights","widths"):
+                assert all(abs(x-y)<=0.5 for x,y in zip(a[key],b[key])),(normal,failed)
+            assert abs(a["bottom"]-b["bottom"])<=0.5,(normal,failed)
+    print("Long network failures preserve overview and task-card geometry")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -539,6 +597,7 @@ def main():
         check_file_window_title_height(page)
         check_advanced_backup_alignment(page)
         check_integrated_layout_defaults(page)
+        check_error_card_geometry(page)
         browser.close()
 
 if __name__=="__main__":

@@ -273,3 +273,37 @@ assert.equal(rankFns.rankCapacity(1600,650,25,false,4,2,54,4,12).size,24);
 assert.ok(css.includes('#terminalView .termScreen{position:absolute;inset:6px 4px 4px 6px;width:auto;height:auto;padding:0;border:0;overflow:hidden}'));
 assert.ok(css.includes('#terminalView .termScreen{inset:4px;padding:0}'));
 assert.ok(terminal.includes('activate(key);fitSession(s);fit();term.onData'));
+
+async function compactFailureRegression(){
+ const extract=(start,end)=>{const i=ui.indexOf(start),j=ui.indexOf(end,i);assert.ok(i>=0&&j>i);return ui.slice(i,j);};
+ const source=extract('function refreshTaskCards(){','async function cardHistory(')+extract('function renderDnsOverview(','let historyName=')+extract('function updateDnsStatus(','const dnsTaskRecordCache=');
+ class Node{
+  constructor(tag,text='',cls=''){this.tag=tag;this.textContent=text;this.className=cls;this.children=[];this.dataset={};this.classList={toggle:(name,on)=>{this.className=this.className.split(' ').filter(c=>c&&c!==name).concat(on?[name]:[]).join(' ');}};}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  removeAttribute(name){delete this[name];}
+  querySelector(selector){return this.children.find(n=>n.className===selector.slice(1));}
+  closest(selector){return this.identity&&selector==='.taskIdentity'?this:null;}
+ }
+ const nodes={};const $=id=>nodes[id]??=(new Node('div'));const el=(...args)=>new Node(...args);
+ const identity=el('small');identity.identity=true;identity.dataset.dnsStatus='DNS 测试';
+ const cards=['sync','dns'].map(kind=>{const n=el('div');n.dataset.cardKind=kind;n.taskData={name:kind==='dns'?'DNS 测试':'同步测试',enabled:true};n.append(el('div','','taskCardRun'),el('div','','taskCardMetrics'));return n;});
+ const document={querySelectorAll:sel=>sel==='.taskCardDetails'?cards:sel==='[data-dns-status]'?[identity]:[]};
+ const flatten=n=>[n.textContent,n.title||'',...n.children.flatMap(flatten)];
+ const err='LONG_NETWORK_FAILURE '+('timeout stack trace '.repeat(300));
+ const status={error:err,running:false,tasks:{'同步测试':{state:'error',error:err,monitor:{interval:5},sync_type:'local_table'}},dns_tasks:{'DNS 测试':{state:'error',error:err,poll_interval:5}}};
+ const run=new Function('document','$','el','api','button','ipMetric','minuteValue','fmt','scheduleTaskPagination',`let refreshBusy=false,lastStatus,lastDnsOverview='',syncStatuses={},dnsStatuses={};const labels={error:'失败',synced:'处理完成',retrying:'等待重试'};\n`+source+'\nreturn {refresh};')(document,$,el,async()=>status,(text)=>el('button',text),(label,value)=>el('div',String(value??'—')),v=>v,v=>v||'—',()=>{});
+ await run.refresh();
+ const all=[...cards,identity,$('statusList'),$('dnsStatusList'),$('runningHint')].flatMap(flatten).join(' ');
+ assert.ok(!all.includes('LONG_NETWORK_FAILURE'),'long errors never enter task cards or overview DOM');
+ assert.equal(identity.textContent,'DNS 自动同步');assert.ok(!identity.className.includes('errorText'));
+ assert.equal($('statusList').children.length,1);assert.equal($('dnsStatusList').children.length,1);
+ assert.ok(all.includes('失败')&&all.includes('历史记录'));
+ assert.equal($('runningHint').textContent,'请查看运行日志');
+ assert.ok(ui.includes("el('p',item.error"),'history still renders full errors');
+ status.error='';for(const t of [...Object.values(status.tasks),...Object.values(status.dns_tasks)]){t.state='synced';delete t.error;}
+ await run.refresh();assert.equal(identity.textContent,'DNS 自动同步');
+ assert.ok(cards.every(c=>!c.querySelector('.taskCardRun').title),'stale error hints are cleared');
+ console.log('Compact failure summaries and complete history detail passed');
+}
+compactFailureRegression().catch(e=>{console.error(e);process.exitCode=1;});
