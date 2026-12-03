@@ -1,6 +1,9 @@
 name: Release version consistency
 
 on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 19 * * *'
   push:
     paths:
       - 'version.json'
@@ -27,6 +30,7 @@ permissions:
 
 jobs:
   release-version:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -36,3 +40,104 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p 'test_release_version.py' -v
       - run: python -m py_compile app/webui.py app/update_manager.py updater/agent.py
+
+  cleanup-history:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+    concurrency:
+      group: ipsync-actions-history-cleanup
+      cancel-in-progress: false
+    steps:
+      - name: Limit completed workflow history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import urllib.request
+          import urllib.error
+          
+          # Only delete completed Actions runs in these four named workflows.
+          limits = {
+              "archive-regression.yml": 10,
+              "release-version-regression.yml": 10,
+              "ui-help-regression.yml": 10,
+              "windows-release.yml": 5,
+          }
+          repo = os.environ["GITHUB_REPOSITORY"]
+          current = int(os.environ["GITHUB_RUN_ID"])
+          base = "https://api.github.com/repos/" + repo + "/actions/"
+          headers = {
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)
+          
+          def api(path, method="GET"):
+              request = urllib.request.Request(base + path, headers=headers, method=method)
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.load(response) if method == "GET" else None
+          
+          def candidates(runs, limit, cutoff, current):
+              # Sort newest first. Reserve slots for active runs, but never delete them.
+              active = sum(r["status"] != "completed" or r["id"] == current for r in runs)
+              remaining = max(0, limit - active)
+              completed = sorted(
+                  (r for r in runs if r["status"] == "completed" and r["id"] != current),
+                  key=lambda r: (r["created_at"], r["id"]), reverse=True,
+              )
+              return [
+                  r for index, r in enumerate(completed)
+                  if index >= remaining
+                  or dt.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")) < cutoff
+              ]
+          
+          # Read all pages before deleting so deletion never shifts pagination.
+          # Cap writes per execution to avoid monopolizing the API quota.
+          deleted = 0
+          errors = 0
+          for workflow, limit in limits.items():
+              runs = []
+              page = 1
+              while True:
+                  batch = api(f"workflows/{workflow}/runs?per_page=100&page={page}")["workflow_runs"]
+                  runs.extend(batch)
+                  if len(batch) < 100:
+                      break
+                  page += 1
+              # Deduplicate if a run was created while fetching multiple pages.
+              runs = list({r["id"]: r for r in runs}.values())
+              stale = candidates(runs, limit, cutoff, current)
+              removed = 0
+              print(f"{workflow}: {len(runs)} runs, {len(stale)} eligible for cleanup")
+              for run in reversed(stale):
+                  if deleted >= 200:
+                      print("Reached cleanup batch limit; remaining runs will be handled on the next execution.")
+                      break
+                  try:
+                      # A completed run may have been rerun since the listing.
+                      fresh = api(f"runs/{run['id']}")
+                      if fresh["status"] != "completed" or fresh["id"] == current:
+                          continue
+                      api(f"runs/{run['id']}", "DELETE")
+                      removed += 1
+                      deleted += 1
+                  except urllib.error.HTTPError as error:
+                      if error.code == 404:
+                          continue
+                      print(f"Cleanup failed for run {run['id']}: HTTP {error.code}")
+                      errors += 1
+                      if error.code in (401, 403, 429):
+                          raise
+              print(f"{workflow}: deleted {removed}")
+          print(f"Total deleted: {deleted}; errors: {errors}")
+          if errors:
+              raise SystemExit(1)
+          PY
