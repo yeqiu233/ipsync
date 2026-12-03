@@ -416,6 +416,32 @@ def check_quality_toolbar_spacing(page):
     print("Quality source toolbar: inset labels, aligned controls and non-overlapping actions",result)
 
 
+def check_file_window_title_height(page):
+    page.set_viewport_size({"width":2048,"height":1050})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    result=page.evaluate("""() => {
+      for(const n of document.querySelectorAll('main > .view'))n.hidden=n.id!=='filesView';
+      document.body.classList.add('navPinned');document.body.dataset.spacingActive='filesView';
+      const desktop=document.getElementById('fmDesktop'),win=document.createElement('section');
+      win.className='fmWindow';win.style.cssText='left:4px;top:4px;width:1200px;height:600px';
+      win.innerHTML='<header class="fmTitleBar"><div class="fmTitleText"><span class="fmTitleIcon">▣</span><strong>openlist</strong></div><div class="fmWindowControls"><button class="fmWindowControl">−</button><button class="fmWindowControl">□</button><button class="fmWindowControl fmClose">×</button></div></header>';
+      const workspace=document.getElementById('fmWindowTemplate').content.firstElementChild.cloneNode(true);
+      workspace.querySelector('.fmStoragePanel').remove();win.append(workspace);desktop.append(win);
+      const style=document.createElement('style');document.head.append(style);
+      const rect=n=>n.getBoundingClientRect(),read=()=>{const title=rect(win.querySelector('.fmTitleBar')),control=rect(win.querySelector('.fmWindowControl')),icon=rect(win.querySelector('.fmTitleIcon'));return {title:title.height,control:control.height,icon:icon.height,clip:control.top<title.top||control.bottom>title.bottom||icon.top<title.top||icon.bottom>title.bottom,window:rect(win).height,files:rect(win.querySelector('.fmTableWrap')).height,path:rect(win.querySelector('.fmPathBar')).height,toolbar:rect(win.querySelector('.fmToolbar')).height,footer:rect(win.querySelector('.fmFooter')).height};};
+      style.textContent=spacingCSS({'spacing.desktop.filesView.headingMinHeight':42,'spacing.desktop.filesView.headingPadY':0,'spacing.desktop.filesView.headingActionHeight':28},'desktop','filesView');const before=read();
+      style.textContent=spacingCSS({},'desktop','filesView');const after=read();
+      return {before,after};
+    }""")
+    before,after=result["before"],result["after"]
+    assert before["title"]==42 and after["title"]==32,result
+    assert after["control"]==26 and not after["clip"],result
+    assert abs(after["files"]-before["files"]-10)<=0.1,result
+    assert all(before[k]==after[k] for k in ("window","path","toolbar","footer")),result
+    print("File window title reduced by 10px; all recovered space goes to file list",result)
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -458,6 +484,7 @@ def main():
         check_overview_five_slots(page)
         check_quality_rank_fill(page)
         check_quality_toolbar_spacing(page)
+        check_file_window_title_height(page)
         browser.close()
 
 if __name__=="__main__":

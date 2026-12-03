@@ -518,3 +518,12 @@ assert.ok(qualityToolbarCSS.includes('.qualityToolbar :is(.qualitySourceField,.q
 assert.ok(f.spacingCSS({'spacing.desktop.qualityToolbar.modulePadX':11,'spacing.desktop.qualityToolbar.modulePadY':7},'desktop','quality').includes('.qualityToolbar{padding-inline:11px!important}'));
 assert.ok(f.spacingCSS({'spacing.desktop.qualityToolbar.cardPadding':9},'desktop','quality').includes('.qualityToolbar{padding-block:9px!important}'));
 assert.ok(!f.spacingCSS({},'mobile','quality').includes('.qualityToolbar{display:flex!important;flex-wrap:nowrap!important'));
+
+assert.equal(f.spacingResolved({},'desktop','filesView','headingMinHeight').value,32);
+assert.equal(f.spacingResolved({},'desktop','filesView','headingPadY').value,2);
+assert.equal(f.spacingResolved({},'desktop','filesView','headingActionHeight').value,26);
+assert.ok(compactFileBars.includes('.fmWindow .fmTitleBar{min-height:32px!important}'));
+assert.ok(compactFileBars.includes('.fmWindow .fmTitleBar{padding-block:2px!important}'));
+assert.ok(compactFileBars.includes('.fmTitleBar .fmWindowControl{height:26px!important}'));
+assert.ok(f.spacingCSS({'spacing.desktop.filesView.headingMinHeight':38},'desktop','filesView').includes('.fmTitleBar{min-height:38px!important}'));
+assert.ok(!f.spacingCSS({},'mobile','filesView').includes('.fmTitleBar{min-height:32px!important}'));

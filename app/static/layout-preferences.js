@@ -146,6 +146,7 @@ function spacingBuiltinSnapshot(mode){
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
   put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
   if(device==='desktop'&&mode==='compact')put('qualityToolbar',{modulePadX:8,modulePadY:4,toolbarGap:6});
+  if(device==='desktop')put('filesView',{headingMinHeight:mode==='compact'?32:42,headingPadY:mode==='compact'?2:0,headingActionHeight:mode==='compact'?26:28});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
   for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
@@ -527,6 +528,12 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   if(device==='desktop'){
    // The dock must fit its tallest tab, including borders and the active indicator.
    // Avoid a fixed height or vertical clipping; allow horizontal overflow for many windows.
+   const title=' .fmWindow .fmTitleBar',control=title+' .fmWindowControl';
+   px(title,'min-height','headingMinHeight',scope);px(title,'padding-block','headingPadY',scope);
+   px(control,'height','headingActionHeight',scope);px(control,'min-height','headingActionHeight',scope);
+   rule(title,'box-sizing:border-box;flex:0 0 auto;align-items:center');
+   rule(control,'box-sizing:border-box;padding-block:0;line-height:1');
+   // The workspace already grows into the remaining height. Do not change the window geometry or file row sizes.
    const dock=' #fmDock',padding=spacingResolved(values,device,scope,'cardPadding');
    for(const [prop,field,defaultValue] of [['padding-inline','modulePadX',8],['padding-block','modulePadY',3]]){
     if(spacingResolved(values,device,scope,field).builtin)rule(dock,prop+':'+(padding.builtin?defaultValue:padding.value)+'px!important');
