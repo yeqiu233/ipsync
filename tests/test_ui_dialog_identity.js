@@ -266,3 +266,7 @@ require('./test_spacing_preferences.js');
 require('./test_spacing_preferences.js');
 
 assert.equal(rankFns.rankCapacity(1600,650,25,false,4,2,54,4,12).size,24);
+
+assert.ok(css.includes('#terminalView .termScreen{position:absolute;inset:6px 4px 4px 6px;width:auto;height:auto;padding:0;border:0;overflow:hidden}'));
+assert.ok(css.includes('#terminalView .termScreen{inset:4px;padding:0}'));
+assert.ok(terminal.includes('activate(key);fitSession(s);fit();term.onData'));
