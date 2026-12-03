@@ -442,6 +442,38 @@ def check_file_window_title_height(page):
     print("File window title reduced by 10px; all recovered space goes to file list",result)
 
 
+def check_advanced_backup_alignment(page):
+    for width,device in ((2048,"desktop"),(390,"mobile")):
+        page.set_viewport_size({"width":width,"height":1050})
+        page.goto("http://ipsync.test/")
+        page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+        result=page.evaluate("""device => {
+          const settings=document.getElementById('settings');
+          for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==settings;
+          settings.dataset.settingPage='advanced';document.body.dataset.spacingActive='settingAdvanced';
+          const preferences=document.getElementById('systemPreferences'),backup=document.getElementById('advancedPanel');
+          const heading=(title,description,cls='')=>'<div class="systemPrefHeading '+cls+'"><div class="systemPrefIntro"><h3>'+title+'</h3><p class="muted">'+description+'</p></div><button class="secondary systemPrefFold">展开</button></div>';
+          preferences.hidden=backup.hidden=false;
+          preferences.innerHTML='<section class="panel systemPrefCard systemPrefCollapsed" id="help-category-reset">'+heading('恢复默认设置','恢复服务器共享的界面偏好。')+'<div class="systemPrefBody" hidden>设置</div></section>';
+          backup.classList.add('systemPrefCollapsed');backup.innerHTML=heading('配置备份与 JSON 编辑','导入、导出和原始配置管理。','systemPrefBackupHeading')+'<div class="systemPrefBackupBody" hidden>备份</div>';
+          const style=document.createElement('style');document.head.append(style);
+          const read=card=>{const rect=n=>n.getBoundingClientRect(),outer=rect(card),header=card.querySelector('.systemPrefHeading'),title=header.querySelector('h3'),desc=header.querySelector('p'),button=header.querySelector('button'),cs=getComputedStyle(title);return {titleX:rect(title).left-outer.left,titleY:rect(title).top-outer.top,descX:rect(desc).left-outer.left,descY:rect(desc).top-outer.top,buttonRight:outer.right-rect(button).right,buttonY:rect(button).top-outer.top,font:cs.fontSize,height:outer.height};};
+          const reset=preferences.firstElementChild,results=[];
+          for(const values of [{},{['spacing.'+device+'.settingAdvanced.cardPaddingX']:18,['spacing.'+device+'.settingAdvanced.headingPadY']:7}]){
+           style.textContent=spacingCSS(values,device,'settingAdvanced');
+           results.push({reset:read(reset),backup:read(backup)});
+          }
+          return results;
+        }""",device)
+        for pair in result:
+            for key in pair["reset"]:
+                if key=="font":
+                    assert pair["reset"][key]==pair["backup"][key],pair
+                else:
+                    assert abs(pair["reset"][key]-pair["backup"][key])<=0.5,(device,key,pair)
+    print("Advanced settings: restore defaults and backup headings have matching insets, typography and fold buttons")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -485,6 +517,7 @@ def main():
         check_quality_rank_fill(page)
         check_quality_toolbar_spacing(page)
         check_file_window_title_height(page)
+        check_advanced_backup_alignment(page)
         browser.close()
 
 if __name__=="__main__":

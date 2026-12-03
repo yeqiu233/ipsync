@@ -527,3 +527,16 @@ assert.ok(compactFileBars.includes('.fmWindow .fmTitleBar{padding-block:2px!impo
 assert.ok(compactFileBars.includes('.fmTitleBar .fmWindowControl{height:26px!important}'));
 assert.ok(f.spacingCSS({'spacing.desktop.filesView.headingMinHeight':38},'desktop','filesView').includes('.fmTitleBar{min-height:38px!important}'));
 assert.ok(!f.spacingCSS({},'mobile','filesView').includes('.fmTitleBar{min-height:32px!important}'));
+
+const advancedSpacing=f.spacingCSS({},'desktop','settingAdvanced');
+for(const [property,value] of [['padding-inline',12],['padding-block',10],['border-radius',9],['border-width',1]]){
+ assert.ok(advancedSpacing.includes('#systemPreferences .systemPrefCard{'+property+':'+value+'px!important}'));
+ assert.ok(advancedSpacing.includes('#advancedPanel{'+property+':'+value+'px!important}'));
+}
+for(const [property,value] of [['padding-inline',10],['padding-block',5]]){
+ assert.ok(advancedSpacing.includes('#systemPreferences .systemPrefHeading{'+property+':'+value+'px!important}'));
+ assert.ok(advancedSpacing.includes('#advancedPanel > .systemPrefBackupHeading{'+property+':'+value+'px!important}'));
+}
+const customAdvancedSpacing=f.spacingCSS({'spacing.desktop.settingAdvanced.cardPaddingX':18,'spacing.desktop.settingAdvanced.headingPadY':7},'desktop','settingAdvanced');
+assert.ok(customAdvancedSpacing.includes('#advancedPanel{padding-inline:18px!important}'));
+assert.ok(customAdvancedSpacing.includes('#advancedPanel > .systemPrefBackupHeading{padding-block:7px!important}'));

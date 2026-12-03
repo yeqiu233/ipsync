@@ -559,7 +559,12 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   };
   const spec=settingsTargets[scope];
   if(spec){const [frame,heading,card]=spec;applyFrame(frame,scope);applyHeading(frame+heading,scope);applyCard(frame+card,scope);}
-  if(scope==='settingAdvanced'){applyFrame(' #advancedPanel',scope);applyHeading(' #advancedPanel > .heading',scope);}
+  if(scope==='settingAdvanced'){
+   // Backup is a sibling settings card, not the outer module frame. Use the same
+   // card insets and actual fold heading as Restore Defaults and the other cards.
+   applyCard(' #advancedPanel',scope);
+   applyHeading(' #advancedPanel > .systemPrefBackupHeading',scope);
+  }
 
  }else if(scope==='logsView'){applyFrame(' .logManagement',scope);applyTableHead(' .logDataTable th',scope);px(' .logDataTable td','padding-inline','rowPadX');px(' .logDataTable td','padding-block','rowPadY');}
  // Geometry is scoped to the active main page, never dialogs.
