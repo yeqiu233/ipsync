@@ -206,13 +206,13 @@ def check_adaptive_task_rows(page):
         assert item["second"] == min(item["count"],25-item["count"]), item
         assert item["columns"] == 1 and item["cardDisplay"] == "grid", item
         assert item["firstOnSecond"] == "测试任务 "+str(item["count"]+1), item
-        assert abs(item["pagerBottom"]-1046) <= 1 and abs(item["secondPagerBottom"]-1046) <= 1, item
+        assert abs(item["pagerBottom"]-1047) <= 0.75 and abs(item["secondPagerBottom"]-1047) <= 0.75, item
         assert all(b>a for a,b in zip(item["positions"],item["positions"][1:])), item
     page.set_viewport_size({"width":2048,"height":650})
     page.wait_for_function("""() => Number(document.querySelector('#dnsTasks + .listPager select').value) < """+str(result[-1]["count"]))
     resized=page.evaluate("""() => {const root=document.querySelector('#dnsTasks'),p=root.nextElementSibling;return {capacity:Number(p.querySelector('select').value),bottom:p.getBoundingClientRect().bottom,visible:root.querySelectorAll('.task:not([hidden])').length};}""")
-    assert 0<resized["visible"]<=resized["capacity"]<result[-1]["count"] and abs(resized["bottom"]-646)<=1,resized
-    print("Sync and DNS: adaptive rows, pagination, resize, 4px footer", result, resized)
+    assert 0<resized["visible"]<=resized["capacity"]<result[-1]["count"] and abs(resized["bottom"]-647)<=0.75,resized
+    print("Sync and DNS: adaptive rows, pagination, resize, 3px footer", result, resized)
 
 
 def check_unified_task_rows(page):
@@ -245,7 +245,7 @@ def check_unified_task_rows(page):
         assert item["columns"] == 1 and item["display"] == "grid" and item["hidden"] == "none", item
         assert item["next"] == "任务 "+str(item["capacity"]+1),item
         assert item["secondCount"] == min(item["capacity"],30-item["capacity"]), item
-        assert abs(item["panelBottom"]-1046) <= 1,item
+        assert abs(item["panelBottom"]-1047) <= 0.75,item
     print("Unified archive, one-way and two-way horizontal results and independent adaptive pages",result)
 
 

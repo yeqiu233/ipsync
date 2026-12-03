@@ -147,11 +147,11 @@ function spacingBuiltinSnapshot(mode){
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
   for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
-   if(device==='desktop'&&mode==='compact')put(scope,{bottom:4,cardY:4,cardPaddingX:8,cardPaddingY:5,modulePadX:0,modulePadY:0});
+   if(device==='desktop'&&mode==='compact')put(scope,{bottom:3,cardY:4,cardPaddingX:8,cardPaddingY:5,modulePadX:0,modulePadY:0});
   }
   for(const scope of ['tasksView','dnsView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
-   if(device==='desktop'&&mode==='compact')put(scope,{bottom:4,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
+   if(device==='desktop'&&mode==='compact')put(scope,{bottom:3,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
   }
   for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','terminalSettings'])put(scope,{cardColumns:device==='mobile'?1:mode==='relaxed'?1:2,cardMinWidth:device==='mobile'?265:mode==='compact'?265:300});
  }

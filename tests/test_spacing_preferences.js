@@ -441,9 +441,18 @@ assert.deepEqual(taskMigrationChanges,[{'spacing.schemaVersion':4,'spacing.deskt
 assert.ok(allControls.spacingCSS({},'desktop','tasksView').includes('grid-template-columns:minmax(215px,1fr) minmax(0,3.2fr) 172px!important'));
 assert.ok(!allControls.spacingCSS({},'mobile','tasksView').includes('grid-template-columns:minmax(215px,1fr) minmax(0,3.2fr) 172px!important'));
 
-assert.equal(f.spacingResolved({},'desktop','tasksView','bottom').value,4);
-assert.equal(f.spacingResolved({},'desktop','dnsView','bottom').value,4);
+assert.equal(f.spacingResolved({},'desktop','tasksView','bottom').value,3);
+assert.equal(f.spacingResolved({},'desktop','dnsView','bottom').value,3);
 
-for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){assert.equal(f.spacingResolved({},'desktop',scope,'cardColumns').value,1);assert.equal(f.spacingResolved({},'desktop',scope,'bottom').value,4);assert.ok(f.spacingCSS({},'desktop',scope).includes('grid-template-columns:minmax(150px,1fr) minmax(0,2.4fr)'));}
+for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){assert.equal(f.spacingResolved({},'desktop',scope,'cardColumns').value,1);assert.equal(f.spacingResolved({},'desktop',scope,'bottom').value,3);assert.ok(f.spacingCSS({},'desktop',scope).includes('grid-template-columns:minmax(150px,1fr) minmax(0,2.4fr)'));}
 const unifiedMigrationChanges=[];migrationFns({'spacing.schemaVersion':3,'spacing.desktop.tasksView.cardColumns':2,'spacing.desktop.unifiedArchiveView.cardColumns':3,'spacing.desktop.unifiedOnewayView.cardColumns':2},unifiedMigrationChanges).spacingEnsureCompactDefault();
 assert.deepEqual(unifiedMigrationChanges,[{'spacing.schemaVersion':4,'spacing.desktop.unifiedArchiveView.cardColumns':1,'spacing.desktop.unifiedOnewayView.cardColumns':1}]);
+
+for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
+ assert.equal(f.spacingResolved({},'desktop',scope,'bottom').value,3);
+ assert.equal(f.spacingResolved({},'desktop',scope,'cardY').value,4);
+ assert.equal(f.spacingResolved({},'mobile',scope,'bottom').value,4);
+ assert.equal(f.spacingResolved({['spacing.desktop.'+scope+'.bottom']:9},'desktop',scope,'bottom').value,9);
+ assert.ok(f.spacingCSS({},'desktop',scope).includes('--layout-'+scope+'-bottom:3px'));
+}
+assert.equal(f.spacingResolved({},'desktop','overview','bottom').value,4);
