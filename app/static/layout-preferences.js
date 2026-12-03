@@ -463,6 +463,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   px(cardsSel,'min-height','taskCardMinHeight',owner);px(cardsSel,'border-radius','taskCardRadius',owner);px(cardsSel,'border-width','taskCardBorderWidth',owner);
   audit(owner,'cardHeight',selector(cardsSel),'height','box');const fixed=layoutValue('cardHeight',owner);
   if(fixed>0){rule(cardsSel,'height:'+fixed+'px!important;min-height:0!important;max-height:'+fixed+'px!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');rule(cardsSel+' > *','flex-shrink:0!important');}
+  else if(device==='desktop')rule(cardsSel,'height:var(--task-page-row-height,auto)!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');
   px(cardsSel+' .taskHead','min-height','taskHeadMinHeight',owner);px(cardsSel+' .taskHead','padding-inline','taskHeadPadX',owner);px(cardsSel+' .taskHead','padding-block','taskHeadPadY',owner);
   px(cardsSel+' .taskIdentity strong','font-size','taskHeadTitleSize',owner);px(cardsSel+' .taskIdentity small','font-size','taskHeadDescSize',owner);
   px(cardsSel+' .taskHead .actions','gap','taskHeadActionGap',owner);px(cardsSel+' .taskHead .actions button','height','taskHeadActionHeight',owner);px(cardsSel+' .taskHead .actions button','min-height','taskHeadActionHeight',owner);
@@ -542,6 +543,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  }else if(scope.startsWith('unified')){
   geometry(' > .unifiedPanel');grid(' .unifiedContent',' .unifiedContent > .unifiedCard',scope,300,10,{autoColumns:1});
   const count=layoutValue('cardColumns')||1;
+  if(device==='desktop')rule(' .unifiedContent > .unifiedCard','height:var(--task-page-row-height,auto)!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');
   if(device==='desktop'&&count===1){
    const card=' .unifiedContent > .unifiedCard';
    rule(card+':not([hidden])','display:grid!important;grid-template-columns:minmax(150px,1fr) minmax(0,2.4fr) minmax(0,1.5fr) minmax(190px,1.25fr)!important;align-items:center!important;gap:8px;min-width:0');
@@ -550,7 +552,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    rule(card+' .unifiedEndpoint','padding:4px 6px;gap:2px;font-size:12px;line-height:1.35');
    rule(card+' .unifiedCardStatus','display:grid;gap:3px;min-width:0;overflow-wrap:anywhere');
    rule(card+' .unifiedCardStatus p','margin:0!important;line-height:1.35');
-   rule(card+' .unifiedActions','display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;align-content:center');
+   rule(card+' .unifiedActions','display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;align-content:center');
    rule(card+' .unifiedActions button','min-width:0;min-height:26px;padding:3px 5px;font-size:11px;white-space:normal');
   }
  }else if(scope.startsWith('setting')){
@@ -596,42 +598,42 @@ function spacingMeasurements(doc,win,values,device,target,scope){
  });
  return found;
 }
-// Measure actual cards rather than assuming a particular resolution, DPI, or row height.
+// Fixed desktop page size, with row height derived from the remaining viewport.
 // The helper is shared by the console and its read-only preview.
 function taskPageViewport(root,win){
  const workspace=root.closest('.workspace'),main=root.closest('main');
  const scroll=(win.scrollY||0)+(workspace?.scrollTop||0);
- const bottom=Math.max(0,parseFloat(main?win.getComputedStyle(main).paddingBottom:'4')||0);
+ const bottom=Math.max(0,parseFloat(main?win.getComputedStyle(main).paddingBottom:'3')||0);
  // A unified result pager is inside a panel; reserve the panel's trailing border,
  // padding and margin as well so its outer edge also respects the page bottom.
  const panel=root.id==='unifiedContent'?root.closest('.unifiedPanel'):null,style=panel?win.getComputedStyle(panel):null;
  const trailing=style?['paddingBottom','borderBottomWidth','marginBottom'].reduce((sum,k)=>sum+(parseFloat(style[k])||0),0):0;
  return {scroll,limit:win.innerHeight-bottom-trailing};
 }
-function taskPageFit(root,pager,win){
- if(win.innerWidth<=900)return 6;
- if(!root.getClientRects().length||!pager?.getClientRects().length)return null;
- const rows=[...root.children].filter(n=>n.matches('.task,.unifiedCard'));
- if(!rows.length)return null;
- const hidden=rows.map(n=>n.hidden);
- // Restore hidden flags before returning; measurement runs synchronously without a painted intermediate state.
- for(const n of rows)n.hidden=false;
+function taskPageFit(root,pager,win){return win.innerWidth<=900?6:10;}
+function taskPageRowHeight(availableHeight,gap,columns=1){
+ const rows=Math.ceil(10/Math.max(1,columns));
+ // Keep controls usable on very short desktop windows; the page may scroll.
+ return Math.max(72,Math.floor((availableHeight-Math.max(0,gap)*(rows-1))/rows*100)/100);
+}
+function taskPageResizeRows(root,pager,win){
+ if(win.innerWidth<=900){root.style.removeProperty('--task-page-row-height');return;}
+ if(!root.getClientRects().length||!pager?.getClientRects().length)return;
  const cs=win.getComputedStyle(root),tracks=cs.gridTemplateColumns;
  const columns=tracks&&tracks!=='none'?Math.max(1,tracks.trim().split(/\s+/).length):1;
- const gap=Math.max(0,parseFloat(cs.rowGap)||0);
- const height=Math.max(...rows.map(n=>n.getBoundingClientRect().height));
- const {scroll,limit}=taskPageViewport(root,win);
+ const gap=Math.max(0,parseFloat(cs.rowGap)||0),{scroll,limit}=taskPageViewport(root,win);
  const top=root.getBoundingClientRect().top+scroll;
  const overhead=(parseFloat(cs.paddingTop)||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0)+pager.getBoundingClientRect().height;
- rows.forEach((n,i)=>n.hidden=hidden[i]);
- if(!height)return null;
- return Math.max(1,Math.floor((limit-top-overhead+gap+0.01)/(height+gap)))*columns;
+ const height=taskPageRowHeight(limit-top-overhead,gap,columns);
+ root.style.setProperty('--task-page-row-height',height+'px');
 }
 function taskPageFooter(root,pager,win){
  if(!pager)return;
  pager.style.removeProperty('margin-block-start');
- if(win.innerWidth<=900||!root.getClientRects().length||!pager.getClientRects().length)return;
+ if(win.innerWidth<=900){root.style.removeProperty('--task-page-row-height');return;}
+ if(!root.getClientRects().length||!pager.getClientRects().length)return;
  pager.style.setProperty('margin-block-start','0px','important');
+ taskPageResizeRows(root,pager,win);
  const {scroll,limit}=taskPageViewport(root,win);
  const extra=Math.max(0,limit-pager.getBoundingClientRect().bottom-scroll);
  pager.style.setProperty('margin-block-start',extra+'px','important');
