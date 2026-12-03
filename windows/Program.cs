@@ -341,7 +341,8 @@ sealed class NativeDialog : Form {
     static bool EnvValueValid(string value)=>value.Length>0&&value==value.Trim()&&!value.Any(char.IsControl)&&value[0]!='"'&&value[^1]!='"'&&value[0]!='\''&&value[^1]!='\'';
     static string? LoginError(string username,string password,string confirmation){
         if(!EnvValueValid(username)||username.Contains(':')||username.Length>128)return "请输入有效账号（不含冒号、首尾空格或引号，最多128字符）。";
-        if(!EnvValueValid(password)||password.EnumerateRunes().Count()<12||password.Length>512)return "密码至少12个字符，不能含控制字符、首尾空格或首尾引号。";
+        int passwordLength=0;foreach(var rune in password.EnumerateRunes())passwordLength++;
+        if(!EnvValueValid(password)||passwordLength<12||password.Length>512)return "密码至少12个字符，不能含控制字符、首尾空格或首尾引号。";
         if(password!=confirmation)return "两次输入的密码不一致。";
         return null;
     }

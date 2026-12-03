@@ -2132,11 +2132,11 @@ async function startConsole(){
  const navigationAtStart=viewRequest;
  // Preserve preferred initial layout if quick, but never wait indefinitely for optional preferences.
  await Promise.race([Promise.allSettled([displayPreferencesReady,uiWindowLayoutsReady]),new Promise(resolve=>setTimeout(resolve,2000))]);
+ await loadConsoleConfig();
  if(viewRequest===navigationAtStart){
   const pref=readSystemPreferences();let initial=pref.startView;const saved=normalizeView(sessionRead('activeView'));if(pref.rememberView&&Object.hasOwn(titles,saved))initial=saved;
   await view(initial).catch(fail);
  }
- await loadConsoleConfig();
 }
 refresh().catch(fail);logs().catch(fail);startConsole().catch(fail);
 function scheduleInterfaceRefresh(){setTimeout(()=>{if(!consoleConfigReady)loadConsoleConfig().catch(fail);refresh().catch(fail);if(!paused&&activeView==='logsView')logs().catch(fail);scheduleInterfaceRefresh();},readSystemPreferences().refreshSeconds*1000);}scheduleInterfaceRefresh();

@@ -8,7 +8,7 @@ function updateDisplay(s){
   return mismatch?['服务需修复','warn',s.current===s.latest?'程序已是最新；升级服务仍为旧版。':'宿主机升级服务仍为旧版。']:(states[s.phase]||['状态未知','neutral','暂时无法读取更新状态。']);
 }
 function showUpdateState(s){
-  systemUpdate=s;$('sidebarUpdateDot').hidden=s.phase!=='available'||s.latest===s.current;$('sidebarUpdate').title=s.phase==='available'?'发现新版本 V'+s.latest:'系统更新';
+  systemUpdate=s;const newer=['available','package_required'].includes(s.phase)&&s.latest!==s.current;$('sidebarUpdateDot').hidden=!newer;$('sidebarUpdate').title=newer?'发现新版本 V'+s.latest:'系统更新';
   const [label,tone,message]=updateDisplay(s);
   $('updateBadge').textContent=label;$('updateBadge').dataset.tone=tone;
   $('updateCurrent').textContent='V'+s.current;

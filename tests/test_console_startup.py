@@ -23,9 +23,12 @@ def main():
             with sync_playwright() as p:
                 browser=p.chromium.launch()
                 for stalled in (False,True):
-                    context=browser.new_context(viewport={'width':1320,'height':880},http_credentials={'username':'admin','password':'test-password-long'})
+                    context=browser.new_context(viewport={'width':1320,'height':880})
+                    login=context.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'})
+                    assert login.ok,login.status
                     page=context.new_page();errors=[]
                     page.on('pageerror',lambda exc:errors.append(str(exc)))
+                    page.on('console',lambda msg:errors.append(msg.text) if msg.type=='error' and msg.text.startswith('IP Sync:') else None)
                     if stalled:
                         page.route('**/api/ui-preferences',lambda route:route.abort('timedout'))
                     page.goto(url+'/',wait_until='domcontentloaded')
