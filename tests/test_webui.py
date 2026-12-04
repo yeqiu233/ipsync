@@ -215,3 +215,113 @@ class WebTests(unittest.TestCase):
         self.assertEqual(main.run_task(task,cfg,dav,gh,state,self.data),'unchanged')
         self.assertEqual(main.run_task(task,cfg,dav,gh,state,self.data,force=True),'synced')
         self.assertEqual(gh.write.call_count,2)
+
+
+class WorkbookAlignmentTests(unittest.TestCase):
+    """Real XLSX round trips exercise the shared local/WebDAV merge engine."""
+    def setUp(self):
+        import io
+        from datetime import date
+        from openpyxl import Workbook, load_workbook
+        from openpyxl.worksheet.table import Table
+        from openpyxl.styles import Font
+        import table_sync
+        self.tables = table_sync
+        self.day = date(2026, 12, 4)
+        self.load = lambda raw: load_workbook(io.BytesIO(raw))
+        self.task = dict(name='汇总列对齐', sync_type='local_table', table_mode='all',
+                         target='history.xlsx', target_sheet=0, create_if_missing=True)
+        wb = Workbook()
+        ws = wb.active
+        ws.append(['日期','IP 地址','国家','速度','旧备注'])
+        ws.append(['2026/12/03','1.1.1.1','美国',12.5,'保留'])
+        ws.append(['2026/12/03','8.8.8.8','旧地区',1.5,'旧数据'])
+        ws['E2'].font = Font(bold=True)
+        ws['D2'].number_format = '0.000'
+        ws.add_table(Table(displayName='History',ref='A1:E3'))
+        wb.create_sheet('其他')['A1'] = '保留'
+        out = io.BytesIO()
+        wb.save(out)
+        wb.close()
+        self.raw = out.getvalue()
+
+    def merge(self, labels, rows, task=None, raw=None):
+        payload, stats = self.tables.merge_workbook(
+            self.raw if raw is None else raw, task or self.task, labels, rows, self.day)
+        return self.load(payload), stats
+
+    def test_changed_column_is_appended_and_old_columns_retained(self):
+        labels = ['日期','IP 地址','国家','速度','新备注']
+        wb, stats = self.merge(labels, [['9.9.9.9','新加坡',88.5,'新数据']])
+        try:
+            ws = wb.active
+            self.assertEqual([c.value for c in ws[1]], ['日期','IP 地址','国家','速度','旧备注','新备注'])
+            self.assertEqual([c.value for c in ws[2]][1:], ['1.1.1.1','美国',12.5,'保留',None])
+            self.assertEqual([c.value for c in ws[4]][1:], ['9.9.9.9','新加坡',88.5,None,'新数据'])
+            self.assertTrue(ws['E2'].font.bold)
+            self.assertEqual(ws['D2'].number_format, '0.000')
+            self.assertEqual(ws.tables['History'].ref,'A1:F4')
+            self.assertEqual([c.name for c in ws.tables['History'].tableColumns], [c.value for c in ws[1]])
+            self.assertEqual(ws.auto_filter.ref,'A1:F4')
+            self.assertEqual(wb['其他']['A1'].value,'保留')
+            self.assertEqual(stats,dict(new_ips=1,total_ips=3,extracted=1,deduplicated=0))
+        finally:
+            wb.close()
+
+    def test_reordered_columns_multiple_new_columns_and_latest_ip_wins(self):
+        labels = ['日期','IP 地址','速度','新增A','国家','新增B']
+        task = dict(self.task, table_mode='custom',
+                    output_fields=[{'column':'B','decimals':2},{'column':'C'},
+                                   {'column':'D'},{'column':'E','decimals':1}])
+        wb, stats = self.merge(labels, [['8.8.8.8',42.25,'A','中国香港',9.5]],task)
+        try:
+            ws = wb.active
+            self.assertEqual([c.value for c in ws[1]], ['日期','IP 地址','国家','速度','旧备注','新增A','新增B'])
+            self.assertEqual([c.value for c in ws[3]][1:], ['8.8.8.8','中国香港',42.25,None,'A',9.5])
+            self.assertEqual(ws['D3'].number_format,'0.00')
+            self.assertEqual(ws['G3'].number_format,'0.0')
+            self.assertEqual(ws['C3'].number_format,'General')
+            self.assertEqual(stats,dict(new_ips=0,total_ips=2,extracted=1,deduplicated=1))
+            self.assertEqual(ws.tables['History'].ref,'A1:G3')
+        finally:
+            wb.close()
+
+    def test_repeated_batches_do_not_create_duplicate_columns(self):
+        import io
+        labels = ['日期','IP 地址','速度','国家','新备注']
+        wb, _ = self.merge(labels, [['9.9.9.9',20,'新加坡','第一次']])
+        out = io.BytesIO()
+        wb.save(out)
+        wb.close()
+        wb, stats = self.merge(labels, [['9.9.9.9',30,'新加坡','第二次']],raw=out.getvalue())
+        try:
+            ws = wb.active
+            self.assertEqual([c.value for c in ws[1]], ['日期','IP 地址','国家','速度','旧备注','新备注'])
+            self.assertEqual([c.value for c in ws[4]][1:], ['9.9.9.9','新加坡',30,None,'第二次'])
+            self.assertEqual(stats['deduplicated'],1)
+        finally:
+            wb.close()
+
+    def test_ambiguous_or_key_header_mismatch_rejected(self):
+        for labels in (['日期','其他列','国家'], ['日期','IP 地址','国家','国家']):
+            with self.subTest(labels=labels):
+                with self.assertRaisesRegex(main.SyncError,'表头'):
+                    self.merge(labels, [['9.9.9.9'] + [1]*(len(labels)-2)])
+
+    def test_local_write_preserves_original_column_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root/'local-tables'/'history.xlsx'
+            path.parent.mkdir()
+            path.write_bytes(self.raw)
+            dav = Mock()
+            dav.cfg = {'max_download_gb':1}
+            labels = ['日期','IP 地址','速度','国家','延迟']
+            stats = self.tables.write_local(dav,self.task,labels,[['9.9.9.9',18,'日本',60]],self.day,root)
+            wb = self.load(path.read_bytes())
+            try:
+                self.assertEqual([c.value for c in wb.active[1]], ['日期','IP 地址','国家','速度','旧备注','延迟'])
+                self.assertEqual([c.value for c in wb.active[4]][1:], ['9.9.9.9','日本',18,None,60])
+                self.assertEqual(stats['new_ips'],1)
+            finally:
+                wb.close()

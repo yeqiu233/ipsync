@@ -11,6 +11,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.worksheet.table import TableColumn
 
 import main as core
 
@@ -230,6 +231,27 @@ def snapshot_row(row):
     return [(c.value, copy(c._style), c.data_type, copy(c.comment), copy(c.hyperlink)) for c in row]
 
 
+def align_headers(existing, incoming):
+    """Keep the target schema stable; map incoming data by header, never by position."""
+    if len(existing) < 2 or len(incoming) < 2 or existing[:2] != incoming[:2] or existing[0] != '日期' or not existing[1]:
+        raise core.SyncError('目标表头日期列或 IP 列不一致，请核对前两列，未修改目标')
+    if existing == incoming:
+        # Preserve existing positional behavior for an unchanged schema.
+        return list(existing), list(range(len(incoming)))
+    if (not all(existing) or not all(incoming) or
+            len(set(existing)) != len(existing) or len(set(incoming)) != len(incoming)):
+        raise core.SyncError('目标或来源表头存在空列名或重复列名，无法安全自动对齐，未修改目标')
+    merged = list(existing)
+    positions = {label: i for i, label in enumerate(merged)}
+    for label in incoming[2:]:
+        if label not in positions:
+            positions[label] = len(merged)
+            merged.append(label)
+    if len(merged) > 16384:
+        raise core.SyncError('汇总表格追加新列后超过 XLSX 列数限制，未修改目标')
+    return merged, [positions[label] for label in incoming]
+
+
 def merge_workbook(raw, task, labels, rows, day):
     wb,ws = open_target(raw,task,labels)
     try:
@@ -237,29 +259,46 @@ def merge_workbook(raw, task, labels, rows, day):
             raise core.SyncError('目标工作表包含合并单元格，请使用普通汇总表格，未修改目标')
         if ws.protection.sheet:
             raise core.SyncError('目标工作表已保护，请解除保护后再同步')
-        width = len(labels)
         # A completely blank existing worksheet can be initialized, too.
         if raw is not None and not any(c.value is not None for row in ws.iter_rows() for c in row):
             for j,label in enumerate(labels,1):
                 c=ws.cell(1,j); c.value=label; c.data_type='s'
-        actual = [core.clean_cell(ws.cell(1,j).value) for j in range(1,width+1)]
-        if actual != labels or any(ws.cell(1,j).value is not None for j in range(width+1,ws.max_column+1)):
-            raise core.SyncError('目标表头与本次输出列不一致，请核对日期列、IP 列及列顺序，或选择新的汇总文件')
+        actual = [core.clean_cell(c.value) for c in ws[1]]
+        while actual and not actual[-1]:
+            actual.pop()
+        old_width = len(actual)
+        merged_labels, incoming_positions = align_headers(actual, list(labels))
+        width = len(merged_labels)
+        empty_cell = (None,None,None,None,None)
+        # Map custom output formats with the same column mapping as incoming values.
+        formats = {}
+        if task.get('table_mode','all')=='custom':
+            for i,(_,spec) in enumerate(core.output_spec(task)[0],2):
+                if 'decimals' in spec and not spec.get('prefix') and not spec.get('suffix'):
+                    formats[incoming_positions[i]+1] = '0'+('.'+'0'*spec['decimals'] if spec['decimals'] else '')
         # Only support plain tabular data, not formulas that would be invalidated by row movement.
         old = []
-        for row in ws.iter_rows(min_row=2,max_col=max(ws.max_column,width)):
+        for row in ws.iter_rows(min_row=2,max_col=max(ws.max_column,old_width)):
             if any(c.data_type=='f' for c in row):
                 raise core.SyncError('目标数据区含公式，为防止引用失效，未修改目标')
-            if any(c.value is not None for c in row[width:]):
-                raise core.SyncError('目标表格有超出配置列的数据，未修改目标')
-            cells = snapshot_row(row[:width])
+            if any(c.value is not None for c in row[old_width:]):
+                raise core.SyncError('目标表格有超出表头列的数据，未修改目标')
+            cells = snapshot_row(row[:old_width]) + [empty_cell]*(width-old_width)
             if task.get('remove_empty_lines',True) and not any(c[0] not in (None,'') for c in cells):
                 continue
             old.append(cells)
         before = {k for r in old if (k:=key_for(r[1][0])) is not None}
         # Retain rows without a valid IP, as in GitHub mode; exact invalid rows
         # from a repeated batch are not allowed to accumulate.
-        new = [[(v,None,'s' if isinstance(v,str) else None,None,None) for v in [day,*r]] for r in rows]
+        new = []
+        for row in rows:
+            incoming = [day,*row]
+            if len(incoming) != len(labels):
+                raise core.SyncError('来源数据列数与输出表头不一致，未修改目标')
+            cells = [empty_cell]*width
+            for position,v in zip(incoming_positions,incoming):
+                cells[position] = (v,None,'s' if isinstance(v,str) else None,None,None)
+            new.append(cells)
         all_rows = old+new
         seen, seen_invalid, retained = set(),set(),[]
         invalid_new = {tuple(c[0] for c in r) for r in new if key_for(r[1][0]) is None}
@@ -282,8 +321,21 @@ def merge_workbook(raw, task, labels, rows, day):
         # Existing Excel table objects must cover the same simple header/data block.
         for tab in ws.tables.values():
             x1,y1,x2,y2=range_boundaries(tab.ref)
-            if (x1,y1,x2)!=(1,1,width) or tab.totalsRowCount or tab.totalsRowShown:
+            if (x1,y1,x2)!=(1,1,old_width) or tab.totalsRowCount or tab.totalsRowShown:
                 raise core.SyncError('目标包含不兼容的 Excel 表对象，未修改目标')
+            if width > old_width:
+                if (len(tab.tableColumns) != old_width or
+                        [core.clean_cell(c.name) for c in tab.tableColumns] != actual or
+                        len({label.casefold() for label in merged_labels}) != width):
+                    raise core.SyncError('Excel 表对象的列名不兼容，无法安全追加新列，未修改目标')
+                next_id = max(c.id for c in tab.tableColumns)+1
+                for i,label in enumerate(merged_labels[old_width:],next_id):
+                    tab.tableColumns.append(TableColumn(id=i,name=label))
+        # Append headers only; never move or rename existing target columns.
+        for j,label in enumerate(merged_labels[old_width:],old_width+1):
+            c=ws.cell(1,j); c.value=label; c.data_type='s'
+            c._style=copy(ws.cell(1,old_width)._style)
+            ws.column_dimensions[get_column_letter(j)].width=min(32,max(13,len(label)*2+2))
         if ws.max_row>1:
             ws.delete_rows(2,ws.max_row-1)
         def center(c):
@@ -302,10 +354,8 @@ def merge_workbook(raw, task, labels, rows, day):
                 if comment: c.comment=comment
                 if link: c.hyperlink=link
                 if j==1 and isinstance(value,(date,datetime)): c.number_format=DATE_FORMAT
-                if style is None and j>=3 and task.get('table_mode','all')=='custom':
-                    spec=core.output_spec(task)[0][j-3][1]
-                    if 'decimals' in spec and not spec.get('prefix') and not spec.get('suffix'):
-                        c.number_format='0'+('.'+'0'*spec['decimals'] if spec['decimals'] else '')
+                if style is None and j in formats:
+                    c.number_format=formats[j]
                 center(c)
         ref=f'A1:{get_column_letter(width)}{len(retained)+1}'
         ws.auto_filter.ref=ref
@@ -313,6 +363,8 @@ def merge_workbook(raw, task, labels, rows, day):
             tab.ref=ref
             if tab.autoFilter is not None: tab.autoFilter.ref=ref
         out=io.BytesIO(); wb.save(out)
+        if actual != list(labels):
+            core.LOG.info('[%s] 汇总列已按目标表头对齐，追加 %d 列，保留目标原列 %d 列',task['name'],width-old_width,old_width)
         core.LOG.info('[%s] 汇总表格原有 %d 行，本次 %d 行，去重 %d 行，新增 IP %d 个，总 IP %d 个',task['name'],len(old),len(rows),removed,len(seen-before),len(seen))
         return out.getvalue(), {'new_ips':len(seen-before),'total_ips':len(seen),'extracted':len(rows),'deduplicated':removed}
     finally:
