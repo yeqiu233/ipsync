@@ -3272,3 +3272,15 @@ button.taskErrorBadge{min-height:0;line-height:inherit;box-shadow:none;cursor:po
  #fmStorageHost .fmInlineGithub{flex-wrap:wrap}
  #fmStorageHost .fmInlineGithub select{max-width:150px}
 }
+/* Resizable connection picker: fixed search/footer, independently scrolling results. */
+#fmStorageHost .fmConnectionPickerMenu{box-sizing:border-box;min-height:0}
+#fmStorageHost .fmConnectionSearchRow{flex:none;min-width:0}
+#fmStorageHost .fmConnectionSections{flex:1 1 auto;min-height:0;overscroll-behavior:contain;overflow-x:hidden}
+#fmStorageHost .fmConnectionResizeBar{flex:none;display:flex;align-items:center;gap:8px;min-height:32px;padding:0 4px 0 10px;border-top:1px solid var(--line);background:var(--surface2);color:var(--muted);font-size:calc(11px * var(--system-font-scale,1))}
+#fmStorageHost .fmConnectionResizeBar>span{flex:1;min-width:0}
+#fmStorageHost .fmConnectionResizeReset{flex:none;min-height:25px;padding:2px 6px;border:0;border-radius:5px;background:transparent;color:var(--accent);font-size:inherit}
+#fmStorageHost .fmConnectionResizeGrip{display:grid;place-items:center;flex:none;width:32px;height:30px;padding:4px;border:0;border-radius:5px;background:transparent;color:var(--muted);cursor:nwse-resize;touch-action:none}
+#fmStorageHost .fmConnectionResizeGrip:hover,#fmStorageHost .fmConnectionResizeReset:hover{background:var(--soft);color:var(--accent)}
+#fmStorageHost .fmConnectionResizeGrip svg{width:19px;height:19px}
+#fmStorageHost .fmPickerResizing{user-select:none}
+@media(pointer:coarse){#fmStorageHost .fmConnectionResizeGrip{width:40px;height:38px}}

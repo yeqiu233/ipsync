@@ -77,7 +77,7 @@ try:
               if (action === 'connections') data = {
                 webdav:[{id:'default',label:'默认 WebDAV'},{id:'backup',label:'备用 WebDAV'}],
                 github:[{id:'gh-main',label:'GitHub 账户',owner:'demo',repo:'ipsync',branch:'main'}],
-                server:[{id:'home',label:'家中服务器'},{id:'office',label:'办公室服务器'}]
+                server:[{id:'home',label:'家中服务器'},{id:'office',label:'办公室服务器'},...Array.from({length:20},(_,i)=>({id:'test-'+i,label:'测试服务器 '+i}))]
               };
               else if (action === 'repos') data = {repositories:[{owner:'demo',name:'ipsync',default_branch:'main'}]};
               else if (action === 'branches') data = {branches:[{name:'main'}]};
@@ -122,6 +122,32 @@ try:
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.profile_id === 'home'")
 
         assert page.locator("#fmManageConnections").is_enabled()
+        page.locator("#fmConnectionPickerToggle").click()
+        menu = page.locator("#fmConnectionPickerMenu")
+        grip = page.locator("#fmConnectionResizeGrip")
+        before = menu.bounding_box()
+        list_before = page.locator("#fmConnectionSections").bounding_box()["height"]
+        r = grip.bounding_box()
+        page.mouse.move(r["x"]+r["width"]/2, r["y"]+r["height"]/2)
+        page.mouse.down()
+        page.mouse.move(r["x"]+r["width"]/2+130, r["y"]+r["height"]/2+150, steps=10)
+        page.mouse.up()
+        after = menu.bounding_box()
+        assert after["width"] >= before["width"]+100, (before,after)
+        assert after["height"] >= before["height"]+100, (before,after)
+        assert page.locator("#fmConnectionSections").bounding_box()["height"] >= list_before+90
+        assert page.locator("#fmConnectionSearch").is_visible()
+        assert after["y"]+after["height"] <= 900, after
+        page.locator("#fmConnectionPickerToggle").click()
+        page.locator("#fmConnectionPickerToggle").click()
+        reopened = menu.bounding_box()
+        assert abs(reopened["width"]-after["width"])<=1 and abs(reopened["height"]-after["height"])<=1, (after,reopened)
+        grip.focus()
+        grip.press("ArrowLeft")
+        assert menu.bounding_box()["width"] < reopened["width"]
+        page.locator("#fmConnectionResizeReset").click()
+        assert abs(menu.bounding_box()["width"]-before["width"])<=1
+        page.locator("#fmConnectionPickerToggle").click()
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_function("!document.getElementById('fmStorageHost').hidden")
         page.locator("#fmConnectionPickerToggle").click()

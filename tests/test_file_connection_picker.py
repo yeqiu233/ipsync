@@ -18,6 +18,8 @@ class FileConnectionPickerTests(unittest.TestCase):
             'id="fmConnectionRecent"',
             'id="fmConnectionList"',
             'id="fmManageConnections"',
+            'id="fmConnectionResizeGrip"',
+            'id="fmConnectionResizeReset"',
         ):
             with self.subTest(token=token):
                 self.assertIn(token, html)
@@ -45,6 +47,8 @@ class FileConnectionPickerTests(unittest.TestCase):
         self.assertIn("@media(max-width:680px){\n #fmStorageHost .fmStoragePanel", css)
         self.assertIn("grid-template-columns:repeat(3,minmax(0,1fr))", css)
         self.assertIn("width:min(360px,calc(100vw - 24px))", css)
+        self.assertIn("touch-action:none", css)
+        self.assertIn(".fmConnectionSections{flex:1 1 auto", css)
 
 
 if __name__ == "__main__":
