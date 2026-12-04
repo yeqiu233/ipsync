@@ -122,6 +122,38 @@ class HeaderMatchingTests(unittest.TestCase):
                     quality_summary.resolve_table_layout(ws,layout)
             finally:wb.close()
 
+    def test_webdav_table_custom_output_matches_reordered_headers(self):
+        task=dict(self.task,sync_type='webdav_table',source='/source.csv',target='/summary.xlsx',
+                  start_row=2,table_mode='custom',ip_column='表头:IP 地址|IP Address',
+                  output_fields=[
+                    {'column':'表头:国家/地区|Country'},
+                    {'column':'表头:TCP延迟(ms)'},
+                  ])
+        table_sync.validate(task,{'url':'https://dav.example.com/dav'})
+        raw='TCP 延迟（ms）,Country,IP Address\n35,德国,1.1.1.1\n'.encode()
+        labels,rows=table_sync.extract_batch(raw,task)
+        self.assertEqual(labels,['日期','IP 地址','国家/地区','TCP延迟(ms)'])
+        self.assertEqual(rows,[['1.1.1.1','德国',35]])
+
+    def test_webdav_table_all_columns_resolves_ip_header_after_reordering(self):
+        task=dict(self.task,sync_type='webdav_table',source='/source.csv',target='/summary.xlsx',
+                  start_row=2,table_mode='all',ip_column='表头:IP 地址')
+        raw='日期,网速,IP 地址,国家\n2026-12-04,100,1.1.1.1,德国\n'.encode()
+        labels,rows=table_sync.extract_batch(raw,task)
+        self.assertEqual(labels,['日期','IP 地址','日期','网速','国家'])
+        self.assertEqual(rows,[['1.1.1.1','2026-12-04',100,'德国']])
+
+    def test_webdav_table_missing_or_duplicate_headers_stop_before_output(self):
+        task=dict(self.task,sync_type='webdav_table',source='/source.csv',target='/summary.xlsx',
+                  start_row=2,table_mode='custom',ip_column='表头:IP 地址',
+                  output_fields=[{'column':'表头:国家/地区'}])
+        for raw,reason in [
+            ('IP 地址,其他列\n1.1.1.1,德国\n','列名缺失'),
+            ('IP 地址,国家/地区,国家/地区\n1.1.1.1,德国,DE\n','列名重复'),
+        ]:
+            with self.subTest(reason=reason),self.assertRaisesRegex(core.SyncError,reason):
+                table_sync.extract_batch(raw.encode(),task)
+
 
 if __name__=='__main__':
     unittest.main()

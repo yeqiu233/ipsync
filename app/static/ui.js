@@ -580,7 +580,7 @@ function outputDialog(task){
  mode.onchange=()=>{if(table)draft.table_mode=mode.value;draw();sample.update();};
  const modeLabel=el('label',undefined,'field');modeLabel.append(title('输出方式','⌘'),mode);modeBox.append(modeLabel);
  const ip=editorField('IP 列匹配','text',draft.ip_column??'A');ip.w.firstElementChild.replaceWith(title('IP 列匹配','◎'));ip.i.placeholder='表头:IP 地址 或 A';ip.i.setAttribute('list',columnList.id);
- ip.w.append(el('small','推荐选择表头；多个别名用 | 分隔，单独列号保持固定位置。','muted'));ipBox.append(ip.w);
+ ip.w.append(el('small','GitHub 文本同步、本地表格汇总和 WebDAV 表格汇总均支持智能匹配；多个别名用 | 分隔。','muted'));ipBox.append(ip.w);
  ip.i.oninput=()=>{const v=ip.i.value.trim();if(v===(draft.ip_column??'A'))return;draft.ip_column=v;sample.reset();drawPreview();};
  config.append(modeBox,ipBox);fieldCard.append(config);
  const fieldGrid=el('div',undefined,'outputFieldGrid'),header=el('div',undefined,'outputFieldHeader');for(const s of ['#','列号 / 表头','前缀','后缀','小数位','操作'])header.append(el('span',s));fieldGrid.append(header,rows);fieldCard.append(fieldGrid,columnList);
