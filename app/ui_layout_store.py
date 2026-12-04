@@ -249,7 +249,7 @@ _SYSTEM_CHOICES = {
     "gap": ("default", "compact", "relaxed"),
     "radius": (0, 6, 10, 14, 18),
     "navWidth": (0, 218, 240, 260, 280, 300),
-    "pageSize": (5, 10, 20, 50, 100),
+    "pageSize": (5, 10, 15, 20, 50, 100),
     "refreshSeconds": (3, 5, 10, 15, 30, 60),
     "unifiedRefreshSeconds": (3, 5, 10, 15, 30, 60),
     "startView": ("overview", "tasksView", "dnsView", "filesView", "terminalView",
@@ -575,7 +575,9 @@ def validate_display_preferences(values):
         raise ValueError("界面偏好格式无效")
     clean = {}
     for key, value in values.items():
-        if key in _SYSTEM_CHOICES:
+        if key == "pageSize":
+            valid = type(value) is int and 1 <= value <= 1000
+        elif key in _SYSTEM_CHOICES:
             valid = type(value) in (str, int) and value in _SYSTEM_CHOICES[key]
         elif key in _SYSTEM_BOOL:
             valid = type(value) is bool
@@ -592,14 +594,14 @@ def validate_display_preferences(values):
         elif key == "navFloatPosition":
             valid = isinstance(value, dict) and set(value) == {"x", "y"} and all(_number(v) and abs(v) <= 16000 for v in value.values())
         elif key == "quality.detailPageSize":
-            valid = type(value) is int and value in (5, 10, 20, 50, 100)
+            valid = type(value) is int and 1 <= value <= 1000
         elif isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,180}\.sort", key):
             valid = isinstance(value, dict) and set(value) == {"sort", "asc"} and isinstance(value["sort"], str) and len(value["sort"]) <= 100 and type(value["asc"]) is bool
         elif isinstance(key, str) and re.fullmatch(r"fm\.[A-Za-z0-9._-]{1,180}\.expanded", key):
             valid = type(value) is bool
         elif isinstance(key, str) and _DISPLAY_KEY.fullmatch(key):
             if key.startswith("pageSize."):
-                valid = type(value) is int and value in _SYSTEM_CHOICES["pageSize"]
+                valid = type(value) is int and 1 <= value <= 1000
             elif key.startswith("page."):
                 valid = type(value) is int and 1 <= value <= 1000000
             elif key.startswith("textarea."):

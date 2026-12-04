@@ -32,6 +32,48 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.get('/ui.js').status_code,200)
         self.assertEqual(self.get('/../main.py').status_code,404)
         self.assertEqual(requests.post(self.url+'/api/run',auth=self.auth,json={},timeout=5).status_code,403)
+    def test_current_backend_account_rotation(self):
+        path='/api/account'
+        self.assertEqual(requests.get(self.url+path,timeout=5).status_code,401)
+        self.assertEqual(self.get(path).json(),{'username':'admin','managed':False})
+        with requests.Session() as client, requests.Session() as other:
+            for session in (client,other):
+                r=session.post(self.url+'/api/login',headers=self.headers,json={'username':'admin','password':'test-password-long'},timeout=5)
+                self.assertEqual(r.status_code,200,r.text)
+            payload={'action':'change','current_password':'test-password-long','username':'new-admin','password':'new-password-long','confirmation':'new-password-long'}
+            self.assertEqual(self.post(path,payload).status_code,403)
+            self.assertEqual(client.post(self.url+path,json=payload,timeout=5).status_code,403)
+            self.assertEqual(client.post(self.url+path,headers=self.headers,json={**payload,'current_password':'wrong'},timeout=5).status_code,403)
+            self.assertFalse((self.data/'web-account.json').exists())
+            r=client.post(self.url+path,headers=self.headers,json={'action':'verify','current_password':'test-password-long'},timeout=5)
+            self.assertEqual(r.json(),{'verified':True,'username':'admin'})
+            r=client.post(self.url+path,headers=self.headers,json=payload,timeout=5)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertTrue(r.json()['relogin'])
+            self.assertEqual(other.get(self.url+path,timeout=5).status_code,401)
+            self.assertEqual(self.get(path).status_code,401)
+            record=(self.data/'web-account.json').read_text(encoding='utf-8')
+            self.assertNotIn('new-password-long',record)
+            self.assertNotIn('test-password-long',record)
+            self.assertEqual(client.post(self.url+'/api/login',headers=self.headers,json={'username':'new-admin','password':'new-password-long'},timeout=5).status_code,200)
+            self.assertEqual(client.get(self.url+path,timeout=5).json(),{'username':'new-admin','managed':True})
+            server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.console,'admin','test-password-long'))
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                url='http://127.0.0.1:'+str(server.server_port)
+                self.assertEqual(requests.get(url+path,auth=self.auth,timeout=5).status_code,401)
+                self.assertEqual(requests.get(url+path,auth=('new-admin','new-password-long'),timeout=5).status_code,200)
+            finally:
+                server.shutdown();server.server_close();thread.join()
+            r=client.post(self.url+path,headers=self.headers,json={'action':'change','current_password':'new-password-long','username':'renamed-admin','password':'','confirmation':''},timeout=5)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(client.post(self.url+'/api/login',headers=self.headers,json={'username':'renamed-admin','password':'new-password-long'},timeout=5).status_code,200)
+    def test_custom_page_sizes(self):
+        for value in (15,37,1000):
+            r=self.post('/api/ui-preferences',{'action':'save','changes':{'pageSize':value,'pageSize.tasks':value,'quality.detailPageSize':value}})
+            self.assertEqual(r.status_code,200,r.text)
+        for value in (0,1001,1.5,True,'15'):
+            self.assertEqual(self.post('/api/ui-preferences',{'action':'save','changes':{'pageSize':value}}).status_code,400)
     def test_instance_registry_persistent_and_revision(self):
         self.assertEqual(requests.get(self.url+'/api/instances',timeout=5).status_code,401)
         initial=self.get('/api/instances').json()

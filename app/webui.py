@@ -1438,12 +1438,58 @@ class Console:
 
 def make_handler(console, username, password):
     expected = ('Basic ' + base64.b64encode((username + ':' + password).encode()).decode()).encode()
+    account_path = Path(console.data)/'web-account.json'
+    account = None
+    try:
+        raw_account = json.loads(account_path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        pass
+    else:
+        if (not isinstance(raw_account,dict) or raw_account.get('version') != 1
+                or not isinstance(raw_account.get('username'),str)
+                or not 1 <= len(raw_account['username']) <= 128 or ':' in raw_account['username']
+                or not all(isinstance(raw_account.get(k),str) and re.fullmatch(r'[0-9a-f]{'+str(n)+r'}',raw_account[k])
+                           for k,n in (('salt',32),('hash',64),('session_secret',64)))):
+            raise ValueError('登录账号文件格式无效，请从可信备份恢复')
+        account = raw_account
+    def account_name():
+        return account['username'] if account else username
+    def account_matches(user,pwd):
+        if not isinstance(user,str) or not isinstance(pwd,str) or len(user)>1024 or len(pwd)>8192:
+            return False
+        try:
+            correct_user=hmac.compare_digest(user.encode(),account_name().encode())
+            if account is None:
+                correct_password=hmac.compare_digest(pwd.encode(),password.encode())
+            else:
+                digest=hashlib.pbkdf2_hmac('sha256',pwd.encode(),bytes.fromhex(account['salt']),600000)
+                correct_password=hmac.compare_digest(digest,bytes.fromhex(account['hash']))
+            return correct_user & correct_password
+        except UnicodeError:
+            return False
+    def save_account(user,pwd):
+        salt=secrets.token_bytes(16)
+        record={'version':1,'username':user,'salt':salt.hex(),
+                'hash':hashlib.pbkdf2_hmac('sha256',pwd.encode(),salt,600000).hex(),
+                'session_secret':secrets.token_hex(32)}
+        with tempfile.NamedTemporaryFile(dir=account_path.parent,mode='w',encoding='utf-8',delete=False) as f:
+            temp=Path(f.name)
+            try:
+                json.dump(record,f,ensure_ascii=False);f.flush();os.fsync(f.fileno())
+            except Exception:
+                f.close();temp.unlink(missing_ok=True);raise
+        try:
+            os.chmod(temp,0o600);os.replace(temp,account_path)
+        finally:
+            temp.unlink(missing_ok=True)
+        return record
     session_path = Path(console.data)/'web-sessions.json'
     window_layouts = ui_layout_store.WindowLayoutStore(Path(console.data)/'ui-window-layouts.json')
     help_settings = ui_layout_store.HelpSettingsStore(Path(console.data)/'ui-help-settings.json')
     display_preferences = ui_layout_store.DisplayPreferencesStore(Path(console.data)/'ui-display-preferences.json')
     def session_key(token):
-        return hmac.new(expected, token.encode(), hashlib.sha256).hexdigest() if token else ''
+        key=bytes.fromhex(account['session_secret']) if account else expected
+        return hmac.new(key, token.encode(), hashlib.sha256).hexdigest() if token else ''
     try:
         with session_path.open('rb') as f: raw_sessions=json.loads(f.read(65536))
         sessions={k:v for k,v in raw_sessions.items() if re.fullmatch(r'[0-9a-f]{64}',k) and isinstance(v,(int,float)) and time.time()<v<=time.time()+86400} if isinstance(raw_sessions,dict) else {}
@@ -1470,7 +1516,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.13.84'
+        server_version = 'SyncConsole/1.13.85'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1512,9 +1558,22 @@ def make_handler(console, username, password):
                 return session_key(jar['ipsync_session'].value) if 'ipsync_session' in jar else ''
             except Exception: return ''
         def authenticated(self):
-            if hmac.compare_digest(self.headers.get('Authorization','').encode(), expected): return True
             with session_lock:
-                return sessions.get(self.session_id(),0)>time.time()
+                if sessions.get(self.session_id(),0)>time.time(): return True
+                auth=self.headers.get('Authorization','')
+                if account is None:
+                    return hmac.compare_digest(auth.encode(),expected)
+                if auth.startswith('Basic ') and len(auth)<=16000:
+                    try:
+                        user,pwd=base64.b64decode(auth[6:],validate=True).decode().split(':',1)
+                    except (ValueError,UnicodeError):
+                        return False
+                    now=time.monotonic();failures[:]=[x for x in failures if x>now-60]
+                    if len(failures)>=20:return False
+                    valid=account_matches(user,pwd)
+                    if not valid:failures.append(now)
+                    return valid
+                return False
         def authorized(self):
             if not self.authenticated():
                 self.send(401, {'error':'登录已失效，请重新登录'}); return False
@@ -1531,7 +1590,7 @@ def make_handler(console, username, password):
                 t=time.monotonic();failures[:]=[x for x in failures if x>t-60]
                 if len(failures)>=20:
                     self.send(429,{'error':'尝试次数过多，请稍后重试'});return
-                valid=hmac.compare_digest(user.encode(),username.encode()) & hmac.compare_digest(pwd.encode(),password.encode())
+                valid=account_matches(user,pwd)
                 if not valid:
                     failures.append(t);self.send(401,{'error':'用户名或密码错误'});return
                 for k,v in list(sessions.items()):
@@ -1543,6 +1602,52 @@ def make_handler(console, username, password):
                 except OSError:
                     sessions.pop(session_key(token),None);self.send(500,{'error':'无法保存登录会话，请检查数据目录权限'});return
             self.send(200,{'ok':True},cookie=self.cookie(token,86400))
+        def manage_account(self,obj):
+            nonlocal account
+            action=obj.get('action')
+            if action not in ('verify','change'):
+                self.send(400,{'error':'账号操作无效'});return
+            current=obj.get('current_password')
+            if not isinstance(current,str) or not 1<=len(current)<=8192:
+                self.send(400,{'error':'请输入当前登录密码'});return
+            if action=='change':
+                user,pwd,confirmation=obj.get('username'),obj.get('password'),obj.get('confirmation')
+                if (not isinstance(user,str) or not 1<=len(user)<=128 or user!=user.strip()
+                        or ':' in user or any(ord(c)<32 or ord(c)==127 for c in user)):
+                    self.send(400,{'error':'账号格式无效（1至128字符，不含冒号和控制字符）'});return
+                if pwd==confirmation=='':pwd=confirmation=current
+                if (not isinstance(pwd,str) or not 12<=len(pwd)<=512 or pwd!=pwd.strip()
+                        or any(ord(c)<32 or ord(c)==127 for c in pwd) or pwd!=confirmation):
+                    self.send(400,{'error':'新密码须为12至512字符，两次输入一致且不能含控制字符或首尾空格'});return
+                try:user.encode();pwd.encode()
+                except UnicodeError:self.send(400,{'error':'账号或密码编码无效'});return
+            with session_lock:
+                # Only a currently valid browser session may manage credentials.
+                sid=self.session_id()
+                if not sid or sessions.get(sid,0)<=time.time():
+                    self.send(403,{'error':'请使用网页登录后再管理账号'});return
+                now=time.monotonic();failures[:]=[x for x in failures if x>now-60]
+                if len(failures)>=20:
+                    self.send(429,{'error':'尝试次数过多，请稍后重试'});return
+                if not account_matches(account_name(),current):
+                    failures.append(now);self.send(403,{'error':'当前密码不正确'});return
+                if action=='verify':
+                    self.send(200,{'verified':True,'username':account_name()});return
+                try:
+                    record=save_account(user,pwd)
+                except OSError:
+                    self.send(500,{'error':'账号保存失败，原账号保持不变，请检查数据目录权限'});return
+                old_sessions=list(sessions)
+                account=record;sessions.clear()
+                # The rotated session secret invalidates old cookies even if the session-file cleanup fails.
+                try:persist_sessions()
+                except OSError:pass
+            for sid in old_sessions:
+                try:terminals.revoke(sid)
+                except Exception:pass
+            with media_lock:
+                media_links.clear()
+            self.send(200,{'ok':True,'username':user,'relogin':True},cookie=self.cookie('',0))
         def serve_media(self,query,head=False,frozen_cfg=None):
             started=False
             try:
@@ -1751,6 +1856,8 @@ def make_handler(console, username, password):
                 elif path == '/api/system-update': self.send(200, update_manager.state(console.data))
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary())
                 elif path == '/api/instances': self.send(200, instance_registry(console))
+                elif path == '/api/account':
+                    with session_lock:self.send(200,{'username':account_name(),'managed':account is not None})
                 elif path == '/api/config': self.send(200, console.config())
                 elif path == '/api/logs': self.send(200, {'text':console.logs()})
                 else: self.send(404, {'error':'Not found'})
@@ -1781,7 +1888,7 @@ def make_handler(console, username, password):
                 self.send(403, {'error':'请求来源校验失败'}); return
             try:
                 size = int(self.headers.get('Content-Length','0'))
-                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 2*1024*1024 if path=='/api/ui-preferences' else 16*1024 if path=='/api/login' else MAX_BODY)): raise core.SyncError('请求大小无效')
+                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 2*1024*1024 if path=='/api/ui-preferences' else 16*1024 if path in ('/api/login','/api/account') else MAX_BODY)): raise core.SyncError('请求大小无效')
                 if path in ('/api/storage/files','/api/editors','/api/files/manage'):
                     core.check_file_memory(size,multiplier=3)
                 obj = json.loads(self.rfile.read(size))
@@ -1814,6 +1921,7 @@ def make_handler(console, username, password):
                     try:self.send(202, update_manager.request(console.data,obj))
                     except ValueError as exc:raise core.SyncError(str(exc)) from exc
                 elif path == '/api/quality-summary': self.send(200, console.quality_summary(obj))
+                elif path == '/api/account': self.manage_account(obj)
                 elif path == '/api/credentials': self.send(200, console.credentials(obj))
                 elif path == '/api/github/token': self.send(200, console.save_token(obj))
                 elif path == '/api/dns/discover': self.send(200, console.dns_discover(obj))

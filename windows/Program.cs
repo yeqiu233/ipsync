@@ -36,14 +36,21 @@ sealed class Desktop : Form {
         Text="IP Sync";Width=1320;Height=880;MinimumSize=new Size(850,580);
         Directory.CreateDirectory(data);LoadTrust();
         Controls.Add(view);Controls.Add(status);status.BringToFront();
-        var menu=new ContextMenuStrip();
-        menu.Items.Add("打开 IP Sync",null,(_,_)=>ShowWindow());
-        menu.Items.Add("打开数据目录",null,(_,_)=>Process.Start(new ProcessStartInfo(data){UseShellExecute=true}));
-        menu.Items.Add("查看本地账号密码",null,(_,_)=>ShowCredentials());
-        menu.Items.Add("更新令牌设置",null,(_,_)=>ConfigureToken());
-        menu.Items.Add("重新加载界面",null,(_,_)=>{ShowWindow();view.CoreWebView2?.Reload();});
-        menu.Items.Add("退出",null,(_,_)=>{exiting=true;Close();});
-        menu.Items.Add("返回本地后端",null,(_,_)=>{if(view.CoreWebView2!=null&&File.Exists(ready)){try{using var doc=JsonDocument.Parse(File.ReadAllText(ready));view.Source=new Uri("http://127.0.0.1:"+doc.RootElement.GetProperty("port").GetInt32()+"/");ShowWindow();}catch{}}});
+        var menu=new ContextMenuStrip{ShowImageMargin=false,ShowCheckMargin=false,Padding=new Padding(5),Font=new Font("Microsoft YaHei UI",10F),BackColor=SystemColors.Window,ForeColor=SystemColors.WindowText};
+        if(!SystemInformation.HighContrast)menu.Renderer=new ModernTrayRenderer();
+        void Item(string title,Action action){
+            var item=new ToolStripMenuItem(title){Padding=new Padding(12,5,18,5),Margin=new Padding(2,1,2,1)};
+            item.Click+=(_,_)=>action();menu.Items.Add(item);
+        }
+        Item("打开 IP Sync",ShowWindow);
+        Item("返回本地后端",()=>{if(view.CoreWebView2!=null&&File.Exists(ready)){try{using var doc=JsonDocument.Parse(File.ReadAllText(ready));view.Source=new Uri("http://127.0.0.1:"+doc.RootElement.GetProperty("port").GetInt32()+"/");ShowWindow();}catch{}}});
+        Item("打开数据目录",()=>Process.Start(new ProcessStartInfo(data){UseShellExecute=true}));
+        menu.Items.Add(new ToolStripSeparator());
+        Item("查看账号密码",()=>_ = ShowCredentials());
+        Item("更新令牌设置",ConfigureToken);
+        Item("重新加载界面",()=>{ShowWindow();view.CoreWebView2?.Reload();});
+        menu.Items.Add(new ToolStripSeparator());
+        Item("退出",()=>{exiting=true;Close();});
         tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
         Shown+=async(_,_)=>await StartAsync();
         FormClosing+=Closing;
@@ -72,22 +79,40 @@ sealed class Desktop : Form {
         if(dialog.Open(this)==DialogResult.OK)
             tray.ShowBalloonTip(1500,"IP Sync",dialog.Input!.Text.Trim().Length==0?"已恢复公开访问。":"更新令牌设置已保存。",ToolTipIcon.Info);
     }
-    // Match the supervisor's .env parser. Read credentials only in the native process,
-    // never through WebView messages or an unauthenticated HTTP endpoint.
-    void ShowCredentials(){
+    // The active, trusted WebView origin owns the account. Never read or send a local
+    // bootstrap password to a remote backend or obtain passwords through a host object.
+    async Task ShowCredentials(){
         try{
-            string username="admin",password="";
-            foreach(var line in File.ReadLines(Path.Combine(root,".env"),Encoding.UTF8)){
-                if(line.TrimStart().StartsWith("#"))continue;
-                int split=line.IndexOf('=');if(split<0)continue;
-                string key=line[..split].Trim(),value=line[(split+1)..].Trim().Trim('"').Trim('\'');
-                if(key=="WEBUI_USERNAME")username=value;
-                if(key=="WEBUI_PASSWORD")password=value;
+            var source=view.Source;
+            string? origin=source?.GetLeftPart(UriPartial.Authority);
+            if(view.CoreWebView2!=null&&origin!=null&&allowedBackends.Contains(origin)){
+                ShowWindow();
+                var opened=await view.CoreWebView2.ExecuteScriptAsync("typeof window.ipSyncManageAccount==='function' ? window.ipSyncManageAccount() : false");
+                if(opened=="true")return;
             }
-            if(username.Length==0||password.Length==0){NativeDialog.Notice(this,"账号尚未设置","本地 .env 文件中没有有效登录信息。请检查程序目录。",error:true);return;}
-            using var dialog=NativeDialog.Credentials(this,username,password);
-            dialog.Open(this);
-        }catch(Exception){NativeDialog.Notice(this,"读取账号失败","无法读取本地 .env 文件，请检查程序目录和文件权限。",error:true);}
+            // Preserve the original local bootstrap recovery feature only for the
+            // actual local backend, and only before an account has been rotated.
+            string? localOrigin=null;
+            if(File.Exists(ready)){
+                using var doc=JsonDocument.Parse(File.ReadAllText(ready));
+                localOrigin="http://127.0.0.1:"+doc.RootElement.GetProperty("port").GetInt32();
+            }
+            if(localOrigin!=null&&(origin==localOrigin||view.CoreWebView2==null)&&!File.Exists(Path.Combine(data,"web-account.json"))){
+                string username="admin",password="";
+                foreach(var line in File.ReadLines(Path.Combine(root,".env"),Encoding.UTF8)){
+                    if(line.TrimStart().StartsWith("#"))continue;
+                    int split=line.IndexOf('=');if(split<0)continue;
+                    string key=line[..split].Trim(),value=line[(split+1)..].Trim().Trim('"').Trim('\'');
+                    if(key=="WEBUI_USERNAME")username=value;
+                    if(key=="WEBUI_PASSWORD")password=value;
+                }
+                if(username.Length>0&&password.Length>0){
+                    using var dialog=NativeDialog.Credentials(this,username,password);
+                    dialog.Open(this);return;
+                }
+            }
+            NativeDialog.Notice(this,"查看账号密码","请先登录当前连接的后端，再从托盘打开账号管理。远程后端也须升级至支持账号管理的版本。");
+        }catch(Exception){NativeDialog.Notice(this,"账号管理无法打开","请确认当前后端已连接并登录，再重试。",error:true);}
     }
     async Task StartAsync(){
         try{
@@ -195,6 +220,28 @@ sealed class Desktop : Form {
 
 
 // Shared native dialog system. No dependency on the web frontend or network.
+// Native tray menu retains keyboard navigation, system DPI scaling and accessibility.
+sealed class ModernTrayRenderer : ToolStripProfessionalRenderer {
+    static Color HoverColor=>Color.FromArgb(232,236,243);
+    public ModernTrayRenderer():base(new TrayColors()){RoundedEdges=false;}
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
+        var r=new Rectangle(Point.Empty,e.Item.Size);
+        using var brush=new SolidBrush(e.Item.Selected?HoverColor:SystemColors.Window);
+        e.Graphics.FillRectangle(brush,r);
+    }
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
+        e.TextColor=e.Item.Enabled?SystemColors.WindowText:SystemColors.GrayText;
+        base.OnRenderItemText(e);
+    }
+    sealed class TrayColors:ProfessionalColorTable{
+        public override Color ToolStripDropDownBackground=>SystemColors.Window;
+        public override Color MenuBorder=>Color.FromArgb(215,220,228);
+        public override Color SeparatorDark=>Color.FromArgb(226,230,236);
+        public override Color SeparatorLight=>SystemColors.Window;
+        public override Color MenuItemSelected=>HoverColor;
+        public override Color MenuItemBorder=>HoverColor;
+    }
+}
 sealed class NativeDialog : Form {
     readonly TableLayoutPanel body;
     readonly Panel scroll;
@@ -216,16 +263,17 @@ sealed class NativeDialog : Form {
         Text=title;
         ownedIcon=owner==null?Icon.ExtractAssociatedIcon(Application.ExecutablePath):null;
         Icon=owner?.Icon??ownedIcon??SystemIcons.Application;
-        FormBorderStyle=FormBorderStyle.FixedDialog;
-        MinimizeBox=MaximizeBox=ShowInTaskbar=false;
+        FormBorderStyle=FormBorderStyle.Sizable;
+        MinimizeBox=false;MaximizeBox=true;ShowInTaskbar=false;
         StartPosition=FormStartPosition.CenterScreen;
         AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-        uiFont=new Font("Microsoft YaHei UI",10F);
-        titleFont=new Font(uiFont.FontFamily,16F,FontStyle.Bold);
+        uiFont=new Font("Microsoft YaHei UI",10.5F);
+        titleFont=new Font(uiFont.FontFamily,17F,FontStyle.Bold);
         Font=uiFont;BackColor=surface;ForeColor=foreground;
-        ClientSize=new Size(600,height);
+        ClientSize=new Size(720,Math.Max(330,height+130));
+        MinimumSize=new Size(480,300);SizeGripStyle=SizeGripStyle.Show;
 
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=Padding.Empty,Padding=new Padding(24,18,24,16),BackColor=surface};
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=Padding.Empty,Padding=new Padding(28,24,28,20),BackColor=surface};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -235,7 +283,7 @@ sealed class NativeDialog : Form {
         scroll.Controls.Add(body);
         layout.Controls.Add(scroll,0,0);
 
-        Add(Caption("IP SYNC   /   "+(error?"异常提示":"系统提示"),accent,new Padding(0,0,0,5)));
+        Add(Caption("IP Sync  ·  "+(error?"异常提示":"系统提示"),muted,new Padding(0,0,0,8)));
         var heading=Caption(title,error?danger:foreground,new Padding(0,0,0,8));
         heading.Font=titleFont;Add(heading);
         Add(Caption(description,muted,new Padding(0,0,0,16)));
@@ -262,7 +310,7 @@ sealed class NativeDialog : Form {
     }
     Label Caption(string text,Color color,Padding margin)=>new(){
         Text=text,AutoSize=true,ForeColor=color,Margin=margin,UseMnemonic=false,
-        MaximumSize=new Size(540,0)
+        MaximumSize=new Size(650,0)
     };
     void WrapLabels(){
         int width=Math.Max(100,scroll.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-2);
@@ -284,10 +332,15 @@ sealed class NativeDialog : Form {
         body.ResumeLayout(true);
     }
     Button MakeButton(string text,bool primary,int width=94){
-        var b=new Button{Text=text,Width=width,Height=36,Margin=Padding.Empty,FlatStyle=FlatStyle.Flat,UseVisualStyleBackColor=false,
+        var b=new Button{Text=text,Width=width,Height=42,Margin=Padding.Empty,FlatStyle=FlatStyle.Flat,UseVisualStyleBackColor=false,
             BackColor=primary?accent:SystemColors.Control,ForeColor=primary?(SystemInformation.HighContrast?SystemColors.HighlightText:Color.White):foreground};
-        b.FlatAppearance.BorderColor=SystemColors.ControlDark;
+        b.FlatAppearance.BorderColor=SystemInformation.HighContrast?SystemColors.ControlDark:Color.FromArgb(219,224,231);
         b.FlatAppearance.BorderSize=primary?0:1;
+        if(!SystemInformation.HighContrast){
+            b.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(90,51,155):Color.FromArgb(234,238,244);b.Cursor=Cursors.Hand;
+            void Round(){int diameter=Math.Max(8,(int)Math.Round(14*b.DeviceDpi/96.0));var rect=b.ClientRectangle;if(rect.Width<diameter||rect.Height<diameter)return;using var path=new System.Drawing.Drawing2D.GraphicsPath();path.AddArc(0,0,diameter,diameter,180,90);path.AddArc(rect.Width-diameter,0,diameter,diameter,270,90);path.AddArc(rect.Width-diameter,rect.Height-diameter,diameter,diameter,0,90);path.AddArc(0,rect.Height-diameter,diameter,diameter,90,90);path.CloseFigure();var old=b.Region;b.Region=new Region(path);old?.Dispose();}
+            b.SizeChanged+=(_,_)=>Round();Round();
+        }
         return b;
     }
     public void SetHint(string text,bool error=false){
@@ -300,7 +353,7 @@ sealed class NativeDialog : Form {
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         if(copy)row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var input=new TextBox{Text=value,ReadOnly=readOnly,UseSystemPasswordChar=secret,Anchor=AnchorStyles.Left|AnchorStyles.Right,Margin=copy?new Padding(0,0,10,0):Padding.Empty,AccessibleName=label,BackColor=surface,ForeColor=foreground};
+        var input=new TextBox{Text=value,ReadOnly=readOnly,UseSystemPasswordChar=secret,BorderStyle=BorderStyle.FixedSingle,Anchor=AnchorStyles.Left|AnchorStyles.Right,Margin=copy?new Padding(0,0,10,0):Padding.Empty,AccessibleName=label,BackColor=surface,ForeColor=foreground};
         row.Controls.Add(input,0,0);
         if(copy){
             var button=MakeButton("复制",false,78);button.Anchor=AnchorStyles.Right;
@@ -330,6 +383,7 @@ sealed class NativeDialog : Form {
     protected override void OnLoad(EventArgs e){
         base.OnLoad(e);
         var work=Screen.FromControl(this).WorkingArea;
+        MinimumSize=new Size(Math.Min(MinimumSize.Width,Math.Max(280,work.Width-16)),Math.Min(MinimumSize.Height,Math.Max(220,work.Height-16)));
         if(Width>work.Width-16)Width=Math.Max(280,work.Width-16);
         if(Height>work.Height-16)Height=Math.Max(220,work.Height-16);
         WrapLabels();
@@ -352,7 +406,7 @@ sealed class NativeDialog : Form {
         d.Input=d.Field("登录密码","",true,false,false);
         d.Confirmation=d.Field("确认密码","",true,false,false);
         d.Input.PlaceholderText="至少12个字符";d.Confirmation.PlaceholderText="再次输入密码";
-        d.Note("账号密码保存在本机 .env 文件中，之后可通过托盘查看。");
+        d.Note("初始账号保存在本机 .env；登录后可通过托盘管理当前后端的账号密码。");
         d.Primary.Click+=(_,_)=>{
             var error=LoginError(d.Username.Text,d.Input.Text,d.Confirmation.Text);
             if(error!=null){d.SetHint(error,true);return;}
@@ -363,10 +417,10 @@ sealed class NativeDialog : Form {
         return d;
     }
     public static NativeDialog Credentials(Form? owner,string username,string password){
-        var d=new NativeDialog(owner,"本地登录账号密码","以下是当前 Windows 本地后端的登录信息，不包含远程后端的密码。","关闭",null,410);
+        var d=new NativeDialog(owner,"查看账号密码","以下是本地后端尚未修改的初始登录信息。登录后可在账号管理中修改。","关闭",null,410);
         d.Username=d.Field("登录账号",username,false,true,true);
         d.Input=d.Field("登录密码",password,true,true,true);
-        d.Note("密码默认隐藏，可显示或复制。账号密码保存在 IPSync.exe 同目录的 .env 文件中。");
+        d.Note("初始密码默认隐藏，可显示或复制。修改后的密码只保存哈希，不可从文件还原。");
         return d;
     }
     public static NativeDialog Token(Form? owner,string original){
@@ -407,6 +461,8 @@ sealed class NativeDialog : Form {
                 if(b.Width<70||b.Height<24||!client.Contains(b))throw new InvalidOperationException("Dialog action bounds: "+d.Text);
                 if(d.body.Width<=0||d.scroll.Height<=0||d.actions.Height<d.Primary.Height)throw new InvalidOperationException("Dialog body bounds: "+d.Text);
                 if(d.Input!=null&&(!d.Input.UseSystemPasswordChar||d.Input.Width<80))throw new InvalidOperationException("Credential input layout: "+d.Text);
+                var prior=d.ClientSize;d.ClientSize=new Size(Math.Min(prior.Width+40,Screen.FromControl(d).WorkingArea.Width-30),Math.Min(prior.Height+30,Screen.FromControl(d).WorkingArea.Height-60));d.PerformLayout();Application.DoEvents();
+                if(d.FormBorderStyle!=FormBorderStyle.Sizable||d.scroll.Height<=0)throw new InvalidOperationException("Dialog resize: "+d.Text);
                 d.Hide();
             }
             if(confirm.AcceptButton!=confirm.CancelButton||!login.Input!.ReadOnly||token.Input!.ReadOnly||setup.Input!.ReadOnly||setup.Input.Text.Length!=0||setup.Confirmation!.Text.Length!=0)return 1;

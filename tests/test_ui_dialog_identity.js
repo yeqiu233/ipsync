@@ -102,6 +102,8 @@ for(const [key,value] of Object.entries(compactDefaults)){
 assert.equal(normalize({...oldDefaults,largeWidth:1180}).largeWidth,1180,'custom sizes survive upgrade');
 assert.equal(normalize({windowDefaultsRevision:2,largeWidth:1360}).largeWidth,1360,'explicitly selected old size remains valid after migration');
 assert.equal(normalize(oldDefaults).windowDefaultsRevision,2);
+for(const value of [15,37,1000])assert.equal(normalize({pageSize:value}).pageSize,value);
+for(const value of [0,1001,1.5,true,'15'])assert.equal(normalize({pageSize:value}).pageSize,20);
 assert.ok(css.includes('var(--system-dialog-large-width,1060px)'));
 assert.ok(css.includes('var(--system-dialog-file-width,960px)'));
 const updateJS=fs.readFileSync('app/static/system-update.js','utf8');
