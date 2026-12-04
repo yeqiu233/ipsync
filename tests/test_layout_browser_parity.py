@@ -181,7 +181,7 @@ def check_fixed_task_rows(page):
     page.goto("http://ipsync.test/")
     page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
     ui=(STATIC/"ui.js").read_text(encoding="utf-8")
-    pager=ui[ui.index("function listPager("):ui.index("function selectOverviewPage(")]
+    pager=ui[ui.index("function validPageSize("):ui.index("function normalizeSystemPreferences(")]+ui[ui.index("function bindPageSizeSelect("):ui.index("function selectOverviewPage(")]
     page.add_script_tag(content=pager)
     result=page.evaluate("""() => {
       window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -224,7 +224,7 @@ def check_unified_task_rows(page):
     page.goto("http://ipsync.test/")
     page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
     ui=(STATIC/"ui.js").read_text(encoding="utf-8")
-    page.add_script_tag(content=ui[ui.index("function listPager("):ui.index("function selectOverviewPage(")])
+    page.add_script_tag(content=ui[ui.index("function validPageSize("):ui.index("function normalizeSystemPreferences(")]+ui[ui.index("function bindPageSizeSelect("):ui.index("function selectOverviewPage(")])
     result=page.evaluate("""() => {
       window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
       window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.onclick=fn;return n;};
@@ -322,7 +322,7 @@ def check_overview_five_slots(page):
     page.goto("http://ipsync.test/")
     page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
     ui=(STATIC/"ui.js").read_text(encoding="utf-8")
-    page.add_script_tag(content=ui[ui.index("function listPager("):ui.index("function selectOverviewPage(")])
+    page.add_script_tag(content=ui[ui.index("function validPageSize("):ui.index("function normalizeSystemPreferences(")]+ui[ui.index("function bindPageSizeSelect("):ui.index("function selectOverviewPage(")])
     result=page.evaluate("""() => {
       window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
       window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.onclick=fn;return n;};
@@ -503,7 +503,7 @@ def check_error_card_geometry(page):
     def part(a,b):
         start=ui.index(a)
         return ui[start:ui.index(b,start)]
-    page.add_script_tag(content=part("function listPager(","function selectOverviewPage("))
+    page.add_script_tag(content=part("function validPageSize(","function normalizeSystemPreferences(")+part("function bindPageSizeSelect(","function selectOverviewPage("))
     page.add_script_tag(content=part("function conciseTaskError(","async function cardHistory(")+part("function renderDnsOverview(","let historyName=")+part("function updateDnsStatus(","const dnsTaskRecordCache="))
     result=page.evaluate("""async () => {
       window.$=id=>document.getElementById(id);
@@ -631,6 +631,46 @@ def check_adaptive_table_rows(page):
     assert result["fixed"]["target"]==44 and abs(result["fixed"]["row"]-44)<=1,result
     print("Adaptive table: 15 rows fit, last page stable, small viewport scrolls, fixed mode works")
 
+
+def check_command_table_fit(page):
+    page.set_viewport_size({"width":1536,"height":1100})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    ui=(STATIC/"ui.js").read_text(encoding="utf-8")
+    page.add_script_tag(content=ui[ui.index("function validPageSize("):ui.index("function normalizeSystemPreferences(")]+ui[ui.index("function bindPageSizeSelect("):ui.index("function selectOverviewPage(")])
+    terminal=(STATIC/"terminal.js").read_text(encoding="utf-8")
+    start=terminal.index("function drawCommands(){")
+    end=terminal.index("let terminalPageRestored=",start)
+    page.add_script_tag(content=terminal[start:end])
+    result=page.evaluate("""async ()=>{
+      window.$=id=>document.getElementById(id);
+      window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+      window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.onclick=fn;return n;};
+      window.uiSortHeader=(label)=>el('th',label);window.uiSortedRows=rows=>rows;
+      window.readSystemPreferences=()=>({rememberPage:false});window.allCommandGroups=()=>[];
+      window.commandPage={page:1,size:15};window.commandGroup='';window.commandSearch='';window.commandSelected=new Set();window.commandSort={};
+      window.commands=Array.from({length:18},(_,i)=>({name:'命令 '+i,command:('echo long-command-'.repeat(40)+'\\n').repeat(4),group:''}));
+      document.body.classList.add('navPinned');
+      const view=$('terminalView');for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==view;
+      $('serverPanel').hidden=true;$('termMain').hidden=true;const aux=$('termAux');aux.hidden=false;aux.classList.add('terminalCommandsPage');
+      document.body.dataset.spacingActive='terminalCommands';
+      const style=document.createElement('style');style.textContent=spacingCSS({},'desktop','terminalCommands');document.head.append(style);
+      const wait=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const measure=()=>{const table=aux.querySelector('table'),wrap=table.parentElement,rows=[...table.tBodies[0].rows],cell=rows[0].cells[2],pager=aux.querySelector('.listPager');return {rows:rows.length,heights:rows.map(r=>r.getBoundingClientRect().height),target:parseFloat(table.style.getPropertyValue('--fit-row-height')),unused:wrap.clientHeight-table.getBoundingClientRect().height,scroll:wrap.scrollHeight,client:wrap.clientHeight,fullText:cell.title===commands[0].command,nowrap:getComputedStyle(cell).whiteSpace,ellipsis:getComputedStyle(cell).textOverflow,pagerSize:pager.querySelector('select').value};};
+      drawCommands();await wait();const first=measure();
+      commandPage.page=2;drawCommands();await wait();const last=measure();
+      commandPage.page=1;commandPage.size=20;drawCommands();await wait();const twenty=measure();
+      return {first,last,twenty};
+    }""")
+    first,last,twenty=result["first"],result["last"],result["twenty"]
+    assert first["rows"]==15 and first["pagerSize"]=="15",result
+    assert first["fullText"] and first["nowrap"]=="nowrap" and first["ellipsis"]=="ellipsis",result
+    assert first["scroll"]<=first["client"]+1 and abs(first["unused"])<=2,result
+    assert max(first["heights"])-min(first["heights"])<=1,result
+    assert last["rows"]==3 and abs(last["heights"][0]-first["heights"][0])<=1,result
+    assert twenty["rows"]==18 and twenty["pagerSize"]=="20" and twenty["target"]<=first["target"],result
+    print("Quick commands: 15-row fill, long command preview, last page and page-size change passed")
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -679,6 +719,7 @@ def main():
         check_error_card_geometry(page)
         check_output_source_preview_rows(page)
         check_adaptive_table_rows(page)
+        check_command_table_fit(page)
         browser.close()
 
 if __name__=="__main__":

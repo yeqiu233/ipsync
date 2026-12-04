@@ -945,7 +945,7 @@ button.danger:disabled{border-color:var(--line)}
 #terminalView #termAux:has(.settingsStudio){width:100%;max-width:none;align-items:stretch;margin-inline:0}
 #terminalView .settingsStudio{width:100%;max-width:none;min-width:0;margin:0;align-self:stretch}
 #terminalView #termAux:has(.settingsStudio)>.terminalSettingsActions{width:100%;align-self:stretch}
-#terminalView #termAux.terminalCommandsPage:not([hidden]){display:flex;flex-direction:column;min-height:0;width:100%}
+#terminalView #termAux.terminalCommandsPage:not([hidden]){display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;width:100%;margin:0;overflow:hidden}
 #terminalView .terminalCommandsPage>.termHostToolbar,#terminalView .terminalCommandsPage>p{flex:none}
 #terminalView .terminalCommandsPage>.termHostTableWrap{flex:0 1 auto;min-height:0}
 #terminalView .terminalCommandsPage .commandEmptyCell{text-align:center;height:58px;color:var(--muted);font-size:calc(13px * var(--system-font-scale,1));font-weight:400}
@@ -967,10 +967,13 @@ button.danger:disabled{border-color:var(--line)}
 #terminalView :is(#serverContent,.terminalCommandsPage) .termHostTable :is(th,td){text-align:left;vertical-align:middle}
 #terminalView :is(#serverContent,.terminalCommandsPage) .termHostTable :is(th,td):first-child{text-align:center}
 #terminalView #serverContent .managementEmptyCell,#terminalView .terminalCommandsPage .commandEmptyCell{text-align:center!important;height:58px;color:var(--muted);font-size:calc(13px * var(--system-font-scale,1));font-weight:400}
+/* Command text is a one-line preview; the editor retains the complete command. */
+#terminalView .commandManagementTable{table-layout:fixed;min-width:560px}
 #terminalView .commandManagementTable th:nth-child(2){width:22%}
 #terminalView .commandManagementTable th:nth-child(4){width:18%}
-#terminalView .commandManagementTable td:nth-child(3){white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace}
-#terminalView .commandManagementTable td:nth-child(2){white-space:normal;overflow-wrap:anywhere}
+#terminalView .terminalCommandsPage .commandManagementTable :is(th,td):last-child{width:76px}
+#terminalView .commandManagementTable td:nth-child(3){font-family:ui-monospace,Consolas,monospace}
+#terminalView .commandManagementTable td:is(:nth-child(2),:nth-child(3),:nth-child(4)){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
 #terminalView #termAux.terminalCommandsPage{padding:12px;overflow:hidden}
 .fmWindow .fmFooter,.termFileWorkspace .fmFooter{display:flex;align-items:center;justify-content:space-between;flex:0 0 auto;gap:4px 8px;padding:3px 8px;min-height:0;background:var(--surface);font-size:calc(11px * var(--system-font-scale,1));line-height:1.25}
 .fmWindow .fmFooter>[role=status],.termFileWorkspace .fmFooter>[role=status]{flex:1 1 110px;min-width:0;overflow-wrap:anywhere;margin:0;color:var(--muted)}

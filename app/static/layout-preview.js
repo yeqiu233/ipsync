@@ -307,9 +307,12 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
    const rows=(live.hosts||[]).map(h=>[lpEscape(h.label),lpEscape(h.host),lpEscape(h.port),lpEscape(h.protocol),lpButtons('检测','编辑')]);
    set('serverContent',rows.length?'<div class="termHostTableWrap">'+lpTable(['名称','主机地址','端口','协议','操作'],rows,'termHostTable')+'</div>':lpEmpty(live.error||'暂无主机'));
   }else if(target==='terminalCommands'){
-   if(!copy('termAux')){
-    const rows=(live.commands||[]).map(c=>[lpEscape(c.name),lpEscape(c.command),lpEscape(c.group||'未分组'),lpButtons('编辑','删除')]);
-    set('termAux','<div class="terminalCommandsPage"><div class="termHostToolbar">'+lpButtons('＋ 创建命令','分组')+'</div>'+(rows.length?'<div class="termHostTableWrap">'+lpTable(['命令名称','命令内容','分组','操作'],rows,'termHostTable')+'</div>':lpEmpty('暂无快速命令'))+'</div>');
+   get('termAux')?.classList.add('terminalCommandsPage');
+   if(!live.root&&!copy('termAux')){
+    let size=20;try{size=uiPageState('terminal.commands').size;}catch(_){}if(!Number.isInteger(size)||size<1||size>1000)size=20;
+    const commands=live.commands||[],rows=commands.slice(0,size).map(c=>['<input type="checkbox" disabled>',lpEscape(c.name),lpEscape(c.command),lpEscape(c.group||'未分组'),'<div class="actions">'+lpButtons('编辑')+'</div>']);
+    const table=lpTable(['<input type="checkbox" disabled>','名称','命令','分组','操作'],rows,'termHostTable commandManagementTable').replace('<table ','<table data-fit-page-size="'+size+'" ');
+    set('termAux','<div class="termHostToolbar">'+lpButtons('＋ 创建命令','网络命令库','分组','删除','导入','导出')+'<div class="managementFilters"><select><option>全部分组</option></select><input placeholder="搜索命令"></div></div><div class="termHostTableWrap">'+table+'</div><div class="listPager"><span class="muted">共 '+commands.length+' 条</span><select><option>'+size+'条/页</option></select>'+lpButtons('‹')+'<strong>1 / '+Math.max(1,Math.ceil(commands.length/size))+'</strong>'+lpButtons('›')+'<span>前往</span><input type="number" value="1"><span>页</span></div>');
    }
   }else if(!copy('termAux')){
    const fields=Object.entries(live.terminalPrefs||{}).filter(([k,v])=>['fontSize','fontFamily','theme','cursorStyle','scrollback','ratio'].includes(k)&&['string','number'].includes(typeof v)).map(([k,v])=>[lpEscape(k),lpEscape(v)]);
