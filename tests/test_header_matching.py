@@ -112,7 +112,7 @@ class HeaderMatchingTests(unittest.TestCase):
         finally:wb.close()
 
     def test_quality_summary_missing_and_duplicate_headers_stop(self):
-        for header in (['日期','IP 地址','国家/地区'],['日期','IP 地址','国家/地区','国家/地区']):
+        for header in (['日期','IP 地址','其他'],['日期','IP 地址','国家/地区','国家/地区']):
             wb=Workbook();ws=wb.active;ws.append(header)
             layout={'sheet':'Sheet','header_row':1,'start_row':2,
                     'date':'A','ip':'B','country':'C','latency':None,'speed':None,
