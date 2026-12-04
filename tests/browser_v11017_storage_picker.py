@@ -76,8 +76,8 @@ try:
         page.add_script_tag(content=case.get("/ui.js").text)
         page.evaluate("fileVendorPromise=Promise.resolve()")
         page.wait_for_function('typeof cfg !== "undefined" && !!cfg')
-        page.locator('[data-view="filesView"]').click()
-        page.wait_for_function("!document.getElementById('filesView').hidden")
+        page.evaluate("document.getElementById('filesView').hidden=false; openStorageManager()")
+        page.wait_for_function("!!fmWindows.get(1)?.controller.state.connections")
         page.locator("#fmStorageToggle").click()
         page.locator("#fmConnectionTypes button").first.wait_for()
         page.locator("#fmConnectionPickerToggle").click()
@@ -106,11 +106,12 @@ try:
         page.locator("#fmConnectionList").get_by_role("button", name="家中服务器").click()
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.profile_id === 'home'")
 
+        page.evaluate("window.__viewCalls=[];window.view=(...args)=>{window.__viewCalls.push(args);return Promise.resolve()}")
         page.locator("#fmManageConnections").click()
-        page.wait_for_function("!document.getElementById('terminalView').hidden")
+        page.wait_for_function("window.__viewCalls.length === 1")
+        assert page.evaluate("window.__viewCalls[0]") == ["settings", "server"]
         page.set_viewport_size({"width": 390, "height": 844})
-        page.locator('[data-view="filesView"]').click()
-        page.wait_for_function("!document.getElementById('filesView').hidden && !document.getElementById('fmStorageHost').hidden")
+        page.wait_for_function("!document.getElementById('fmStorageHost').hidden")
         page.locator("#fmConnectionPickerToggle").click()
         box = page.locator("#fmConnectionPickerMenu").bounding_box()
         assert box["x"] >= 0 and box["x"] + box["width"] <= 391, box
