@@ -349,6 +349,16 @@ class Manager:
             raw=json.loads(self.path.read_text(encoding='utf-8'))
             if not isinstance(raw,dict):err('万物同源任务文件格式无效')
             self.jobs=raw
+        self.cache_refs={}
+        previously_enabled={i for i,j in self.jobs.items() if j.get('enabled') and not j.get('transfer_paused')}
+        for ident,j in self.jobs.items():
+            generation=j.get('index_generation')
+            if generation and j['mode']!='archive':
+                cache=self.journal.load_cache(ident,generation)
+                for key in ('index_a','index_b','group_indexes'):
+                    if key in cache:j[key]=cache[key]
+                if not cache:j['last_full']=0
+                else:self.cache_refs[ident]=(generation,tuple(j.get(key) for key in ('index_a','index_b','group_indexes')))
         for j in self.jobs.values():
             if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
             if j.get('state')=='running':
@@ -379,13 +389,29 @@ class Manager:
                     for path,value in changes.items():
                         if value is None:baseline.pop(path,None)
                         else:baseline[path]=value
-                job.update(enabled=False,transfer_paused=True,state='waiting',message='上次执行异常中断，已恢复已校验基线；请核对后手动执行',index_a={},index_b={},group_indexes=[],last_full=0)
+                auto=ident in previously_enabled and sync_journal.signature(job)==sig and self.journal.recovery_safe(ident,run) and not job.get('mirror') and job.get('sync_options',{}).get('smart_recovery',False)
+                job.update(enabled=auto,transfer_paused=not auto,state='waiting',message='上次扫描中断，安全条件满足，重新扫描' if auto else '上次执行异常中断，已恢复已校验基线；请核对后手动执行',index_a={},index_b={},group_indexes=[],last_full=0)
         if interrupted:
             self.persist()
             for ident,run,_,_ in interrupted:self.journal.finish(ident,run)
 
     def persist(self):
-        core.atomic_write(self.path,json.dumps(self.jobs,ensure_ascii=False).encode())
+        rows={}
+        for ident,job in self.jobs.items():
+            row=dict(job);rows[ident]=row
+            if job['mode']=='archive':continue
+            keys=('index_a','index_b','group_indexes');values=tuple(job.get(k) for k in keys)
+            previous=self.cache_refs.get(ident)
+            if not previous or not all(a is b for a,b in zip(previous[1],values)):
+                generation=secrets.token_hex(16)
+                self.journal.store_cache(ident,generation,{k:v for k,v in zip(keys,values) if v is not None})
+                self.cache_refs[ident]=(generation,values);job['index_generation']=generation
+            else:generation=previous[0]
+            row['index_generation']=generation
+            for k in keys:row.pop(k,None)
+        core.atomic_write(self.path,json.dumps(rows,ensure_ascii=False).encode())
+        for ident in set(self.cache_refs)-set(self.jobs):
+            self.journal.forget_cache(ident);self.cache_refs.pop(ident,None)
 
     def connections(self):
         out=sm.connections(self.console)
@@ -623,7 +649,7 @@ class Manager:
             options=obj.get('sync_options',{})
             if not isinstance(options,dict):err('实时同步设置无效')
             result['sync_options']={}
-            for key,default in (('remote_watch',True),('resume',True),('permissions',False)):
+            for key,default in (('remote_watch',True),('resume',True),('permissions',False),('smart_recovery',False)):
                 value=options.get(key,default)
                 if type(value) is not bool:err('实时同步开关无效')
                 result['sync_options'][key]=value
@@ -663,7 +689,8 @@ class Manager:
         return self.plan_config
 
     def public(self,j):
-        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes','root_identities')}
+        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes','root_identities','sentinels','index_generation')}
+        result['sentinel_sides']=[sync_group.SIDES[int(i)] for i in j.get('sentinels',{}) if i.isdigit() and int(i)<6]
         if result.get('delete_guard'):result['delete_guard']={k:v for k,v in result['delete_guard'].items() if k!='items'}
         if j['mode']!='archive':
             watches={getattr(w,'side',''):w.ready and w.thread.is_alive() for w in self.watchers.get(j['id'],[])}
@@ -837,7 +864,7 @@ class Manager:
                 if ident not in self.jobs:err('找不到任务')
             return self.console.unified_history.page(ident,page)
         if action=='sync_queue':return self.sync_queue(obj.get('id'))
-        if action in ('conflict_list','conflict_detail','conflict_apply','retry_file','sync_health'):return sync_operations.handle(self,obj)
+        if action in ('conflict_list','conflict_detail','conflict_apply','retry_file','sync_health','sentinel_enroll'):return sync_operations.handle(self,obj)
         if action=='sync_details':
             page=obj.get('page',1)
             if type(page) is not int or page<1:err('页码无效')
@@ -959,6 +986,7 @@ class Manager:
                 if j['mode']!='archive' and unchanged:
                     j['dir_baseline']=old.get('dir_baseline',{})
                     j['root_identities']=old.get('root_identities',{})
+                    j['sentinels']=old.get('sentinels',{})
                     if j.get('extra_peers'):j['group_indexes']=old.get('group_indexes',[])
                 if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
@@ -1080,13 +1108,13 @@ class Manager:
                     if storage.kind!='local':storage.max_bytes=archive_backup.GITHUB_LIMIT if storage.kind=='github' else float('inf')
                     for other,other_ep in zip(stores[:i],peers[:i]):
                         if self.same(storage,other,ep,other_ep) or self.endpoint_conflict(ep,other_ep):err('多端同步目录重叠')
-                j['root_identities']=sync_safety.check_roots(j,stores,peers)
-                j['_guard']=lambda:sync_safety.check_roots(j,stores,peers)
+                j['root_identities']=sync_safety.guard(j,stores,peers)
+                j['_guard']=lambda:sync_safety.guard(j,stores,peers)
                 result=sync_group.execute(self,j,stores,resolution)
                 j['root_identities']=sync_safety.identities(stores,peers,directory)
                 return result
-            j['root_identities']=sync_safety.check_roots(j,[a,b],[j['a'],j['b']])
-            j['_guard']=lambda:sync_safety.check_roots(j,[a,b],[j['a'],j['b']])
+            j['root_identities']=sync_safety.guard(j,[a,b],[j['a'],j['b']])
+            j['_guard']=lambda:sync_safety.guard(j,[a,b],[j['a'],j['b']])
             def sync():
                 result=unified_stream.execute(self,j,a,b,resolution)
                 j['root_identities']=sync_safety.identities([a,b],[j['a'],j['b']],directory)
@@ -1248,6 +1276,8 @@ class Manager:
             if draft['mode']!='archive':
                 with self.lock:cancel=self.cancel_sync.setdefault(picked,threading.Event())
                 draft['_stop']=lambda:self.console.stop.is_set() or cancel.is_set()
+                opts=draft.get('sync_options',{})
+                draft['_recoverable']=bool(opts.get('smart_recovery') and draft.get('enabled') and not draft.get('mirror') and not draft.get('_force_full') and not draft.get('_scheduled') and draft.get('initial')=='safe' and opts.get('conflict_policy','manual')=='manual' and not any(opts.get(k) for k in ('before_command','after_command','failure_command')))
                 run=self.journal.begin(draft)
                 draft['_journal']=lambda path,op,state,error='':self.journal.event(picked,run,path,op,state,error)
                 draft['_checkpoint']=lambda path,value:self.journal.checkpoint(picked,run,path,value)

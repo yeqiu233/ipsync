@@ -51,3 +51,26 @@ def empty_sides(old,files,minimums=None):
         before=sum(1 for v in old.values() if len(v)>i and v[i] is not None)
         if before>=(minimums[i] if minimums else 10) and not scan:out.append(chr(65+i))
     return out
+
+
+def sentinel_path(job,ep):
+    import unified_sync as u
+    ident=job['id']
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',ident):raise core.SyncError('任务标识无效')
+    root=ep['path'] if job['directory'] else ep['path'].rpartition('/')[0]
+    return u.join(root,'.ipsync-sync-guard-'+ident)
+
+def check_sentinels(job,stores,peers):
+    import unified_stream as stream
+    for i,(storage,ep) in enumerate(zip(stores,peers)):
+        digest=job.get('sentinels',{}).get(str(i))
+        if digest is None:continue
+        path=sentinel_path(job,ep)
+        e=stream.entry(storage,path)
+        if not e or e['directory'] or e.get('size')!=64 or stream.current(storage,path,lambda:False)!=digest:
+            raise core.SyncError('存储哨兵缺失或变化：'+chr(65+i)+' 端；请恢复原存储，不要重新初始化')
+
+def guard(job,stores,peers):
+    result=check_roots(job,stores,peers)
+    check_sentinels(job,stores,peers)
+    return result

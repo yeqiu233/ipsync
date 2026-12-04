@@ -227,6 +227,7 @@ def delta_from_remote(source,p,target,q,h,previous,job,stop):
                 sync_delta.patch_from_remote(source.remote,p,out,info[1],hashes,size,block,stop,progress,opts['download_kib'],opts['upload_kib'])
                 os.fsync(out.fileno());out.seek(0)
                 if backup.digest_stream(out)!=h:fail('块级暂存文件校验失败')
+            before_write(job,stop)
             expected(source,p,h,stop);expected(target,q,previous,stop)
             os.replace(tmp,loc)
         finally:
@@ -239,6 +240,7 @@ def delta_from_remote(source,p,target,q,h,previous,job,stop):
                 sync_delta.patch_from_remote(source.remote,p,out,info[1],hashes,size,block,stop,progress,opts['download_kib'],opts['upload_kib'])
             actual=sync_delta.manifest(remote,tmp,size,0,stop)
             if actual is None or actual[0]!=h:fail('块级暂存文件校验失败')
+            before_write(job,stop)
             expected(source,p,h,stop);expected(target,q,previous,stop)
             remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
         finally:
@@ -264,7 +266,7 @@ def put(source,p,target,q,h,previous,job,stop):
     u.ensure_directory(target,q.rpartition('/')[0])
     expected(target,q,previous,stop)
     if opts.get('block_delta',False) and delta_from_remote(source,p,target,q,h,previous,job,stop):return
-    with tempfile.TemporaryFile() as spool:
+    with tempfile.SpooledTemporaryFile(max_size=1024*1024) as spool:
         checked=backup.CheckedSpool(spool,RESERVE)
         hh=hashlib.sha256()
         started=time.monotonic();total=(entry(source,p) or {}).get('size') or 0;rate=protection.settings(job)['download_kib']
@@ -489,7 +491,7 @@ def targeted(manager,j,a,b):
     """Read only changed file paths for a pure event-triggered run."""
     import unified_sync as u
     # Mirror operations always preflight both directory indexes, even when triggered by one event.
-    if j['mode']=='twoway' or j['mirror'] or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
+    if j['mirror'] or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
     events=j.get('_events',[])
     if not events or any(rel is None for _,rel in events) or (len(events)>1 and protection.settings(j)['file_workers']>1):return None
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
@@ -509,6 +511,10 @@ def targeted(manager,j,a,b):
                 if not parent or not parent['directory']:return None
         ea,eb=entry(a,pa),entry(b,pb)
         if (ea and ea['directory']) or (eb and eb['directory']):return None
+        if j['mode']=='twoway':
+            if a.kind!='local' or b.kind!='local' or rel not in old or not all(old[rel]) or not ea or not eb:return None
+            import sync_operations
+            sync_operations.inspect_namespace(a,pa);sync_operations.inspect_namespace(b,pb)
         pending.append((rel,pa,pb,ea,eb))
     baseline=dict(old);j['_partial_baseline']=baseline
     ia=dict(j.get('index_a',{}));ib=dict(j.get('index_b',{}))
@@ -708,7 +714,7 @@ def execute(manager,j,a,b,resolution):
     if errors:fail(str(len(errors))+' 个文件同步失败（其他已成功文件保留进度）：'+errors[0][0]+' · '+errors[0][1])
     if directory:
         if stop():fail('同步已停止')
-        sync_safety.check_roots(j,[a,b],[j['a'],j['b']])
+        sync_safety.guard(j,[a,b],[j['a'],j['b']])
         prior=j.get('dir_baseline',{});blocked=set()
         # File writes may have created directories after the metadata scan.
         for rel in ad|bd|set(prior):

@@ -51,7 +51,7 @@ def open_checked(manager,job,stack):
         if any(manager.same(st,other,ep,old) or manager.endpoint_conflict(ep,old) for other,old in zip(stores,endpoints[:i])):
             fail('同步端点重叠')
         stores.append(st)
-    safety.check_roots(job,stores,endpoints)
+    safety.guard(job,stores,endpoints)
     if job['directory']:
         for st,ep in zip(stores,endpoints):
             root=stream.entry(st,ep['path'])
@@ -145,7 +145,7 @@ def write_versions(manager,job,stores,endpoints,rel,values,chosen,keep_both,run)
         label=group.SIDES[target].upper()+':'+dst_rel
         record(label,op,'running')
         try:
-            safety.check_roots(job,stores,endpoints)
+            safety.guard(job,stores,endpoints)
             stream.retry_copy(stores[source],path_at(job,endpoints[source],src_rel),stores[target],path_at(job,endpoints[target],dst_rel),digest,previous,protected,stop)
             record(label,op,'success')
         except Exception as exc:
@@ -198,6 +198,11 @@ def health(manager,job):
                     current=safety.identities([storage],[ep],job['directory']).get('0')
                     if str(i) in job.get('root_identities',{}) and current!=job['root_identities'][str(i)]:fail('根目录标识变化')
                     row['free']=shutil.disk_usage(storage.locate(ep['path'])).free
+                expected=job.get('sentinels',{}).get(str(i))
+                if expected is not None:
+                    marker=safety.sentinel_path(job,ep)
+                    if stream.current(storage,marker,manager.console.stop.is_set)!=expected:fail('存储哨兵缺失或变化')
+                row['sentinel']='已校验' if expected is not None else '未配置'
                 row.update(ok=True,message='路径检查通过')
         except Exception as exc:row.update(ok=False,message=core.safe_error(exc))
         rows.append(row)
@@ -226,6 +231,20 @@ def handle(manager,obj):
         if not job or job['mode']=='archive':fail('同步任务不存在')
         if ident in manager.busy or ident in manager.queued:fail('请等待当前任务执行结束')
         if action=='sync_health':return health(manager,job)
+        if action=='sentinel_enroll':
+            if job['enabled'] or obj.get('confirm') is not True:fail('请暂停任务并确认创建存储哨兵')
+            stores,endpoints=open_checked(manager,job,stack)
+            import secrets
+            enrolled=job.setdefault('sentinels',{})
+            for i,(storage,ep) in enumerate(zip(stores,endpoints)):
+                if str(i) in enrolled:continue
+                path=safety.sentinel_path(job,ep)
+                if stream.entry(storage,path):fail('哨兵文件已存在，禁止自动覆盖：'+path)
+                raw=secrets.token_hex(32).encode('ascii');digest=hashlib.sha256(raw).hexdigest()
+                enrolled[str(i)]=digest;manager.persist()
+                storage.apply(path,raw,None,create=True)
+                stream.expected(storage,path,digest,manager.console.stop.is_set)
+            return {'ok':True,'sides':list(group.SIDES[:len(endpoints)])}
         if action in ('conflict_apply','retry_file'):
             if job['enabled'] or obj.get('confirm') is not True:fail('请先暂停任务并确认文件操作')
             if job.get('delete_guard'):fail('存在待确认删除计划，请先核对该计划')

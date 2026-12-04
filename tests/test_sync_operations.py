@@ -67,6 +67,46 @@ class OperationsTests(unittest.TestCase):
         self.call('continue_transfer')
         self.assertIn('job',self.manager.queued)
 
+    def test_sentinel_blocks_replaced_storage(self):
+        import sync_safety as safety
+        self.call('sentinel_enroll',confirm=True)
+        self.assertEqual(set(self.job['sentinels']),{'0','1'})
+        self.assertTrue(self.call('sync_health')['ok'])
+        marker=safety.sentinel_path(self.job,self.job['a'])
+        self.a.locate(marker).write_text('wrong')
+        self.assertFalse(self.call('sync_health')['ok'])
+        with self.assertRaisesRegex(Exception,'哨兵'):
+            self.call('conflict_detail',path='x.txt')
+        with self.assertRaisesRegex(Exception,'哨兵'):
+            self.call('sentinel_enroll',confirm=True)
+
+    def test_index_cache_roundtrip_and_mismatch(self):
+        import json
+        self.job['index_a']={'x.txt':[['stat',1,2],'hash']}
+        self.manager.persist()
+        raw=json.loads(self.manager.path.read_text())['job']
+        self.assertNotIn('index_a',raw)
+        self.assertIn('index_generation',raw)
+        reopened=u.Manager(self.manager.console)
+        self.assertEqual(reopened.jobs['job']['index_a'],self.job['index_a'])
+        raw['index_generation']='missing'
+        self.manager.path.write_text(json.dumps({'job':raw}))
+        reopened=u.Manager(self.manager.console)
+        self.assertFalse(reopened.jobs['job'].get('index_a'))
+        self.assertEqual(reopened.jobs['job']['last_full'],0)
+
+    def test_smart_recovery_only_before_writes(self):
+        self.job.update(enabled=True,initial='safe')
+        self.job['sync_options']['smart_recovery']=True
+        self.manager.persist()
+        run=self.manager.journal.begin({**self.job,'_recoverable':True})
+        reopened=u.Manager(self.manager.console)
+        self.assertTrue(reopened.jobs['job']['enabled'])
+        run=reopened.journal.begin({**self.job,'_recoverable':True})
+        reopened.journal.event('job',run,'x.txt','a','running')
+        paused=u.Manager(self.manager.console)
+        self.assertFalse(paused.jobs['job']['enabled'])
+
     def test_health_read_only(self):
         result=self.call('sync_health')
         self.assertTrue(result['ok'])

@@ -52,6 +52,21 @@ class StreamSyncTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception,'根目录标识变化'):
             sync_safety.check_roots(self.job,[self.a,self.b],[self.job['a'],self.job['b']])
 
+    def test_local_existing_file_event_uses_targeted_scan(self):
+        from unittest.mock import patch
+        self.job['mirror']=False
+        self.a.locate('src/x').write_text('old')
+        self.run_sync()
+        self.a.locate('src/x').write_text('new')
+        self.job.update(_events_only=True,_events=[('a','x')])
+        with patch.object(s,'snapshot',side_effect=AssertionError('unexpected full scan')):
+            self.run_sync()
+        self.assertEqual(self.b.locate('dst/x').read_text(),'new')
+        self.a.locate('src/x').unlink()
+        with patch.object(s,'snapshot',wraps=s.snapshot) as scan:
+            self.run_sync()
+            self.assertTrue(scan.called)
+
     def test_large_file(self):
         p=self.a.locate('src/large.bin')
         with p.open('wb') as f:f.truncate(129*1024*1024)

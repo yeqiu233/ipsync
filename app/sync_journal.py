@@ -21,6 +21,8 @@ class Journal:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS runs (job TEXT PRIMARY KEY, run TEXT NOT NULL, signature TEXT NOT NULL, started REAL NOT NULL, ended REAL);
                 CREATE TABLE IF NOT EXISTS checkpoints (job TEXT NOT NULL, run TEXT NOT NULL, path TEXT NOT NULL, value TEXT, PRIMARY KEY(job,run,path));
+                CREATE TABLE IF NOT EXISTS scan_cache (job TEXT PRIMARY KEY, generation TEXT NOT NULL, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS recovery (job TEXT PRIMARY KEY, run TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, run TEXT NOT NULL, signature TEXT NOT NULL, ts REAL NOT NULL, path TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS events_job ON events(job,id);
                 CREATE INDEX IF NOT EXISTS events_time ON events(ts);
@@ -36,6 +38,22 @@ class Journal:
             with con:yield con
         finally:con.close()
 
+    def load_cache(self,job,generation):
+        with self.db() as db:
+            row=db.execute('SELECT payload FROM scan_cache WHERE job=? AND generation=?',(job,generation)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def store_cache(self,job,generation,payload):
+        with self.db() as db:
+            db.execute('INSERT OR REPLACE INTO scan_cache VALUES(?,?,?)',(job,generation,json.dumps(payload,ensure_ascii=False,separators=(',',':'))))
+
+    def forget_cache(self,job):
+        with self.db() as db:db.execute('DELETE FROM scan_cache WHERE job=?',(job,))
+
+    def recovery_safe(self,job,run):
+        with self.db() as db:
+            return bool(db.execute('SELECT 1 FROM recovery WHERE job=? AND run=?',(job,run)).fetchone()) and not db.execute('SELECT 1 FROM events WHERE job=? AND run=? LIMIT 1',(job,run)).fetchone() and not db.execute('SELECT 1 FROM checkpoints WHERE job=? AND run=? LIMIT 1',(job,run)).fetchone()
+
     def begin(self,job):
         ident=job['id'];run=secrets.token_hex(16);now=time.time()
         with self.db() as db:
@@ -43,6 +61,8 @@ class Journal:
             if row and row[0] is None:raise core.SyncError('存在未恢复的同步事务，请重启服务核对')
             db.execute('DELETE FROM checkpoints WHERE job=?',(ident,))
             db.execute('INSERT OR REPLACE INTO runs VALUES(?,?,?,?,NULL)',(ident,run,signature(job),now))
+            db.execute('DELETE FROM recovery WHERE job=?',(ident,))
+            if job.get('_recoverable'):db.execute('INSERT INTO recovery VALUES(?,?)',(ident,run))
             db.execute('DELETE FROM events WHERE ts<?',(now-self.retention(),))
             db.execute('DELETE FROM events WHERE job=? AND id < COALESCE((SELECT id FROM events WHERE job=? ORDER BY id DESC LIMIT 1 OFFSET 99999),0)',(ident,ident))
         return run
@@ -60,6 +80,7 @@ class Journal:
     def finish(self,job,run):
         with self.db() as db:
             db.execute('UPDATE runs SET ended=? WHERE job=? AND run=?',(time.time(),job,run))
+            db.execute('DELETE FROM recovery WHERE job=? AND run=?',(job,run))
             db.execute('DELETE FROM checkpoints WHERE job=? AND run=?',(job,run))
 
     def interrupted(self):
