@@ -4,8 +4,8 @@
  if(window.ipHelp?.refresh)return;
  const catalog=window.ipHelpContent||{};
  const normalize=value=>String(value||'').replace(/^[＋+]\s*/,'').replace(/\s*[▾▴›→↑↓]\s*$/,'').replace(/^[↑↓←]\s*/,'').replace(/\s+/g,' ').trim();
- const actionParents='.navlist,.navChildren,.taskPageNav,.taskPageActions,.modulePageNav,.modulePageActions,.actions,.unifiedActions,.fmPageHead,.fmDesktopActions,.fmToolbar,.fileManagerToolbar,.fmExchangeActions,.taskCardHeadActions,.moduleHeadingActions,.unifiedToolbar,.overviewActions,.dnsActions,.dnsRowActions,.dnsReadActions,.dnsCreateActions,.dnsBulkActions,.qualityToolbar,.qualitySourceActions,.qualityDetailToolbar,.qualityRankActions,.qualityRuleButtons,.ipgGroupActions,.linkTableControls,.logToolbar,.topActions,.updateActions,.editorPageActions,.terminalSettingsActions,.instanceManagerActions,.instanceFormActions,.shareRowActions,.groupManagerToolbar,.planInlineActions,.outputFieldActions,.monitorRowActions,.systemPrefActions,.settingsBodyActions,.decisionActions,.termHostToolbar,.termTabBar,.terminalSettingsCard,.externalEditorFoot,.taskSettingTiles,.profileActions,.taskRunActions,.mdTools,.mdViews,#moreMenu,#statusPanel>div';
- const candidate='h1,h2,h3,h4,.field>span:first-child,.field>div:first-child>span:first-child,.terminalSettingRow>span:first-child,.check>span:not(.taskRunSwitchInfo),.taskRunSwitchInfo>strong,.systemPrefField>strong,.systemPrefToggle strong,.taskRunGroupLabel,.metricLabel,button,.taskSettingTile';
+ const actionParents='.navlist,.navChildren,.taskPageNav,.taskPageActions,.modulePageNav,.modulePageActions,.actions,.unifiedActions,.fmPageHead,.fmDesktopActions,.fmConnectionChooser,.fmToolbar,.fileManagerToolbar,.fmExchangeActions,.taskCardHeadActions,.moduleHeadingActions,.unifiedToolbar,.overviewActions,.dnsActions,.dnsRowActions,.dnsReadActions,.dnsCreateActions,.dnsBulkActions,.qualityToolbar,.qualitySourceActions,.qualityDetailToolbar,.qualityRankActions,.qualityRuleButtons,.ipgGroupActions,.linkTableControls,.logToolbar,.topActions,.updateActions,.editorPageActions,.terminalSettingsActions,.instanceManagerActions,.instanceFormActions,.shareRowActions,.groupManagerToolbar,.planInlineActions,.outputFieldActions,.monitorRowActions,.systemPrefActions,.settingsBodyActions,.decisionActions,.termHostToolbar,.termTabBar,.terminalSettingsCard,.externalEditorFoot,.taskSettingTiles,.profileActions,.taskRunActions,.mdTools,.mdViews,#moreMenu,#statusPanel>div';
+ const candidate='h1,h2,h3,h4,.fmConnectionCurrentLabel,.fmConnectionSearchRow>span,.spacingFieldName,.field>span:first-child,.field>div:first-child>span:first-child,.terminalSettingRow>span:first-child,.check>span:not(.taskRunSwitchInfo),.taskRunSwitchInfo>strong,.systemPrefField>strong,.systemPrefToggle strong,.taskRunGroupLabel,.metricLabel,button,.taskSettingTile';
 
  const settingsKey='ipsync.contextHelp.v1';
  const defaultSettings=()=>({enabled:true,leftNav:true,navItems:{},modulesEnabled:true,modules:{},dialogsEnabled:true,itemsEnabled:true,items:{},folds:{}});
@@ -44,6 +44,7 @@
     return ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'].includes(tab)?tab:'unifiedArchiveView';
    }
    if(view.id==='settings')return 'settings.'+(view.dataset.settingPage||'webdav');
+   if(view.id==='overview'&&anchor.closest('#qualityStatusModule'))return 'quality';
    return view.id;
   }
   return document.getElementById('workbar')?'externalEditor':'global';
@@ -55,7 +56,7 @@
   }
   if(anchor.closest('dialog'))return {kind:'dialog'};
   const moduleId=moduleIdFor(anchor);
-  const topNav=!!anchor.closest('.pageHead,.modulePageActions,.taskPageActions,#workbar');
+  const topNav=!!anchor.closest('.pageHead,.modulePageActions,.taskPageActions,#fmStorageHost,#fmWindowActions,#workbar');
   return {kind:'module',moduleId,part:topNav?'topNav':'page'};
  }
  function infoEnabled(info){
@@ -67,6 +68,7 @@
   if(info.kind==='module'){
    if(!p.modulesEnabled)return false;
    const module=p.modules[info.moduleId]||{};
+   if(info.moduleId==='quality'&&(p.modules.overview?.enabled===false||p.modules.overview?.[info.part]===false))return false;
    return module.enabled!==false&&module[info.part]!==false;
   }
   return true;
@@ -287,7 +289,7 @@
    if(old)unbind(old);return;
   }
   // Do not decorate update actions, simple confirmation controls, or existing usage selectors.
-  if(anchor.closest('.updateActions,.separatorField')||anchor.matches('.helpLink,#updateCheck,#updateInstall,#sidebarUpdate')){
+  if(anchor.closest('.updateActions,.separatorField')||anchor.closest('.fmConnectionPickerMenu,.fmConnectionTypes')&&anchor.matches('button')||anchor.matches('.helpLink,#updateCheck,#updateInstall,#sidebarUpdate')){
    if(old)unbind(old);return;
   }
   if(anchor.matches('button')){

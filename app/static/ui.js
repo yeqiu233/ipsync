@@ -903,7 +903,7 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
  globalHelp.card.append(resetHelp);
  const navHelp=card('左侧功能导航栏','单独控制左侧主导航及展开子项的帮助问号，不影响对应模块内部的顶部导航和页面说明。','contextHelpNav');
  navHelp.grid.append(helpToggle('左侧导航帮助总开关','关闭后左侧所有导航项的帮助问号隐藏。',all&&hp.leftNav,p=>p.leftNav=!p.leftNav,!all));
- const helpNavItems=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedSidebarNav','万物同源（分组入口）'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settingsNav','高级设置（分组入口）'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.help','帮助设置'],['logsView','运行日志']];
+ const helpNavItems=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedSidebarNav','万物同源（分组入口）'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settingsNav','高级设置（分组入口）'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.layout','界面布局'],['settings.help','帮助设置'],['logsView','运行日志']];
  const navList=el('div',undefined,'systemPrefHelpNavList');
  for(const [key,label] of helpNavItems){
   const row=el('div',undefined,'systemPrefHelpNavRow'),enabled=all&&hp.leftNav&&hp.navItems[key]!==false;
@@ -913,7 +913,7 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
  navHelp.card.append(navList);
  const moduleHelp=card('模块帮助设置','每个模块可以独立控制模块总开关、顶部导航栏帮助和页面内容帮助。上级总开关关闭时，下级开关显示为关闭并暂不可操作。','contextHelpModules');
  moduleHelp.grid.append(helpToggle('所有模块帮助总开关','关闭后所有模块的顶部导航及页面内容帮助隐藏。',all&&hp.modulesEnabled,p=>p.modulesEnabled=!p.modulesEnabled,!all));
- const helpModules=[['overview','系统状态'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.help','帮助设置'],['logsView','运行日志'],['externalEditor','独立文件编辑窗口']];
+ const helpModules=[['overview','系统状态 · 概览及总控'],['quality','优选统计'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settings.webdav','WebDAV 配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.layout','界面布局'],['settings.help','帮助设置'],['logsView','运行日志'],['externalEditor','独立文件编辑窗口']];
  const moduleList=el('div',undefined,'systemPrefHelpModuleList');
  for(const [key,label] of helpModules){
   const row=el('div',undefined,'systemPrefHelpModuleRow helpPrefModuleRow'),heading=el('div',undefined,'helpPrefModuleHeading'),head=el('strong',label),controls=el('div',undefined,'systemPrefHelpModuleControls'),state=hp.modules[key]||{},parentOn=all&&hp.modulesEnabled,enabled=parentOn&&state.enabled!==false;
@@ -3154,12 +3154,13 @@ function fmFitConnectionMenu(size=fmReadPickerSize()){
  const box=toggle.getBoundingClientRect(),parent=menu.parentElement.getBoundingClientRect();
  const area=menu.closest('#filesView')?.getBoundingClientRect();
  const leftEdge=Math.max(12,(area?.left??0)+4),rightEdge=Math.min(document.documentElement.clientWidth||innerWidth,(area?.right??innerWidth))-12;
- const maxWidth=Math.max(1,rightEdge-leftEdge),width=Math.min(maxWidth,Math.max(260,size?.width??360));
+ const css=getComputedStyle(menu),defaultWidth=parseFloat(css.getPropertyValue('--fm-picker-default-width'))||360,defaultHeight=parseFloat(css.getPropertyValue('--fm-picker-default-height'))||440;
+ const maxWidth=Math.max(1,rightEdge-leftEdge),width=Math.min(maxWidth,Math.max(260,size?.width??defaultWidth));
  const left=Math.max(leftEdge,Math.min(box.left,rightEdge-width));
  const topEdge=Math.max(8,(area?.top??0)+4),bottomEdge=Math.min(innerHeight,(area?.bottom??innerHeight))-10;
  const below=box.bottom+7,spaceBelow=bottomEdge-below,spaceAbove=box.top-7-topEdge;
  const above=spaceBelow<200&&spaceAbove>spaceBelow;
- const maxHeight=Math.max(1,above?spaceAbove:spaceBelow),height=Math.min(maxHeight,Math.max(180,size?.height??440));
+ const maxHeight=Math.max(1,above?spaceAbove:spaceBelow),height=Math.min(maxHeight,Math.max(180,size?.height??defaultHeight));
  menu.style.width=width+'px';menu.style.maxHeight=height+'px';menu.style.height=size?height+'px':'auto';
  menu.style.left=(left-parent.left)+'px';menu.style.top=(above?box.top-7-parent.top-menu.offsetHeight:below-parent.top)+'px';
 }

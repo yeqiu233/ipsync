@@ -101,6 +101,17 @@ class ContextualHelpAssetTests(unittest.TestCase):
         self.assertIn("help:['全部展开','全部收起']", ui)
         self.assertIn("fold(row,heading,controls,'module.'+key)", ui)
 
+    def test_subtle_help_and_recent_catalog(self):
+        css = (STATIC / "help-ui.css").read_text(encoding="utf-8")
+        catalog = (STATIC / "help-content.js").read_text(encoding="utf-8")
+        ui = (STATIC / "ui.js").read_text(encoding="utf-8")
+        for token in ("width:14px;height:14px", "border:1px solid currentColor", "background:transparent", "font-weight:400"):
+            self.assertIn(token, css)
+        for token in ("历史记录保留", "选择连接", "搜索连接", "连接选择框默认宽度", "数据来源预览"):
+            self.assertIn(token, catalog)
+        self.assertIn("['quality','优选统计']", ui)
+        self.assertIn("['settings.layout','界面布局']", ui)
+
     def test_interaction_supports_hover_click_keyboard_and_mobile(self):
         source = (STATIC / "help-ui.js").read_text(encoding="utf-8")
         css = (STATIC / "help-ui.css").read_text(encoding="utf-8")

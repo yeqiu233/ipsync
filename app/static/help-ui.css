@@ -1,14 +1,14 @@
 /* Scoped contextual help. Existing action and form classes remain intact. */
-.ipHelpTrigger{display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;vertical-align:middle;flex:0 0 auto;width:16px;height:16px;min-width:16px;min-height:16px;margin-inline-start:5px;border:1px solid color-mix(in srgb,var(--accent,#2563eb) 65%,var(--line,#d5dae2));border-radius:50%;background:var(--surface,#fff);color:var(--accent,#2563eb);font-family:inherit;font-size:11px!important;font-weight:700;line-height:1!important;cursor:help;user-select:none;white-space:nowrap;touch-action:manipulation;text-decoration:none;position:relative}
+.ipHelpTrigger{display:inline-flex!important;align-items:center;justify-content:center;box-sizing:border-box;vertical-align:middle;flex:0 0 auto;width:14px;height:14px;min-width:14px;min-height:14px;margin-inline-start:4px;border:1px solid currentColor;border-radius:50%;background:transparent;color:color-mix(in srgb,var(--muted,#7b8490) 58%,var(--surface,#fff));font-family:inherit;font-size:10px!important;font-weight:400;line-height:1!important;cursor:help;user-select:none;white-space:nowrap;touch-action:manipulation;text-decoration:none;position:relative;box-shadow:none}
 .ipHelpTrigger::before{content:"?"}
-.ipHelpTrigger:hover,.ipHelpTrigger:focus-visible,.ipHelpTrigger[aria-expanded=true]{background:var(--soft,#eef2ff);border-color:var(--accent,#2563eb);outline:2px solid color-mix(in srgb,var(--accent,#2563eb) 32%,transparent);outline-offset:1px}
+.ipHelpTrigger:hover,.ipHelpTrigger[aria-expanded=true]{color:var(--accent,#2563eb);background:transparent}.ipHelpTrigger:focus-visible{color:var(--accent,#2563eb);outline:2px solid color-mix(in srgb,var(--accent,#2563eb) 45%,transparent);outline-offset:2px}
 .ipHelpAfterAction{margin-inline-start:-2px;margin-inline-end:3px;align-self:center}
 .ipHelpPair{display:inline-flex;align-items:center;gap:4px;min-width:0}
 .ipHelpPair>.ipHelpTrigger{margin:0 1px 0 0}
 #appSidebar .ipHelpNavPair{width:100%;display:flex;align-items:center;gap:4px}
 #appSidebar .ipHelpNavPair>.nav,#appSidebar .ipHelpNavPair>.navParent{flex:1 1 auto;min-width:0;width:auto}
 #appSidebar .ipHelpNavPair>.nav>span{min-width:0;overflow-wrap:anywhere}
-#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:15px;height:15px;min-width:15px;min-height:15px;font-size:10px!important}
+#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:14px;height:14px;min-width:14px;min-height:14px;font-size:10px!important}
 .ipHelpTilePair{display:flex;min-width:0;gap:5px}
 .ipHelpTilePair>.taskSettingTile{flex:1 1 auto;min-width:0;width:auto}
 .ipHelpMoved{display:none!important}
@@ -31,7 +31,7 @@
 .ipHelpStep:not(:last-child)::after{content:"↓";position:absolute;bottom:-16px;left:calc(50% - 5px);color:var(--accent,#2563eb);font-size:13px;line-height:16px}
 .ipHelpStepNumber{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--soft,#eef2ff);color:var(--accent,#2563eb);font-size:11px;font-weight:700;flex:none}
 .ipHelpStepText{min-width:0;flex:1}
-@media(max-width:680px){.ipHelpTrigger{width:20px;height:20px;min-width:20px;min-height:20px;font-size:12px!important}.ipHelpAfterAction{margin-inline-start:-2px;margin-inline-end:1px}#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:19px;height:19px;min-width:19px;min-height:19px;font-size:12px!important}.ipHelpPanel{border-radius:10px}.ipHelpBody{padding:10px 12px}}
+@media(max-width:680px){.ipHelpTrigger{width:15px;height:15px;min-width:15px;min-height:15px;font-size:11px!important}.ipHelpAfterAction{margin-inline-start:-2px;margin-inline-end:1px}#appSidebar .ipHelpNavPair>.ipHelpTrigger{width:15px;height:15px;min-width:15px;min-height:15px;font-size:11px!important}.ipHelpPanel{border-radius:10px}.ipHelpBody{padding:10px 12px}}
 
 /* The help trigger uses !important for inline alignment; explicitly honor its hidden state. */
 .ipHelpTrigger[hidden],.ipHelpPanel[hidden]{display:none!important}

@@ -3284,3 +3284,7 @@ button.taskErrorBadge{min-height:0;line-height:inherit;box-shadow:none;cursor:po
 #fmStorageHost .fmConnectionResizeGrip svg{width:19px;height:19px}
 #fmStorageHost .fmPickerResizing{user-select:none}
 @media(pointer:coarse){#fmStorageHost .fmConnectionResizeGrip{width:40px;height:38px}}
+
+/* File picker defaults are shared by the layout editor and resize logic. */
+#fmStorageHost .fmConnectionPickerMenu{width:min(var(--fm-picker-default-width,360px),calc(100vw - 24px));max-height:min(var(--fm-picker-default-height,440px),72vh)}
+#fmStorageHost .fmPickerLayoutPreview{height:min(var(--fm-picker-default-height,440px),72vh);left:auto;right:0}

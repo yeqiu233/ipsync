@@ -255,6 +255,20 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  }
  if(target.startsWith('unified'))show('unifiedNavChildren');
  const copy=(id,empty)=>{const n=get(id),source=live.nodes[id];if(!n)return false;if(source){n.replaceChildren(...Array.from(source.childNodes,x=>doc.importNode(x,true)));return true;}if(empty!==undefined)n.innerHTML=empty;return false;};
+ if(target==='filesView'){
+  const host=get('fmStorageHost'),template=get('fmWindowTemplate');
+  if(host&&!host.querySelector('.fmStoragePanel')&&template){
+   const panel=template.content.querySelector('.fmStoragePanel')?.cloneNode(true);
+   if(panel){
+    for(const node of panel.querySelectorAll('[id]'))node.dataset.fmId=node.id;
+    panel.querySelector('.fmConnectionTypes').innerHTML=['WebDAV','GitHub','服务器'].map((name,i)=>'<button class="fmConnectionType'+(i===0?' active':'')+'"><span>'+name+'</span><small>2</small></button>').join('');
+    panel.querySelector('#fmConnectionCurrentName').textContent='WebDAV · 默认连接';
+    panel.querySelector('.fmConnectionSections').innerHTML='<div class="fmConnectionSection"><h4 class="fmConnectionSectionTitle">连接列表 · 布局示例</h4>'+['默认连接','备用连接','示例存储空间'].map(name=>'<div class="fmConnectionOption"><button class="fmConnectionPick"><span>'+name+'</span></button><button class="fmConnectionFavorite">☆</button></div>').join('')+'</div>';
+    host.append(panel);
+   }
+  }
+  if(host){host.hidden=false;const panel=[...host.querySelectorAll('.fmStoragePanel')].find(n=>!n.hidden)||host.querySelector('.fmStoragePanel');if(panel){panel.hidden=false;const menu=panel.querySelector('.fmConnectionPickerMenu');if(menu){menu.hidden=false;menu.style.cssText='';menu.classList.add('fmPickerLayoutPreview');}}}
+ }
  if(live.root){
   if(target==='overview'||target==='quality'){
    const q=target==='quality';show('overviewMetrics',!q);show('syncStatusModule',!q);show('dnsStatusModule',!q);show('qualityStatusModule',q);

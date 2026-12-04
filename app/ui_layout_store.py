@@ -501,6 +501,17 @@ for _scope, _fields in {
 }.items():
     _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES[_scope] + _fields))
 
+_SPACING_BOUNDS.update({
+    "storagePickerWidth": (260, 1600),
+    "storagePickerHeight": (180, 1400),
+    "storagePickerRadius": (0, 32),
+    "storagePickerRowHeight": (0, 100),
+    "storagePickerSearchHeight": (0, 80),
+    "storagePickerFooterHeight": (0, 80),
+})
+for _scope in ("filesView", "global", "preset1", "preset2", "preset3"):
+    _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES[_scope] + ["storagePickerWidth","storagePickerHeight","storagePickerRadius","storagePickerRowHeight","storagePickerSearchHeight","storagePickerFooterHeight"]))
+
 def _valid_spacing_scalar(key, value, active_only=False):
     if not isinstance(key, str):
         return False

@@ -628,3 +628,10 @@ for(const [key,expected] of Object.entries(compact64Fingerprints)){const [device
 const startup=fs.readFileSync(path.join(__dirname,'../app/static/compact-startup.css'),'utf8');
 for(const device of ['desktop','mobile'])assert.ok(startup.includes(f.spacingCSS({},device,'overview').replaceAll('body[data-spacing-active]','body[data-spacing-bootstrap][data-spacing-active="overview"]')),'startup CSS differs from the compact baseline');
 console.log('V1.13.64 default layout baseline: '+Object.keys(compact64Fingerprints).length+' exact fingerprints passed');
+
+// Latest storage-picker defaults participate in the same validation and layout snapshot.
+for(const device of ['desktop','mobile']){
+ for(const field of ["storagePickerWidth","storagePickerHeight","storagePickerRadius","storagePickerRowHeight","storagePickerSearchHeight","storagePickerFooterHeight"])assert.ok(allControls.spacingEditableFields('filesView',device).includes(field));
+ const rules=allControls.spacingCSS({},device,'filesView');assert.ok(rules.includes('--fm-picker-default-width:360px'));assert.ok(rules.includes('--fm-picker-default-height:440px'));
+ assert.ok(allControls.spacingCSS({['spacing.'+device+'.filesView.storagePickerWidth']:520},device,'filesView').includes('--fm-picker-default-width:520px'));
+}
