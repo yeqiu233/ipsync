@@ -28,6 +28,30 @@ class StreamSyncTests(unittest.TestCase):
         self.job.update(baseline=baseline,conflicts=conflicts)
         return conflicts,changed,message
 
+    def test_portable_names_block_before_any_write(self):
+        self.a.locate('src/Config.txt').write_text('left')
+        self.b.locate('dst/config.txt').write_text('right')
+        self.a.locate('src/new.txt').write_text('new')
+        with self.assertRaisesRegex(Exception,'跨平台文件名冲突'):self.run_sync()
+        self.assertFalse(self.b.locate('dst/new.txt').exists())
+
+    def test_empty_remote_style_directory_requires_approval(self):
+        self.job['sync_options'].update(delete_count=0,delete_percent=0,delete_mib=0)
+        for i in range(10):self.a.locate('src/f'+str(i)).write_text(str(i))
+        self.run_sync()
+        for i in range(10):self.a.locate('src/f'+str(i)).unlink()
+        with self.assertRaisesRegex(Exception,'批量删除保护'):self.run_sync()
+        self.assertEqual(len(self.job['_blocked_delete']['items']),10)
+        self.assertTrue(self.b.locate('dst/f0').exists())
+
+    def test_local_root_identity_replacement(self):
+        import sync_safety
+        self.job['root_identities']=sync_safety.identities([self.a,self.b],[self.job['a'],self.job['b']],True)
+        self.a.locate('src').rename(self.a.locate('old-src'))
+        self.a.mkdir('src')
+        with self.assertRaisesRegex(Exception,'根目录标识变化'):
+            sync_safety.check_roots(self.job,[self.a,self.b],[self.job['a'],self.job['b']])
+
     def test_large_file(self):
         p=self.a.locate('src/large.bin')
         with p.open('wb') as f:f.truncate(129*1024*1024)

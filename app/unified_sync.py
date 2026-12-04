@@ -23,6 +23,7 @@ import archive_backup
 import archive_restore
 import unified_stream
 import sync_group
+import sync_safety
 import sync_protection as protection
 import yaml
 from datetime import datetime
@@ -642,7 +643,8 @@ class Manager:
         return self.plan_config
 
     def public(self,j):
-        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes')}
+        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes','root_identities')}
+        if result.get('delete_guard'):result['delete_guard']={k:v for k,v in result['delete_guard'].items() if k!='items'}
         if j['mode']!='archive':
             watches={getattr(w,'side',''):w.ready and w.thread.is_alive() for w in self.watchers.get(j['id'],[])}
             reasons={getattr(w,'side',''):getattr(w,'error','') for w in self.watchers.get(j['id'],[])}
@@ -815,6 +817,16 @@ class Manager:
                 if ident not in self.jobs:err('找不到任务')
             return self.console.unified_history.page(ident,page)
         if action=='sync_queue':return self.sync_queue(obj.get('id'))
+        if action=='delete_plan':
+            page=obj.get('page',1)
+            if type(page) is not int or page<1:err('页码无效')
+            with self.lock:
+                j=self.jobs.get(obj.get('id'))
+                if not j:err('任务不存在')
+                guard=j.get('delete_guard',{})
+                if obj.get('token')!=guard.get('token') or not guard.get('token'):err('删除计划已变化，请刷新')
+                items=guard.get('items',[]);pages=max(1,(len(items)+99)//100);page=min(page,pages)
+                return {'items':items[(page-1)*100:page*100],'total':len(items),'page':page,'pages':pages}
         if action in ('watch_check','watch_install'):return self.watch_tools(obj)
         if action in ('sync_history','sync_history_restore','sync_history_clear'):return self.sync_history(obj)
         if action=='archive_history':
@@ -905,6 +917,7 @@ class Manager:
                 j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
                 if j['mode']!='archive' and unchanged:
                     j['dir_baseline']=old.get('dir_baseline',{})
+                    j['root_identities']=old.get('root_identities',{})
                     if j.get('extra_peers'):j['group_indexes']=old.get('group_indexes',[])
                 if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
@@ -1026,14 +1039,22 @@ class Manager:
                     if storage.kind!='local':storage.max_bytes=archive_backup.GITHUB_LIMIT if storage.kind=='github' else float('inf')
                     for other,other_ep in zip(stores[:i],peers[:i]):
                         if self.same(storage,other,ep,other_ep) or self.endpoint_conflict(ep,other_ep):err('多端同步目录重叠')
-                return sync_group.execute(self,j,stores,resolution)
+                sync_safety.check_roots(j,stores,peers)
+                result=sync_group.execute(self,j,stores,resolution)
+                j['root_identities']=sync_safety.identities(stores,peers,directory)
+                return result
+            sync_safety.check_roots(j,[a,b],[j['a'],j['b']])
+            def sync():
+                result=unified_stream.execute(self,j,a,b,resolution)
+                j['root_identities']=sync_safety.identities([a,b],[j['a'],j['b']],directory)
+                return result
             options=protection.settings(j)
             # Hooks are explicit-run/plan only; watcher events must never create command loops.
             hooks=j.get('_force_full') or j.get('_scheduled')
-            if not hooks:return unified_stream.execute(self,j,a,b,resolution)
+            if not hooks:return sync()
             try:
                 archive_backup.run_hook(a,options,'before_command')
-                result=unified_stream.execute(self,j,a,b,resolution)
+                result=sync()
                 j['_partial_baseline']=result[0]
                 if not result[1]:archive_backup.run_hook(a,options,'after_command')
             except Exception:
@@ -1192,6 +1213,7 @@ class Manager:
             baseline,conflicts,changed,message=self.execute(draft,resolution)
             result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0),dir_baseline=draft.get('dir_baseline',{}))
             if draft.get('extra_peers'):result['group_indexes']=draft.get('group_indexes',[])
+            if draft['mode']!='archive':result['root_identities']=draft.get('root_identities',{})
             if conflicts:
                 core.LOG.warning('[万物同源][%s] %s：检测到 %s 项冲突：%s',mode_label,draft['name'],len(conflicts),'、'.join(conflicts[:5]))
             else:

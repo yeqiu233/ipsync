@@ -1,0 +1,53 @@
+"""Conservative namespace and root-identity checks for sync writes."""
+import re
+import unicodedata
+import main as core
+
+def portable_key(path):
+    parts=path.split('/') if path else []
+    for part in parts:
+        stem=part.split('.',1)[0].rstrip(' ').upper()
+        if (not part or part in ('.','..') or part.rstrip(' .')!=part
+                or re.search(r'[<>:"\\|?*\x00-\x1f]',part)
+                or stem in ('CON','PRN','AUX','NUL','CONIN$','CONOUT$')
+                or re.fullmatch(r'(COM|LPT)[1-9¹²³]',stem)
+                or len(part.encode('utf-16-le'))//2>255):
+            raise core.SyncError('跨平台文件名不兼容：'+path)
+    return '/'.join(unicodedata.normalize('NFC',p).casefold() for p in parts)
+
+def validate_names(scans):
+    seen={};types={}
+    for files,dirs in scans:
+        for paths,kind in ((files,'file'),(dirs,'directory')):
+            for path in paths:
+                key=portable_key(path)
+                if key in seen and seen[key]!=path:
+                    raise core.SyncError('跨平台文件名冲突：'+seen[key]+' / '+path)
+                if key in types and types[key]!=kind:
+                    raise core.SyncError('文件与目录路径冲突：'+path)
+                seen[key]=path;types[key]=kind
+
+def identities(stores,peers,directory):
+    out={}
+    for i,(storage,ep) in enumerate(zip(stores,peers)):
+        if storage.kind!='local':continue
+        path=storage.locate(ep['path'])
+        if not directory:path=path.parent
+        if path.is_dir():
+            st=path.stat()
+            out[str(i)]=[st.st_dev,st.st_ino]
+    return out
+
+def check_roots(job,stores,peers):
+    actual=identities(stores,peers,job['directory'])
+    for key,value in job.get('root_identities',{}).items():
+        if actual.get(key)!=value:
+            raise core.SyncError('存储挂载或根目录标识变化，已停止同步，请核对后重新建立任务')
+    return actual
+
+def empty_sides(old,files):
+    out=[]
+    for i,scan in enumerate(files):
+        before=sum(1 for v in old.values() if len(v)>i and v[i] is not None)
+        if before>=10 and not scan:out.append(chr(65+i))
+    return out

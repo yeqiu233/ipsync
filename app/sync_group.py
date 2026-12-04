@@ -5,6 +5,7 @@ unambiguous surviving content. Conflicts are never resolved by timestamps.
 """
 import unified_stream as stream
 import sync_protection as protection
+import sync_safety
 import main as core
 
 SIDES='abcdef'
@@ -47,6 +48,7 @@ def execute(manager,job,stores,resolution=None):
     if (old or job.get('dir_baseline')) and not all(x[4] for x in scans):
         stream.fail('多端同步根目录消失，已停止保护数据')
     files=[x[0] for x in scans];dirs=set().union(*(x[1] for x in scans));deferred=set().union(*(x[3] for x in scans))
+    sync_safety.validate_names([(set(x[0])|x[3],x[1]) for x in scans])
     baseline=dict(old);job['_partial_baseline']=baseline
     conflicts=[];changed=0;errors=[]
     for rel in sorted(set(old).union(*files,deferred)):

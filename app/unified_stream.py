@@ -19,6 +19,7 @@ import archive_backup as backup
 import storage_manager as sm
 import sync_protection as protection
 import sync_delta
+import sync_safety
 
 CHUNK=backup.CHUNK
 MAX_ENTRIES=100000
@@ -470,7 +471,7 @@ def targeted(manager,j,a,b):
     """Read only changed file paths for a pure event-triggered run."""
     import unified_sync as u
     # Mirror operations always preflight both directory indexes, even when triggered by one event.
-    if j['mirror'] or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
+    if j['mode']=='twoway' or j['mirror'] or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
     events=j.get('_events',[])
     if not events or any(rel is None for _,rel in events) or (len(events)>1 and protection.settings(j)['file_workers']>1):return None
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
@@ -546,6 +547,7 @@ def execute(manager,j,a,b,resolution):
     if not ae and not be and not old:fail('两端均不存在')
     if (old or j.get('dir_baseline')) and directory and (not ae or not be):fail('同步根目录消失，已停止以避免批量误删')
     deferred=da|db
+    if mode=='twoway':sync_safety.validate_names([(set(af)|da,ad),(set(bf)|db,bd)])
     j['_deferred']=len(deferred)
     baseline={};conflicts=[];changed=0
     # Preflight all planned removals before making any changes.
@@ -566,7 +568,8 @@ def execute(manager,j,a,b,resolution):
             if right and not left:planned_dirs.add(('b',rel))
         candidates.extend(dict(side=side,path=rel,kind='directory',digest=None,size=0) for side,rel in sorted(planned_dirs))
     totals={'a':sum(v[0] is not None for v in old.values())+sum(bool(v[0]) for v in prior.values()),'b':sum(v[1] is not None for v in old.values())+sum(bool(v[1]) for v in prior.values())}
-    protection.check_deletions(j,candidates,totals)
+    empty=sync_safety.empty_sides(old,[set(af)|da,set(bf)|db]) if directory and j['mirror'] else []
+    protection.check_deletions(j,candidates,totals,extra=['原有文件全部消失（'+','.join(empty)+'端）'] if empty else [])
     # Preserve verified progress even if a later unrelated transfer fails.
     partial=dict(old);j['_partial_baseline']=partial
     # Native rename is attempted only for mirror jobs; copy-only jobs preserve old names.

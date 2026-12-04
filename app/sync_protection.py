@@ -159,16 +159,16 @@ def archive(data,job,side,rel,reason,storage,path,digest,stop,stream):
     finally:
         if temp.exists():shutil.rmtree(temp)
 
-def check_deletions(job,candidates,totals):
+def check_deletions(job,candidates,totals,extra=()):
     if not candidates:return
     opts=settings(job);count=len(candidates);size=sum(c['size'] for c in candidates)
     counts={x:sum(c['side']==x for c in candidates) for x in ('a','b')}
-    reasons=[]
+    reasons=list(extra)
     if opts['delete_count'] and count>opts['delete_count']:reasons.append('数量')
     if opts['delete_percent'] and any(counts[x]>=10 and counts[x]*100>max(1,totals[x])*opts['delete_percent'] for x in counts):reasons.append('比例')
     if opts['delete_mib'] and size>opts['delete_mib']*1048576:reasons.append('容量')
     if not reasons:return
     token=hashlib.sha256(json.dumps(sorted(candidates,key=lambda x:(x['side'],x['path'],x['kind'])),sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     if job.get('_delete_approval')==token:return
-    job['_blocked_delete']={'token':token,'count':count,'bytes':size,'a':counts['a'],'b':counts['b'],'reasons':reasons}
+    job['_blocked_delete']={'token':token,'count':count,'bytes':size,'a':counts['a'],'b':counts['b'],'reasons':reasons,'items':candidates}
     raise core.SyncError('批量删除保护：预计删除 '+str(count)+' 项，超过'+ '、'.join(reasons)+'阈值，请核对后确认')
