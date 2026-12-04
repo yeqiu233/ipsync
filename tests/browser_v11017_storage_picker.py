@@ -77,6 +77,7 @@ try:
         page.evaluate("fileVendorPromise=Promise.resolve()")
         page.wait_for_function('typeof cfg !== "undefined" && !!cfg')
         page.locator('[data-view="filesView"]').click()
+        page.wait_for_function("!document.getElementById('filesView').hidden")
         page.locator("#fmStorageToggle").click()
         page.locator("#fmConnectionTypes button").first.wait_for()
         page.locator("#fmConnectionPickerToggle").click()
@@ -109,7 +110,7 @@ try:
         page.wait_for_function("!document.getElementById('terminalView').hidden")
         page.set_viewport_size({"width": 390, "height": 844})
         page.locator('[data-view="filesView"]').click()
-        page.wait_for_function("!document.getElementById('fmStorageHost').hidden")
+        page.wait_for_function("!document.getElementById('filesView').hidden && !document.getElementById('fmStorageHost').hidden")
         page.locator("#fmConnectionPickerToggle").click()
         box = page.locator("#fmConnectionPickerMenu").bounding_box()
         assert box["x"] >= 0 and box["x"] + box["width"] <= 391, box
