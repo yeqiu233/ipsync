@@ -1,5 +1,6 @@
 """Independent one-way target state and bounded, verified per-round source reuse."""
 import copy
+import contextlib
 import hashlib
 import json
 import tempfile
@@ -89,6 +90,15 @@ class ReadCache:
             return stream.stream(source,path,write,stop)
         item=self.items.get(path)
         if item and item[0]==token and item[1]==expected:
+            # For weak remote stat metadata, confirm current hash on the source
+            # host when possible; otherwise reread instead of trusting timestamps.
+            if source.kind!='local' and isinstance(token,list) and token[0]=='stat':
+                if source.kind=='server' and source.remote.sftp:
+                    import sync_delta
+                    info=sync_delta.manifest(source.remote,path,size,0,stop)
+                    if info is None:return stream.stream(source,path,write,stop)
+                    if info[0]!=expected:stream.fail('源文件内容已变化')
+                else:return stream.stream(source,path,write,stop)
             spool=item[2];spool.seek(0);h=hashlib.sha256()
             while chunk:=spool.read(stream.CHUNK):
                 if stop():stream.fail('同步已停止')
@@ -133,11 +143,10 @@ def execute(manager,job,connect,resolution):
     job['index_a']=scan[2];job['_deferred']=len(scan[3])
     if full:job['last_full']=time.time()
     states=job.setdefault('fanout_states',{});cache=ReadCache(source);changed=0;conflicts=[]
-    requested=None;prefer=None
+    requested=None;prefer=None;opened=[]
     if resolution:
         action,sep,requested=resolution.partition(':')
-        if not sep or action not in ('fanout-retry','fanout-resolve'):stream.fail('请选择具体目标')
-        prefer='a' if action=='fanout-resolve' else None
+        if not sep or action!='fanout-retry':stream.fail('请选择具体目标')
     try:
         for i,ep in enumerate(endpoints[1:],1):
             if stop():stream.fail('同步已停止')
@@ -146,7 +155,7 @@ def execute(manager,job,connect,resolution):
             if not job.get('_force_full') and previous.get('retry_at',0)>time.time():continue
             start=time.monotonic();metrics={'files':0,'bytes':0}
             def metric(size):metrics['files']+=1;metrics['bytes']+=size
-            pair={**job,**{name:copy.deepcopy(previous.get(name,default)) for name,default in (('baseline',{}),('dir_baseline',{}),('index_b',{}),('conflicts',[]))},'b':ep,'extra_targets':[],'_source_snapshot':scan,'_events_only':False,'_force_full':True,'_history_side':{'b':side},'_read_source':cache.read,'_copy_metric':metric}
+            pair={**job,**{name:copy.deepcopy(previous.get(name,default)) for name,default in (('baseline',{}),('dir_baseline',{}),('index_b',{}),('conflicts',[]))},'b':ep,'extra_targets':[],'_source_snapshot':scan,'_events_only':False,'_force_full':job.get('_force_full',False),'last_full':previous.get('last_full',0),'_history_side':{'b':side},'_read_source':cache.read,'_copy_metric':metric}
             pair['root_identities']={str(x):roots[str(y)] for x,y in enumerate((0,i)) if str(y) in roots}
             pair['sentinels']={str(x):sentinels[str(y)] for x,y in enumerate((0,i)) if str(y) in sentinels}
             pair['sync_options']={**job['sync_options'],'file_workers':1}
@@ -160,17 +169,21 @@ def execute(manager,job,connect,resolution):
             try:
                 target=connect(ep)
                 if target.kind!='local':target.max_bytes=backup.GITHUB_LIMIT if target.kind=='github' else float('inf')
-                if manager.same(source,target,source_ep,ep):stream.fail('源与目标重叠')
+                if manager.same(source,target,source_ep,ep) or any(manager.same(other,target,other_ep,ep) for other,other_ep in opened):stream.fail('源与目标或目标之间重叠')
+                opened.append((target,ep))
                 check_path(target,ep)
+                protocols=[st.remote.cfg['protocol'] if st.kind=='server' else st.kind for st in (source,target)]
+                cap=protection.capabilities('oneway',protocols,job['directory'],False,False)
+                pair['sync_options']=protection.applicable_options(pair['sync_options'],cap)
                 pair['root_identities']=safety.guard(pair,[source,target],[source_ep,ep])
                 pair['_guard']=safety.guard_callback(pair,[source,target],[source_ep,ep])
                 stream.cleanup_local_stages(manager,pair,[source,target],[source_ep,ep])
                 baseline,items,delta,message=stream.execute(manager,pair,source,target,prefer)
                 pair['root_identities']=safety.guard(pair,[source,target],[source_ep,ep])
-                state.update(baseline=baseline,dir_baseline=pair.get('dir_baseline',{}),index_b=pair.get('index_b',{}),conflicts=items,state='conflict' if items else 'success',message=message if not items else '发现目标端差异',failures=0,retry_at=0)
+                state.update(baseline=baseline,dir_baseline=pair.get('dir_baseline',{}),index_b=pair.get('index_b',{}),conflicts=items,last_full=pair.get('last_full',0),state='conflict' if items else 'success',message=message if not items else '发现目标端差异',failures=0,retry_at=0)
                 changed+=delta
             except Exception as exc:
-                state.update(state='error',message=core.safe_error(exc),baseline=pair.get('_partial_baseline',pair['baseline']),index_b={},failures=min(6,previous.get('failures',0)+1))
+                state.update(state='error',message=core.safe_error(exc),baseline=pair.get('_partial_baseline',pair['baseline']),index_b={},last_full=0,failures=min(6,previous.get('failures',0)+1))
                 state['retry_at']=int(time.time())+min(600,30*2**(state['failures']-1))
             for x,y in enumerate((0,i)):
                 if str(x) in pair['root_identities']:roots[str(y)]=pair['root_identities'][str(x)]
@@ -183,3 +196,61 @@ def execute(manager,job,connect,resolution):
         errors=sum(x.get('state')=='error' for x in states.values())
         return {},conflicts,changed,'多目标同步：'+str(len(endpoints)-1)+' 个目标，'+str(errors)+' 个等待重试'
     finally:cache.close()
+
+def conflict_action(manager,obj):
+    import sync_operations as operations
+    action=obj['action'];ident=obj.get('id')
+    with manager.console.file_write_lock,manager.lock,contextlib.ExitStack() as stack:
+        job=manager.jobs.get(ident)
+        if not job or job['mode']!='oneway' or not job.get('extra_targets'):stream.fail('多目标同步任务不存在')
+        targets=group.endpoints(job)[1:];target_key=obj.get('target')
+        i=next((i for i,ep in enumerate(targets,1) if key(ep)==target_key),None)
+        if i is None:stream.fail('目标端不存在')
+        state=job.get('fanout_states',{}).get(target_key,{})
+        items=state.get('conflicts',[])
+        if action=='fanout_conflict_list':
+            page=obj.get('page',1)
+            if type(page) is not int or page<1:stream.fail('页码无效')
+            pages=max(1,(len(items)+99)//100);page=min(page,pages)
+            return {'items':items[(page-1)*100:page*100],'total':len(items),'page':page,'pages':pages}
+        if ident in manager.busy or ident in manager.queued:stream.fail('请等待当前任务执行结束')
+        if obj.get('path') not in items:stream.fail('冲突已变化，请刷新')
+        if action=='fanout_conflict_apply' and (job['enabled'] or obj.get('confirm') is not True):stream.fail('请先暂停任务并确认')
+        ep=targets[i-1];side=group.SIDES[i]
+        pair={**job,'b':ep,'extra_targets':[],'baseline':state.get('baseline',{}),'_history_side':{'b':side}}
+        for field in ('root_identities','sentinels'):
+            pair[field]={str(x):job[field][str(y)] for x,y in enumerate((0,i)) if str(y) in job.get(field,{})}
+        rel=operations.relative(pair,obj['path']);stores,endpoints=operations.open_checked(manager,pair,stack)
+        stop=manager.console.stop.is_set
+        values,rows=operations.read_state(pair,stores,endpoints,rel,stop)
+        _,conflict,_=operations.decision(pair,rel,values)
+        token=operations.token(pair,rel,values);rows[1]['side']=side
+        if action=='fanout_conflict_detail':
+            out=dict(versions=rows,token=token,conflict=conflict)
+            if obj.get('compare') is True:
+                try:out['diff']=operations.compare(pair,stores,endpoints,rel,values,'a','b',stop)
+                except core.SyncError as exc:out['diff_error']=str(exc)
+            return out
+        if obj.get('token')!=token or not conflict or values[0] is None:stream.fail('冲突版本已变化或源文件不存在')
+        run=manager.journal.begin(job)
+        path=operations.path_at(pair,ep,rel);src=operations.path_at(pair,job['a'],rel)
+        pair['sync_options']={**job['sync_options'],'conflict_copy':True,'history':True}
+        pair['_guard']=safety.guard_callback(pair,stores,endpoints)
+        label=side.upper()+':'+rel
+        try:
+            manager.journal.event(ident,run,label,'resolve-a-'+side,'running')
+            if values[1] is not None:protection.archive(manager.console.data,pair,'b',rel,'conflict',stores[1],path,values[1],stop,stream.stream)
+            stream.expected(stores[0],src,values[0],stop)
+            stream.retry_copy(stores[0],src,stores[1],path,values[0],values[1],pair,stop)
+            manager.journal.checkpoint(ident,run,target_key+':'+rel,[values[0],values[0]])
+            state.setdefault('baseline',{})[rel]=[values[0],values[0]]
+            state['conflicts']=[x for x in items if x!=obj['path']]
+            state.update(index_b={},last_full=0,state='conflict' if state['conflicts'] else 'waiting',message='冲突文件已修复，请核对后启用任务')
+            job['conflicts']=[group.SIDES[k].upper()+':'+x for k,e in enumerate(targets,1) for x in job.get('fanout_states',{}).get(key(e),{}).get('conflicts',[])]
+            manager.journal.event(ident,run,label,'resolve-a-'+side,'success')
+        except Exception as exc:
+            manager.journal.event(ident,run,label,'resolve-a-'+side,'error',core.safe_error(exc));raise
+        finally:
+            manager.persist()
+            manager.journal.finish(ident,run)
+        return {'ok':True}

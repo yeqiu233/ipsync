@@ -890,6 +890,7 @@ class Manager:
                 if ident not in self.jobs:err('找不到任务')
             return self.console.unified_history.page(ident,page)
         if action=='sync_queue':return self.sync_queue(obj.get('id'))
+        if action in ('fanout_conflict_list','fanout_conflict_detail','fanout_conflict_apply'):return sync_fanout.conflict_action(self,obj)
         if action=='oneway_stats':
             with self.lock:
                 j=self.jobs.get(obj.get('id'))
@@ -1044,12 +1045,11 @@ class Manager:
                 guard=j.get('delete_guard') or {}
                 if j['enabled'] or ident in self.busy or obj.get('confirm') is not True or not guard.get('token') or obj.get('token')!=guard['token']:err('任务须暂停且删除计划必须一致，请重新核对')
                 self.delete_approvals[ident]=guard['token'];self.queued[ident]=guard.get('prefer');self.wake.set()
-            elif action in ('fanout_retry','fanout_resolve'):
+            elif action=='fanout_retry':
                 if j['mode']!='oneway' or not j.get('extra_targets') or ident in self.busy:err('当前不是可操作的多目标任务')
                 key=obj.get('target')
                 if key not in [sync_fanout.key(ep) for ep in sync_group.endpoints(j)[1:]]:err('目标端不存在')
-                if action=='fanout_resolve' and (j['enabled'] or obj.get('confirm') is not True):err('请暂停任务并确认采用源端内容')
-                self.queued[ident]=('fanout-resolve:' if action=='fanout_resolve' else 'fanout-retry:')+key;self.wake.set()
+                self.queued[ident]='fanout-retry:'+key;self.wake.set()
             elif action=='run' or action=='resolve':
                 if ident in self.busy:err('任务执行中')
                 resolution=obj.get('prefer') if action=='resolve' else None

@@ -75,6 +75,12 @@ class SyncSettingsDialogTests(unittest.TestCase):
         for action in ("conflict_list","conflict_detail","conflict_apply","retry_file","sync_details","sync_health","delete_plan","stop_transfer"):
             self.assertIn("call('"+action+"'",SOURCE)
 
+    def test_oneway_management(self):
+        for label in ("一源多目标（选填）","目标端变化处理","单向同步运行统计","查看目标冲突"):
+            self.assertIn(label,SOURCE)
+        for action in ("oneway_stats","fanout_retry","fanout_conflict_list","fanout_conflict_detail","fanout_conflict_apply"):
+            self.assertIn("call('"+action+"'",SOURCE)
+
     def test_frontend_capability_matrix(self):
         import subprocess
         start=SOURCE.index(' function syncCapabilities(')
@@ -97,6 +103,11 @@ assert.equal(c.hooks,false);
 c=syncCapabilities('twoway',['sftp','sftp'],true,true,true);
 assert.equal(c.remoteWatch,false);
 assert.equal(c.moves,true);
+c=syncCapabilities('oneway',['local','github','sftp'],true,false,false);
+assert.equal(c.group,false);
+assert.equal(c.resume,true);
+assert.equal(c.workers,false);
+assert.equal(c.hooks,false);
 c=syncCapabilities('oneway',['local','github'],true,false,false);
 assert.equal(c.writeRate,false);
 assert.equal(c.delta,false);

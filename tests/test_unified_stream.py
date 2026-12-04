@@ -189,6 +189,7 @@ class StreamSyncTests(unittest.TestCase):
         self.assertEqual(c.locate('third/x').read_text(),'first')
         self.assertEqual(self.job['fanout_states'][k]['state'],'success')
         self.assertEqual(self.job['fanout_states'][k]['stats']['rounds'],2)
+        self.assertEqual(self.job['fanout_states'][k]['baseline']['x'],self.job['fanout_states'][fan.key(self.job['b'])]['baseline']['x'])
 
     def test_fanout_verified_body_cache(self):
         import hashlib

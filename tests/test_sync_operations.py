@@ -107,6 +107,24 @@ class OperationsTests(unittest.TestCase):
         paused=u.Manager(self.manager.console)
         self.assertFalse(paused.jobs['job']['enabled'])
 
+    def test_fanout_conflict_scope_and_stale_token(self):
+        import sync_fanout as fan
+        self.job.update(mode='oneway',extra_targets=[{'service':'local','profile_id':'unified-files','path':'third'}])
+        self.b.mkdir('third')
+        self.b.locate('third/x.txt').write_text('other')
+        k=fan.key(self.job['extra_targets'][0])
+        self.job['fanout_states']={k:{'conflicts':['x.txt'],'baseline':{}}}
+        r=self.call('fanout_conflict_detail',target=k,path='x.txt',compare=True)
+        self.assertTrue(r['conflict'])
+        self.b.locate('third/x.txt').write_text('new')
+        with self.assertRaisesRegex(Exception,'冲突版本已变化'):
+            self.call('fanout_conflict_apply',target=k,path='x.txt',token=r['token'],confirm=True)
+        r=self.call('fanout_conflict_detail',target=k,path='x.txt')
+        self.call('fanout_conflict_apply',target=k,path='x.txt',token=r['token'],confirm=True)
+        self.assertEqual(self.b.locate('third/x.txt').read_text(),'left')
+        self.assertEqual(self.b.locate('dst/x.txt').read_text(),'right')
+        self.assertEqual(self.job['fanout_states'][k]['conflicts'],[])
+
     def test_health_read_only(self):
         result=self.call('sync_health')
         self.assertTrue(result['ok'])
