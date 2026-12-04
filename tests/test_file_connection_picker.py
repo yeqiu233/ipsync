@@ -31,7 +31,7 @@ class FileConnectionPickerTests(unittest.TestCase):
             "fmRememberConnection(service,c)",
             "fmConnectionPrefsKey='ipsync.fmConnectionPicker.v1'",
             "next.favorites=exists?",
-            "next.recent=[item,...prefs.recent",
+            "prefs.recent=[item,...prefs.recent",
             "view('settings',service)",
             "fmServiceLabels={webdav:'WebDAV',github:'GitHub',server:'服务器'}",
         ):

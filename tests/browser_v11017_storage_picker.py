@@ -45,7 +45,7 @@ try:
         page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.add_init_script("""() => {
+        page.add_init_script("""(() => {
           const store = new Map();
           Object.defineProperty(window, 'localStorage', {configurable:true, value:{
             getItem:k=>store.has(k)?store.get(k):null,
@@ -53,7 +53,7 @@ try:
             removeItem:k=>store.delete(k),
             clear:()=>store.clear()
           }});
-        }""")
+        })();""")
 
         def bridge(path, body):
             response = case.get(path) if body is None else case.post(path, body)
