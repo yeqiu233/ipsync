@@ -25,6 +25,7 @@ import unified_stream
 import sync_group
 import sync_safety
 import sync_journal
+import sync_operations
 import sync_protection as protection
 import yaml
 from datetime import datetime
@@ -834,6 +835,7 @@ class Manager:
                 if ident not in self.jobs:err('找不到任务')
             return self.console.unified_history.page(ident,page)
         if action=='sync_queue':return self.sync_queue(obj.get('id'))
+        if action in ('conflict_list','conflict_detail','conflict_apply','retry_file','sync_health'):return sync_operations.handle(self,obj)
         if action=='sync_details':
             page=obj.get('page',1)
             if type(page) is not int or page<1:err('页码无效')

@@ -21,7 +21,7 @@ class Journal:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS runs (job TEXT PRIMARY KEY, run TEXT NOT NULL, signature TEXT NOT NULL, started REAL NOT NULL, ended REAL);
                 CREATE TABLE IF NOT EXISTS checkpoints (job TEXT NOT NULL, run TEXT NOT NULL, path TEXT NOT NULL, value TEXT, PRIMARY KEY(job,run,path));
-                CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, run TEXT NOT NULL, ts REAL NOT NULL, path TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, run TEXT NOT NULL, signature TEXT NOT NULL, ts REAL NOT NULL, path TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS events_job ON events(job,id);
                 CREATE INDEX IF NOT EXISTS events_time ON events(ts);
             """)
@@ -48,8 +48,8 @@ class Journal:
 
     def event(self,job,run,path,operation,state,error=''):
         with self.db() as db:
-            db.execute('INSERT INTO events(job,run,ts,path,operation,state,error) VALUES(?,?,?,?,?,?,?)',
-                       (job,run,time.time(),path,operation,state,error[:500]))
+            db.execute('INSERT INTO events(job,run,signature,ts,path,operation,state,error) SELECT job,run,signature,?,?,?,?,? FROM runs WHERE job=? AND run=?',
+                       (time.time(),path,operation,state,error[:500],job,run))
 
     def checkpoint(self,job,run,path,value):
         with self.db() as db:
@@ -81,6 +81,6 @@ class Journal:
 
     def failure(self,job,ident):
         with self.db() as db:
-            row=db.execute("SELECT path,operation FROM events WHERE job=? AND id=? AND state='error'",(job,ident)).fetchone()
+            row=db.execute("SELECT path,operation FROM events WHERE job=? AND signature=? AND id=? AND state='error'",(job['id'],signature(job),ident)).fetchone()
         if not row:raise core.SyncError('失败记录已不存在')
         return row
