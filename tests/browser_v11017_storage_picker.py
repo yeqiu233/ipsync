@@ -100,7 +100,7 @@ try:
 
         page.locator("#fmConnectionSearch").fill("备用")
         assert page.locator("#fmConnectionList .fmConnectionPick").count() == 1
-        page.locator("#fmConnectionList").get_by_role("button", name="备用 WebDAV").click()
+        page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="备用 WebDAV").click()
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.profile_id === 'backup'")
         prefs = page.evaluate("JSON.parse(localStorage.getItem('ipsync.fmConnectionPicker.v1'))")
         assert prefs["recent"][0] == {"service": "webdav", "id": "backup"}
@@ -114,10 +114,10 @@ try:
 
         page.locator("#fmConnectionTypes button").nth(1).click()
         assert page.locator("#fmConnectionPickerMenu").is_visible()
-        page.locator("#fmConnectionList").get_by_role("button", name="GitHub 账户").click()
+        page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="GitHub 账户").click()
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.service === 'github'")
         page.locator("#fmConnectionTypes button").nth(2).click()
-        page.locator("#fmConnectionList").get_by_role("button", name="家中服务器").click()
+        page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="家中服务器").click()
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.profile_id === 'home'")
 
         page.evaluate("window.__viewCalls=[];window.view=(...args)=>{window.__viewCalls.push(args);return Promise.resolve()}")
