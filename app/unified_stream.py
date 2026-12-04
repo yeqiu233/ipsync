@@ -251,6 +251,7 @@ def delta_from_remote(source,p,target,q,h,previous,job,stop):
 
 def put(source,p,target,q,h,previous,job,stop):
     import unified_sync as u
+    if stop():fail('同步已停止')
     opts=job.get('sync_options',{})
     if opts.get('block_delta',False):
         for storage in (source,target):
@@ -341,6 +342,7 @@ def put(source,p,target,q,h,previous,job,stop):
         except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
 
 def remove(storage,p,previous,stop):
+    if stop():fail('同步已停止')
     if previous is None:return
     if storage.kind=='webdav':
         tag=backup.dav_version(storage,p)
@@ -395,9 +397,15 @@ def save_protection(manager,j,a,b,rel,ah,bh,direction,old,stop):
         report(j,'正在保存保护副本',rel)
         protection.archive(manager.console.data,j,side,rel,reason,storage,u.join(j[side]['path'],rel),h,stop,stream)
 
-def queue_event(job,path,state,error=''):
+def queue_event(job,path,state,error='',operation='copy'):
+    journal=job.get('_journal')
+    if journal:journal(path,operation,state,error)
     callback=job.get('_queue')
     if callback:callback(path,state,error)
+
+def checkpoint(job,path,value):
+    callback=job.get('_checkpoint')
+    if callback:callback(path,value)
 
 def retry_copy(source,p,target,q,h,previous,job,stop):
     """Retry a verified write, never overwrite a newly changed destination."""
@@ -475,7 +483,7 @@ def targeted(manager,j,a,b):
     events=j.get('_events',[])
     if not events or any(rel is None for _,rel in events) or (len(events)>1 and protection.settings(j)['file_workers']>1):return None
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
-    stop=manager.console.stop.is_set
+    stop=j.get('_stop',manager.console.stop.is_set)
     ap,bp=j['a']['path'],j['b']['path']
     old=j.get('baseline',{});directories=j.get('dir_baseline',{})
     pending=[]
@@ -503,13 +511,13 @@ def targeted(manager,j,a,b):
         direction=direction_for(j,ah,bh,old.get(rel))
         save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
         if direction in ('a','b'):
-            queue_event(j,rel,'running')
+            queue_event(j,rel,'running',operation=direction)
             try:
                 if direction=='a':retry_copy(a,pa,b,pb,ah,bh,j,stop);bh=ah
                 else:retry_copy(b,pb,a,pa,bh,ah,j,stop);ah=bh
-                changed+=1;queue_event(j,rel,'success')
+                changed+=1;queue_event(j,rel,'success',operation=direction)
             except Exception as exc:
-                error=core.safe_error(exc);errors.append((rel,error));queue_event(j,rel,'error',error);continue
+                error=core.safe_error(exc);errors.append((rel,error));queue_event(j,rel,'error',error,operation=direction);continue
         elif direction=='delete-a':
             if entry(b,pb):fail('删除来源已重新出现，请重试')
             remove(a,pa,ah,stop);ah=None;changed+=1
@@ -520,6 +528,7 @@ def targeted(manager,j,a,b):
         conflicts.discard(rel or ap);ia.pop(rel,None);ib.pop(rel,None)
         if ah is not None or bh is not None:baseline[rel]=[ah,bh]
         else:baseline.pop(rel,None)
+        if direction!='keep':checkpoint(j,rel,baseline.get(rel))
     if errors:fail(str(len(errors))+' 个文件同步失败（其他已成功文件保留进度）：'+errors[0][0]+' · '+errors[0][1])
     j['index_a']=ia;j['index_b']=ib;j['_deferred']=deferred
     return baseline,sorted(conflicts),changed,'文件事件同步完成'+('；'+str(deferred)+' 个文件等待稳定' if deferred else '')
@@ -533,7 +542,7 @@ def execute(manager,j,a,b,resolution):
         result=targeted(manager,j,a,b)
         if result is not None:return result
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
-    stop=manager.console.stop.is_set
+    stop=j.get('_stop',manager.console.stop.is_set)
     ap,bp=j['a']['path'],j['b']['path'];mode=j['mode'];directory=j['directory']
     events=j.get('_events',[])
     full=time.time()-j.get('last_full',0)>=protection.settings(j)['full_seconds'] or j.get('_force_full',False) or any(rel is None for _,rel in events)
@@ -584,11 +593,14 @@ def execute(manager,j,a,b,resolution):
         if protection.settings(j)['recycle']:
             protection.archive(manager.console.data,j,'b' if side=='a' else 'a',old_name,'delete',target,u.join(troot,old_name),h,stop,stream)
         report(j,'正在重命名',new_name)
+        queue_event(j,new_name,'running',operation='move-'+side)
+        if stop():fail('同步已停止')
         if not native_move(target,u.join(troot,old_name),u.join(troot,new_name),h,stop):continue
         baseline[new_name]=[h,h];partial[new_name]=[h,h];partial.pop(old_name,None)
         moved.update((old_name,new_name));changed+=1
         for rel in (old_name,new_name):ia.pop(rel,None);ib.pop(rel,None)
-        queue_event(j,new_name,'success')
+        checkpoint(j,new_name,[h,h]);checkpoint(j,old_name,None)
+        queue_event(j,new_name,'success',operation='move-'+side)
     # Parallelize independent non-conflicting writes. Protection copies and
     # parent folders are prepared serially; SFTP workers open independent sessions.
     workers=protection.settings(j)['file_workers'];parallel=[]
@@ -602,18 +614,18 @@ def execute(manager,j,a,b,resolution):
             elif direction=='b':parallel.append((rel,'b',bh,ah))
     errors=[]
     if parallel:
-        for rel,side,h,previous in parallel:queue_event(j,rel,'waiting')
+        for rel,side,h,previous in parallel:queue_event(j,rel,'waiting',operation=side)
         def transfer(item):
             rel,side,h,previous=item
             source,target,sroot,troot=(a,b,ap,bp) if side=='a' else (b,a,bp,ap)
-            queue_event(j,rel,'running')
+            queue_event(j,rel,'running',operation=side)
             try:
                 with contextlib.ExitStack() as stack:
                     if source.kind!='local':source=stack.enter_context(manager.open(j[side],True))
                     if target.kind!='local':target=stack.enter_context(manager.open(j['b' if side=='a' else 'a'],True))
                     retry_copy(source,u.join(sroot,rel),target,u.join(troot,rel),h,previous,j,stop)
-                return rel,h,None
-            except Exception as exc:return rel,h,core.safe_error(exc)
+                return rel,side,h,None
+            except Exception as exc:return rel,side,h,core.safe_error(exc)
         # Batch submission bounds executor memory even for large directories.
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for offset in range(0,len(parallel),workers*4):
@@ -627,10 +639,10 @@ def execute(manager,j,a,b,resolution):
                     except Exception as exc:
                         error=core.safe_error(exc);errors.append((rel,error));moved.add(rel);queue_event(j,rel,'error',error)
                 for future in as_completed([pool.submit(transfer,x) for x in ready]):
-                    rel,h,error=future.result();moved.add(rel)
+                    rel,side,h,error=future.result();moved.add(rel)
                     if error:
-                        errors.append((rel,error));queue_event(j,rel,'error',error);continue
-                    baseline[rel]=[h,h];partial[rel]=[h,h];ia.pop(rel,None);ib.pop(rel,None);changed+=1;queue_event(j,rel,'success')
+                        errors.append((rel,error));queue_event(j,rel,'error',error,operation=side);continue
+                    baseline[rel]=[h,h];partial[rel]=[h,h];checkpoint(j,rel,[h,h]);ia.pop(rel,None);ib.pop(rel,None);changed+=1;queue_event(j,rel,'success',operation=side)
     # Defer both sides of a file that is still being written.
     def order(rel):
         direction=direction_for(j,af.get(rel),bf.get(rel),old.get(rel),resolution)
@@ -651,29 +663,38 @@ def execute(manager,j,a,b,resolution):
         pa,pb=u.join(ap,rel),u.join(bp,rel)
         if errors and direction.startswith('delete-'):continue
         if direction in ('a','b'):
-            queue_event(j,rel,'running')
+            queue_event(j,rel,'running',operation=direction)
             try:
                 save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
                 if direction=='a':retry_copy(a,pa,b,pb,ah,bh,j,stop);bh=ah;ib.pop(rel,None)
                 else:retry_copy(b,pb,a,pa,bh,ah,j,stop);ah=bh;ia.pop(rel,None)
-                changed+=1;queue_event(j,rel,'success')
+                changed+=1;queue_event(j,rel,'success',operation=direction)
             except Exception as exc:
-                error=core.safe_error(exc);errors.append((rel,error));queue_event(j,rel,'error',error);continue
+                error=core.safe_error(exc);errors.append((rel,error));queue_event(j,rel,'error',error,operation=direction);continue
         else:save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
-        if direction=='delete-a':
-            if entry(b,pb):fail('删除来源已重新出现，请重试')
-            remove(a,pa,ah,stop);ah=None;ia.pop(rel,None);changed+=1
-        elif direction=='delete-b':
-            if entry(a,pa):fail('删除来源已重新出现，请重试')
-            remove(b,pb,bh,stop);bh=None;ib.pop(rel,None);changed+=1
+        if direction in ('delete-a','delete-b'):
+            queue_event(j,rel,'running',operation=direction)
+            try:
+                if direction=='delete-a':
+                    if entry(b,pb):fail('删除来源已重新出现，请重试')
+                    remove(a,pa,ah,stop);ah=None;ia.pop(rel,None)
+                else:
+                    if entry(a,pa):fail('删除来源已重新出现，请重试')
+                    remove(b,pb,bh,stop);bh=None;ib.pop(rel,None)
+                changed+=1;queue_event(j,rel,'success',operation=direction)
+            except Exception as exc:
+                queue_event(j,rel,'error',core.safe_error(exc),operation=direction);raise
         elif direction=='conflict':
             conflicts.append(rel or ap)
             if rel in old:baseline[rel]=old[rel]
             continue
         if ah is not None or bh is not None:baseline[rel]=[ah,bh];partial[rel]=[ah,bh]
         else:partial.pop(rel,None)
+        if direction!='keep':checkpoint(j,rel,partial.get(rel))
     if errors:fail(str(len(errors))+' 个文件同步失败（其他已成功文件保留进度）：'+errors[0][0]+' · '+errors[0][1])
     if directory:
+        if stop():fail('同步已停止')
+        sync_safety.check_roots(j,[a,b],[j['a'],j['b']])
         prior=j.get('dir_baseline',{});blocked=set()
         # File writes may have created directories after the metadata scan.
         for rel in ad|bd|set(prior):
@@ -684,6 +705,7 @@ def execute(manager,j,a,b,resolution):
                 if e and e['directory']:dirs.add(rel)
                 elif e:fail('目录与普通文件路径冲突：'+rel)
         for rel in sorted(ad|bd|set(prior),key=lambda x:(-x.count('/'),x)):
+            if stop():fail('同步已停止')
             if not rel or excluded(rel,patterns):continue
             left,right=rel in ad,rel in bd
             if left==right:continue
@@ -698,10 +720,12 @@ def execute(manager,j,a,b,resolution):
                     if remove_empty(b,u.join(bp,rel)):bd.discard(rel);changed+=1
                     else:blocked.add(rel)
         for rel in sorted(ad-bd,key=lambda x:(x.count('/'),x)):
+            if stop():fail('同步已停止')
             if rel in blocked:continue
             u.ensure_directory(b,u.join(bp,rel));bd.add(rel);changed+=1
         if mode=='twoway':
             for rel in sorted(bd-ad,key=lambda x:(x.count('/'),x)):
+                if stop():fail('同步已停止')
                 if rel in blocked:continue
                 u.ensure_directory(a,u.join(ap,rel));ad.add(rel);changed+=1
         j['dir_baseline']={rel:([True,True] if rel in blocked else [rel in ad,rel in bd]) for rel in ad|bd if not excluded(rel,patterns)}

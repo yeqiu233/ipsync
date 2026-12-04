@@ -31,7 +31,7 @@ def execute(manager,job,stores,resolution=None):
     opts=protection.settings(job);patterns=opts.get('exclude',[])
     if n<3 or n>6 or len(stores)!=n or not job['directory'] or job['mirror']:
         stream.fail('多端同步组仅支持3至6个目录，暂不传播删除')
-    stop=manager.console.stop.is_set
+    stop=job.get('_stop',manager.console.stop.is_set)
     old=job.get('baseline',{})
     for values in old.values():
         if not isinstance(values,list) or len(values)!=n or len(set(values))!=1:
@@ -74,19 +74,22 @@ def execute(manager,job,stores,resolution=None):
             if h==chosen:continue
             path=u.join(peers[i]['path'],rel)
             label=SIDES[i].upper()+':'+rel
-            stream.queue_event(job,label,'running')
+            stream.queue_event(job,label,'running',operation=SIDES[source]+'-'+SIDES[i])
             try:
                 if h is not None:
                     protected={**job,SIDES[i]:peers[i]}
                     protection.archive(manager.console.data,protected,SIDES[i],rel,'overwrite',stores[i],path,h,stop,stream.stream)
                 stream.retry_copy(stores[source],u.join(peers[source]['path'],rel),stores[i],path,chosen,h,job,stop)
-                stream.queue_event(job,label,'success');changed+=1
+                stream.queue_event(job,label,'success',operation=SIDES[source]+'-'+SIDES[i]);changed+=1
             except Exception as exc:
                 failed=True;error=core.safe_error(exc);errors.append((label,error))
-                stream.queue_event(job,label,'error',error)
-        if not failed:baseline[rel]=[chosen]*n
+                stream.queue_event(job,label,'error',error,operation=SIDES[source]+'-'+SIDES[i])
+        if not failed:
+            baseline[rel]=[chosen]*n
+            if any(h!=chosen for h in values):stream.checkpoint(job,rel,[chosen]*n)
     if errors:stream.fail(str(len(errors))+' 个多端传输失败：'+errors[0][0]+' · '+errors[0][1])
     for rel in sorted(dirs,key=lambda x:(x.count('/'),x)):
+        if stop():stream.fail('同步已停止')
         if stream.excluded(rel,patterns):continue
         for storage,ep in zip(stores,peers):
             path=u.join(ep['path'],rel)

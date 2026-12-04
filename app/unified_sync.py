@@ -24,6 +24,7 @@ import archive_restore
 import unified_stream
 import sync_group
 import sync_safety
+import sync_journal
 import sync_protection as protection
 import yaml
 from datetime import datetime
@@ -334,6 +335,8 @@ class Manager:
         self.delete_approvals={}
         self.sync_queues={}
         self.sync_speeds={}
+        self.cancel_sync={}
+        self.journal=sync_journal.Journal(console.data,lambda:getattr(console,'unified_history',None).retention_seconds() if getattr(console,'unified_history',None) else 30*86400)
         self.restore_path=console.data/'archive-restores.json'
         try:self.restores=json.loads(self.restore_path.read_text(encoding='utf-8'))
         except (OSError,ValueError):self.restores={}
@@ -364,6 +367,19 @@ class Manager:
         try:self.groups=json.loads(self.group_path.read_text(encoding='utf-8'))
         except (OSError,ValueError):self.groups={}
         if not isinstance(self.groups,dict):self.groups={}
+        interrupted=self.journal.interrupted()
+        for ident,run,sig,changes in interrupted:
+            job=self.jobs.get(ident)
+            if job and job.get('mode')!='archive':
+                if sync_journal.signature(job)==sig:
+                    baseline=job.setdefault('baseline',{})
+                    for path,value in changes.items():
+                        if value is None:baseline.pop(path,None)
+                        else:baseline[path]=value
+                job.update(enabled=False,state='waiting',message='上次执行异常中断，已恢复已校验基线；请核对后手动执行',index_a={},index_b={},group_indexes=[],last_full=0)
+        if interrupted:
+            self.persist()
+            for ident,run,_,_ in interrupted:self.journal.finish(ident,run)
 
     def persist(self):
         core.atomic_write(self.path,json.dumps(self.jobs,ensure_ascii=False).encode())
@@ -817,6 +833,19 @@ class Manager:
                 if ident not in self.jobs:err('找不到任务')
             return self.console.unified_history.page(ident,page)
         if action=='sync_queue':return self.sync_queue(obj.get('id'))
+        if action=='sync_details':
+            page=obj.get('page',1)
+            if type(page) is not int or page<1:err('页码无效')
+            with self.lock:
+                j=self.jobs.get(obj.get('id'))
+                if not j or j['mode']=='archive':err('同步任务不存在')
+                return self.journal.details(j['id'],page,obj.get('failed') is True)
+        if action=='stop_transfer':
+            with self.lock:
+                ident=obj.get('id');j=self.jobs.get(ident)
+                if not j or j['mode']=='archive' or ident not in self.busy or ident not in self.cancel_sync:err('当前没有可停止的同步任务')
+                j['enabled']=False;self.queued.pop(ident,None);self.cancel_sync[ident].set();self.persist()
+                return {'ok':True}
         if action=='delete_plan':
             page=obj.get('page',1)
             if type(page) is not int or page<1:err('页码无效')
@@ -1056,12 +1085,13 @@ class Manager:
                 archive_backup.run_hook(a,options,'before_command')
                 result=sync()
                 j['_partial_baseline']=result[0]
-                if not result[1]:archive_backup.run_hook(a,options,'after_command')
+                if not result[1] and not j.get('_stop',self.console.stop.is_set)():archive_backup.run_hook(a,options,'after_command')
             except Exception:
-                try:archive_backup.run_hook(a,options,'failure_command')
+                try:
+                    if not j.get('_stop',self.console.stop.is_set)():archive_backup.run_hook(a,options,'failure_command')
                 except Exception as exc:core.LOG.warning('同步失败处理命令未完成：%s',core.safe_error(exc))
                 raise
-            if result[1]:archive_backup.run_hook(a,options,'failure_command')
+            if result[1] and not j.get('_stop',self.console.stop.is_set)():archive_backup.run_hook(a,options,'failure_command')
             return result
 
     def drop_watch(self,ident):
@@ -1179,6 +1209,7 @@ class Manager:
                                 if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
                                 picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy.add(ident);self.last_run[ident]=now
                                 j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_delete_approval']=self.delete_approvals.pop(ident,None) if manual else None;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if not manual else [];draft['_events_only']=bool(due and not manual and plan is None and now<self.next.get(ident,0))
+                                if j['mode']!='archive':self.cancel_sync[ident]=threading.Event()
                                 batch.append((picked,draft,resolution))
                                 if len(active)+len(batch)>=self.parallel_limit:break
                     if not batch:
@@ -1198,8 +1229,14 @@ class Manager:
     def run_one(self,picked,draft,resolution):
         mode_label=MODE_LABELS.get(draft.get('mode'), '万物同源')
         core.LOG.info('[万物同源][%s] %s：开始执行%s',mode_label,draft['name'],'（手动）' if draft.get('_force_full') else '（计划/监控）')
+        run=None;cancel=None
         try:
             if draft['mode']!='archive':
+                with self.lock:cancel=self.cancel_sync.setdefault(picked,threading.Event())
+                draft['_stop']=lambda:self.console.stop.is_set() or cancel.is_set()
+                run=self.journal.begin(draft)
+                draft['_journal']=lambda path,op,state,error='':self.journal.event(picked,run,path,op,state,error)
+                draft['_checkpoint']=lambda path,value:self.journal.checkpoint(picked,run,path,value)
                 with self.lock:
                     self.sync_queues[picked]={}
                 last={};progress_lock=threading.Lock()
@@ -1226,6 +1263,8 @@ class Manager:
                 if draft.get('extra_peers'):result['group_indexes']=[]
             core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
         with self.lock:
+            if cancel is not None and cancel.is_set() and result['state']!='blocked':result.update(state='waiting',enabled=False,message='当前执行已停止，重新执行时校验文件状态')
+            self.cancel_sync.pop(picked,None)
             j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None)
             for key in list(self.sync_speeds):
                 if key[0]==picked:self.sync_speeds.pop(key,None)
@@ -1250,6 +1289,7 @@ class Manager:
             self.next[picked]=min(self.next.get(picked,deadline),deadline) if draft.get('_events') and result['state']!='error' else deadline
             self.busy.discard(picked)
             self.persist()
+            if run is not None:self.journal.finish(picked,run)
         # Record execution independently of the archive catalog/protection copies.
         # Do not flood the history with automatic no-change checks.
         try:

@@ -1,0 +1,86 @@
+"""Durable per-file sync checkpoints; no file contents or connection secrets."""
+import contextlib
+import hashlib
+import json
+import os
+import sqlite3
+import time
+from pathlib import Path
+import secrets
+import main as core
+
+def signature(job):
+    return hashlib.sha256(json.dumps([job['mode'],job['directory'],job['a'],job['b'],job.get('extra_peers',[])],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+class Journal:
+    def __init__(self,data,retention=None):
+        self.path=Path(data)/'.ipsync-sync-journal.sqlite3'
+        self.retention=retention or (lambda:30*86400)
+        if self.path.is_symlink():raise core.SyncError('同步事务日志路径无效')
+        with self.db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS runs (job TEXT PRIMARY KEY, run TEXT NOT NULL, signature TEXT NOT NULL, started REAL NOT NULL, ended REAL);
+                CREATE TABLE IF NOT EXISTS checkpoints (job TEXT NOT NULL, run TEXT NOT NULL, path TEXT NOT NULL, value TEXT, PRIMARY KEY(job,run,path));
+                CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, run TEXT NOT NULL, ts REAL NOT NULL, path TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS events_job ON events(job,id);
+                CREATE INDEX IF NOT EXISTS events_time ON events(ts);
+            """)
+        if os.name!='nt':os.chmod(self.path,0o600)
+
+    @contextlib.contextmanager
+    def db(self):
+        con=sqlite3.connect(self.path,timeout=30)
+        try:
+            con.execute('PRAGMA synchronous=FULL')
+            with con:yield con
+        finally:con.close()
+
+    def begin(self,job):
+        ident=job['id'];run=secrets.token_hex(16);now=time.time()
+        with self.db() as db:
+            row=db.execute('SELECT ended FROM runs WHERE job=?',(ident,)).fetchone()
+            if row and row[0] is None:raise core.SyncError('存在未恢复的同步事务，请重启服务核对')
+            db.execute('DELETE FROM checkpoints WHERE job=?',(ident,))
+            db.execute('INSERT OR REPLACE INTO runs VALUES(?,?,?,?,NULL)',(ident,run,signature(job),now))
+            db.execute('DELETE FROM events WHERE ts<?',(now-self.retention(),))
+            db.execute('DELETE FROM events WHERE job=? AND id < COALESCE((SELECT id FROM events WHERE job=? ORDER BY id DESC LIMIT 1 OFFSET 99999),0)',(ident,ident))
+        return run
+
+    def event(self,job,run,path,operation,state,error=''):
+        with self.db() as db:
+            db.execute('INSERT INTO events(job,run,ts,path,operation,state,error) VALUES(?,?,?,?,?,?,?)',
+                       (job,run,time.time(),path,operation,state,error[:500]))
+
+    def checkpoint(self,job,run,path,value):
+        with self.db() as db:
+            db.execute('INSERT OR REPLACE INTO checkpoints VALUES(?,?,?,?)',
+                       (job,run,path,json.dumps(value) if value is not None else None))
+
+    def finish(self,job,run):
+        with self.db() as db:
+            db.execute('UPDATE runs SET ended=? WHERE job=? AND run=?',(time.time(),job,run))
+            db.execute('DELETE FROM checkpoints WHERE job=? AND run=?',(job,run))
+
+    def interrupted(self):
+        with self.db() as db:
+            out=[]
+            for job,run,sig in db.execute('SELECT job,run,signature FROM runs WHERE ended IS NULL').fetchall():
+                changes={p:json.loads(v) if v is not None else None for p,v in db.execute('SELECT path,value FROM checkpoints WHERE job=? AND run=?',(job,run))}
+                out.append((job,run,sig,changes))
+            return out
+
+    def details(self,job,page=1,failed=False):
+        with self.db() as db:
+            db.execute('DELETE FROM events WHERE ts<?',(time.time()-self.retention(),))
+            where='job=?'+(" AND state='error'" if failed else '')
+            total=db.execute('SELECT count(*) FROM events WHERE '+where,(job,)).fetchone()[0]
+            pages=max(1,(total+99)//100);page=min(max(1,page),pages)
+            rows=[dict(zip(('id','run','time','path','operation','state','error'),x)) for x in db.execute(
+                'SELECT id,run,ts,path,operation,state,error FROM events WHERE '+where+' ORDER BY id DESC LIMIT 100 OFFSET ?',(job,(page-1)*100))]
+        return {'rows':rows,'total':total,'page':page,'pages':pages}
+
+    def failure(self,job,ident):
+        with self.db() as db:
+            row=db.execute("SELECT path,operation FROM events WHERE job=? AND id=? AND state='error'",(job,ident)).fetchone()
+        if not row:raise core.SyncError('失败记录已不存在')
+        return row
