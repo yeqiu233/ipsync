@@ -77,8 +77,8 @@ try:
         page.evaluate("fileVendorPromise=Promise.resolve()")
         page.wait_for_function('typeof cfg !== "undefined" && !!cfg')
         page.locator('[data-view="filesView"]').click()
-        page.locator("#fmConnectionTypes button").first.wait_for()
         page.locator("#fmStorageToggle").click()
+        page.locator("#fmConnectionTypes button").first.wait_for()
         page.locator("#fmConnectionPickerToggle").click()
         assert page.locator("#fmConnectionPickerMenu").is_visible()
         assert page.locator("#fmConnectionTypes button").count() == 3
