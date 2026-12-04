@@ -52,7 +52,7 @@ try:
         page.expose_function("bridgeApi", bridge)
         html = case.get("/").text
         html = re.sub(r'<link rel="stylesheet"[^>]+>', "", html)
-        html = re.sub(r'<script src="/ui.js[^>]+></script>', "", html)
+        html = re.sub(r'<script src="[^"]+"[^>]*></script>', "", html)
         page.set_content(html)
         page.evaluate("""(() => {
           const store = new Map();
@@ -65,6 +65,8 @@ try:
         })()""")
         page.add_style_tag(content=case.get("/ui.css").text)
         page.add_style_tag(content=case.get("/editor-vendor.css").text)
+        page.add_script_tag(content=case.get("/layout-preview.js").text)
+        page.add_script_tag(content=case.get("/layout-preferences.js").text)
         page.add_script_tag(content=case.get("/editor-vendor.js").text)
         page.evaluate("""() => {
           window.fetch = async (path, opt) => {
