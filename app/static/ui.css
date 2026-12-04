@@ -821,7 +821,7 @@ body:has(#terminalView:not([hidden])):not(.navPinned) main{padding-top:max(10px,
 
 #terminalView .termVisibleCursor{box-sizing:border-box;border:0}
 @media (max-width:900px){
-body:not(.navPinned):not(:has(#filesView:not([hidden]))) .workspace{height:100dvh;min-height:0;max-height:none;padding-bottom:0;box-sizing:border-box;overflow-y:auto}
+body:not(.navPinned):not(:has(#filesView:not([hidden]))) .workspace{height:100dvh;min-height:0;max-height:none;padding-bottom:0;box-sizing:border-box;overflow-y:auto;scrollbar-gutter:stable}
 body:not(.navPinned):not(:has(#filesView:not([hidden]))) main{padding-bottom:max(8px,env(safe-area-inset-bottom,0px))}
 body:has(#terminalView:not([hidden])):not(.navPinned) .workspace{overflow:hidden}
 body:has(#filesView:not([hidden])) .workspace{padding-bottom:0}
@@ -2724,6 +2724,9 @@ dialog.windowedDialog.updateDialog>.dialogWindowResize{right:4px;bottom:4px;widt
  #qualityStatusModule .qualityPagerControls{flex:1 1 100%;justify-content:space-between;flex-wrap:nowrap;gap:4px}
 }
 @media (max-width:360px){#qualityStatusModule .qualityPagerControls{gap:3px;flex-wrap:wrap}}
+
+/* Keep the viewport width steady when overview and quality content have different heights. */
+html{scrollbar-gutter:stable}
 
 /* 优选统计国家分布填满可用视口，底部保留 4px。 */
 body:has(#qualityStatusModule:not([hidden])) main{padding-bottom:4px!important}
