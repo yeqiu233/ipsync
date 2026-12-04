@@ -91,7 +91,7 @@ try:
         page.add_script_tag(content=case.get("/ui.js").text)
         page.evaluate("fileVendorPromise=Promise.resolve()")
         page.wait_for_function('typeof cfg !== "undefined" && !!cfg')
-        page.evaluate("document.getElementById('filesView').hidden=false; fmCreateWindow()")
+        page.evaluate("document.getElementById('overview').hidden=true; document.getElementById('filesView').hidden=false; fmCreateWindow()")
         page.wait_for_function("!!document.querySelector('.fmWindow')")
         page.wait_for_function("window.fmState && !window.fmState.busy")
         page.locator("#fmConnectionTypes button").first.wait_for()
