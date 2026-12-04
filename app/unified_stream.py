@@ -251,6 +251,72 @@ def delta_from_remote(source,p,target,q,h,previous,job,stop):
     except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
     return True
 
+@contextlib.contextmanager
+def local_stage(job,loc):
+    # Register only files actually created by this process, including their identity.
+    fd,tmp=tempfile.mkstemp(prefix='.ipsync-sync-',suffix='.stage',dir=loc.parent)
+    try:
+        register=job.get('_register_stage')
+        if register:register(tmp,os.fstat(fd))
+        with os.fdopen(fd,'w+b') as out:
+            fd=-1
+            yield tmp,out
+    finally:
+        if fd!=-1:os.close(fd)
+        try:os.unlink(tmp)
+        except FileNotFoundError:pass
+        forget=job.get('_forget_stage')
+        if forget:forget(tmp)
+
+def put_local(source,p,target,q,h,previous,job,stop):
+    loc=target.locate(q);opts=protection.settings(job)
+    # Stream directly into the destination filesystem's verified staging file,
+    # avoiding a full controller spool + second copy.
+    with local_stage(job,loc) as (tmp,out):
+        checked=backup.CheckedSpool(out,RESERVE,loc.parent)
+        hh=hashlib.sha256();started=time.monotonic()
+        total=(entry(source,p) or {}).get('size') or 0
+        def add(chunk):
+            checked.write(chunk);hh.update(chunk)
+            throttle(started,out.tell(),opts['download_kib'],stop)
+            throttle(started,out.tell(),opts['upload_kib'],stop)
+            report(job,'正在写入',q,out.tell(),total)
+        stream(source,p,add,stop)
+        if hh.hexdigest()!=h:fail('源文件已变化，请重新同步：'+p)
+        out.flush();os.fsync(out.fileno())
+        if backup.digest_stream(out)!=h:fail('本地暂存校验失败')
+        # Windows cannot rename an open temporary file.
+        out.close()
+        before_write(job,stop);expected(target,q,previous,stop)
+        if previous is None:
+            if os.name=='nt':os.rename(tmp,loc)
+            else:os.link(tmp,loc)
+        else:os.replace(tmp,loc)
+    expected(target,q,h,stop)
+    try:metadata(source,p,target,q,opts.get('permissions',False))
+    except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
+
+def cleanup_local_stages(manager,job,stores,peers):
+    from pathlib import Path
+    journal=getattr(manager,'journal',None)
+    if not journal:return
+    for raw,device,inode in journal.old_stages(job['id']):
+        path=Path(raw)
+        if not path.name.startswith('.ipsync-sync-') or not path.name.endswith('.stage'):continue
+        for storage,ep in zip(stores,peers):
+            if storage is None or storage.kind!='local':continue
+            root=storage.locate(ep['path'])
+            if not job['directory']:root=root.parent
+            if not path.is_relative_to(root):continue
+            try:
+                loc=storage.locate(path.relative_to(storage.root).as_posix())
+                st=loc.lstat()
+                if not stat.S_ISREG(st.st_mode) or str(st.st_dev)!=device or str(st.st_ino)!=inode or time.time()-st.st_mtime<86400:continue
+                loc.unlink();journal.forget_stage(raw)
+            except FileNotFoundError:journal.forget_stage(raw)
+            except OSError as exc:core.LOG.warning('同步暂存文件清理失败：%s',core.safe_error(exc))
+            break
+
 def before_write(job,stop):
     if stop():fail('同步已暂停或服务正在停止')
     guard=job.get('_guard')
@@ -266,6 +332,7 @@ def put(source,p,target,q,h,previous,job,stop):
     u.ensure_directory(target,q.rpartition('/')[0])
     expected(target,q,previous,stop)
     if opts.get('block_delta',False) and delta_from_remote(source,p,target,q,h,previous,job,stop):return
+    if target.kind=='local':return put_local(source,p,target,q,h,previous,job,stop)
     with tempfile.SpooledTemporaryFile(max_size=1024*1024) as spool:
         checked=backup.CheckedSpool(spool,RESERVE)
         hh=hashlib.sha256()
@@ -277,25 +344,7 @@ def put(source,p,target,q,h,previous,job,stop):
         stream(source,p,add,stop)
         if hh.hexdigest()!=h:fail('源文件已变化，请重新同步：'+p)
         size=backup.size_of(spool);reader=SyncReader(spool,job,q,size,stop)
-        if target.kind=='local':
-            loc=target.locate(q);fd,tmp=tempfile.mkstemp(prefix='.ipsync-sync-',dir=loc.parent)
-            try:
-                with os.fdopen(fd,'wb') as out:
-                    while data:=reader.read(CHUNK):
-                        if stop():fail('服务正在停止')
-                        out.write(data)
-                    out.flush();os.fsync(out.fileno())
-                with open(tmp,'rb') as out:
-                    if backup.digest_stream(out)!=h:fail('本地暂存校验失败')
-                before_write(job,stop)
-                expected(target,q,previous,stop)
-                if previous is None:
-                    if os.name=='nt':os.rename(tmp,loc)
-                    else:os.link(tmp,loc)
-                else:os.replace(tmp,loc)
-            finally:
-                with contextlib.suppress(FileNotFoundError):os.unlink(tmp)
-        elif target.kind=='server':
+        if target.kind=='server':
             remote=target.remote
             used_delta=False
             if remote.sftp and previous is not None and opts.get('block_delta',False) and size>=8*1024*1024:

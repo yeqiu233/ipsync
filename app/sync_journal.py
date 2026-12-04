@@ -22,6 +22,8 @@ class Journal:
                 CREATE TABLE IF NOT EXISTS runs (job TEXT PRIMARY KEY, run TEXT NOT NULL, signature TEXT NOT NULL, started REAL NOT NULL, ended REAL);
                 CREATE TABLE IF NOT EXISTS checkpoints (job TEXT NOT NULL, run TEXT NOT NULL, path TEXT NOT NULL, value TEXT, PRIMARY KEY(job,run,path));
                 CREATE TABLE IF NOT EXISTS scan_cache (job TEXT PRIMARY KEY, generation TEXT NOT NULL, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS scan_entries (job TEXT NOT NULL, side TEXT NOT NULL, path TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(job,side,path));
+                CREATE TABLE IF NOT EXISTS stages (job TEXT NOT NULL, path TEXT PRIMARY KEY, device TEXT NOT NULL, inode TEXT NOT NULL, created REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS recovery (job TEXT PRIMARY KEY, run TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, run TEXT NOT NULL, signature TEXT NOT NULL, ts REAL NOT NULL, path TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS events_job ON events(job,id);
@@ -41,14 +43,39 @@ class Journal:
     def load_cache(self,job,generation):
         with self.db() as db:
             row=db.execute('SELECT payload FROM scan_cache WHERE job=? AND generation=?',(job,generation)).fetchone()
-        return json.loads(row[0]) if row else {}
+            if not row:return {}
+            meta=json.loads(row[0])
+            if not isinstance(meta,list):return meta
+            caches={side:{} for side in meta}
+            for side,path,value in db.execute('SELECT side,path,value FROM scan_entries WHERE job=?',(job,)):
+                if side not in caches:raise core.SyncError('扫描索引格式异常')
+                caches[side][path]=json.loads(value)
+        result={k:caches[k] for k in ('index_a','index_b') if k in caches}
+        groups=[caches[k] for k in sorted(caches) if k.startswith('group:')]
+        if groups:result['group_indexes']=groups
+        return result
 
     def store_cache(self,job,generation,payload):
         with self.db() as db:
-            db.execute('INSERT OR REPLACE INTO scan_cache VALUES(?,?,?)',(job,generation,json.dumps(payload,ensure_ascii=False,separators=(',',':'))))
+            caches={k:v for k,v in payload.items() if k in ('index_a','index_b')}
+            caches.update({'group:'+str(i):v for i,v in enumerate(payload.get('group_indexes',[]))})
+            db.execute('DELETE FROM scan_entries WHERE job=?',(job,))
+            db.executemany('INSERT INTO scan_entries VALUES(?,?,?,?)',((job,side,path,json.dumps(value,ensure_ascii=False,separators=(',',':'))) for side,rows in caches.items() for path,value in rows.items()))
+            db.execute('INSERT OR REPLACE INTO scan_cache VALUES(?,?,?)',(job,generation,json.dumps(list(caches))))
 
     def forget_cache(self,job):
-        with self.db() as db:db.execute('DELETE FROM scan_cache WHERE job=?',(job,))
+        with self.db() as db:
+            db.execute('DELETE FROM scan_cache WHERE job=?',(job,))
+            db.execute('DELETE FROM scan_entries WHERE job=?',(job,))
+
+    def register_stage(self,job,path,st):
+        with self.db() as db:db.execute('INSERT INTO stages VALUES(?,?,?,?,?)',(job,str(path),str(st.st_dev),str(st.st_ino),time.time()))
+
+    def forget_stage(self,path):
+        with self.db() as db:db.execute('DELETE FROM stages WHERE path=?',(str(path),))
+
+    def old_stages(self,job,age=86400):
+        with self.db() as db:return db.execute('SELECT path,device,inode FROM stages WHERE job=? AND created<=?',(job,time.time()-age)).fetchall()
 
     def recovery_safe(self,job,run):
         with self.db() as db:

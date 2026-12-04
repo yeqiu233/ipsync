@@ -67,6 +67,29 @@ class StreamSyncTests(unittest.TestCase):
             self.run_sync()
             self.assertTrue(scan.called)
 
+    def test_local_transfer_avoids_controller_spool(self):
+        from unittest.mock import patch
+        self.a.locate('src/x').write_bytes(b'x'*1024)
+        with patch.object(s.tempfile,'SpooledTemporaryFile',side_effect=AssertionError('unexpected controller spool')):
+            self.run_sync()
+        self.assertEqual(self.b.locate('dst/x').read_bytes(),b'x'*1024)
+
+    def test_group_empty_directory_delete_opt_in(self):
+        import sync_group as g
+        c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')
+        job={**self.job,'extra_peers':[{'path':'third'}],'baseline':{},'sync_options':{'stable_seconds':0,'group_directory_delete':True}}
+        self.a.mkdir('src/empty')
+        stores=[self.a,self.b,c]
+        def run():
+            baseline,conflicts,_,_=g.execute(self.manager,job,stores,None)
+            job.update(baseline=baseline,conflicts=conflicts)
+        run()
+        self.assertTrue(c.locate('third/empty').is_dir())
+        self.a.locate('src/empty').rmdir()
+        run()
+        self.assertFalse(self.b.locate('dst/empty').exists())
+        self.assertFalse(c.locate('third/empty').exists())
+
     def test_large_file(self):
         p=self.a.locate('src/large.bin')
         with p.open('wb') as f:f.truncate(129*1024*1024)

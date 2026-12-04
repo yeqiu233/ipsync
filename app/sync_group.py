@@ -85,7 +85,19 @@ def execute(manager,job,stores,resolution=None):
             e=stream.entry(stores[i],u.join(peers[i]['path'],rel))
             if not e or e['directory']:stream.fail('删除计划已变化，请重新扫描')
             candidates.append(dict(side=SIDES[i],path=rel,kind='file',digest=h,size=e.get('size') if type(e.get('size')) is int else 0))
-    totals={SIDES[i]:sum(v[i] is not None for v in old.values()) for i in range(n)}
+    prior_dirs=job.get('dir_baseline',{});dir_deletions=[]
+    if job['mirror'] and opts.get('group_directory_delete',False):
+        for rel in sorted(dirs,key=lambda x:(-x.count('/'),x)):
+            if not rel or prior_dirs.get(rel)!=[True]*n or stream.excluded(rel,patterns):continue
+            present=[rel in x[1] for x in scans]
+            if all(present) or not any(present):continue
+            # Only native, nonrecursive rmdir and genuinely empty directories.
+            if not all(stream.move_supported(st) for st in stores):continue
+            if any(any(path.startswith(rel+'/') for path in x[0]) or any(path.startswith(rel+'/') for path in x[3]) for x in scans):continue
+            if any(u.children(st,u.join(ep['path'],rel)) for st,ep,exists in zip(stores,peers,present) if exists):continue
+            dir_deletions.append((rel,present))
+            candidates.extend(dict(side=SIDES[i],path=rel,kind='directory',digest=None,size=0) for i,v in enumerate(present) if v)
+    totals={SIDES[i]:sum(v[i] is not None for v in old.values())+sum(len(v)==n and bool(v[i]) for v in prior_dirs.values()) for i in range(n)}
     empty=sync_safety.empty_sides(old,[set(x[0])|x[3] for x in scans],[10 if st.kind=='local' else 1 for st in stores]) if job['mirror'] else []
     protection.check_deletions(job,candidates,totals,extra=['原有文件全部消失（'+','.join(empty)+'端）'] if empty else [])
     for rel in paths:
@@ -133,7 +145,7 @@ def execute(manager,job,stores,resolution=None):
     # A partial deletion leaves the old common baseline, so the next run rechecks it.
     for rel,values in deletions:
         if stop():stream.fail('同步已停止')
-        sync_safety.check_roots(job,stores,peers)
+        sync_safety.guard(job,stores,peers)
         for i,h in enumerate(values):
             stream.expected(stores[i],u.join(peers[i]['path'],rel),h,stop)
         for i,h in enumerate(values):
@@ -154,7 +166,20 @@ def execute(manager,job,stores,resolution=None):
                 stream.queue_event(job,label,'error',core.safe_error(exc),operation='delete-'+SIDES[i]);raise
         baseline[rel]=[None]*n
         stream.checkpoint(job,rel,[None]*n)
-    for rel in sorted(dirs,key=lambda x:(x.count('/'),x)):
+    deleted_dirs=set()
+    for rel,present in dir_deletions:
+        stream.before_write(job,stop)
+        for i,(storage,ep) in enumerate(zip(stores,peers)):
+            path=u.join(ep['path'],rel);e=stream.entry(storage,path)
+            if bool(e)!=present[i] or (e and (not e['directory'] or u.children(storage,path))):stream.fail('空目录删除计划已变化，请重新扫描')
+        for i,exists in enumerate(present):
+            if not exists:continue
+            stream.before_write(job,stop)
+            path=u.join(peers[i]['path'],rel)
+            if not stream.remove_empty(stores[i],path):stream.fail('目录已不为空，停止删除')
+            stream.queue_event(job,SIDES[i].upper()+':'+rel,'success',operation='rmdir-'+SIDES[i]);changed+=1
+        deleted_dirs.add(rel)
+    for rel in sorted(dirs-deleted_dirs,key=lambda x:(x.count('/'),x)):
         if stop():stream.fail('同步已停止')
         if stream.excluded(rel,patterns):continue
         for storage,ep in zip(stores,peers):
@@ -165,7 +190,8 @@ def execute(manager,job,stores,resolution=None):
     # A complete re-scan on the next round after any write avoids stale
     # cached metadata on changed peers, including coarse SFTP timestamps.
     job['group_indexes']=[{} for _ in peers] if changed else [x[2] for x in scans]
-    job['dir_baseline']={'':[True]*n}
+    job['dir_baseline']={rel:[True]*n for rel in dirs-deleted_dirs if not stream.excluded(rel,patterns)}
+    job['dir_baseline']['']=[True]*n
     if full:job['last_full']=__import__('time').time()
     job['_deferred']=len(deferred)
     return baseline,conflicts,changed,'多端同步完成（'+str(n)+' 端）'

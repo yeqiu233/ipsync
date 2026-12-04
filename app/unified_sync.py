@@ -649,7 +649,7 @@ class Manager:
             options=obj.get('sync_options',{})
             if not isinstance(options,dict):err('实时同步设置无效')
             result['sync_options']={}
-            for key,default in (('remote_watch',True),('resume',True),('permissions',False),('smart_recovery',False)):
+            for key,default in (('remote_watch',True),('resume',True),('permissions',False),('smart_recovery',False),('group_directory_delete',False)):
                 value=options.get(key,default)
                 if type(value) is not bool:err('实时同步开关无效')
                 result['sync_options'][key]=value
@@ -1110,11 +1110,13 @@ class Manager:
                         if self.same(storage,other,ep,other_ep) or self.endpoint_conflict(ep,other_ep):err('多端同步目录重叠')
                 j['root_identities']=sync_safety.guard(j,stores,peers)
                 j['_guard']=lambda:sync_safety.guard(j,stores,peers)
+                unified_stream.cleanup_local_stages(self,j,stores,peers)
                 result=sync_group.execute(self,j,stores,resolution)
                 j['root_identities']=sync_safety.identities(stores,peers,directory)
                 return result
             j['root_identities']=sync_safety.guard(j,[a,b],[j['a'],j['b']])
             j['_guard']=lambda:sync_safety.guard(j,[a,b],[j['a'],j['b']])
+            unified_stream.cleanup_local_stages(self,j,[a,b],[j['a'],j['b']])
             def sync():
                 result=unified_stream.execute(self,j,a,b,resolution)
                 j['root_identities']=sync_safety.identities([a,b],[j['a'],j['b']],directory)
@@ -1281,6 +1283,8 @@ class Manager:
                 run=self.journal.begin(draft)
                 draft['_journal']=lambda path,op,state,error='':self.journal.event(picked,run,path,op,state,error)
                 draft['_checkpoint']=lambda path,value:self.journal.checkpoint(picked,run,path,value)
+                draft['_register_stage']=lambda path,st:self.journal.register_stage(picked,path,st)
+                draft['_forget_stage']=self.journal.forget_stage
                 with self.lock:
                     self.sync_queues[picked]={}
                 last={};progress_lock=threading.Lock()
