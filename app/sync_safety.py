@@ -42,7 +42,7 @@ def check_roots(job,stores,peers):
     actual=identities(stores,peers,job['directory'])
     for key,value in job.get('root_identities',{}).items():
         if actual.get(key)!=value:
-            raise core.SyncError('存储挂载或根目录标识变化，已停止同步，请核对后重新建立任务')
+            raise core.SyncError('存储挂载或根目录标识变化，已停止同步，请恢复原挂载并核对路径，不要直接清空基线')
     return actual
 
 def empty_sides(old,files,minimums=None):

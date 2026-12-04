@@ -249,9 +249,14 @@ def delta_from_remote(source,p,target,q,h,previous,job,stop):
     except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
     return True
 
+def before_write(job,stop):
+    if stop():fail('同步已暂停或服务正在停止')
+    guard=job.get('_guard')
+    if guard:guard()
+
 def put(source,p,target,q,h,previous,job,stop):
     import unified_sync as u
-    if stop():fail('同步已停止')
+    before_write(job,stop)
     opts=job.get('sync_options',{})
     if opts.get('block_delta',False):
         for storage in (source,target):
@@ -280,6 +285,7 @@ def put(source,p,target,q,h,previous,job,stop):
                     out.flush();os.fsync(out.fileno())
                 with open(tmp,'rb') as out:
                     if backup.digest_stream(out)!=h:fail('本地暂存校验失败')
+                before_write(job,stop)
                 expected(target,q,previous,stop)
                 if previous is None:
                     if os.name=='nt':os.rename(tmp,loc)
@@ -300,6 +306,7 @@ def put(source,p,target,q,h,previous,job,stop):
                             lambda stage,done,total:report(job,stage,q,done,total),protection.settings(job)['upload_kib'])
                         if used_delta:
                             if digest(target,tmp,stop)!=h:fail('块级暂存内容校验失败')
+                            before_write(job,stop)
                             expected(target,q,previous,stop)
                             remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
                     finally:
@@ -314,6 +321,7 @@ def put(source,p,target,q,h,previous,job,stop):
                     if resume:backup.resume_sftp(remote,tmp,spool,reader,size,lambda *a:None)
                     else:remote.stream_create(tmp,reader)
                     if digest(target,tmp,stop)!=h:fail('远程暂存文件校验失败')
+                    before_write(job,stop)
                     expected(target,q,previous,stop)
                     if previous is None:remote.rename_entry(tmp,q)
                     elif remote.sftp:remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
@@ -326,6 +334,7 @@ def put(source,p,target,q,h,previous,job,stop):
             c=target.cfg
             version=backup.dav_version(target,q) if previous is not None else None
             expected(target,q,previous,stop)
+            before_write(job,stop)
             headers={'Content-Type':'application/octet-stream','Content-Length':str(size)}
             headers.update({'If-Match':version} if version else {'If-None-Match':'*'})
             with target.client.session.put(core.source_url(c['url'],q),headers=headers,data=reader,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as response:
@@ -335,6 +344,7 @@ def put(source,p,target,q,h,previous,job,stop):
             core.check_file_memory(size,multiplier=5)
             raw,version=target.read(q,True)
             if (core.digest(raw) if raw is not None else None)!=previous:fail('GitHub 目标已变化')
+            before_write(job,stop)
             target.apply(q,spool.read(),version,create=raw is None)
         report(job,'正在校验',q,size,size)
         expected(target,q,h,stop)
@@ -556,7 +566,10 @@ def execute(manager,j,a,b,resolution):
     if not ae and not be and not old:fail('两端均不存在')
     if (old or j.get('dir_baseline')) and directory and (not ae or not be):fail('同步根目录消失，已停止以避免批量误删')
     deferred=da|db
-    if mode=='twoway':sync_safety.validate_names([(set(af)|da,ad),(set(bf)|db,bd)])
+    if mode=='twoway':
+        sync_safety.validate_names([(set(af)|da,ad),(set(bf)|db,bd)])
+        if not directory:
+            for path in (ap,bp):sync_safety.portable_key(path.rsplit('/',1)[-1])
     j['_deferred']=len(deferred)
     baseline={};conflicts=[];changed=0
     # Preflight all planned removals before making any changes.
@@ -594,7 +607,7 @@ def execute(manager,j,a,b,resolution):
             protection.archive(manager.console.data,j,'b' if side=='a' else 'a',old_name,'delete',target,u.join(troot,old_name),h,stop,stream)
         report(j,'正在重命名',new_name)
         queue_event(j,new_name,'running',operation='move-'+side)
-        if stop():fail('同步已停止')
+        before_write(j,stop)
         if not native_move(target,u.join(troot,old_name),u.join(troot,new_name),h,stop):continue
         baseline[new_name]=[h,h];partial[new_name]=[h,h];partial.pop(old_name,None)
         moved.update((old_name,new_name));changed+=1
@@ -675,6 +688,7 @@ def execute(manager,j,a,b,resolution):
         if direction in ('delete-a','delete-b'):
             queue_event(j,rel,'running',operation=direction)
             try:
+                before_write(j,stop)
                 if direction=='delete-a':
                     if entry(b,pb):fail('删除来源已重新出现，请重试')
                     remove(a,pa,ah,stop);ah=None;ia.pop(rel,None)

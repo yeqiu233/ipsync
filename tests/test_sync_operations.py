@@ -56,6 +56,17 @@ class OperationsTests(unittest.TestCase):
         self.call('retry_file',record=event,confirm=True)
         self.assertEqual(self.b.locate('dst/x.txt').read_text(),'left')
         self.assertFalse(self.b.locate('dst/other').exists())
+    def test_pause_and_continue_request(self):
+        self.manager.busy.add('job')
+        self.manager.cancel_sync['job']=threading.Event()
+        self.call('stop_transfer')
+        self.assertTrue(self.manager.cancel_sync['job'].is_set())
+        self.assertTrue(self.job['transfer_paused'])
+        self.assertFalse(self.job['enabled'])
+        self.manager.busy.clear()
+        self.call('continue_transfer')
+        self.assertIn('job',self.manager.queued)
+
     def test_health_read_only(self):
         result=self.call('sync_health')
         self.assertTrue(result['ok'])

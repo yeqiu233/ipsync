@@ -135,6 +135,17 @@ class StreamSyncTests(unittest.TestCase):
         for r in items:
             self.assertEqual(__import__('hashlib').sha256((p.folder(self.manager.console.data,self.job['id'])/r['id']/'content').read_bytes()).hexdigest(),r['digest'])
 
+    def test_changed_approval_even_below_threshold(self):
+        import sync_protection as p
+        self.job['sync_options']['delete_count']=1
+        a=dict(side='b',path='a',kind='file',digest='a',size=1)
+        b=dict(side='b',path='b',kind='file',digest='b',size=1)
+        with self.assertRaises(Exception):p.check_deletions(self.job,[a,b],{'a':0,'b':2})
+        self.job['_delete_approval']=self.job['_blocked_delete']['token']
+        with self.assertRaisesRegex(Exception,'原批准计划已变化'):
+            p.check_deletions(self.job,[a],{'a':0,'b':2})
+        self.assertEqual(self.job['_blocked_delete']['count'],1)
+
     def test_batch_delete_guard_requires_matching_approval(self):
         self.job['sync_options']['delete_count']=1
         for name in ('x','y','z'):self.a.locate('src/'+name).write_text(name)

@@ -37,7 +37,7 @@
    a.append(el('small',tab==='twoway'?'端 A':'源端','muted'),el('span',endpointText(j.a)+(j.selections?.length>1?' 等 '+j.selections.length+' 项':'')));b.append(el('small',tab==='twoway'?'端 B':'目标端','muted'),el('span',endpointText(j.b)));for(const e of j.extra_targets||[])b.append(el('span',endpointText(e)));for(const [i,e] of (j.extra_peers||[]).entries())b.append(el('span','端 '+String.fromCharCode(67+i)+' · '+endpointText(e)));route.append(a,el('strong',tab==='twoway'?'⇄':'→','unifiedArrow'),b);
    const meta=el('p',(j.last?new Date(j.last*1000).toLocaleString()+' · ':'')+(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩')+(j.next_plan?' · 下次 '+new Date(j.next_plan*1000).toLocaleString():' · 手动执行'):(tab==='oneway'?(j.mirror?'同步删除':'增量同步')+' · ':'')+(j.monitor_mode||'智能增量')+' · 远程间隔 '+j.interval+' 秒')+(presentation.message?' · '+presentation.message:'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
    if(tab==='archive'&&j.archive_progress){const p=j.archive_progress;if(p.stage.includes('正在上传')&&p.average_bps>0)meta.append(document.createTextNode(' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s'));if(p.total>0){const progress=el('progress');progress.max=p.total;progress.value=Math.min(p.bytes,p.total);progress.setAttribute('aria-label','当前压缩包上传进度');progress.style.width='100%';meta.append(progress);}}
-   const actions=el('div',undefined,'actions unifiedActions'),run=button('立即执行',async()=>{await call('run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
+   const actions=el('div',undefined,'actions unifiedActions'),run=button(j.transfer_paused&&!j.delete_guard?'继续本轮同步':'立即执行',async()=>{await call(j.transfer_paused&&!j.delete_guard?'continue_transfer':'run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
    for(const x of [run,edit,del])x.disabled=j.state==='running';actions.append(run,edit);
    actions.append(button(j.enabled?'暂停':'启用',async()=>{await call('toggle',{id:j.id,enabled:!j.enabled});await refresh();}));
    if(j.conflicts?.length){
@@ -65,11 +65,11 @@
    if(p)body.append(el('p',p.stage+' · '+p.path+(p.total?' · '+(100*p.done/p.total).toFixed(1)+'%':'')+(p.average_bps?' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s':'')));
    const names={waiting:'等待',running:'传输中',success:'成功',error:'失败'};for(const r of data.rows){const row=el('section',undefined,'taskConfigCard');row.append(el('strong',names[r.state]+' · '+(r.path||'单文件')),el('p',r.error||new Date(r.time*1000).toLocaleString(),'muted'));body.append(row);}
   };
-  footer.append(button('刷新',draw),button('文件级同步明细',()=>{d.close();return openFileDetails(j);}),button('完成',()=>d.close(),'primary'));if(j.state==='running')footer.prepend(button('停止本轮传输',()=>stopTransfer(j,d),'danger'));await draw();
+  footer.append(button('刷新',draw),button('文件级同步明细',()=>{d.close();return openFileDetails(j);}),button('完成',()=>d.close(),'primary'));if(j.state==='running')footer.prepend(button('暂停本轮传输',()=>stopTransfer(j,d),'danger'));await draw();
  }
 
  async function stopTransfer(j,d){
-  if(!await uiConfirm('安全停止本轮同步并暂停后续调度？已完成文件保留；SFTP可在重新执行时续传，其他协议可能需重传当前文件。',{title:'停止本轮传输',confirmText:'确认停止',tone:'warning'}))return;
+  if(!await uiConfirm('安全结束本轮同步并暂停后续调度？已完成文件保留；点击继续本轮同步时重新检查，SFTP可续传，其他协议可能需重传当前文件。',{title:'暂停本轮传输',confirmText:'确认暂停',tone:'warning'}))return;
   await call('stop_transfer',{id:j.id});d?.close();notice('已请求停止，等待当前网络操作退出');await refresh();
  }
  function syncRow(title,description){const row=el('section',undefined,'taskConfigCard');row.append(el('strong',title),el('p',description,'muted'));return row;}
@@ -82,7 +82,7 @@
   const menu=el('div',undefined,'taskSettingTiles');
   const items=[['冲突管理中心',(j.conflicts?.length||0)+' 项待处理',()=>openConflictCenter(j),'↔'],['文件级同步明细','查询持久化记录及失败文件',()=>openFileDetails(j),'≡'],['同步健康检测','只读检查端点及保护空间',()=>openSyncHealth(j),'✓']];
   if(j.delete_guard)items.push(['删除计划',j.delete_guard.count+' 项待确认',()=>openDeletePlan(j),'!']);
-  if(j.state==='running')items.push(['停止本轮传输','安全结束并暂停后续调度',()=>stopTransfer(j,null),'■']);
+  if(j.state==='running')items.push(['暂停本轮传输','安全结束并暂停后续调度',()=>stopTransfer(j,null),'■']);
   for(const [title,desc,open,icon] of items)menu.append(taskSettingButton(title,desc,()=>{d.close();return open();},icon));
   body.append(menu);footer.append(button('完成',()=>d.close(),'primary'));
  }

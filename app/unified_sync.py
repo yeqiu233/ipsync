@@ -379,7 +379,7 @@ class Manager:
                     for path,value in changes.items():
                         if value is None:baseline.pop(path,None)
                         else:baseline[path]=value
-                job.update(enabled=False,state='waiting',message='上次执行异常中断，已恢复已校验基线；请核对后手动执行',index_a={},index_b={},group_indexes=[],last_full=0)
+                job.update(enabled=False,transfer_paused=True,state='waiting',message='上次执行异常中断，已恢复已校验基线；请核对后手动执行',index_a={},index_b={},group_indexes=[],last_full=0)
         if interrupted:
             self.persist()
             for ident,run,_,_ in interrupted:self.journal.finish(ident,run)
@@ -849,7 +849,14 @@ class Manager:
             with self.lock:
                 ident=obj.get('id');j=self.jobs.get(ident)
                 if not j or j['mode']=='archive' or ident not in self.busy or ident not in self.cancel_sync:err('当前没有可停止的同步任务')
-                j['enabled']=False;self.queued.pop(ident,None);self.cancel_sync[ident].set();self.persist()
+                j['enabled']=False;j['transfer_paused']=True;self.queued.pop(ident,None);self.cancel_sync[ident].set();self.persist()
+                return {'ok':True}
+        if action=='continue_transfer':
+            with self.lock:
+                ident=obj.get('id');j=self.jobs.get(ident)
+                if not j or j['mode']=='archive' or not j.get('transfer_paused') or ident in self.busy or ident in self.queued:err('当前没有可继续的传输')
+                if j.get('delete_guard'):err('请先核对删除计划')
+                self.queued[ident]=None;self.delete_approvals.pop(ident,None);self.wake.set()
                 return {'ok':True}
         if action=='delete_plan':
             page=obj.get('page',1)
@@ -1073,18 +1080,20 @@ class Manager:
                     if storage.kind!='local':storage.max_bytes=archive_backup.GITHUB_LIMIT if storage.kind=='github' else float('inf')
                     for other,other_ep in zip(stores[:i],peers[:i]):
                         if self.same(storage,other,ep,other_ep) or self.endpoint_conflict(ep,other_ep):err('多端同步目录重叠')
-                sync_safety.check_roots(j,stores,peers)
+                j['root_identities']=sync_safety.check_roots(j,stores,peers)
+                j['_guard']=lambda:sync_safety.check_roots(j,stores,peers)
                 result=sync_group.execute(self,j,stores,resolution)
                 j['root_identities']=sync_safety.identities(stores,peers,directory)
                 return result
-            sync_safety.check_roots(j,[a,b],[j['a'],j['b']])
+            j['root_identities']=sync_safety.check_roots(j,[a,b],[j['a'],j['b']])
+            j['_guard']=lambda:sync_safety.check_roots(j,[a,b],[j['a'],j['b']])
             def sync():
                 result=unified_stream.execute(self,j,a,b,resolution)
                 j['root_identities']=sync_safety.identities([a,b],[j['a'],j['b']],directory)
                 return result
             options=protection.settings(j)
             # Hooks are explicit-run/plan only; watcher events must never create command loops.
-            hooks=j.get('_force_full') or j.get('_scheduled')
+            hooks=(j.get('_force_full') or j.get('_scheduled')) and not j.get('transfer_paused')
             if not hooks:return sync()
             try:
                 archive_backup.run_hook(a,options,'before_command')
@@ -1213,7 +1222,8 @@ class Manager:
                                 if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
                                 picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy.add(ident);self.last_run[ident]=now
                                 j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_delete_approval']=self.delete_approvals.pop(ident,None) if manual else None;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if not manual else [];draft['_events_only']=bool(due and not manual and plan is None and now<self.next.get(ident,0))
-                                if j['mode']!='archive':self.cancel_sync[ident]=threading.Event()
+                                if j['mode']!='archive':
+                                    self.cancel_sync[ident]=threading.Event();j.pop('transfer_paused',None)
                                 batch.append((picked,draft,resolution))
                                 if len(active)+len(batch)>=self.parallel_limit:break
                     if not batch:
@@ -1261,13 +1271,15 @@ class Manager:
                 core.LOG.info('[万物同源][%s] %s：执行完成，%s，变更 %s 项',mode_label,draft['name'],message,changed)
         except Exception as exc:
             result=dict(state='error',message=core.safe_error(exc))
+            if draft['mode']!='archive' and run is None:result['enabled']=False
+            if draft['mode']!='archive' and 'root_identities' in draft:result['root_identities']=draft['root_identities']
             if draft.get('_blocked_delete'):result.update(state='blocked',enabled=False,delete_guard={**draft['_blocked_delete'],'prefer':resolution})
             if '_partial_baseline' in draft:
                 result.update(baseline=draft['_partial_baseline'],index_a={},index_b={},last_full=0)
                 if draft.get('extra_peers'):result['group_indexes']=[]
             core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
         with self.lock:
-            if cancel is not None and cancel.is_set() and result['state']!='blocked':result.update(state='waiting',enabled=False,message='当前执行已停止，重新执行时校验文件状态')
+            if cancel is not None and cancel.is_set() and result['state']!='blocked':result.update(state='waiting',enabled=False,transfer_paused=True,message='本轮传输已暂停，继续时重新校验文件状态')
             self.cancel_sync.pop(picked,None)
             j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None)
             for key in list(self.sync_speeds):

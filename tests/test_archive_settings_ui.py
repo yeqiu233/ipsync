@@ -70,7 +70,7 @@ class SyncSettingsDialogTests(unittest.TestCase):
         self.assertIn("min-height:48px;height:auto",STYLE)
 
     def test_sync_management_dialogs(self):
-        for label in ("同步管理","冲突管理中心","删除计划","文件级同步明细","同步健康检测","停止本轮传输","保留所有不同版本","查看文本差异"):
+        for label in ("同步管理","冲突管理中心","删除计划","文件级同步明细","同步健康检测","暂停本轮传输","保留所有不同版本","查看文本差异"):
             self.assertIn(label,SOURCE)
         for action in ("conflict_list","conflict_detail","conflict_apply","retry_file","sync_details","sync_health","delete_plan","stop_transfer"):
             self.assertIn("call('"+action+"'",SOURCE)

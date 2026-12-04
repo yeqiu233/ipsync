@@ -90,7 +90,9 @@ def execute(manager,job,stores,resolution=None):
     protection.check_deletions(job,candidates,totals,extra=['原有文件全部消失（'+','.join(empty)+'端）'] if empty else [])
     for rel in paths:
         if stop():stream.fail('服务正在停止')
-        if stream.excluded(rel,patterns):baseline.pop(rel,None);continue
+        if stream.excluded(rel,patterns):
+            if rel not in old or old[rel][0] is not None:baseline.pop(rel,None)
+            continue
         if rel in deferred:continue
         values=[f.get(rel) for f in files]
         previous=old.get(rel,[None])[0]
