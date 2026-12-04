@@ -591,7 +591,7 @@ body:has(#filesView:not([hidden])) .navFloat{bottom:calc(10px + env(safe-area-in
 .taskCardMetrics{background:transparent;padding:0;gap:5px}
 .taskCardMetrics>.ipMetric{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 4px;min-width:0}
 .taskCardMetrics>.ipMetric .ipMetricLabel{white-space:normal}
-#tasksView>.pageHead,#dnsView>.pageHead,#logsView>.pageHead,#filesView .fmPageHead{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius);padding:8px 12px;margin-bottom:var(--card-gap);min-height:0;box-shadow:var(--shadow)}
+#tasksView>.pageHead,#dnsView>.pageHead,#logsView>.pageHead,#unifiedView>.pageHead,#filesView .fmPageHead{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius);padding:8px 12px;margin-bottom:var(--card-gap);min-height:0;box-shadow:var(--shadow)}
 /* Settings use a card stack instead of one oversized outer frame. */
 #settings #globals>.settingsPanel,#settings #serverPanel{background:transparent;border:0;box-shadow:none;padding:0;margin:0;min-width:0}
 #settings .settingsPanel>.heading{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius);box-shadow:var(--shadow);padding:15px 18px;margin:0 0 var(--card-gap)}
@@ -640,7 +640,7 @@ body:has(#filesView:not([hidden])) .navFloat{bottom:calc(10px + env(safe-area-in
  #settings .configCardFields{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
  #settings .configCardFields>.field:has(.secretControl),#settings .configCardFields>.check,#settings .githubPanel .configCardFields>.field{grid-column:1/-1}
  #settings #monitorTool .formgrid{grid-template-columns:1fr}#settings #monitorTool .formgrid>label{padding:13px}
- #tasksView>.pageHead,#dnsView>.pageHead,#logsView>.pageHead,#filesView .fmPageHead{padding:6px 8px}
+ #tasksView>.pageHead,#dnsView>.pageHead,#logsView>.pageHead,#unifiedView>.pageHead,#filesView .fmPageHead{padding:6px 8px}
  #settings .serverOverviewItem{padding:10px}#settings #systemUpdatePanel .updateVersions>div{padding:9px}
 }
 #statusPanel .qualityListing{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-radius);overflow:hidden;box-shadow:var(--shadow)}

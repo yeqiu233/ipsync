@@ -112,5 +112,21 @@ class ContextualHelpAssetTests(unittest.TestCase):
         self.assertIn(".ipHelpExample", css)
 
 
+    def test_unified_task_nav_uses_same_rounded_card_surface_as_other_task_navs(self):
+        css = (STATIC / "ui.css").read_text(encoding="utf-8")
+        selector = "#tasksView>.pageHead,#dnsView>.pageHead,#logsView>.pageHead,#unifiedView>.pageHead,#filesView .fmPageHead{"
+        self.assertIn(selector, css)
+        declarations = css.split(selector, 1)[1].split("}", 1)[0]
+        for declaration in (
+            "background:var(--surface)",
+            "border:1px solid var(--line)",
+            "border-radius:var(--card-radius)",
+            "box-shadow:var(--shadow)",
+        ):
+            with self.subTest(declaration=declaration):
+                self.assertIn(declaration, declarations)
+
+
+
 if __name__ == "__main__":
     unittest.main()
