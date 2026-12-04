@@ -1,0 +1,185 @@
+"""Independent one-way target state and bounded, verified per-round source reuse."""
+import copy
+import hashlib
+import json
+import tempfile
+import time
+from pathlib import Path
+import main as core
+import sync_group as group
+import sync_protection as protection
+import sync_safety as safety
+import unified_stream as stream
+import archive_backup as backup
+
+def key(ep):
+    return hashlib.sha256(json.dumps(ep,sort_keys=True,ensure_ascii=False).encode()).hexdigest()[:24]
+
+def account(previous,state,changed,metrics,elapsed):
+    out=dict(previous or {})
+    out['rounds']=out.get('rounds',0)+1
+    bucket='successes' if state=='success' else 'conflicts' if state=='conflict' else 'failures'
+    out[bucket]=out.get(bucket,0)+1
+    for k in ('files','bytes'):out[k]=out.get(k,0)+metrics.get(k,0)
+    out['changes']=out.get('changes',0)+(changed or 0)
+    out.update(last=int(time.time()),elapsed=round(elapsed,3),last_changed=changed or 0,last_files=metrics.get('files',0),last_bytes=metrics.get('bytes',0))
+    if state=='success':out['last_success']=out['last']
+    return out
+
+def summary(job,details=False):
+    multi=bool(job.get('extra_targets'));out=[]
+    for i,ep in enumerate(group.endpoints(job)[1:],1):
+        k=key(ep);st=job.get('fanout_states',{}).get(k,{}) if multi else job
+        conflicts=st.get('conflicts',[])
+        row=dict(key=k,side=group.SIDES[i],endpoint=ep,state=st.get('state','waiting'),message=st.get('message','等待首次同步'),retry_at=st.get('retry_at',0),conflict_count=len(conflicts),stats=st.get('stats',{}) if multi else job.get('oneway_stats',{}))
+        if details:row['conflicts']=conflicts[:100]
+        out.append(row)
+    return out
+
+def reconfigure(job,old):
+    if not old or old.get('mode')!='oneway' or old.get('a')!=job['a'] or old.get('directory')!=job['directory']:return
+    old_keys=[key(x) for x in group.endpoints(old)[1:]];new_keys=[key(x) for x in group.endpoints(job)[1:]]
+    states=copy.deepcopy(old.get('fanout_states',{}))
+    if not old.get('extra_targets'):
+        states[old_keys[0]]={k:copy.deepcopy(old[k]) for k in ('baseline','dir_baseline','index_b','conflicts','state','message','last') if k in old}
+        states[old_keys[0]]['stats']=copy.deepcopy(old.get('oneway_stats',{}))
+    for field in ('root_identities','sentinels'):
+        previous=old.get(field,{})
+        mapped={'0':previous['0']} if '0' in previous else {}
+        for i,k in enumerate(new_keys,1):
+            if k in old_keys and str(old_keys.index(k)+1) in previous:mapped[str(i)]=previous[str(old_keys.index(k)+1)]
+        job[field]=mapped
+    if job.get('extra_targets'):
+        job['fanout_states']={k:states[k] for k in new_keys if k in states}
+        job['baseline']={};job['dir_baseline']={}
+    elif new_keys[0] in states:
+        st=states[new_keys[0]]
+        for name in ('baseline','dir_baseline','index_b','conflicts'):
+            if name in st:job[name]=st[name]
+        job['oneway_stats']=st.get('stats',{})
+
+def recover(job,changes):
+    states=job.setdefault('fanout_states',{})
+    valid={key(ep) for ep in group.endpoints(job)[1:]}
+    for label,value in changes.items():
+        target,sep,rel=label.partition(':')
+        if not sep or target not in valid:continue
+        st=states.setdefault(target,{})
+        baseline=st.setdefault('baseline',{})
+        if value is None:baseline.pop(rel,None)
+        else:baseline[rel]=value
+        st['index_b']={};st['last_full']=0
+
+class ReadCache:
+    LIMIT=256*1024*1024
+    def __init__(self,source):self.source=source;self.items={};self.size=0
+    def close(self):
+        for _,_,spool,size in self.items.values():spool.close()
+        self.items.clear();self.size=0
+    def stamp(self,source,path):
+        e=stream.entry(source,path)
+        if not e or e['directory']:return None,None
+        token=stream.token(source,e)
+        if source.kind=='local':
+            st=source.locate(path).stat();token=(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+        return e.get('size'),token
+    def read(self,source,path,expected,write,stop):
+        size,token=self.stamp(source,path)
+        if source is not self.source or token is None or type(size) is not int or size<0 or size>self.LIMIT:
+            return stream.stream(source,path,write,stop)
+        item=self.items.get(path)
+        if item and item[0]==token and item[1]==expected:
+            spool=item[2];spool.seek(0);h=hashlib.sha256()
+            while chunk:=spool.read(stream.CHUNK):
+                if stop():stream.fail('同步已停止')
+                h.update(chunk);write(chunk)
+            if h.hexdigest()!=expected or self.stamp(source,path)!=(size,token):stream.fail('共享源文件缓存或源内容已变化')
+            return
+        if item:self.size-=item[3];item[2].close();self.items.pop(path)
+        if self.size+size>self.LIMIT or len(self.items)>=128:return stream.stream(source,path,write,stop)
+        spool=tempfile.SpooledTemporaryFile(max_size=1024*1024);h=hashlib.sha256()
+        try:
+            checked=backup.CheckedSpool(spool,stream.RESERVE)
+            def add(chunk):
+                if spool.tell()+len(chunk)>size:stream.fail('源文件大小已变化')
+                checked.write(chunk);h.update(chunk);write(chunk)
+            stream.stream(source,path,add,stop)
+            if h.hexdigest()!=expected or spool.tell()!=size or self.stamp(source,path)!=(size,token):stream.fail('源文件内容已变化')
+            self.items[path]=(token,expected,spool,size);self.size+=size
+        except BaseException:
+            spool.close();raise
+
+def execute(manager,job,connect,resolution):
+    if job['mirror']:stream.fail('多目标仅支持不传播删除')
+    endpoints=group.endpoints(job);source_ep=endpoints[0]
+    for i,ep in enumerate(endpoints):
+        if any(manager.endpoint_conflict(ep,other) for other in endpoints[:i]):stream.fail('多目标路径重复或重叠')
+    stop=job.get('_stop',manager.console.stop.is_set)
+    opts=protection.settings(job);source=connect(source_ep)
+    if source.kind!='local':source.max_bytes=backup.GITHUB_LIMIT if source.kind=='github' else float('inf')
+    def check_path(st,ep):
+        if stream.excluded(ep['path'],[]) or (st.kind=='local' and st.locate(ep['path']).is_relative_to(Path(manager.console.data).resolve()/protection.PREFIX)):stream.fail('禁止同步内部目录')
+    check_path(source,source_ep)
+    roots=dict(job.get('root_identities',{}));sentinels=job.get('sentinels',{})
+    source_guard={**job,'root_identities':{'0':roots['0']} if '0' in roots else {},'sentinels':{'0':sentinels['0']} if '0' in sentinels else {}}
+    roots.update(safety.guard(source_guard,[source],[source_ep]))
+    job['root_identities']=roots
+    if opts.get('block_delta') or opts.get('direct_transfer'):source._sync_remote_hash=True
+    stream.report(job,'正在扫描公共源端')
+    full=job.get('_force_full',False) or time.time()-job.get('last_full',0)>=opts['full_seconds'] or any(rel is None for _,rel in job.get('_events',[]))
+    dirty={rel for _,rel in job.get('_events',[]) if rel is not None}
+    scan=stream.snapshot(source,source_ep['path'],job['directory'],False,job.get('index_a',{}),full,opts.get('exclude',[]),opts.get('stable_seconds',2),stop,dirty)
+    safety.validate_names([(set(scan[0])|scan[3],scan[1])])
+    job['index_a']=scan[2];job['_deferred']=len(scan[3])
+    if full:job['last_full']=time.time()
+    states=job.setdefault('fanout_states',{});cache=ReadCache(source);changed=0;conflicts=[]
+    requested=None;prefer=None
+    if resolution:
+        action,sep,requested=resolution.partition(':')
+        if not sep or action not in ('fanout-retry','fanout-resolve'):stream.fail('请选择具体目标')
+        prefer='a' if action=='fanout-resolve' else None
+    try:
+        for i,ep in enumerate(endpoints[1:],1):
+            if stop():stream.fail('同步已停止')
+            k=key(ep);side=group.SIDES[i];previous=states.get(k,{})
+            if requested and requested!=k:continue
+            if not job.get('_force_full') and previous.get('retry_at',0)>time.time():continue
+            start=time.monotonic();metrics={'files':0,'bytes':0}
+            def metric(size):metrics['files']+=1;metrics['bytes']+=size
+            pair={**job,**{name:copy.deepcopy(previous.get(name,default)) for name,default in (('baseline',{}),('dir_baseline',{}),('index_b',{}),('conflicts',[]))},'b':ep,'extra_targets':[],'_source_snapshot':scan,'_events_only':False,'_force_full':True,'_history_side':{'b':side},'_read_source':cache.read,'_copy_metric':metric}
+            pair['root_identities']={str(x):roots[str(y)] for x,y in enumerate((0,i)) if str(y) in roots}
+            pair['sentinels']={str(x):sentinels[str(y)] for x,y in enumerate((0,i)) if str(y) in sentinels}
+            pair['sync_options']={**job['sync_options'],'file_workers':1}
+            for name in ('_partial_baseline','_blocked_delete'):pair.pop(name,None)
+            def scoped(path):return side.upper()+':'+path
+            if job.get('_journal'):pair['_journal']=lambda path,op,state,error='':job['_journal'](scoped(path),'a-'+side if op=='a' else op,state,error)
+            if job.get('_queue'):pair['_queue']=lambda path,state,error:job['_queue'](scoped(path),state,error)
+            if job.get('_checkpoint'):pair['_checkpoint']=lambda path,value:job['_checkpoint'](k+':'+path,value)
+            if job.get('_report'):pair['_report']=lambda stage,path='',done=0,total=0:job['_report'](side.upper()+' 端 · '+stage,path,done,total)
+            state=dict(previous);delta=0
+            try:
+                target=connect(ep)
+                if target.kind!='local':target.max_bytes=backup.GITHUB_LIMIT if target.kind=='github' else float('inf')
+                if manager.same(source,target,source_ep,ep):stream.fail('源与目标重叠')
+                check_path(target,ep)
+                pair['root_identities']=safety.guard(pair,[source,target],[source_ep,ep])
+                pair['_guard']=safety.guard_callback(pair,[source,target],[source_ep,ep])
+                stream.cleanup_local_stages(manager,pair,[source,target],[source_ep,ep])
+                baseline,items,delta,message=stream.execute(manager,pair,source,target,prefer)
+                pair['root_identities']=safety.guard(pair,[source,target],[source_ep,ep])
+                state.update(baseline=baseline,dir_baseline=pair.get('dir_baseline',{}),index_b=pair.get('index_b',{}),conflicts=items,state='conflict' if items else 'success',message=message if not items else '发现目标端差异',failures=0,retry_at=0)
+                changed+=delta
+            except Exception as exc:
+                state.update(state='error',message=core.safe_error(exc),baseline=pair.get('_partial_baseline',pair['baseline']),index_b={},failures=min(6,previous.get('failures',0)+1))
+                state['retry_at']=int(time.time())+min(600,30*2**(state['failures']-1))
+            for x,y in enumerate((0,i)):
+                if str(x) in pair['root_identities']:roots[str(y)]=pair['root_identities'][str(x)]
+            state['stats']=account(previous.get('stats',{}),state['state'],delta,metrics,time.monotonic()-start)
+            states[k]=state
+            if job.get('_save_target'):job['_save_target'](k,state,roots)
+        for i,ep in enumerate(endpoints[1:],1):
+            st=states.get(key(ep),{})
+            conflicts.extend(group.SIDES[i].upper()+':'+x for x in st.get('conflicts',[]))
+        errors=sum(x.get('state')=='error' for x in states.values())
+        return {},conflicts,changed,'多目标同步：'+str(len(endpoints)-1)+' 个目标，'+str(errors)+' 个等待重试'
+    finally:cache.close()

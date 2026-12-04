@@ -23,6 +23,7 @@ import archive_backup
 import archive_restore
 import unified_stream
 import sync_group
+import sync_fanout
 import sync_safety
 import sync_journal
 import sync_operations
@@ -386,7 +387,9 @@ class Manager:
         for ident,run,sig,changes in interrupted:
             job=self.jobs.get(ident)
             if job and job.get('mode')!='archive':
-                if sync_journal.signature(job)==sig:
+                if sync_journal.signature(job)==sig and job.get('extra_targets') and job['mode']=='oneway':
+                    sync_fanout.recover(job,changes)
+                elif sync_journal.signature(job)==sig:
                     baseline=job.setdefault('baseline',{})
                     for path,value in changes.items():
                         if value is None:baseline.pop(path,None)
@@ -661,6 +664,22 @@ class Manager:
             if not isinstance(patterns,list) or len(patterns)>100 or any(not isinstance(x,str) or not x.strip() or len(x)>256 or any(ord(c)<32 for c in x) for x in patterns):err('排除规则无效，最多100项')
             result['sync_options'].update(stable_seconds=seconds,exclude=patterns)
             result['sync_options'].update(protection.validate(options,mode))
+            if mode=='oneway':
+                target_policy=options.get('target_policy','protect')
+                if target_policy not in ('ignore','protect','missing','repair'):err('目标端修复策略无效')
+                result['sync_options']['target_policy']=target_policy
+                if target_policy=='repair':result['sync_options']['history']=True
+                targets=obj.get('extra_targets',[])
+                if not isinstance(targets,list) or len(targets)>4:err('最多5个同步目标')
+                if targets:
+                    if result['mirror']:err('一源多目标暂只支持不传播删除的增量同步')
+                    if any(result['sync_options'][k].strip() for k in ('before_command','after_command','failure_command')):err('一源多目标暂不支持SSH钩子')
+                    result['extra_targets']=[self.endpoint(t) for t in targets]
+                    all_ends=sync_group.endpoints(result)
+                    for i,e in enumerate(all_ends):
+                        if not e['path'] or unified_stream.excluded(e['path'],[]):err('同步路径无效')
+                        if any(self.endpoint_conflict(e,g) for g in all_ends[:i]):err('源端与同步目标重复或重叠')
+                    result['interval']=max(interval,120 if any(e['service']=='github' for e in all_ends) else 30 if any(e['service']!='local' for e in all_ends) else 15)
             peers=obj.get('extra_peers',[])
             if not isinstance(peers,list) or len(peers)>4:err('最多6个同步端')
             if peers:
@@ -677,7 +696,11 @@ class Manager:
             if any(result['sync_options'][k].strip() for k in ('before_command','after_command','failure_command')):
                 if a['service']!='server' or self.saved_endpoint(a,'server').get('protocol')!='sftp':err('同步执行命令仅支持 A 端 SFTP/SSH')
             protocols=[self.saved_endpoint(e,'server').get('protocol') if e['service']=='server' else e['service'] for e in sync_group.endpoints(result)]
-            cap=protection.capabilities(mode,protocols,directory,result['mirror'],resolved_plan is not None)
+            cap=protection.capabilities(mode,protocols[:2] if result.get('extra_targets') and mode=='oneway' else protocols,directory,result['mirror'],resolved_plan is not None)
+            if mode=='oneway' and result.get('extra_targets'):
+                caps=[protection.capabilities(mode,[protocols[0],proto],directory,result['mirror'],resolved_plan is not None) for proto in protocols[1:]]
+                for key in ('resume','block_delta','permissions','upload_kib'):cap[key]=any(c[key] for c in caps)
+                cap.update(file_workers=False,hooks=False,detect_moves=False)
             result['sync_options']=protection.applicable_options(result['sync_options'],cap)
             for ep in (a,b):
                 if unified_stream.excluded(ep['path'],[]):err('不能选择同步临时或历史保护目录')
@@ -691,7 +714,8 @@ class Manager:
         return self.plan_config
 
     def public(self,j):
-        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes','root_identities','sentinels','index_generation')}
+        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes','root_identities','sentinels','index_generation','fanout_states')}
+        if j['mode']=='oneway':result['target_stats']=sync_fanout.summary(j)
         result['sentinel_sides']=[sync_group.SIDES[int(i)] for i in j.get('sentinels',{}) if i.isdigit() and int(i)<6]
         if result.get('delete_guard'):result['delete_guard']={k:v for k,v in result['delete_guard'].items() if k!='items'}
         if j['mode']!='archive':
@@ -866,7 +890,17 @@ class Manager:
                 if ident not in self.jobs:err('找不到任务')
             return self.console.unified_history.page(ident,page)
         if action=='sync_queue':return self.sync_queue(obj.get('id'))
-        if action in ('conflict_list','conflict_detail','conflict_apply','retry_file','sync_health','sentinel_enroll'):return sync_operations.handle(self,obj)
+        if action=='oneway_stats':
+            with self.lock:
+                j=self.jobs.get(obj.get('id'))
+                if not j or j['mode']!='oneway':err('单向同步任务不存在')
+                return {'targets':sync_fanout.summary(j,True)}
+        if action in ('conflict_list','conflict_detail','conflict_apply','retry_file'):
+            with self.lock:
+                j=self.jobs.get(obj.get('id'))
+                if j and j['mode']=='oneway' and j.get('extra_targets'):err('多目标请在目标运行统计中按目标处理冲突或重试')
+            return sync_operations.handle(self,obj)
+        if action in ('sync_health','sentinel_enroll'):return sync_operations.handle(self,obj)
         if action=='sync_details':
             page=obj.get('page',1)
             if type(page) is not int or page<1:err('页码无效')
@@ -992,6 +1026,7 @@ class Manager:
                     if j.get('extra_peers'):j['group_indexes']=old.get('group_indexes',[])
                 if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
+                if j['mode']=='oneway':sync_fanout.reconfigure(j,old)
                 self.jobs[ident]=j
                 self.delete_approvals.pop(ident,None)
                 self.next[ident]=0
@@ -1009,11 +1044,18 @@ class Manager:
                 guard=j.get('delete_guard') or {}
                 if j['enabled'] or ident in self.busy or obj.get('confirm') is not True or not guard.get('token') or obj.get('token')!=guard['token']:err('任务须暂停且删除计划必须一致，请重新核对')
                 self.delete_approvals[ident]=guard['token'];self.queued[ident]=guard.get('prefer');self.wake.set()
+            elif action in ('fanout_retry','fanout_resolve'):
+                if j['mode']!='oneway' or not j.get('extra_targets') or ident in self.busy:err('当前不是可操作的多目标任务')
+                key=obj.get('target')
+                if key not in [sync_fanout.key(ep) for ep in sync_group.endpoints(j)[1:]]:err('目标端不存在')
+                if action=='fanout_resolve' and (j['enabled'] or obj.get('confirm') is not True):err('请暂停任务并确认采用源端内容')
+                self.queued[ident]=('fanout-resolve:' if action=='fanout_resolve' else 'fanout-retry:')+key;self.wake.set()
             elif action=='run' or action=='resolve':
                 if ident in self.busy:err('任务执行中')
                 resolution=obj.get('prefer') if action=='resolve' else None
                 if action=='resolve' and (resolution not in list(sync_group.SIDES[:2+len(j.get('extra_peers',[]))]) or (j['mode']=='oneway' and resolution!='a')):err('请选择冲突处理方向')
                 if action=='resolve' and obj.get('confirm') is not True:err('请确认冲突处理')
+                if action=='resolve' and j['mode']=='oneway' and j.get('extra_targets'):err('请选择具体目标处理冲突')
                 self.delete_approvals.pop(ident,None);self.queued[ident]=resolution
                 self.wake.set()
             elif action=='toggle':
@@ -1105,6 +1147,7 @@ class Manager:
                 result=sync_group.execute(self,j,stores,resolution)
                 j['root_identities']=sync_safety.identities(stores,peers,j['directory'])
                 return result
+            if j['mode']=='oneway' and j.get('extra_targets'):return sync_fanout.execute(self,j,connect,resolution)
             a=connect(j['a']);b=connect(j['b'])
             if j['mode']!='archive':
                 for storage,ep in ((a,j['a']),(b,j['b'])):
@@ -1214,7 +1257,7 @@ class Manager:
     def delay(self,ident,j):
         services=[e['service'] for e in sync_group.endpoints(j)]
         full=protection.settings(j)['full_seconds'] if j['mode']!='archive' else max(3600,j['interval'])
-        if j.get('extra_peers'):return min(full,max(120 if 'github' in services else 30 if any(s!='local' for s in services) else 15,j['interval']))
+        if j.get('extra_peers') or (j['mode']=='oneway' and j.get('extra_targets')):return min(full,max(120 if 'github' in services else 30 if any(s!='local' for s in services) else 15,j['interval']))
         if 'github' in services:return min(full,max(120,j['interval']))
         if any(s!='local' for s in services):return min(full,max(30,j['interval']))
         ws=self.watchers.get(ident,[])
@@ -1298,7 +1341,9 @@ class Manager:
     def run_one(self,picked,draft,resolution):
         mode_label=MODE_LABELS.get(draft.get('mode'), '万物同源')
         core.LOG.info('[万物同源][%s] %s：开始执行%s',mode_label,draft['name'],'（手动）' if draft.get('_force_full') else '（计划/监控）')
-        run=None;cancel=None
+        run=None;cancel=None;started=time.monotonic();metrics={'files':0,'bytes':0};metric_lock=threading.Lock()
+        def metric(size):
+            with metric_lock:metrics['files']+=1;metrics['bytes']+=size
         try:
             if draft['mode']!='archive':
                 with self.lock:cancel=self.cancel_sync.setdefault(picked,threading.Event())
@@ -1310,6 +1355,12 @@ class Manager:
                 draft['_checkpoint']=lambda path,value:self.journal.checkpoint(picked,run,path,value)
                 draft['_register_stage']=lambda path,st:self.journal.register_stage(picked,path,st)
                 draft['_forget_stage']=self.journal.forget_stage
+                if draft['mode']=='oneway':draft['_copy_metric']=metric
+                if draft['mode']=='oneway' and draft.get('extra_targets'):
+                    def save_target(key,state,roots):
+                        with self.lock:
+                            live=self.jobs[picked];live.setdefault('fanout_states',{})[key]=copy.deepcopy(state);live['root_identities']=dict(roots);self.persist()
+                    draft['_save_target']=save_target
                 if draft['_recoverable']:
                     recovery_lock=threading.Lock();recovery_disabled=False
                     def disable_recovery():
@@ -1345,6 +1396,11 @@ class Manager:
                 if draft.get('extra_peers'):result['group_indexes']=[]
             core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
         with self.lock:
+            if draft['mode']=='oneway':
+                if draft.get('extra_targets'):
+                    result['fanout_states']=draft.get('fanout_states',{});result['root_identities']=draft.get('root_identities',{})
+                    if result['state']=='success' and any(x.get('state')=='error' for x in result['fanout_states'].values()):result.update(state='error',message=result.get('message','')+'；部分目标等待重试')
+                else:result['oneway_stats']=sync_fanout.account(draft.get('oneway_stats',{}),result['state'],result.get('changed',0),metrics,time.monotonic()-started)
             if cancel is not None and cancel.is_set() and result['state']!='blocked':result.update(state='waiting',enabled=False,transfer_paused=True,message='本轮传输已暂停，继续时重新校验文件状态')
             self.cancel_sync.pop(picked,None)
             j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None)
@@ -1356,6 +1412,8 @@ class Manager:
             elif draft.get('plan_source','legacy')!='legacy':
                 delay=0
                 if result['state']=='error':delay=60
+            elif result['state']=='error' and j['mode']=='oneway' and j.get('extra_targets') and result.get('message','').startswith('多目标同步'):
+                self.failures.pop(picked,None);delay=min(self.delay(picked,j),30)
             elif result['state']=='error':
                 self.failures[picked]=min(8,self.failures.get(picked,0)+1)
                 if j['mode']=='archive':delay=min(3600,max(30,self.delay(picked,j))*2**self.failures[picked])

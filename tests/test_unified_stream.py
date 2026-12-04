@@ -149,6 +149,62 @@ class StreamSyncTests(unittest.TestCase):
         target.cfg['fingerprint']='wrong'
         with self.assertRaisesRegex(Exception,'主机密钥不匹配'):s.direct_command(src,target,'x','tmp')
 
+    def test_oneway_target_drift_and_repair(self):
+        self.job.update(mode='oneway',mirror=False)
+        self.a.locate('src/x').write_text('original')
+        self.run_sync()
+        self.b.locate('dst/x').write_text('target-edit')
+        self.assertEqual(self.run_sync()[0],['x'])
+        self.a.locate('src/x').write_text('new-source')
+        self.assertEqual(self.run_sync()[0],['x'])
+        self.assertEqual(self.b.locate('dst/x').read_text(),'target-edit')
+        self.job['sync_options']['target_policy']='repair'
+        self.run_sync()
+        self.assertEqual(self.b.locate('dst/x').read_text(),'new-source')
+        self.b.locate('dst/x').unlink()
+        self.job['sync_options']['target_policy']='missing'
+        self.run_sync()
+        self.assertEqual(self.b.locate('dst/x').read_text(),'new-source')
+
+    def test_fanout_isolates_offline_target_and_reuses_scan(self):
+        import sync_fanout as fan
+        from unittest.mock import patch
+        c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')
+        self.job.update(mode='oneway',mirror=False,extra_targets=[{'path':'third'}],_force_full=True)
+        self.manager.endpoint_conflict=lambda a,b:False
+        self.manager.same=lambda *args:False
+        self.a.locate('src/x').write_text('first')
+        def connect(ep):
+            if ep['path']=='src':return self.a
+            if ep['path']=='dst':return self.b
+            raise OSError('offline')
+        with patch.object(s,'snapshot',wraps=s.snapshot) as scan:
+            fan.execute(self.manager,self.job,connect,None)
+            self.assertEqual(scan.call_count,2)
+        self.assertEqual(self.b.locate('dst/x').read_text(),'first')
+        k=fan.key(self.job['extra_targets'][0])
+        self.assertEqual(self.job['fanout_states'][k]['state'],'error')
+        self.assertGreater(self.job['fanout_states'][k]['retry_at'],0)
+        fan.execute(self.manager,self.job,lambda ep:{'src':self.a,'dst':self.b,'third':c}[ep['path']],None)
+        self.assertEqual(c.locate('third/x').read_text(),'first')
+        self.assertEqual(self.job['fanout_states'][k]['state'],'success')
+        self.assertEqual(self.job['fanout_states'][k]['stats']['rounds'],2)
+
+    def test_fanout_verified_body_cache(self):
+        import hashlib
+        import sync_fanout as fan
+        from unittest.mock import patch
+        self.a.locate('src/x').write_bytes(b'hello')
+        cache=fan.ReadCache(self.a)
+        self.addCleanup(cache.close)
+        h=hashlib.sha256(b'hello').hexdigest()
+        with patch.object(s,'stream',wraps=s.stream) as read:
+            a=bytearray();b=bytearray()
+            cache.read(self.a,'src/x',h,a.extend,lambda:False)
+            cache.read(self.a,'src/x',h,b.extend,lambda:False)
+            self.assertEqual(a,b)
+            self.assertEqual(read.call_count,1)
+
     def test_large_file(self):
         p=self.a.locate('src/large.bin')
         with p.open('wb') as f:f.truncate(129*1024*1024)
