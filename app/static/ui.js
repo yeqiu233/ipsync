@@ -3147,11 +3147,9 @@ function fmSetConnectionMenu(open,focus=false){
  menu.hidden=!open;toggle.setAttribute('aria-expanded',String(open));
  if(open){
   fmRenderConnectionMenu();
-  requestAnimationFrame(()=>{
-   const box=toggle.getBoundingClientRect(),width=Math.min(360,innerWidth-24),left=Math.max(12,Math.min(box.left,innerWidth-width-12));
-   menu.style.left=(left-box.left)+'px';
-   if(focus)$('fmConnectionSearch').focus({preventScroll:true});
-  });
+  const box=toggle.getBoundingClientRect(),width=Math.min(360,innerWidth-24),left=Math.max(12,Math.min(box.left,innerWidth-width-12));
+  menu.style.left=(left-box.left)+'px';
+  if(focus)requestAnimationFrame(()=>$('fmConnectionSearch').focus({preventScroll:true}));
  }
 }
 function fmRenderConnectionMenu(){
