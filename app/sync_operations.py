@@ -96,7 +96,7 @@ def decision(job,rel,values):
     import unified_sync as u
     old=job.get('baseline',{}).get(rel)
     if len(values)>2:return group.decision(values,old,job['mirror'])
-    action=u.choose(job['mode'],values[0],values[1],old,job['initial'],job['mirror'])
+    action=stream.base_direction(job,values[0],values[1],old)
     return (values[0] if action=='a' else values[1] if action=='b' else None,action=='conflict',action.startswith('delete-'))
 
 def token(job,rel,values):

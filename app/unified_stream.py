@@ -266,6 +266,11 @@ def local_stage(job,loc):
         forget=job.get('_forget_stage')
         if forget:forget(tmp)
 
+def read_for_copy(source,p,h,job,write,stop):
+    cached=job.get('_read_source')
+    if cached:cached(source,p,h,write,stop)
+    else:stream(source,p,write,stop)
+
 def put_local(source,p,target,q,h,previous,job,stop):
     loc=target.locate(q);opts=protection.settings(job)
     # Stream directly into the destination filesystem's verified staging file,
@@ -279,7 +284,7 @@ def put_local(source,p,target,q,h,previous,job,stop):
             throttle(started,out.tell(),opts['download_kib'],stop)
             throttle(started,out.tell(),opts['upload_kib'],stop)
             report(job,'正在写入',q,out.tell(),total)
-        stream(source,p,add,stop)
+        read_for_copy(source,p,h,job,add,stop)
         if hh.hexdigest()!=h:fail('源文件已变化，请重新同步：'+p)
         out.flush();os.fsync(out.fileno())
         if backup.digest_stream(out)!=h:fail('本地暂存校验失败')
@@ -403,7 +408,7 @@ def put(source,p,target,q,h,previous,job,stop):
             checked.write(chunk);hh.update(chunk)
             throttle(started,spool.tell(),rate,stop)
             report(job,'正在读取',p,spool.tell(),total)
-        stream(source,p,add,stop)
+        read_for_copy(source,p,h,job,add,stop)
         if hh.hexdigest()!=h:fail('源文件已变化，请重新同步：'+p)
         size=backup.size_of(spool);reader=SyncReader(spool,job,q,size,stop)
         if target.kind=='server':
@@ -494,9 +499,26 @@ def remove_empty(storage,p):
         if not u.children(storage,p):storage.remote.remove_entry(p,directory=True);return True
     return False
 
+def base_direction(j,ah,bh,old,resolution=None):
+    import unified_sync as u
+    if j['mode']!='oneway':return u.choose(j['mode'],ah,bh,old,j['initial'],j['mirror'],resolution)
+    policy=j.get('sync_options',{}).get('target_policy','protect')
+    if policy=='ignore':return u.choose('oneway',ah,bh,old,j['initial'],j['mirror'],resolution)
+    if ah==bh:return 'keep'
+    if ah is None:
+        if not j['mirror'] or old is None or old[0] is None:return 'keep'
+        return 'delete-b' if bh==old[1] or resolution=='a' else 'conflict'
+    if old is None or old[0] is None:
+        if bh is None:return 'a'
+        return 'a' if j['initial']=='a' or resolution=='a' else 'conflict'
+    if resolution=='a':return 'a'
+    if bh is None:return 'a' if policy in ('missing','repair') else 'conflict'
+    if bh!=old[1] or old[0]!=old[1]:return 'a' if policy=='repair' else 'conflict'
+    return 'a' if ah!=old[0] else 'conflict'
+
 def direction_for(j,ah,bh,old,resolution=None):
     import unified_sync as u
-    direction=u.choose(j['mode'],ah,bh,old,j['initial'],j['mirror'],resolution)
+    direction=base_direction(j,ah,bh,old,resolution)
     policy=protection.settings(j)['conflict_policy']
     if resolution is None and direction=='conflict' and old is not None and ah is not None and bh is not None and policy in ('a','b'):
         return policy
@@ -505,7 +527,9 @@ def direction_for(j,ah,bh,old,resolution=None):
 def save_protection(manager,j,a,b,rel,ah,bh,direction,old,stop):
     import unified_sync as u
     opts=protection.settings(j)
-    original=u.choose(j['mode'],ah,bh,old,j['initial'],j['mirror'])
+    original=base_direction(j,ah,bh,old)
+    if j['mode']=='oneway' and j.get('sync_options',{}).get('target_policy')=='repair' and direction=='a' and bh is not None:
+        opts={**opts,'history':True};j={**j,'sync_options':{**j.get('sync_options',{}),'history':True}}
     requests=[]
     if (original=='conflict' or (old is None and ah is not None and bh is not None and ah!=bh)) and opts['conflict_copy']:
         requests.extend([('a',a,ah,'conflict'),('b',b,bh,'conflict')])
@@ -550,6 +574,10 @@ def retry_copy(source,p,target,q,h,previous,job,stop):
                 if actual==h:return
                 if actual!=previous:fail('目标在重试期间已变化：'+q)
             put(source,p,target,q,h,previous,job,stop)
+            metric=job.get('_copy_metric')
+            if metric:
+                try:metric((entry(target,q) or {}).get('size') or 0)
+                except Exception:pass
             return
         except Exception:
             if attempt+1==attempts or stop():raise
@@ -625,8 +653,8 @@ def targeted(manager,j,a,b):
         if (ea and ea['directory']) or (eb and eb['directory']):return None
         if j['mode']=='twoway':
             if a.kind!='local' or b.kind!='local' or rel not in old or not all(old[rel]) or not ea or not eb:return None
-            import sync_operations
-            sync_operations.inspect_namespace(a,pa);sync_operations.inspect_namespace(b,pb)
+        import sync_operations
+        sync_operations.inspect_namespace(a,pa);sync_operations.inspect_namespace(b,pb)
         pending.append((rel,pa,pb,ea,eb))
     baseline=dict(old);j['_partial_baseline']=baseline
     ia=dict(j.get('index_a',{}));ib=dict(j.get('index_b',{}))
@@ -680,7 +708,7 @@ def execute(manager,j,a,b,resolution):
     if j.get('sync_options',{}).get('block_delta',False) or j.get('sync_options',{}).get('direct_transfer',False):
         for storage in (a,b):
             if storage.kind=='server':storage._sync_remote_hash=True
-    if resolution is None:
+    if resolution is None and '_source_snapshot' not in j:
         result=targeted(manager,j,a,b)
         if result is not None:return result
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
@@ -692,13 +720,16 @@ def execute(manager,j,a,b,resolution):
     seconds=opts.get('stable_seconds',2)
     old=j.get('baseline',{})
     report(j,'正在扫描 A 端')
-    af,ad,ia,da,ae=snapshot(a,ap,directory,mode=='twoway' or bool(old) and not directory,j.get('index_a',{}),full,patterns,seconds,stop,dirty)
+    cached=j.get('_source_snapshot')
+    if cached is None:af,ad,ia,da,ae=snapshot(a,ap,directory,mode=='twoway' or bool(old) and not directory,j.get('index_a',{}),full,patterns,seconds,stop,dirty)
+    else:
+        af,ad,ia,da,ae=cached;af=dict(af);ad=set(ad);ia=dict(ia);da=set(da)
     report(j,'正在扫描 B 端')
     bf,bd,ib,db,be=snapshot(b,bp,directory,True,j.get('index_b',{}),full,patterns,seconds,stop,dirty)
     if not ae and not be and not old:fail('两端均不存在')
     if (old or j.get('dir_baseline')) and directory and (not ae or not be):fail('同步根目录消失，已停止以避免批量误删')
     deferred=da|db
-    if mode=='twoway':
+    if mode in ('twoway','oneway'):
         sync_safety.validate_names([(set(af)|da,ad),(set(bf)|db,bd)])
         if not directory:
             for path in (ap,bp):sync_safety.portable_key(path.rsplit('/',1)[-1])
@@ -753,7 +784,7 @@ def execute(manager,j,a,b,resolution):
         for rel in sorted(set(af)|set(bf)):
             if rel in moved or rel in deferred or excluded(rel or ap.rsplit('/',1)[-1],patterns) or (not directory and excluded(bp.rsplit('/',1)[-1],patterns)):continue
             ah,bh=af.get(rel),bf.get(rel)
-            if (old.get(rel) is None and ah is not None and bh is not None) or u.choose(mode,ah,bh,old.get(rel),j['initial'],j['mirror'])=='conflict':continue
+            if (old.get(rel) is None and ah is not None and bh is not None) or base_direction(j,ah,bh,old.get(rel))=='conflict':continue
             direction=direction_for(j,ah,bh,old.get(rel),resolution)
             if direction=='a':parallel.append((rel,'a',ah,bh))
             elif direction=='b':parallel.append((rel,'b',bh,ah))

@@ -11,7 +11,7 @@ import main as core
 SIDES='abcdef'
 
 def endpoints(job):
-    return [job['a'],job['b'],*job.get('extra_peers',[])]
+    return [job['a'],job['b'],*(job.get('extra_targets',[]) if job['mode']=='oneway' else job.get('extra_peers',[]))]
 
 def select(values,old,prefer=None):
     """Return the content to converge on, or a conflict flag."""

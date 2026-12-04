@@ -10,7 +10,9 @@ import secrets
 import main as core
 
 def signature(job):
-    return hashlib.sha256(json.dumps([job['mode'],job['directory'],job['a'],job['b'],job.get('extra_peers',[])],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    values=[job['mode'],job['directory'],job['a'],job['b'],job.get('extra_peers',[])]
+    if job['mode']=='oneway' and job.get('extra_targets'):values.append(job['extra_targets'])
+    return hashlib.sha256(json.dumps(values,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 class Journal:
     def __init__(self,data,retention=None):

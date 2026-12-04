@@ -127,6 +127,7 @@ def archive(data,job,side,rel,reason,storage,path,digest,stop,stream):
     now=int(time.time())
     items=prune(data,job,records(data,job['id']),now)
     endpoint=job[side]
+    side=job.get('_history_side',{}).get(side,side)
     if reason=='conflict':
         r=next((r for r in items if r['side']==side and r['endpoint']==endpoint and r['path']==rel and r['reason']==reason and r['digest']==digest),None)
         if r:
