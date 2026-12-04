@@ -69,7 +69,21 @@ try:
         page.add_script_tag(content=case.get("/editor-vendor.js").text)
         page.evaluate("""() => {
           window.fetch = async (path, opt) => {
-            const result = await bridgeApi(path, opt?.body ? JSON.parse(opt.body) : null);
+            const body = opt?.body ? JSON.parse(opt.body) : null;
+            if (path === '/api/storage/files') {
+              const action = body?.action;
+              let data = {};
+              if (action === 'connections') data = {
+                webdav:[{id:'default',label:'默认 WebDAV'},{id:'backup',label:'备用 WebDAV'}],
+                github:[{id:'gh-main',label:'GitHub 账户',owner:'demo',repo:'ipsync',branch:'main'}],
+                server:[{id:'home',label:'家中服务器'},{id:'office',label:'办公室服务器'}]
+              };
+              else if (action === 'repos') data = {repositories:[{owner:'demo',name:'ipsync',default_branch:'main'}]};
+              else if (action === 'branches') data = {branches:[{name:'main'}]};
+              else if (action === 'list') data = {entries:[],path:body?.path||'',max_bytes:1048576};
+              return {ok:true,status:200,json:async()=>data};
+            }
+            const result = await bridgeApi(path, body);
             return {ok:result.ok, status:result.status, json:async()=>result.data};
           };
         }""")
