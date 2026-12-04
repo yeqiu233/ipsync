@@ -5,6 +5,11 @@ monitor:
   retry_interval: 10       # 重试间隔（逐次增加）
   process_on_start: true   # 首次运行立即同步；false 则首次仅建立基线
 
+history:
+  sync_days: 30     # 同步任务执行记录
+  dns_days: 30      # DNS 执行及 IP 审计记录
+  unified_days: 30  # 万物同源执行记录（不包含备份及保护副本）
+
 webdav:
   url: "https://dav.example.com/dav"
   username_env: WEBDAV_USERNAME

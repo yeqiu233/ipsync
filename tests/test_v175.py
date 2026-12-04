@@ -17,7 +17,7 @@ class HistoryTests(unittest.TestCase):
         self.h=History(self.data/'history.sqlite3')
         self.task={'name':'同步','target':'ip.txt'}
         self.stats={'extracted':4,'deduplicated':2,'new_ips':1,'total_ips':3}
-    def test_rolling_seven_days_and_persistence(self):
+    def test_rolling_thirty_days_and_persistence(self):
         with patch('run_history.time.time',return_value=1000000):
             self.h.record(self.task,'synced',self.stats)
         with patch('run_history.time.time',return_value=1000000+RETENTION-1):

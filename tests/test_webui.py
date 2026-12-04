@@ -325,3 +325,67 @@ class WorkbookAlignmentTests(unittest.TestCase):
                 self.assertEqual(stats['new_ips'],1)
             finally:
                 wb.close()
+
+class HistoryRetentionSettingsTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        self.patch = patch
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = Path(self.tmp.name)
+        self.c = Console(ROOT/'config.yaml', self.data)
+        self.task = self.c.config()['config']['tasks'][0]
+        self.dns_task = {'name':'dns-test','target':'example.com','sync_type':'dns'}
+        self.unified_task = {'name':'stable-id','target':'同步任务','sync_type':'oneway'}
+
+    def save_policy(self, **changes):
+        obj = self.c.config()
+        obj['config'].setdefault('history', {}).update(changes)
+        self.c.save(obj)
+
+    def test_defaults_and_config_validation(self):
+        from run_history import history_settings
+        self.assertEqual(history_settings({}), {'sync_days':30,'dns_days':30,'unified_days':30})
+        for value in (0, -1, 3651, True, 1.5, '30', None):
+            with self.subTest(value=value):
+                with self.assertRaises(main.SyncError):
+                    self.save_policy(sync_days=value)
+        self.assertFalse(self.c.managed.exists())
+
+    def test_independent_live_retention_and_restart(self):
+        day = 86400
+        with self.patch('run_history.time.time',return_value=100*day):
+            self.c.history.record(self.task,'synced',{'total_ips':3})
+            self.c.dns_history.record(self.dns_task,'unchanged',{},ip_details={'old_ips':['1.1.1.1']})
+            self.c.unified_history.record(self.unified_task,'success',{'changed':1},error='完成')
+        self.save_policy(sync_days=7,dns_days=15,unified_days=60)
+        with self.patch('run_history.time.time',return_value=110*day):
+            sync=self.c.history.page(self.task['name'])
+            dns=self.c.dns_history.page('dns-test')
+            unified=self.c.unified_history.page('stable-id')
+            self.assertEqual((sync['retention_days'],sync['total']),(7,0))
+            self.assertEqual((dns['retention_days'],dns['total']),(15,1))
+            self.assertEqual(dns['records'][0]['ip_details']['old_ips'],['1.1.1.1'])
+            self.assertEqual((unified['retention_days'],unified['total']),(60,1))
+            reopened=Console(ROOT/'config.yaml',self.data)
+            self.assertEqual(reopened.unified_history.page('stable-id')['retention_days'],60)
+        with self.patch('run_history.time.time',return_value=116*day):
+            self.c.dns_history.prune()
+            self.assertEqual(self.c.dns_history.page('dns-test')['total'],0)
+            self.assertEqual(self.c.unified_history.page('stable-id')['total'],1)
+
+    def test_unified_execution_only_and_no_change_rules(self):
+        h=self.c.unified_history
+        h.record(self.unified_task,'unchanged',{'changed':0})
+        h.record(self.unified_task,'unchanged',{'changed':0},True)
+        h.record(self.unified_task,'error',{},error='连接失败')
+        rows=h.page('stable-id')['records']
+        self.assertEqual([r['result'] for r in rows],['error','unchanged'])
+        self.assertEqual(rows[0]['error'],'连接失败')
+        self.assertEqual(rows[1]['trigger'],'manual')
+        self.assertTrue((self.data/'unified-history.sqlite3').exists())
+        backup=self.data/'existing-backup.zip'
+        backup.write_bytes(b'backup')
+        self.save_policy(unified_days=1)
+        self.c.unified_history.prune()
+        self.assertEqual(backup.read_bytes(),b'backup')

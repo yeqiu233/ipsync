@@ -42,7 +42,7 @@ import dns_sync as dns
 import dns_ip_groups
 import profiles
 import quality_summary
-from run_history import History, METRICS, DNSHistory, DNS_METRICS
+from run_history import History, METRICS, DNSHistory, DNS_METRICS, UnifiedHistory, history_settings
 from logging.handlers import RotatingFileHandler
 
 ROOT = Path(__file__).resolve().parent
@@ -134,7 +134,7 @@ def now():
 
 
 # Selective configuration migration; never exports runtime sessions or histories.
-MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','uiLayout','terminalPrefs','terminalFunctions','taskPlans','taskGroups','configFolds','unified'}
+MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','uiLayout','terminalPrefs','terminalFunctions','taskPlans','taskGroups','configFolds','unified','history'}
 HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links'}
 HOST_SECRETS={'password','private_key','passphrase'}
 
@@ -165,6 +165,7 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
                 if k in CREDENTIALS:out[k]={'default':clean(k,cfg.get(k,{}),True),'groups':{i:clean(k,v) for i,v in cfg.get('profiles',{}).get(k,{}).items()}}
                 elif k in ('sync','dns'):out[k]=cfg.get('tasks' if k=='sync' else 'dns_tasks',[])
                 elif k=='monitor':out[k]={x:cfg.get(x,{}) for x in ('monitor','logging')}
+                elif k=='history':out[k]=history_settings(cfg)
                 elif k=='taskPlans':out[k]={x:copy.deepcopy(cfg[x]) for x in ('task_plan','task_plans') if x in cfg}
                 elif k=='taskGroups':out[k]=copy.deepcopy(cfg.get('ui_task_groups',{}))
                 elif k=='configFolds':out[k]=copy.deepcopy(cfg.get('ui_settings_collapsed',{}))
@@ -259,6 +260,9 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
             b=data['monitor']
             if not isinstance(b,dict) or set(b)!={'monitor','logging'} or any(not isinstance(v,dict) for v in b.values()):raise core.SyncError('监控配置无效')
             cfg.update(b)
+        if 'history' in keys:
+            try:cfg['history']=history_settings({'history':data['history']})
+            except ValueError as exc:raise core.SyncError(str(exc)) from None
         if 'taskPlans' in keys:
             b=data['taskPlans']
             if not isinstance(b,dict) or set(b)-{'task_plan','task_plans'}:raise core.SyncError('共享计划格式无效')
@@ -278,7 +282,7 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
             if not isinstance(b,dict) or len(b)>1000 or any(not isinstance(k,str) or not 1<=len(k)<=180 or type(v) is not bool for k,v in b.items()):
                 raise core.SyncError('配置面板折叠状态无效')
             cfg['ui_settings_collapsed']=copy.deepcopy(b)
-        if set(keys)&{'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','monitor','taskPlans','taskGroups','configFolds'}:
+        if set(keys)&{'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','monitor','taskPlans','taskGroups','configFolds','history'}:
             # Validate credentials using the existing configuration contract.
             edits={}
             if sensitive:
@@ -439,12 +443,18 @@ class Console:
             if isinstance(value,dict) and value.get('state')=='error' and value.get('error')==dns.NO_RECORDS_MESSAGE:
                 value.update(state='no_records',selected_count=0,old_count=None,removed=0,added=0,total=None,error=None)
                 value.pop('signature',None)
-        self.history = History(self.data / 'history.sqlite3')
-        self.dns_history = DNSHistory(self.data / 'dns-history.sqlite3')
+        self.history = History(self.data / 'history.sqlite3', lambda: self.history_days('sync_days'))
+        self.dns_history = DNSHistory(self.data / 'dns-history.sqlite3', lambda: self.history_days('dns_days'))
+        self.unified_history = UnifiedHistory(self.data / 'unified-history.sqlite3', lambda: self.history_days('unified_days'))
         self.status = {'running': False, 'last_cycle': None, 'tasks': {}, 'error': None}
 
     def path(self):
         return self.managed if self.managed.exists() else self.seed
+
+    def history_days(self, key):
+        # Read only persisted policy; a failed or unconfirmed edit cannot prune records.
+        with self.lock:
+            return history_settings(yaml.safe_load(self.path().read_bytes()))[key]
 
     def config(self):
         with self.lock:
@@ -499,6 +509,8 @@ class Console:
 
     def validate_config(self, cfg, server_items=None):
         normalize_download_settings(cfg)
+        try:cfg['history']=history_settings(cfg)
+        except ValueError as exc:raise core.SyncError(str(exc)) from None
         raw = yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False).encode()
         with tempfile.TemporaryDirectory(dir=self.data,prefix='.validate-') as tmp_dir:
             tmp_path=Path(tmp_dir)/'config.yaml'
@@ -1147,6 +1159,7 @@ class Console:
                 try:
                     self.history.prune()
                     self.dns_history.prune()
+                    self.unified_history.prune()
                 except Exception as exc:
                     core.LOG.error('历史记录清理失败: %s', core.safe_error(exc))
                 with self.lock:
@@ -1446,7 +1459,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.13.75'
+        server_version = 'SyncConsole/1.13.76'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):

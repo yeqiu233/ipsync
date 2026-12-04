@@ -21,6 +21,7 @@ from urllib.parse import quote, urlsplit
 
 import requests
 import task_plan
+from run_history import history_settings
 import yaml
 from openpyxl import load_workbook
 from openpyxl.utils.cell import column_index_from_string
@@ -230,6 +231,10 @@ def load_config(path, allow_no_tasks=False):
         cfg = yaml.safe_load(f)
     if not isinstance(cfg, dict):
         raise SyncError('config.yaml 必须为 YAML 对象')
+    try:
+        cfg['history'] = history_settings(cfg)
+    except ValueError as exc:
+        raise SyncError(str(exc)) from None
     folds = cfg.get('ui_settings_collapsed', {})
     if not isinstance(folds, dict) or any(type(v) is not bool for v in folds.values()):
         raise SyncError('ui_settings_collapsed 必须为布尔值映射')

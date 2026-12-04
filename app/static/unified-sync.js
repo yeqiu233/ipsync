@@ -81,6 +81,26 @@
   }
   footer.append(button('完成',()=>d.close(),'primary'));
  }
+ async function openExecutionHistory(j){
+  const {d,body,footer}=editorModal('执行历史 · '+j.name,'仅保留执行结果，不影响实际备份及保护副本。',false,'archiveHistoryDialog');
+  let page=1,pages=1;
+  const count=el('span','','muted'),prev=button('上一页',()=>draw(page-1)),next=button('下一页',()=>draw(page+1)),reload=button('刷新',()=>draw(page));
+  async function draw(p=1){
+   prev.disabled=next.disabled=reload.disabled=true;
+   try{
+    const r=await call('execution_history',{id:j.id,page:p});if(!d.open)return;
+    page=r.page;pages=r.pages;body.replaceChildren(el('p','保留最近 '+r.retention_days+' 天 · 普通无变化检查不计入历史。','muted'));
+    if(!r.records.length)body.append(el('p','暂无执行历史，升级后开始记录。','empty'));
+    for(const row of r.records){
+     const panel=el('section',undefined,'taskConfigCard'),state=row.result==='unchanged'?'无变化':row.result==='error'?conciseTaskError(row.error):states[row.result]||row.result;
+     panel.append(el('strong',fmt(row.finished)+' · '+state),el('p',(row.trigger==='manual'?'手动':'自动')+' · '+(Number.isInteger(row.changed)?row.changed+' 项变更':'变更数 —'),'muted'));
+     if(row.error)panel.append(el('p',row.error,row.result==='error'?'errorText taskErrorDetail':'muted taskErrorDetail'));body.append(panel);
+    }
+    count.textContent='共 '+r.total+' 条 · '+page+' / '+pages+' 页';
+   }finally{prev.disabled=page<=1;next.disabled=page>=pages;reload.disabled=false;}
+  }
+  footer.append(count,prev,next,reload,button('完成',()=>d.close(),'primary'));await draw();
+ }
  async function openSyncHistory(j){
   const data=await call('sync_history',{id:j.id}),{d,body,footer}=editorModal('同步保护历史','历史版本、回收文件及冲突副本保存在 IP Sync 服务端。恢复前请暂停任务，只能恢复到不存在的文件。',false,'archiveHistoryDialog');
   body.append(el('p','共 '+data.total+' 项 · '+(data.bytes/1048576).toFixed(2)+' MiB · 显示最近 500 项','muted'));
@@ -94,7 +114,7 @@
     x.body.append(side.w,path.w);x.footer.append(done);
    });restore.disabled=j.enabled||j.state==='running';row.append(restore);body.append(row);
   }
-  const clear=button('清空保护历史',async()=>{if(await uiConfirm('永久清空本任务的历史、回收及冲突副本？此操作不可撤销。',{title:'清空保护历史',confirmText:'永久清空',tone:'danger'})){await call('sync_history_clear',{id:j.id,confirm:true});d.close();notice('保护历史已清空');}},'danger');clear.disabled=j.enabled||j.state==='running';footer.append(clear,button('完成',()=>d.close(),'primary'));
+  const clear=button('清空保护历史',async()=>{if(await uiConfirm('永久清空本任务的历史、回收及冲突副本？此操作不可撤销。',{title:'清空保护历史',confirmText:'永久清空',tone:'danger'})){await call('sync_history_clear',{id:j.id,confirm:true});d.close();notice('保护历史已清空');}},'danger');clear.disabled=j.enabled||j.state==='running';footer.append(button('执行历史',()=>{d.close();return openExecutionHistory(j);}),clear,button('完成',()=>d.close(),'primary'));
  }
  async function openHistory(j){
   const data=await call('archive_history',{id:j.id}),{d,body,footer}=editorModal('备份历史 · '+j.name,'最近100次仍有记录的备份，已按保留规则清除的记录不再显示。',false,'archiveHistoryDialog');
@@ -110,7 +130,7 @@
    }
    body.append(panel);
   }
-  footer.append(button('恢复记录',()=>{d.close();return showRestores();}),button('关闭',()=>d.close()));
+  footer.append(button('执行历史',()=>{d.close();return openExecutionHistory(j);}),button('恢复记录',()=>{d.close();return showRestores();}),button('关闭',()=>d.close()));
  }
  async function openRestore(j,run,f){
   connections=await call('connections');

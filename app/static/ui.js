@@ -486,7 +486,7 @@ function render(){cfg.monitor??={};cfg.webdav??={};cfg.github??={};cfg.tasks??=[
   $('globals').replaceChildren(
     ...['webdav','github','cloudflare'].map(connectionGroupPanel));
   renderMonitorSettings();
-  renderTasks();renderDnsTasks();$('advanced').value=JSON.stringify(cfg,null,2);saveIndicator();
+  renderTasks();renderDnsTasks();$('advanced').value=JSON.stringify(cfg,null,2);if(activeView==='settings'&&activeSetting==='advanced')renderSystemPreferences();saveIndicator();
 }
 function scheduleSummary(task,kind){
  const ref=task.plan_source||'legacy';
@@ -786,6 +786,27 @@ function renderSystemPreferences(){
  runtime.grid.append(select('界面刷新间隔','状态面板及当前运行日志自动刷新。',[3,5,10,15,30,60].map(x=>[x,x+' 秒']),p.refreshSeconds,v=>saveSystemPreference('refreshSeconds',Number(v))));
  runtime.grid.append(select('万物同源刷新间隔','仅刷新任务运行状态，不改变实时同步的远程检测间隔。',[3,5,10,15,30,60].map(x=>[x,x+' 秒']),p.unifiedRefreshSeconds,v=>saveSystemPreference('unifiedRefreshSeconds',Number(v))));
  
+ const history=card('历史记录保留','仅管理执行记录，不清理实际汇总文件、备份、回收副本或冲突副本。超过保留期限的记录由后台自动清理。','history');
+ for(const [key,title,desc] of [
+  ['sync_days','同步任务历史','GitHub 文本同步、本地及 WebDAV 表格汇总。'],
+  ['dns_days','DNS 任务历史','包含执行结果、无变化记录和 IP 变更明细。'],
+  ['unified_days','万物同源执行历史','压缩上传、单向和双向同步的执行结果；备份及保护副本仍按任务独立管理。']
+ ]){
+  const w=el('label',undefined,'systemPrefField'),input=el('input');
+  input.type='number';input.min='1';input.max='3650';input.step='1';input.disabled=!cfg;
+  const read=()=>cfg?.history?.[key]??30;input.value=String(read());input.setAttribute('aria-label',title+'保留天数');
+  input.addEventListener('change',async()=>{
+   const before=read(),days=Number(input.value);
+   if(!Number.isInteger(days)||days<1||days>3650){input.value=String(before);notice('保留天数请输入 1 至 3650 的整数。',true);return;}
+   if(days===before)return;
+   input.disabled=true;
+   try{
+    if(days<before&&!await uiConfirm('将'+title+'保留期限缩短至 '+days+' 天？超期执行记录将自动清理，无法恢复；实际文件不受影响。',{title:'缩短历史保留期限',confirmText:'确认修改',tone:'warning'})){input.value=String(before);return;}
+    cfg.history={...(cfg.history||{}),[key]:days};changed(true);
+   }catch(e){input.value=String(read());fail(e);}finally{input.disabled=false;}
+  });
+  w.append(el('strong',title+'（天）'),input,el('small',desc+' 默认30天，范围1–3650天。','muted'));history.grid.append(w);
+ }
   const reset=card('恢复默认设置','恢复服务器共享的界面偏好、窗口尺寸、列表分页及折叠状态，不删除任务、连接、认证信息或其他业务配置。','reset');
  const ra=el('div',undefined,'actions systemPrefActions');ra.append(button('一键恢复默认设置',async()=>{if(!await uiConfirm('恢复所有系统界面偏好并刷新页面？任务、账号、Token、文件、终端命令及业务配置不会被删除。',{title:'恢复默认设置',confirmText:'恢复默认',tone:'warning'}))return;await ensureSaved();await resetSharedDisplay('reset');await window.ipHelp?.resetSettings();await clearSystemLayout();for(const key of [systemPrefsKey,'ipsync.contextHelp.v1','ip-sync-theme','ipsync.themePalette','ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup'])localStorage.removeItem(key);for(const key of Object.keys(localStorage))if(key.startsWith('ipsync.pageSize.'))localStorage.removeItem(key);location.reload();},'danger'));reset.card.append(ra);
 }
@@ -1596,14 +1617,17 @@ async function showHistory(name,page=1,scroll=false,kind=historyKind){
   const request=++historyRequest;historyName=name;historyPage=page;historyKind=kind;const isDns=kind==='dns';
   const panel=$('historyPanel'),root=$('historyRows');
   $('historyHeading').textContent=isDns?'DNS 任务历史记录':'任务历史记录';
-  $('historyRetention').textContent='最近 '+(isDns?30:7)+' 天';
-  $('historyTitle').textContent=name+' · 执行记录（自动清理超过 '+(isDns?30:7)+' 天的记录）';
-  $('historyNote').textContent=isDns?'保留最近 30 天全部执行记录（含无变化）。点击 IP 明细核对原有、筛选、删除、新增和最终记录；未读取的数量显示 —。':'仅保存实际处理、空表、基线和最终失败记录；普通无变化轮询不计入；重试后恢复仍记录异常。失败记录中未完成的统计显示 —。';
+  function retentionLabel(days){
+    $('historyRetention').textContent='最近 '+days+' 天';
+    $('historyTitle').textContent=name+' · 执行记录（自动清理超过 '+days+' 天的记录）';
+    $('historyNote').textContent=isDns?'保留最近 '+days+' 天全部执行记录（含无变化）。点击 IP 明细核对原有、筛选、删除、新增和最终记录；未读取的数量显示 —。':'仅保存实际处理、空表、基线和最终失败记录；普通无变化轮询不计入；重试后恢复仍记录异常。失败记录中未完成的统计显示 —。';
+  }
+  retentionLabel(cfg?.history?.[isDns?'dns_days':'sync_days']??30);
   openResultDialog('historyPanel',isDns?'DNS 任务历史记录':'任务历史记录');root.replaceChildren(el('p','正在读取历史记录…','empty'));
   $('historyCount').textContent='';$('historyPrev').disabled=true;$('historyNext').disabled=true;
   try{
     const r=await api('/api/history',{name,page,kind});if(request!==historyRequest)return;
-    historyPage=r.page;root.replaceChildren();
+    retentionLabel(r.retention_days);historyPage=r.page;root.replaceChildren();
     if(!r.records.length)root.append(el('p','暂无历史记录，下一次实际处理后自动记录。','empty'));
     else{
       const table=el('table',undefined,'historyTable'),head=el('thead'),tr=el('tr');
@@ -1753,7 +1777,7 @@ const migrationGroups=[
  ['在线终端',[['hosts','主机管理与分组'],['terminalPrefs','终端配置（字体、主题、光标等）'],['terminalFunctions','终端功能（默认主机、布局、快捷入口）'],['terminalCommands','快速命令与分组']]],
  ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['taskPlans','全局及共享任务计划'],['taskGroups','同步与 DNS 任务分组'],['dns_filters','DNS 读取分组'],['ip_groups','IP 批量管理分组'],['link_rules','批量链接映射与命名']]],
  ['万物同源',[['unified','压缩上传、单向 / 双向同步任务及分组、并行设置']]],
- ['系统设置',[['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['office','Office 编辑器'],['instances','多后端列表']]],
+ ['系统设置',[['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['history','历史记录保留期限'],['office','Office 编辑器'],['instances','多后端列表']]],
  ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','通用界面、窗口尺寸、分页及帮助设置'],['uiLayout','界面布局（间距、模块尺寸、独立方案、手动全局布局）'],['layoutDevice','预览设备参数及布局模块折叠状态'],['configFolds','配置页面折叠状态']]]
 ];
 const migrationLocal={layoutDevice:['ipsync.layoutPreview.v1','ipsync.layoutFolds.v1'],instances:['ipsync.instances.v1'],terminalPrefs:['ipsync.terminalPrefs'],terminalFunctions:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.themePalette','ipsync.uiLayout.v1',systemPrefsKey,'ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};

@@ -808,6 +808,12 @@ class Manager:
                     if not result:err('找不到恢复记录')
                     return {'restore':copy.deepcopy(result)}
                 return {'restores':copy.deepcopy(list(self.restores.values())[::-1])}
+        if action=='execution_history':
+            ident,page=obj.get('id'),obj.get('page',1)
+            if not isinstance(ident,str) or type(page) is not int or page<1:err('历史记录查询参数无效')
+            with self.lock:
+                if ident not in self.jobs:err('找不到任务')
+            return self.console.unified_history.page(ident,page)
         if action=='sync_queue':return self.sync_queue(obj.get('id'))
         if action in ('watch_check','watch_install'):return self.watch_tools(obj)
         if action in ('sync_history','sync_history_restore','sync_history_clear'):return self.sync_history(obj)
@@ -1222,3 +1228,11 @@ class Manager:
             self.next[picked]=min(self.next.get(picked,deadline),deadline) if draft.get('_events') and result['state']!='error' else deadline
             self.busy.discard(picked)
             self.persist()
+        # Record execution independently of the archive catalog/protection copies.
+        # Do not flood the history with automatic no-change checks.
+        try:
+            state=result['state'];changed=result.get('changed')
+            if state=='success' and changed==0:state='unchanged'
+            self.console.unified_history.record({'name':picked,'target':draft['name'],'sync_type':draft['mode']},state,{'changed':changed},bool(draft.get('_force_full')),result.get('message'))
+        except Exception as exc:
+            core.LOG.error('[万物同源][%s] %s：历史记录保存失败：%s',mode_label,draft['name'],core.safe_error(exc))
