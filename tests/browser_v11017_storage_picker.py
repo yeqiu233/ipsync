@@ -93,9 +93,6 @@ try:
         page.evaluate("document.getElementById('filesView').hidden=false; fmCreateWindow()")
         page.wait_for_function("!!document.querySelector('.fmWindow')")
         page.wait_for_function("window.fmState && !window.fmState.busy")
-        debug = page.evaluate("({active:fmActive,size:fmWindows.size,state:window.fmState,notice:document.getElementById('notice')?.textContent})")
-        print("STORAGE PICKER DEBUG", debug)
-        assert debug["state"] and debug["state"]["connections"], debug
         page.locator("#fmStorageToggle").click()
         page.locator("#fmConnectionTypes button").first.wait_for()
         page.locator("#fmConnectionPickerToggle").click()

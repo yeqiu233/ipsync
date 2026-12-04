@@ -26,6 +26,7 @@ class FileConnectionPickerTests(unittest.TestCase):
         js = (ROOT / "app" / "static" / "ui.js").read_text(encoding="utf-8")
         for token in (
             "function fmRenderConnectionMenu()",
+            "function fmConnectionLabel(connection)",
             "fmState.connectionService",
             "fmReadConnectionPrefs()",
             "fmRememberConnection(service,c)",

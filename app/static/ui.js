@@ -3013,6 +3013,7 @@ function fmStoredConnection(connections,saved){
  return connection?{service:saved.service,connection,preferred:saved}:null;
 }
 const fmServiceLabels={webdav:'WebDAV',github:'GitHub',server:'服务器'};
+function fmConnectionLabel(connection){return String(connection?.label||connection?.name||'默认连接');}
 const fmConnectionPrefsKey='ipsync.fmConnectionPicker.v1';
 function fmReadConnectionPrefs(){
  try{
