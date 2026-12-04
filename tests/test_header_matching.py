@@ -38,12 +38,12 @@ class HeaderMatchingTests(unittest.TestCase):
         task=dict(self.task,source='source.csv',ip_column='表头:IP 地址',
                   output_fields=[{'column':'表头:国家/地区'}])
         with self.assertRaisesRegex(core.SyncError,'列名缺失'):
-            core.extract(b'国家/地区,其他列\n德国,x\n',task)
+            core.extract('国家/地区,其他列\n德国,x\n'.encode(),task)
         with self.assertRaisesRegex(core.SyncError,'列名重复'):
-            core.extract(b'IP 地址,国家/地区,国家/地区\n1.1.1.1,德国,DE\n',task)
+            core.extract('IP 地址,国家/地区,国家/地区\n1.1.1.1,德国,DE\n'.encode(),task)
         task['ip_column']='表头:IP 地址|IP'
         with self.assertRaisesRegex(core.SyncError,'列名重复'):
-            core.extract(b'IP 地址,IP,国家/地区\n1.1.1.1,1.1.1.1,德国\n',task)
+            core.extract('IP 地址,IP,国家/地区\n1.1.1.1,1.1.1.1,德国\n'.encode(),task)
 
     def test_header_matching_requires_a_real_header_row(self):
         import copy
@@ -92,9 +92,9 @@ class HeaderMatchingTests(unittest.TestCase):
                   filter_mode='whitelist',countries='德国',all_countries=False,
                   record_type='A')
         with self.assertRaisesRegex(core.SyncError,'列名缺失'):
-            dns_sync.select_ips(b'IP 地址,日期\n1.1.1.1,2026/12/04\n',task,date(2026,12,4))
+            dns_sync.select_ips('IP 地址,日期\n1.1.1.1,2026/12/04\n'.encode(),task,date(2026,12,4))
         with self.assertRaisesRegex(core.SyncError,'列名重复'):
-            dns_sync.select_ips(b'IP 地址,国家/地区,国家/地区,日期\n1.1.1.1,德国,DE,2026/12/04\n',task,date(2026,12,4))
+            dns_sync.select_ips('IP 地址,国家/地区,国家/地区,日期\n1.1.1.1,德国,DE,2026/12/04\n'.encode(),task,date(2026,12,4))
 
     def test_quality_summary_resolves_saved_fields_by_header_not_old_position(self):
         raw=xlsx(['TCP 延迟（ms）','国家/地区','IP Address','平均速率（MB/s）','日期'])
