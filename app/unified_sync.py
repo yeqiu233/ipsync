@@ -351,7 +351,9 @@ class Manager:
             self.jobs=raw
         for j in self.jobs.values():
             if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
-            if j.get('state')=='running':j['state']='waiting'
+            if j.get('state')=='running':
+                j['state']='waiting'
+                if j.get('mode')!='archive':j.update(enabled=False,message='上次执行中断，请核对后手动执行')
             j.pop('archive_progress',None);j.pop('sync_progress',None)
         self.next={}
         self.plan_deadlines={}

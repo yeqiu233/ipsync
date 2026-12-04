@@ -42,15 +42,12 @@
    actions.append(button(j.enabled?'暂停':'启用',async()=>{await call('toggle',{id:j.id,enabled:!j.enabled});await refresh();}));
    if(j.conflicts?.length){
     const conflict=el('p','冲突：'+j.conflicts.slice(0,8).join('、')+(j.conflicts.length>8?' 等 '+j.conflicts.length+' 项':''),'errorText');card.append(head,route,meta,conflict);
-    for(const prefer of tab==='twoway'?'abcdef'.slice(0,2+(j.extra_peers?.length||0)).split(''):['a']){
-     const action=button('冲突采用 '+prefer.toUpperCase()+' 端',async()=>{if(await uiConfirm('将冲突文件按所选端内容覆盖对端。确认继续？',{title:'解决冲突',confirmText:'覆盖冲突文件',tone:'warning'})){await call('resolve',{id:j.id,prefer,confirm:true});await refresh();}});action.disabled=j.state==='running';actions.append(action);
-    }
    }else card.append(head,route,meta);
    if(tab==='archive')actions.append(button('备份历史',()=>openHistory(j)));else{
     if(j.watch_status)card.append(el('p',Object.entries(j.watch_status).map(([k,v])=>k.toUpperCase()+' 端：'+v).join(' · '),'muted'));
     if(j.sync_progress){const p=j.sync_progress;card.append(el('p',p.stage+(p.path?' · '+p.path:'')+(p.total>0?' · '+(100*p.done/p.total).toFixed(1)+'%':'')+(p.average_bps>0?' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s':''),'muted'));}
-    if(j.delete_guard){const g=j.delete_guard;card.append(el('p','删除保护：'+g.count+' 项，A '+g.a+' / B '+g.b+'，'+(g.bytes/1048576).toFixed(2)+' MiB','errorText'));const approve=button('核对后允许删除',async()=>{if(await uiConfirm('确认本次删除 '+g.count+' 项？仅批准当前删除计划，变化后会重新检查。执行完成后任务仍暂停。',{title:'批量删除保护',confirmText:'允许本次删除',tone:'danger'})){await call('approve_delete',{id:j.id,token:g.token,confirm:true});await refresh();}},'danger');approve.disabled=j.state==='running'||j.enabled;actions.append(approve);}
-    actions.append(button('传输队列',()=>openSyncQueue(j)),button('保护历史',()=>openSyncHistory(j)));if((j.mode==='oneway'?[j.a]:[j.a,j.b,...(j.extra_peers||[])]).some(x=>x.service==='server'&&connections?.server?.find(c=>c.id===x.profile_id)?.protocol==='sftp'))actions.append(button('监听诊断',()=>openWatchTools(j)));
+    if(j.delete_guard){const g=j.delete_guard;card.append(el('p','删除保护：'+g.count+' 项 · '+Object.entries(g.sides||{a:g.a,b:g.b}).map(([side,count])=>side.toUpperCase()+' '+count).join(' / ')+' · '+(g.bytes/1048576).toFixed(2)+' MiB','errorText'));actions.append(button('删除计划',()=>openDeletePlan(j)));}
+    actions.append(button('传输队列',()=>openSyncQueue(j)),button('同步管理',()=>openSyncManagement(j)),button('保护历史',()=>openSyncHistory(j)));if((j.mode==='oneway'?[j.a]:[j.a,j.b,...(j.extra_peers||[])]).some(x=>x.service==='server'&&connections?.server?.find(c=>c.id===x.profile_id)?.protocol==='sftp'))actions.append(button('监听诊断',()=>openWatchTools(j)));
    }actions.append(del);
    const status=el('div',undefined,'unifiedCardStatus');for(const node of [...card.children])if(node!==head&&node!==route)status.append(node);
    card.append(status,actions);mount.append(card);
@@ -68,7 +65,80 @@
    if(p)body.append(el('p',p.stage+' · '+p.path+(p.total?' · '+(100*p.done/p.total).toFixed(1)+'%':'')+(p.average_bps?' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s':'')));
    const names={waiting:'等待',running:'传输中',success:'成功',error:'失败'};for(const r of data.rows){const row=el('section',undefined,'taskConfigCard');row.append(el('strong',names[r.state]+' · '+(r.path||'单文件')),el('p',r.error||new Date(r.time*1000).toLocaleString(),'muted'));body.append(row);}
   };
-  footer.append(button('刷新',draw),button('完成',()=>d.close(),'primary'));await draw();
+  footer.append(button('刷新',draw),button('文件级同步明细',()=>{d.close();return openFileDetails(j);}),button('完成',()=>d.close(),'primary'));if(j.state==='running')footer.prepend(button('停止本轮传输',()=>stopTransfer(j,d),'danger'));await draw();
+ }
+
+ async function stopTransfer(j,d){
+  if(!await uiConfirm('安全停止本轮同步并暂停后续调度？已完成文件保留；SFTP可在重新执行时续传，其他协议可能需重传当前文件。',{title:'停止本轮传输',confirmText:'确认停止',tone:'warning'}))return;
+  await call('stop_transfer',{id:j.id});d?.close();notice('已请求停止，等待当前网络操作退出');await refresh();
+ }
+ function syncRow(title,description){const row=el('section',undefined,'taskConfigCard');row.append(el('strong',title),el('p',description,'muted'));return row;}
+ function syncPager(footer,draw){
+  let page=1,pages=1;const info=el('span','','muted'),prev=button('上一页',()=>draw(page-1)),next=button('下一页',()=>draw(page+1));
+  footer.append(info,prev,next);return data=>{page=data.page;pages=data.pages;info.textContent='共 '+data.total+' 项 · '+page+' / '+pages+' 页';prev.disabled=page<=1;next.disabled=page>=pages;};
+ }
+ async function openSyncManagement(j){
+  const {d,body,footer}=editorModal('同步管理 · '+j.name,'文件级冲突处理、传输历史与连接健康检查。',false,'archiveHistoryDialog');
+  const menu=el('div',undefined,'taskSettingTiles');
+  const items=[['冲突管理中心',(j.conflicts?.length||0)+' 项待处理',()=>openConflictCenter(j),'↔'],['文件级同步明细','查询持久化记录及失败文件',()=>openFileDetails(j),'≡'],['同步健康检测','只读检查端点及保护空间',()=>openSyncHealth(j),'✓']];
+  if(j.delete_guard)items.push(['删除计划',j.delete_guard.count+' 项待确认',()=>openDeletePlan(j),'!']);
+  if(j.state==='running')items.push(['停止本轮传输','安全结束并暂停后续调度',()=>stopTransfer(j,null),'■']);
+  for(const [title,desc,open,icon] of items)menu.append(taskSettingButton(title,desc,()=>{d.close();return open();},icon));
+  body.append(menu);footer.append(button('完成',()=>d.close(),'primary'));
+ }
+ async function openDeletePlan(j){
+  const g=j.delete_guard,{d,body,footer}=editorModal('删除计划 · '+j.name,'只允许批准当前完整计划；任意候选内容发生变化都需重新核对。',false,'archiveHistoryDialog');
+  async function draw(page=1){const r=await call('delete_plan',{id:j.id,token:g.token,page});body.replaceChildren(el('p',g.reasons.join('、')+' · '+g.count+' 项 · '+(g.bytes/1048576).toFixed(2)+' MiB','errorText'));
+   if(!r.total)body.append(el('p','旧版计划未保存文件明细，请重新执行扫描后再批准。','muted'));
+   for(const x of r.items)body.append(syncRow(x.side.toUpperCase()+' 端 · '+(x.path||'单文件'),(x.kind==='directory'?'目录':'文件')+' · '+(x.size/1048576).toFixed(3)+' MiB'));
+   approve.disabled=j.enabled||j.state==='running'||r.total!==g.count;update(r);
+  }
+  const update=syncPager(footer,draw),approve=button('核对后允许删除',async()=>{if(!await uiConfirm('确认批准当前 '+g.count+' 项删除？执行结束后任务仍暂停。',{title:'批量删除保护',confirmText:'允许本次删除',tone:'danger'}))return;approve.disabled=true;try{await call('approve_delete',{id:j.id,token:g.token,confirm:true});d.close();await refresh();}finally{approve.disabled=false;}},'danger');
+  footer.append(approve,button('完成',()=>d.close(),'primary'));await draw();
+ }
+ async function openFileDetails(j){
+  const {d,body,footer}=editorModal('文件级同步明细 · '+j.name,'记录已执行的文件操作、方向、结果和时间，保留期限跟随万物同源执行历史。',false,'archiveHistoryDialog');
+  let failed=false;
+  const states={waiting:'等待',running:'执行中',success:'成功',error:'失败'},opText=op=>({a:'A → B',b:'B → A','delete-a':'删除 A 端','delete-b':'删除 B 端','move-a':'A → B 重命名','move-b':'B → A 重命名','keep-both':'保留冲突副本'}[op]||op.toUpperCase());
+  async function draw(page=1){const r=await call('sync_details',{id:j.id,page,failed});body.replaceChildren();if(!r.total)body.append(el('p','暂无记录','muted'));
+   for(const x of r.rows){const row=syncRow((states[x.state]||x.state)+' · '+(x.path||'单文件'),opText(x.operation)+' · '+new Date(x.time*1000).toLocaleString()+(x.elapsed!=null?' · '+x.elapsed.toFixed(2)+' 秒':'')+(x.error?' · '+x.error:''));
+    if(x.state==='error'&&/^(?:[ab]|[a-f]-[a-f]|copy)$/.test(x.operation)){const retry=button('重试该文件',async()=>{if(!await uiConfirm('仅重新核对并重试此文件？不会自动处理删除或新冲突。',{title:'重试失败文件',confirmText:'确认重试',tone:'warning'}))return;retry.disabled=true;try{const result=await call('retry_file',{id:j.id,record:x.id,confirm:true});notice(result.message);await draw(page);}finally{retry.disabled=j.enabled||j.state==='running';}});retry.disabled=j.enabled||j.state==='running';retry.title='请暂停任务后重试';row.append(retry);}
+    body.append(row);
+   }update(r);
+  }
+  const filter=button('仅显示失败',()=>{failed=!failed;filter.textContent=failed?'显示全部':'仅显示失败';return draw(1);}),update=syncPager(footer,draw);footer.prepend(filter);footer.append(button('刷新',()=>draw(1)),button('完成',()=>d.close(),'primary'));await draw();
+ }
+ async function openConflictCenter(j){
+  const {d,body,footer}=editorModal('冲突管理中心 · '+j.name,'逐文件核对各端版本，暂停任务后可以采用某一端或保留不同内容。',false,'archiveHistoryDialog');
+  async function draw(page=1){const r=await call('conflict_list',{id:j.id,page});body.replaceChildren();
+   if(!r.total)body.append(el('p','暂无待处理冲突','muted'));
+   for(const path of r.items){const row=syncRow(path||'单文件','待核对各端内容');const inspect=button('查看与处理',()=>openConflictFile(j,path,()=>draw(page)));inspect.disabled=j.state==='running';row.append(inspect);body.append(row);}update(r);
+  }
+  const update=syncPager(footer,draw);footer.append(button('刷新',()=>draw(1)),button('完成',()=>d.close(),'primary'));await draw();
+ }
+ async function openConflictFile(j,path,after){
+  const detail=await call('conflict_detail',{id:j.id,path}),{d,body,footer}=editorModal('文件冲突 · '+path,'操作前会重新核对全部版本哈希；不能直接采用缺失文件执行删除。',false,'archiveHistoryDialog');
+  for(const x of detail.versions)body.append(syncRow(x.side.toUpperCase()+' 端 · '+x.path,x.exists?((x.size??0)+' 字节 · SHA256 '+x.digest):'文件不存在'));
+  if(!detail.conflict)body.append(el('p','当前内容已不构成冲突，请重新执行任务核对。','muted'));
+  const available=detail.versions.filter(x=>x.exists&&(j.mode!=='oneway'||x.side==='a'));
+  if(available.length){
+   const prefer=selectField('保留原文件名的版本',available.map(x=>[x.side,x.side.toUpperCase()+' 端']),available[0].side);
+   const choice=selectField('处理方式',detail.keep_both&&j.mode==='twoway'?[['prefer','采用所选端'],['both','保留所有不同版本']]:[['prefer','采用所选端']],'prefer');body.append(prefer.w,choice.w);
+   const save=button('确认处理',async()=>{if(!await uiConfirm(choice.i.value==='both'?'先将其他版本复制为冲突文件，校验后再统一原文件。':'覆盖前保存不同内容的保护副本，并统一原文件。',{title:'逐文件冲突处理',confirmText:'确认处理',tone:'warning'}))return;save.disabled=true;try{await call('conflict_apply',{id:j.id,path,token:detail.token,prefer:prefer.i.value,keep_both:choice.i.value==='both',confirm:true});d.close();await after();await refresh();}finally{save.disabled=false;}},'primary');save.disabled=j.enabled||j.state==='running'||!detail.conflict;footer.append(save);
+  }
+  const options=detail.versions.map(x=>[x.side,x.side.toUpperCase()+' 端']),first=selectField('比较端一',options,options[0][0]),second=selectField('比较端二',options,options[1][0]),diff=el('pre','','taskErrorDetail');
+  diff.style.whiteSpace='pre-wrap';diff.style.overflowWrap='anywhere';
+  body.append(first.w,second.w,button('查看文本差异',async()=>{const result=await call('conflict_detail',{id:j.id,path,compare:[first.i.value,second.i.value]});if(result.token!==detail.token){diff.textContent='内容已变化，请关闭并重新查看';return;}diff.textContent=result.diff_error||result.diff||'无文本差异';}),diff);
+  footer.append(button('关闭',()=>d.close()));
+ }
+ async function openSyncHealth(j){
+  const {d,body,footer}=editorModal('同步健康检测 · '+j.name,'仅检查连通性、路径读取、挂载标识、监听状态及本地保护容量，不向任何存储写入探测文件。',false,'archiveHistoryDialog');
+  const draw=async()=>{body.replaceChildren(el('p','正在检查各端…','muted'));const r=await call('sync_health',{id:j.id});body.replaceChildren(el('strong',r.ok?'只读健康检查通过':'发现需要处理的问题'));
+   for(const x of r.endpoints)body.append(syncRow(x.side.toUpperCase()+' 端 · '+x.path,(x.ok?'正常':'异常')+' · '+x.message+' · '+(x.watch||'未监听')+' · '+x.write+(x.free!=null?' · 可用 '+(x.free/1073741824).toFixed(2)+' GiB':'')));
+   const h=r.history;body.append(syncRow('保护历史空间',h.message||(h.ok?'正常':'容量不足')+' · 已用 '+(h.used/1048576).toFixed(1)+' MiB / '+(h.limit/1048576).toFixed(1)+' MiB'));
+   if(r.last)body.append(el('p','最近执行：'+new Date(r.last*1000).toLocaleString()+' · '+(states[r.state]||r.state),'muted'));
+  };
+  footer.append(button('重新检测',draw),button('完成',()=>d.close(),'primary'));await draw();
  }
  async function openWatchTools(j){
   const {d,body,footer}=editorModal('远程监听诊断','检查 SSH 监听组件。Debian/Ubuntu 可一键安装；需要 root 或免密 sudo。',false,'archiveHistoryDialog');

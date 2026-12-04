@@ -270,7 +270,13 @@ def handle(manager,obj):
             job.setdefault('baseline',{}).update(changes)
             job['conflicts']=[x for x in job.get('conflicts',[]) if x!=conflict_label(job,rel)]
             job.update(state='conflict' if job['conflicts'] else 'waiting',message='文件操作完成，请核对后启用任务')
+        except Exception as exc:
+            job.update(state='error',message=core.safe_error(exc))
+            raise
         finally:
+            for _,active_run,_,changes in manager.journal.interrupted():
+                if active_run==run:
+                    job.setdefault('baseline',{}).update({p:v for p,v in changes.items() if v is not None})
             job.update(index_a={},index_b={},group_indexes=[],last_full=0)
             manager.persist()
             manager.journal.finish(ident,run)

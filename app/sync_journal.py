@@ -24,6 +24,7 @@ class Journal:
                 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, run TEXT NOT NULL, signature TEXT NOT NULL, ts REAL NOT NULL, path TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS events_job ON events(job,id);
                 CREATE INDEX IF NOT EXISTS events_time ON events(ts);
+                CREATE INDEX IF NOT EXISTS events_run_path ON events(job,run,path,operation,state,ts);
             """)
         if os.name!='nt':os.chmod(self.path,0o600)
 
@@ -75,8 +76,8 @@ class Journal:
             where='job=?'+(" AND state='error'" if failed else '')
             total=db.execute('SELECT count(*) FROM events WHERE '+where,(job,)).fetchone()[0]
             pages=max(1,(total+99)//100);page=min(max(1,page),pages)
-            rows=[dict(zip(('id','run','time','path','operation','state','error'),x)) for x in db.execute(
-                'SELECT id,run,ts,path,operation,state,error FROM events WHERE '+where+' ORDER BY id DESC LIMIT 100 OFFSET ?',(job,(page-1)*100))]
+            rows=[dict(zip(('id','run','time','path','operation','state','error','elapsed'),x)) for x in db.execute(
+                'SELECT id,run,ts,path,operation,state,error, CASE WHEN state IN (\'success\',\'error\') THEN ts-(SELECT MAX(r.ts) FROM events r WHERE r.job=events.job AND r.run=events.run AND r.path=events.path AND r.operation=events.operation AND r.state=\'running\' AND r.id<events.id) END FROM events WHERE '+where+' ORDER BY id DESC LIMIT 100 OFFSET ?',(job,(page-1)*100))]
         return {'rows':rows,'total':total,'page':page,'pages':pages}
 
     def failure(self,job,ident):
