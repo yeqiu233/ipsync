@@ -23,7 +23,7 @@ const moduleFields={
 };
 const spacingIntegratedFields={"navBarHeight":["一级导航最小高度",0,120,38],"navBarPadX":["一级导航左右内边距",0,48,8],"navBarPadY":["一级导航上下内边距",0,32,4],"navButtonHeight":["导航按钮高度",0,80,28],"navButtonPadX":["导航按钮左右内边距",0,48,9],"navButtonPadY":["导航按钮上下内边距",0,32,3],"navButtonSize":["导航按钮字号",8,24,12],"navButtonLineHeight":["导航按钮文字行高",0,48,20],"subnavPadX":["二级导航左右内边距",0,48,8],"subnavPadY":["二级导航上下内边距",0,32,5],"subnavButtonMinWidth":["二级导航按钮最小宽度",0,240,76],"emptyPadX":["空任务提示左右内边距",0,64,12],"emptyPadY":["空任务提示上下内边距",0,64,8],"storagePadX":["存储导航左右内边距",0,64,8],"storagePadY":["存储导航上下内边距",0,64,5],"storageGap":["存储连接间距",0,32,4],"storageGroupGap":["存储分组间距",0,32,5],"storageButtonHeight":["存储连接控件高度",0,80,28],"storageButtonPadX":["存储连接按钮左右内边距",0,48,9],"storageSelectPadX":["存储下拉框左右内边距",0,48,7],"storageButtonPadY":["存储控件上下内边距",0,32,3],"storageButtonSize":["存储控件字号",8,24,12],"storageButtonLineHeight":["存储控件文字行高",0,48,20],"storageIconSize":["存储连接图标尺寸",0,48,14],"dockHeight":["底部窗口栏最小高度",0,120,44],"dockPadX":["底部窗口栏左右内边距",0,48,8],"dockPadY":["底部窗口栏上下内边距",0,32,3],"dockGap":["底部窗口栏控件间距",0,32,8],"dockLabelInset":["窗口文字额外左间距",0,32,2],"dockTabsHeight":["窗口标签区最小高度",0,100,38],"dockTabsPadX":["窗口标签区左右内边距",0,32,1],"dockTabsPadY":["窗口标签区上下内边距",0,32,2],"dockTabHeight":["窗口标签最小高度",0,100,34],"dockTabPadX":["窗口标签左右内边距",0,48,10],"dockTabPadY":["窗口标签上下内边距",0,32,5],"dockTabLineHeight":["窗口标签文字行高",0,48,20],"toolbarControlHeight":["数据来源控件高度",0,80,34],"toolbarSourceMinWidth":["数据来源最小宽度",0,800,160],"toolbarPeriodInset":["统计周期分组左间距",0,48,6],"taskPageCount":["任务每页数量",1,30,8,"条"],"overviewPageCount":["概览每页任务数量",1,20,5,"条"],"rankRowCount":["国家分布每列行数",1,30,10,"行"],"taskAutoMinHeight":["自动任务行高下限",0,300,72]};
 Object.assign(spacingIntegratedFields,{"storagePickerWidth":["连接选择框默认宽度",260,1600,360],"storagePickerHeight":["连接选择框默认高度上限",180,1400,440],"storagePickerRadius":["连接选择框圆角",0,32,11],"storagePickerRowHeight":["连接列表行最小高度",0,100,36],"storagePickerSearchHeight":["连接搜索框最小高度",0,80,34],"storagePickerFooterHeight":["连接选择框底栏最小高度",0,80,32]});
-Object.assign(spacingIntegratedFields,{"tableRowMode":["表格行高模式",0,1,1,""],"tableRowFixedHeight":["数据行固定高度",0,180,36,"px"],"tableRowMaxHeight":["数据行最大高度",0,180,48,"px"],"tableRowFontSize":["数据行内容字号",8,24,12,"px"]});
+Object.assign(spacingIntegratedFields,{"tableRowMode":["表格行高模式",0,1,1,""],"tableRowFixedHeight":["数据行固定高度",0,180,36,"px"],"tableRowMaxHeight":["数据行最大高度",0,180,0,"px"],"tableRowFontSize":["数据行内容字号",8,24,12,"px"]});
 Object.assign(moduleFields,spacingIntegratedFields);
 Object.assign(spacingFields,moduleFields);
 for(const [field,definition] of Object.entries(spacingFields))if(!['navWidth','moduleWidth'].includes(field)&&!field.endsWith('Size'))definition[1]=0;
@@ -102,6 +102,7 @@ for(const scope of ["filesView","terminalHosts","terminalCommands","logsView","q
 for(const [scope,fields] of Object.entries(spacingIntegratedScopes))spacingPages[scope].fields=[...new Set([...spacingPages[scope].fields,...fields])];
 function spacingFormat(f,v){
  if(['moduleColumns','cardColumns','rankColumns'].includes(f)&&v===0)return '0（默认列数）';
+ if(f==='tableRowMaxHeight'&&v===0)return '0（不限高度）';
  return v+' '+(moduleFields[f]?.[4]||'px');
 }
 function spacingGridTemplate(count,minWidth,floor,gap,mobile=false){
@@ -154,7 +155,7 @@ function spacingBuiltinSnapshot(mode){
    rowPadX:12,rowPadY:8,rowRadius:9,rowBorderWidth:1,rowTitleSize:13,rowDescSize:11,rowMetricSize:14,rowIconSize:34,rowActionHeight:30,rowActionPadX:8,rowActionGap:5,
    taskCardMinHeight:0,taskCardRadius:10,taskCardBorderWidth:1,taskHeadMinHeight:0,taskHeadPadX:14,taskHeadPadY:10,taskHeadTitleSize:14,taskHeadDescSize:11,taskHeadActionHeight:30,taskHeadActionGap:6,taskBodyPadX:14,taskBodyPadY:12,taskInfoGap:6,taskInfoLabelSize:10,taskInfoValueSize:12,taskRunGap:6,taskStatusSize:11,taskMetricGap:6,taskMetricLabelSize:10,taskMetricValueSize:14,taskFooterPadX:12,taskFooterPadY:8,taskFooterActionHeight:30,taskFooterActionPadX:9,taskFooterActionGap:6,taskFooterActionFontSize:11});
   put('global',Object.fromEntries(Object.entries(spacingIntegratedFields).map(([field,definition])=>[field,definition[3]])));
-  for(const scope of ["filesView","terminalHosts","terminalCommands","logsView","quality"])put(scope,{rowMinHeight:device==='mobile'?36:32,rowPadY:mode==='compact'?3:rowPadding,rowPadX:8,rowActionHeight:device==='mobile'?30:26,rowActionPadX:7,rowActionGap:4,tableRowFixedHeight:mode==='compact'?36:rowHeight,tableRowMaxHeight:mode==='relaxed'?64:48});
+  for(const scope of ["filesView","terminalHosts","terminalCommands","logsView","quality"])put(scope,{rowMinHeight:device==='mobile'?36:32,rowPadY:mode==='compact'?3:rowPadding,rowPadX:8,rowActionHeight:device==='mobile'?30:26,rowActionPadX:7,rowActionGap:4,tableRowFixedHeight:mode==='compact'?36:rowHeight,tableRowMaxHeight:mode==='relaxed'?64:0});
   if(device==='mobile')put('global',{taskPageCount:6});
   if(device==='desktop'&&mode==='compact'){put('overview',{bottom:3});put('quality',{bottom:3});}
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
@@ -831,15 +832,17 @@ function overviewStatusResize(doc,win){
 }
 // Fit paginated tables to their scrolling viewport, not to the number of rows on the last page.
 function fittedRowHeight(available,pageSize,mode,fixed,min,max){
- const low=Math.max(0,min),high=Math.max(low,max);
+ const low=Math.max(0,min),high=max>0?Math.max(low,max):Infinity;
  if(mode===0)return Math.max(0,fixed);
- return Math.max(low,Math.min(high,Math.floor(Math.max(0,available)/Math.max(1,pageSize))));
+ // Keep subpixel precision so rounding down does not waste up to one pixel per row.
+ const share=Math.floor(Math.max(0,available)/Math.max(1,pageSize)*64)/64;
+ return Math.max(low,Math.min(high,share));
 }
 function fitTableRows(table){
  const wrap=table.parentElement,win=table.ownerDocument.defaultView;
  if(!wrap||!table.tHead||!table.getClientRects().length||!wrap.clientHeight)return;
  const css=win.getComputedStyle(table),read=(key,fallback)=>{const value=parseFloat(css.getPropertyValue(key));return Number.isFinite(value)?value:fallback;};
- const mode=read('--fit-row-mode',1),fixed=read('--fit-row-fixed',36),min=read('--fit-row-min',32),max=read('--fit-row-max',48);
+ const mode=read('--fit-row-mode',1),fixed=read('--fit-row-fixed',36),min=read('--fit-row-min',32),max=read('--fit-row-max',0);
  const ws=win.getComputedStyle(wrap),padding=(parseFloat(ws.paddingTop)||0)+(parseFloat(ws.paddingBottom)||0);
  const available=wrap.clientHeight-padding-table.tHead.getBoundingClientRect().height-1;
  const height=fittedRowHeight(available,Number(table.dataset.fitPageSize)||20,mode,fixed,min,max)+'px';
@@ -931,7 +934,7 @@ const spacingFieldGroups=[
  {label:'标题栏操作区',description:'标题栏按钮高度、字号、左右留白、按钮与标题之间的间距，以及数量标记大小。',fields:['headingActionHeight','headingActionPadX','headingActionGap','headingActionFontSize','headingBadgeFontSize','headingBadgePadX','headingBadgePadY']},
  {label:'卡片框架',description:'卡片实际高度按预览测量，0 为自动高度；最小尺寸是限制而非实际尺寸。可调整列数、内边距、圆角和边框。',fields:['cardColumns','cardMinWidth','cardHeight','cardMinHeight','cardPaddingX','cardPaddingY','cardRadius','cardBorderWidth']},
  {label:'表格标题栏',description:'控制任务名称等表格列标题的高度、左右及上下留白、文字字号。',fields:['tableHeadHeight','tableHeadPadX','tableHeadPadY','tableHeadFontSize']},
- {label:'表格行高适配',description:'固定高度或按每页条数平分可用空间；达到最小高度后允许滚动，长内容不会被裁剪。最大值低于最小值时以最小值为准。',fields:['tableRowMode','tableRowFixedHeight','tableRowMaxHeight','tableRowFontSize']},
+ {label:'表格行高适配',description:'固定高度或按每页条数平分可用空间；达到最小高度后允许滚动，长内容不会被裁剪。最大高度为 0 时不设上限，完整页填满可用空间；非零上限低于最小值时以最小值为准。',fields:['tableRowMode','tableRowFixedHeight','tableRowMaxHeight','tableRowFontSize']},
  {label:'数据行与指标',description:'控制数据行高度、内边距、边框、圆角、任务名称、说明文字、数字和图标尺寸。',fields:['rowMinHeight','rowPadX','rowPadY','rowRadius','rowBorderWidth','rowTitleSize','rowDescSize','rowMetricSize','rowIconSize']},
  {label:'数据行操作按钮',description:'控制每行操作按钮的高度、左右留白和按钮之间的间距。',fields:['rowActionHeight','rowActionPadX','rowActionGap']},
  {label:'任务卡片框架',description:'控制任务卡片整体最小高度、圆角和边框粗细。',fields:['taskCardMinHeight','taskCardRadius','taskCardBorderWidth']},
@@ -1043,6 +1046,7 @@ function renderSpacingPreferences(){
    const currentValues=values(),own=currentValues[key(f)],r=spacingEffectiveResolved(currentValues,spacingDevice,spacingScope,f),custom=own!==null&&own!==undefined;
    const current=r.value;range.value=String(current??min);number.value=current===null?'':String(Number(Number(current).toFixed(1)));paintRange();row.dataset.custom=String(custom);inherit.disabled=!custom;
    hint.textContent=custom?'独立设置':r.value!==null?(r.builtin?'默认 · ':'继承 ')+spacingPages[r.source].label.trim():'未配置 · 等待测量';
+   if(f==='tableRowMaxHeight'&&current===0)hint.textContent+=' · 不限高度';
    if(measurements[f])showMeasurement();
   }
   function save(n){const integer=spacingIntegerFields.has(f),valid=integer?Number.isInteger(n):Number.isFinite(n)&&Math.abs(n*10-Math.round(n*10))<1e-7;if(!valid||n<min||n>max){show();drawPreview();notice(integer?'请输入 '+min+' 至 '+max+' 的整数':'请输入 '+min+' 至 '+max+'，最多一位小数',true);return;}const changes=changesFor(f,n);stage(changes);show();drawPreview();}

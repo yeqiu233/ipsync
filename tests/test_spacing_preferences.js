@@ -122,7 +122,7 @@ class StudioNode{
  get selectedOptions(){return studioWalk(this).filter(n=>n.tag==='option'&&n.value===this.value).slice(0,1);}
 }
 const studioWalk=n=>[n,...n.children.flatMap(studioWalk)],studioMount=new StudioNode('section');
-const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElement:tag=>new StudioNode(tag),body:new StudioNode('body'),head:new StudioNode('head'),getElementById:()=>({hidden:true})};
+const studioDocument={createElementNS:(ns,tag)=>new StudioNode(tag),createElement:tag=>new StudioNode(tag),body:new StudioNode('body'),head:new StudioNode('head'),getElementById:()=>({hidden:true}),querySelectorAll:()=>[]};
 const studioStorage={},studioQueued=[];let studioPromptResult='概览宽松布局';
 const studioEnv={document:studioDocument,window:{addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),localStorage:{getItem:k=>studioStorage[k]??null,setItem:(k,v)=>studioStorage[k]=v},$:()=>studioMount,el:(...args)=>new StudioNode(...args),button:(txt,fn,cls='secondary')=>{const b=new StudioNode('button',txt,cls);b.click=fn;return b;},displayPending:{},displayWriting:false,activeView:'settings',activeSetting:'layout',scheduleQualityRank(){},createLayoutRealPreview(){return {update(){}}},queueDisplayPreferences:c=>studioQueued.push(c),uiConfirm:async()=>true,uiPrompt:async()=>studioPromptResult,notice(){}};
 const studio=new Function(...Object.keys(studioEnv),source+'\nreturn {renderSpacingPreferences,spacingPages,moduleFields,spacingEditableFields,spacingRead,spacingDraftFor,spacingDiscardDrafts,setScope:(s,d,m)=>{spacingScope=s;spacingDevice=d;spacingEditMode=m;}};')(...Object.values(studioEnv));
@@ -176,7 +176,9 @@ async function studioRegression(){
  let renders=0;
  for(const [scope,p] of Object.entries(studio.spacingPages)){if(scope.startsWith('preset'))continue;for(const device of ['desktop','mobile'])for(const mode of ['spacing','module']){
   studio.setScope(scope,device,mode);studio.renderSpacingPreferences();const nodes=studioWalk(studioMount);
-  assert.equal(nodes.filter(n=>n.tag==='input'&&n.type==='range').length,studio.spacingEditableFields(scope,device).filter(k=>Object.hasOwn(studio.moduleFields,k)===(mode==='module')).length,scope+' '+device+' '+mode);
+  const editable=studio.spacingEditableFields(scope,device).filter(k=>Object.hasOwn(studio.moduleFields,k)===(mode==='module'));
+  assert.equal(nodes.filter(n=>n.tag==='input'&&n.type==='range').length,editable.filter(k=>k!=='tableRowMode').length,scope+' '+device+' '+mode);
+  assert.equal(nodes.filter(n=>n.tag==='select'&&n.attrs['aria-label']==='表格行高模式').length,editable.includes('tableRowMode')?1:0,scope+' '+device+' '+mode+' mode selector');
   assert.equal(nodes.filter(n=>n.className==='spacingProfileCard').length,0,'global layout profile cards are removed');renders++;
  }}
  studio.setScope('overview','desktop','spacing');studio.renderSpacingPreferences();
@@ -581,13 +583,13 @@ assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',8.5));
 // Immutable V1.13.64 desktop/mobile default CSS baseline (FNV-1a regression fingerprints).
 const compact64Fingerprints={
   "desktop:overview": "a2e61489",
-  "desktop:quality": "2d189062",
+  "desktop:quality": "986ea080",
   "desktop:tasksView": "86c18cad",
   "desktop:dnsView": "bf4ae331",
-  "desktop:filesView": "7fcfb8ba",
+  "desktop:filesView": "0f0902b2",
   "desktop:terminalMain": "c1e53710",
-  "desktop:terminalHosts": "ce059272",
-  "desktop:terminalCommands": "c7c4c13a",
+  "desktop:terminalHosts": "fa32e378",
+  "desktop:terminalCommands": "48bd8bc0",
   "desktop:terminalSettings": "cd68bf8a",
   "desktop:unifiedArchiveView": "ddfd444f",
   "desktop:unifiedOnewayView": "81d4067c",
@@ -600,15 +602,15 @@ const compact64Fingerprints={
   "desktop:settingLayout": "425c2908",
   "desktop:settingHelp": "375f047a",
   "desktop:settingAdvanced": "519a578b",
-  "desktop:logsView": "c48df18a",
+  "desktop:logsView": "1c7c1cc8",
   "mobile:overview": "01d65b95",
-  "mobile:quality": "2752ed4c",
+  "mobile:quality": "72bec8c0",
   "mobile:tasksView": "5e13122f",
   "mobile:dnsView": "4317739d",
-  "mobile:filesView": "ba81cf3c",
+  "mobile:filesView": "0c2dcc80",
   "mobile:terminalMain": "eba1156e",
-  "mobile:terminalHosts": "5dc8cc27",
-  "mobile:terminalCommands": "8030da67",
+  "mobile:terminalHosts": "a0f3a475",
+  "mobile:terminalCommands": "01464e35",
   "mobile:terminalSettings": "c008f5ac",
   "mobile:unifiedArchiveView": "74605acb",
   "mobile:unifiedOnewayView": "daa2acfa",
@@ -621,7 +623,7 @@ const compact64Fingerprints={
   "mobile:settingLayout": "b3293fd4",
   "mobile:settingHelp": "48ecb0ec",
   "mobile:settingAdvanced": "09e23056",
-  "mobile:logsView": "887abff2"
+  "mobile:logsView": "bf579268"
 };
 function compactFingerprint(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619)>>>0;return h.toString(16).padStart(8,'0');}
 for(const [key,expected] of Object.entries(compact64Fingerprints)){const [device,scope]=key.split(':');assert.equal(compactFingerprint(f.spacingCSS({},device,scope)),expected,'V1.13.64 default layout changed: '+key);}
@@ -637,5 +639,5 @@ for(const device of ['desktop','mobile']){
 }
 
 const adaptiveFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {fittedRowHeight,spacingCSS,spacingEditableFields};')(()=>({matches:false}));
-for(const [args,expected] of [[[600,15,1,36,32,48],40],[[1000,15,1,36,32,48],48],[[300,15,1,36,32,48],32],[[300,15,0,42,32,48],42],[[600,15,1,36,50,32],50]])assert.equal(adaptiveFns.fittedRowHeight(...args),expected);
+for(const [args,expected] of [[[600,15,1,36,32,48],40],[[1000,15,1,36,32,48],48],[[300,15,1,36,32,48],32],[[300,15,0,42,32,48],42],[[600,15,1,36,50,32],50],[[900,15,1,36,32,0],60],[[901,15,1,36,32,0],60.0625],[[300,15,1,36,32,0],32]])assert.equal(adaptiveFns.fittedRowHeight(...args),expected);
 for(const device of ['desktop','mobile'])for(const scope of ["filesView","terminalHosts","terminalCommands","logsView","quality"]){for(const field of ["tableRowMode","tableRowFixedHeight","tableRowMaxHeight","tableRowFontSize"])assert.ok(adaptiveFns.spacingEditableFields(scope,device).includes(field));assert.ok(adaptiveFns.spacingCSS({['spacing.'+device+'.'+scope+'.tableRowMode']:0},device,scope).includes('--fit-row-mode:0'));}
