@@ -1279,10 +1279,13 @@ function paginateRendered(root){
  }
 }
 function selectOverviewPage(name,persist=true){
-  layoutPreviewCaptureCurrent();
-  const quality=name==='quality';$('overviewMetrics').hidden=quality;$('syncStatusModule').hidden=quality;$('dnsStatusModule').hidden=quality;$('qualityStatusModule').hidden=!quality;
+  const quality=name==='quality',module=$('qualityStatusModule'),changed=module.hidden===quality;
+  if(changed)layoutPreviewCaptureCurrent();
+  $('overviewMetrics').hidden=quality;$('syncStatusModule').hidden=quality;$('dnsStatusModule').hidden=quality;module.hidden=!quality;
   for(const [id,current] of [['systemOverviewRefresh',!quality],['systemQualityTab',quality]]){const b=$(id);b.classList.toggle('active',current);b.setAttribute('aria-pressed',String(current));}
-  if(persist)sessionWrite('overviewGroup',quality?'quality':'overview');spacingRefresh();if(quality)requestAnimationFrame(()=>scheduleQualityRank());
+  if(persist)sessionWrite('overviewGroup',quality?'quality':'overview');
+  if(changed||document.body.hasAttribute('data-spacing-bootstrap')||document.body.dataset.spacingActive!==spacingActiveScope())spacingRefresh();
+  else if(quality)scheduleQualityRank();
 }
 function setupOverviewCollapse(){for(const id of ['syncStatusGroup','dnsStatusGroup']){const group=$(id),head=group.previousElementSibling,actions=el('div',undefined,'moduleHeadingActions');let hidden=false;try{hidden=localStorage.getItem('ipsync.collapse.'+id)==='true';}catch(_){}const b=button('',()=>{group.hidden=!group.hidden;draw();scheduleTaskPagination();try{localStorage.setItem('ipsync.collapse.'+id,String(group.hidden));}catch(_){}queueDisplayPreferences({[id==='syncStatusGroup'?'collapseSync':'collapseDns']:group.hidden});});function draw(){b.textContent=group.hidden?'展开 ▾':'收起 ▴';b.setAttribute('aria-expanded',String(!group.hidden));}group.hidden=hidden;b.setAttribute('aria-controls',id);for(const child of [...head.children])if(child.matches('button'))actions.append(child);actions.append(b);head.append(actions);draw();window.addEventListener('ipSharedDisplayLoaded',()=>{group.hidden=localStorage.getItem('ipsync.collapse.'+id)==='true';draw();scheduleTaskPagination();});}}
 function renderTasks(){
@@ -1387,7 +1390,7 @@ async function downloadTable(name){
 function fmt(value,kind='full'){if(!value)return '—';const d=new Date(value);if(Number.isNaN(d.getTime()))return String(value);if(kind==='time')return d.toLocaleTimeString('zh-CN',{hour12:false});if(kind==='date')return d.toLocaleDateString('zh-CN');return d.toLocaleString('zh-CN',{hour12:false});}
 function ipMetric(label,value){const box=el('div',undefined,'ipMetric');box.append(el('small',label,'muted ipMetricLabel'),el('strong',Number.isInteger(value)?value.toLocaleString('zh-CN'):'—'));box.title=({'筛选 IP 数':'最近一次成功筛选后实际选中的唯一 IP 数（已限制保留个数）','原有记录':'最近一次成功核验前的 DNS 记录数','删除记录':'最近一次成功执行实际删除的 DNS 记录数（全量上传为旧记录数）','新增记录':'最近一次成功执行实际创建的 DNS 记录数（全量上传为重建数）','最终记录':'最近一次成功核验的 DNS 记录总数','本地提取':'最近一次成功同步提取的指定 IP 列非空记录数（含重复）','去重':'最近一次成功同步合并时删除的重复合法 IP 行数','新增 IP 数':'最近一次成功同步新加入的唯一 IP 数量','总 IP 数':'最近一次核对的目标文件去重后有效 IP 总数'})[label];return box;}
 let lastDnsOverview='';
-let qualityData=null, qualitySource='', qualityBusy=false, qualityLoadSerial=0;
+let qualityData=null, qualitySource='', qualityBusy=false, qualityLoadSerial=0, qualityLoadPromise=null, qualityLoaded=false;
 let qualityRankPage=1,qualityRankKey='',qualityRankLayout=null,qualityRankFrame=0,qualityRankObserver=null;
 const qualityPageSizes=['auto','5','10','20','50','100'];let qualityRankSize='auto';try{const saved=localStorage.getItem('ipsync.qualityRankSize');if(qualityPageSizes.includes(saved))qualityRankSize=saved;}catch(_){}
 let qualityPeriodSource='',qualityPeriodValue='7';
@@ -1438,7 +1441,7 @@ function renderQuality(){
     if(key!==qualityRankKey){qualityRankKey=key;qualityRankPage=1;}
     const countries=[...snap.countries].sort((a,b)=>b.count-a.count),rows=el('div',undefined,'qualityRankGrid'),pager=el('div',undefined,'listPager qualityAutoPager');
     listing.append(rows,pager);qualityRankLayout={listing,rows,pager,countries,total:snap.total,source:qualitySource,signature:''};
-  }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);qualityRankObserver.observe(qualityRankLayout.pager);scheduleQualityRank();}
+  }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);scheduleQualityRank();}
   if(snap.needs_country_refresh)results.append(el('p','旧统计含国家连接符，请重新读取统计后再查看、删除。','qualityHint'));
   if(snap.unparsed)results.append(el('p',`有 ${snap.unparsed} 行无法按 TXT 字段规则识别，已跳过并保护这些行不被删除。`,'muted qualityNotes'));
   if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));
@@ -1462,8 +1465,9 @@ function drawQualityRank(){
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
   const signature=[columns,rows,usedRows,rowHeight,gridHeight,rowGap,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
+  const preservedScrollTop=x.lastRenderedPage===qualityRankPage?x.rows.scrollTop:0;
   x.rows.style.setProperty('--rank-cols',String(columns));
-  x.rows.style.setProperty('--rank-rows',String(Math.max(rows,usedRows)));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();x.rows.scrollTop=0;
+  x.rows.style.setProperty('--rank-rows',String(Math.max(rows,usedRows)));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();
   visible.forEach((item,index)=>{
     const rank=start+index+1,pct=x.total?item.count/x.total*100:0,country=item.unknown?'':item.name;
     const row=el('div',undefined,'qualityRankRow'),badge=el('span',String(rank).padStart(2,'0'),'qualityRankNumber'),detail=el('div',undefined,'qualityRankDetail'),line=el('div',undefined,'qualityRankLine'),name=el('strong',item.name,'qualityRankName'),stats=el('div',undefined,'qualityRankStats'),track=el('div',undefined,'qualityRankTrack'),fill=el('div',undefined,'qualityRankFill'),actions=el('div',undefined,'qualityRankActions');
@@ -1473,6 +1477,7 @@ function drawQualityRank(){
     const view=button('查看',()=>qualityCountryDialog(x.source,country,item.name)),remove=button('删除',()=>qualityCountryDialog(x.source,country,item.name,true),'danger');
     view.setAttribute('aria-label','查看 '+item.name);remove.setAttribute('aria-label','删除 '+item.name);actions.append(view,remove);row.append(badge,detail,actions);row.style.gridRow=String(index%usedRows+1);row.style.gridColumn=String(Math.floor(index/usedRows)+1);x.rows.append(row);
   });
+  x.rows.scrollTop=preservedScrollTop;x.lastRenderedPage=qualityRankPage;
   const go=n=>{qualityRankPage=Math.max(1,Math.min(pages,Math.trunc(n)||1));drawQualityRank();},prev=button('‹',()=>go(qualityRankPage-1)),next=button('›',()=>go(qualityRankPage+1)),jump=el('input');
   prev.disabled=qualityRankPage<=1;next.disabled=qualityRankPage>=pages;prev.setAttribute('aria-label','上一页');next.setAttribute('aria-label','下一页');
   jump.type='number';jump.min=1;jump.max=pages;jump.value=qualityRankPage;jump.setAttribute('aria-label','跳转页码');jump.onchange=()=>go(Number(jump.value));
@@ -1485,10 +1490,23 @@ function drawQualityRank(){
 }
 window.addEventListener('resize',scheduleQualityRank);qualityMobile.addEventListener('change',()=>{closeQualitySourceMenu();drawQualitySourceLabels();scheduleQualityRank();});
 
-async function loadQuality(){if(qualityBusy)return;const serial=++qualityLoadSerial;try{const data=await api('/api/quality-summary');if(serial!==qualityLoadSerial||qualityBusy)return;qualityData=data;renderQuality();}catch(e){if(serial===qualityLoadSerial){$('qualityError').textContent='加载汇总状态失败：'+e.message;$('qualityError').hidden=false;}}}
-async function refreshQuality(days){if(qualityBusy||!qualitySource)return;const source=qualityData?.sources?.find(s=>s.id===qualitySource);if(source?.kind==='github'&&!source.layout){qualityLayoutDialog();return;}qualityBusy=true;++qualityLoadSerial;$('qualityError').hidden=true;renderQuality();try{qualityData=await api('/api/quality-summary',{source:qualitySource,days});}catch(e){$('qualityError').textContent='读取失败：'+e.message+'。已保留上次成功结果。';$('qualityError').hidden=false;}finally{qualityBusy=false;renderQuality();}}
+async function loadQuality(){
+  if(qualityLoaded||qualityBusy)return qualityData;
+  if(qualityLoadPromise)return qualityLoadPromise;
+  const serial=++qualityLoadSerial;
+  const request=Promise.resolve().then(()=>api('/api/quality-summary')).then(data=>{
+    if(serial!==qualityLoadSerial||qualityBusy)return qualityData;
+    qualityData=data;qualityLoaded=true;renderQuality();return data;
+  }).catch(e=>{
+    if(serial===qualityLoadSerial){$('qualityError').textContent='加载汇总状态失败：'+e.message;$('qualityError').hidden=false;}
+    return null;
+  });
+  qualityLoadPromise=request;
+  try{return await request;}finally{if(qualityLoadPromise===request)qualityLoadPromise=null;}
+}
+async function refreshQuality(days){if(qualityBusy||!qualitySource)return;const source=qualityData?.sources?.find(s=>s.id===qualitySource);if(source?.kind==='github'&&!source.layout){qualityLayoutDialog();return;}qualityBusy=true;++qualityLoadSerial;$('qualityError').hidden=true;renderQuality();try{qualityData=await api('/api/quality-summary',{source:qualitySource,days});qualityLoaded=true;}catch(e){$('qualityError').textContent='读取失败：'+e.message+'。已保留上次成功结果。';$('qualityError').hidden=false;}finally{qualityBusy=false;renderQuality();}}
 // Quality tools use separate persisted settings, never modify the running task form.
-async function qualityAction(payload){++qualityLoadSerial;const r=await api('/api/quality-summary',payload);qualityData=r;if(payload.action==='add_source')qualitySource=r.last_source;renderQuality();return r;}
+async function qualityAction(payload){++qualityLoadSerial;const r=await api('/api/quality-summary',payload);qualityData=r;qualityLoaded=true;if(payload.action==='add_source')qualitySource=r.last_source;renderQuality();return r;}
 function qualityDialog(title,subtitle){const d=el('dialog',undefined,'recordDialog qualityDialog'),shell=el('div',undefined,'qualityDialogShell'),head=el('header',undefined,'qualityDialogHead'),heading=el('div'),body=el('div',undefined,'qualityDialogBody'),foot=el('footer',undefined,'qualityDialogFoot'),error=el('p',undefined,'errorText qualityDialogError');error.hidden=true;heading.append(el('h2',title),el('p',subtitle,'muted'));head.append(heading,button('×',()=>d.close(),'secondary dialogClose'));d.setAttribute('aria-label',title);shell.append(head,body,error,foot);d.append(shell);return {d,body,foot,error};}
 function qualityInput(label,value,type='text',options=[]){const w=el('label',undefined,'field'),i=el(type==='select'?'select':'input');if(type==='select'){for(const [v,text] of options){const o=el('option',text);o.value=v;i.append(o);}}else i.type=type;i.value=value??'';i.setAttribute('aria-label',label);w.append(el('span',label),i);return {w,i};}
 // The picker is read-only and does not update the persisted quality summary.
