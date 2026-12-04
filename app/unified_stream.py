@@ -577,7 +577,7 @@ def execute(manager,j,a,b,resolution):
             if right and not left:planned_dirs.add(('b',rel))
         candidates.extend(dict(side=side,path=rel,kind='directory',digest=None,size=0) for side,rel in sorted(planned_dirs))
     totals={'a':sum(v[0] is not None for v in old.values())+sum(bool(v[0]) for v in prior.values()),'b':sum(v[1] is not None for v in old.values())+sum(bool(v[1]) for v in prior.values())}
-    empty=sync_safety.empty_sides(old,[set(af)|da,set(bf)|db]) if directory and j['mirror'] else []
+    empty=sync_safety.empty_sides(old,[set(af)|da,set(bf)|db],[10 if st.kind=='local' else 1 for st in (a,b)]) if directory and j['mirror'] else []
     protection.check_deletions(j,candidates,totals,extra=['原有文件全部消失（'+','.join(empty)+'端）'] if empty else [])
     # Preserve verified progress even if a later unrelated transfer fails.
     partial=dict(old);j['_partial_baseline']=partial

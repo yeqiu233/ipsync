@@ -1,7 +1,7 @@
 """Conservative multi-end synchronization: one common baseline for all peers.
 
-No deletion propagation in groups: a missing copy is restored from the
-unambiguous surviving content. Conflicts are never resolved by timestamps.
+Optional file deletion propagation uses a common baseline and retained tombstones.
+Conflicts are never resolved by timestamps; directory deletion remains conservative.
 """
 import unified_stream as stream
 import sync_protection as protection
@@ -25,39 +25,77 @@ def select(values,old,prefer=None):
         if value is not None:return value,False
     return None,True
 
+def decision(values,record,mirror,prefer=None):
+    """Return (chosen hash, conflict, propagate file deletion).
+    An all-None baseline is a tombstone; a reappearing file needs explicit approval.
+    """
+    live={h for h in values if h is not None}
+    previous=record[0] if record else None
+    if record is not None and previous is None and live:
+        if prefer in list(SIDES[:len(values)]) and values[SIDES.index(prefer)] is not None:
+            return values[SIDES.index(prefer)],False,False
+        return None,True,False
+    if mirror and previous is not None and None in values:
+        if live-{previous}:
+            if prefer in list(SIDES[:len(values)]) and values[SIDES.index(prefer)] is not None:
+                return values[SIDES.index(prefer)],False,False
+            return None,True,False
+        return None,False,True
+    chosen,conflict=select(values,previous,prefer)
+    return chosen,conflict,False
+
 def execute(manager,job,stores,resolution=None):
     import unified_sync as u
     peers=endpoints(job);n=len(peers)
     opts=protection.settings(job);patterns=opts.get('exclude',[])
-    if n<3 or n>6 or len(stores)!=n or not job['directory'] or job['mirror']:
-        stream.fail('多端同步组仅支持3至6个目录，暂不传播删除')
+    if n<3 or n>6 or len(stores)!=n or not job['directory']:
+        stream.fail('多端同步组仅支持3至6个目录')
     stop=job.get('_stop',manager.console.stop.is_set)
     old=job.get('baseline',{})
     for values in old.values():
         if not isinstance(values,list) or len(values)!=n or len(set(values))!=1:
             stream.fail('多端基线格式不一致，请重新创建任务')
     indexes=job.get('group_indexes',[])
-    full=job.get('_force_full',False) or __import__('time').time()-job.get('last_full',0)>=opts['full_seconds']
+    events=job.get('_events',[])
+    full=job.get('_force_full',False) or __import__('time').time()-job.get('last_full',0)>=opts['full_seconds'] or any(rel is None for _,rel in events)
+    dirty={rel for _,rel in events if rel is not None}
     scans=[]
     for i,(storage,ep) in enumerate(zip(stores,peers)):
         if opts.get('block_delta') and storage.kind=='server':storage._sync_remote_hash=True
         stream.report(job,'正在扫描 '+SIDES[i].upper()+' 端')
         cache=indexes[i] if i<len(indexes) else {}
-        scans.append(stream.snapshot(storage,ep['path'],True,True,cache,full,patterns,opts.get('stable_seconds',2),stop))
+        scans.append(stream.snapshot(storage,ep['path'],True,True,cache,full,patterns,opts.get('stable_seconds',2),stop,dirty))
     if not any(x[4] for x in scans):stream.fail('所有同步根目录均不存在')
     if (old or job.get('dir_baseline')) and not all(x[4] for x in scans):
         stream.fail('多端同步根目录消失，已停止保护数据')
     files=[x[0] for x in scans];dirs=set().union(*(x[1] for x in scans));deferred=set().union(*(x[3] for x in scans))
     sync_safety.validate_names([(set(x[0])|x[3],x[1]) for x in scans])
     baseline=dict(old);job['_partial_baseline']=baseline
-    conflicts=[];changed=0;errors=[]
-    for rel in sorted(set(old).union(*files,deferred)):
+    conflicts=[];changed=0;errors=[];deletions=[];candidates=[]
+    paths=sorted(set(old).union(*files,deferred))
+    if len(paths)>stream.MAX_ENTRIES:stream.fail('多端基线与删除标记超过100000项，请拆分任务')
+    for rel in paths:
+        if rel in deferred or stream.excluded(rel,patterns):continue
+        values=[f.get(rel) for f in files]
+        _,_,delete=decision(values,old.get(rel),job['mirror'],resolution)
+        if not delete:continue
+        deletions.append((rel,values))
+        for i,h in enumerate(values):
+            if h is None:continue
+            e=stream.entry(stores[i],u.join(peers[i]['path'],rel))
+            if not e or e['directory']:stream.fail('删除计划已变化，请重新扫描')
+            candidates.append(dict(side=SIDES[i],path=rel,kind='file',digest=h,size=e.get('size') if type(e.get('size')) is int else 0))
+    totals={SIDES[i]:sum(v[i] is not None for v in old.values()) for i in range(n)}
+    empty=sync_safety.empty_sides(old,[set(x[0])|x[3] for x in scans],[10 if st.kind=='local' else 1 for st in stores]) if job['mirror'] else []
+    protection.check_deletions(job,candidates,totals,extra=['原有文件全部消失（'+','.join(empty)+'端）'] if empty else [])
+    for rel in paths:
         if stop():stream.fail('服务正在停止')
         if stream.excluded(rel,patterns):baseline.pop(rel,None);continue
         if rel in deferred:continue
         values=[f.get(rel) for f in files]
         previous=old.get(rel,[None])[0]
-        chosen,conflict=select(values,previous,resolution)
+        chosen,conflict,delete=decision(values,old.get(rel),job['mirror'],resolution)
+        if delete:continue
         if conflict or len(set(x for x in values if x is not None)-{previous})>1:
             # Before any explicit conflict resolution, keep every existing peer copy.
             if opts['conflict_copy']:
@@ -68,7 +106,8 @@ def execute(manager,job,stores,resolution=None):
             if conflict:
                 conflicts.append(rel);continue
         if chosen is None:
-            baseline.pop(rel,None);continue
+            if rel not in old or old[rel][0] is not None:baseline.pop(rel,None)
+            continue
         source=values.index(chosen);failed=False
         for i,h in enumerate(values):
             if h==chosen:continue
@@ -88,6 +127,31 @@ def execute(manager,job,stores,resolution=None):
             baseline[rel]=[chosen]*n
             if any(h!=chosen for h in values):stream.checkpoint(job,rel,[chosen]*n)
     if errors:stream.fail(str(len(errors))+' 个多端传输失败：'+errors[0][0]+' · '+errors[0][1])
+    # Copies must finish before deletions. Every surviving original is archived first.
+    # A partial deletion leaves the old common baseline, so the next run rechecks it.
+    for rel,values in deletions:
+        if stop():stream.fail('同步已停止')
+        sync_safety.check_roots(job,stores,peers)
+        for i,h in enumerate(values):
+            stream.expected(stores[i],u.join(peers[i]['path'],rel),h,stop)
+        for i,h in enumerate(values):
+            if h is None:continue
+            protected={**job,SIDES[i]:peers[i],'sync_options':{**job.get('sync_options',{}),'recycle':True}}
+            protection.archive(manager.console.data,protected,SIDES[i],rel,'delete',stores[i],u.join(peers[i]['path'],rel),h,stop,stream.stream)
+        for i,h in enumerate(values):
+            if h is None:continue
+            label=SIDES[i].upper()+':'+rel
+            stream.queue_event(job,label,'running',operation='delete-'+SIDES[i])
+            try:
+                for k,other in enumerate(values):
+                    stream.expected(stores[k],u.join(peers[k]['path'],rel),other,stop)
+                stream.remove(stores[i],u.join(peers[i]['path'],rel),h,stop)
+                values[i]=None;changed+=1
+                stream.queue_event(job,label,'success',operation='delete-'+SIDES[i])
+            except Exception as exc:
+                stream.queue_event(job,label,'error',core.safe_error(exc),operation='delete-'+SIDES[i]);raise
+        baseline[rel]=[None]*n
+        stream.checkpoint(job,rel,[None]*n)
     for rel in sorted(dirs,key=lambda x:(x.count('/'),x)):
         if stop():stream.fail('同步已停止')
         if stream.excluded(rel,patterns):continue

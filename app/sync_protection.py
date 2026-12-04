@@ -27,12 +27,12 @@ def capabilities(mode,protocols,directory,mirror,scheduled):
     native=('local','sftp')
     destinations=[target] if mode=='oneway' else protocols
     watched=[source] if mode=='oneway' else protocols
-    return dict(group=group,remote_watch=not group and not scheduled and 'sftp' in watched,
+    return dict(group=group,remote_watch=not scheduled and 'sftp' in watched,
                 resume='sftp' in destinations,block_delta='sftp' in destinations or (source=='sftp' and target=='local'),
                 permissions=(source in native and target in native) if mode=='oneway' else sum(p in native for p in protocols)>=2,
                 file_workers=not group and all(p in native for p in protocols),
                 detect_moves=not group and directory and mirror and any(p in native for p in destinations),
-                hooks=not group and source=='sftp',recycle=not group and mirror,
+                hooks=not group and source=='sftp',recycle=mirror,
                 upload_kib=any(p!='github' for p in destinations))
 
 
@@ -162,7 +162,7 @@ def archive(data,job,side,rel,reason,storage,path,digest,stop,stream):
 def check_deletions(job,candidates,totals,extra=()):
     if not candidates:return
     opts=settings(job);count=len(candidates);size=sum(c['size'] for c in candidates)
-    counts={x:sum(c['side']==x for c in candidates) for x in ('a','b')}
+    counts={x:sum(c['side']==x for c in candidates) for x in totals}
     reasons=list(extra)
     if opts['delete_count'] and count>opts['delete_count']:reasons.append('数量')
     if opts['delete_percent'] and any(counts[x]>=10 and counts[x]*100>max(1,totals[x])*opts['delete_percent'] for x in counts):reasons.append('比例')
@@ -170,5 +170,5 @@ def check_deletions(job,candidates,totals,extra=()):
     if not reasons:return
     token=hashlib.sha256(json.dumps(sorted(candidates,key=lambda x:(x['side'],x['path'],x['kind'])),sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     if job.get('_delete_approval')==token:return
-    job['_blocked_delete']={'token':token,'count':count,'bytes':size,'a':counts['a'],'b':counts['b'],'reasons':reasons,'items':candidates}
+    job['_blocked_delete']={'token':token,'count':count,'bytes':size,'a':counts.get('a',0),'b':counts.get('b',0),'sides':counts,'reasons':reasons,'items':candidates}
     raise core.SyncError('批量删除保护：预计删除 '+str(count)+' 项，超过'+ '、'.join(reasons)+'阈值，请核对后确认')

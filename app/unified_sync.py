@@ -633,7 +633,8 @@ class Manager:
             peers=obj.get('extra_peers',[])
             if not isinstance(peers,list) or len(peers)>4:err('最多6个同步端')
             if peers:
-                if mode!='twoway' or not directory or result['mirror']:err('多端同步仅支持文件夹，暂不传播删除')
+                if mode!='twoway' or not directory:err('多端同步仅支持文件夹')
+                if result['mirror']:result['sync_options']['recycle']=True
                 if initial!='safe' or result['sync_options']['conflict_policy']!='manual' or not result['sync_options']['conflict_copy']:err('多端同步必须手动解决冲突并启用冲突副本')
                 if any(result['sync_options'][k].strip() for k in ('before_command','after_command','failure_command')):err('多端同步暂不支持 SSH 钩子')
                 result['extra_peers']=[self.endpoint(e) for e in peers]
@@ -664,8 +665,7 @@ class Manager:
         if j['mode']!='archive':
             watches={getattr(w,'side',''):w.ready and w.thread.is_alive() for w in self.watchers.get(j['id'],[])}
             reasons={getattr(w,'side',''):getattr(w,'error','') for w in self.watchers.get(j['id'],[])}
-            result['watch_status']={side:('实时监听' if watches.get(side) else reasons.get(side) or '未监听 / 轮询或计划') for side in ('a','b') if side=='a' or j['mode']=='twoway'}
-        if j.get('extra_peers'):result['watch_status']={side:'多端增量轮询' for side in sync_group.SIDES[:2+len(j['extra_peers'])]}
+            result['watch_status']={side:('实时监听' if watches.get(side) else reasons.get(side) or '未监听 / 轮询或计划') for side in sync_group.SIDES[:len(sync_group.endpoints(j))] if side=='a' or j['mode']=='twoway'}
         return result
 
     def persist_restores(self):
@@ -755,12 +755,13 @@ class Manager:
 
     def watch_tools(self,obj):
         ident=obj.get('id');side=obj.get('side')
-        if not isinstance(ident,str) or side not in ('a','b'):err('请选择监听端')
+        if not isinstance(ident,str) or side not in sync_group.SIDES:err('请选择监听端')
         with self.lock:
             j=self.jobs.get(ident)
             if not j or j['mode']=='archive':err('找不到同步任务')
-            if j.get('extra_peers') or (j['mode']=='oneway' and side=='b'):err('当前同步端不使用 SSH 实时监听')
-            ep=copy.deepcopy(j[side])
+            peers=sync_group.endpoints(j)
+            if side not in sync_group.SIDES[:len(peers)] or (j['mode']=='oneway' and side!='a'):err('当前同步端不使用 SSH 实时监听')
+            ep=copy.deepcopy(peers[sync_group.SIDES.index(side)])
             if obj['action']=='watch_install' and (j['enabled'] or ident in self.busy or ident in self.queued):err('安装前请暂停任务并等待执行结束')
         if ep['service']!='server' or sm.saved(self.console,ep,'server').get('protocol')!='sftp':err('远程监听组件仅支持 SFTP/SSH')
         with self.open(ep) as storage:
@@ -1109,7 +1110,7 @@ class Manager:
                 if len(pending)>1000:pending.clear();pending.add((side,None))
                 self.wake.set()
     def monitor(self,ident,j):
-        if not j['enabled'] or j['mode']=='archive' or j.get('extra_peers'):
+        if not j['enabled'] or j['mode']=='archive':
             self.drop_watch(ident);return
         now=time.monotonic()
         existing=self.watchers.get(ident)
@@ -1118,9 +1119,8 @@ class Manager:
         self.watch_retry[ident]=now+30
         for w in self.watchers.pop(ident,[]):w.close()
         ws=[]
-        for side in ('a','b'):
-            if side=='b' and j['mode']=='oneway':continue
-            ep=j[side]
+        for side,ep in zip(sync_group.SIDES,sync_group.endpoints(j)):
+            if side!='a' and j['mode']=='oneway':continue
             if ep['service']=='server' and j.get('sync_options',{}).get('remote_watch',True):
                 try:
                     cfg=sm.saved(self.console,ep,'server')
@@ -1199,9 +1199,9 @@ class Manager:
                             else:self.monitor(ident,j)
                             if not plan and j['enabled'] and j['mode']!='archive' and not self.failures.get(ident):
                                 self.next[ident]=min(self.next.get(ident,0),now+self.delay(ident,j))
-                            remote=any(j[x]['service']!='local' for x in ('a','b'))
+                            remote=any(ep['service']!='local' for ep in sync_group.endpoints(j))
                             watch_ready=any(w.ready for w in self.watchers.get(ident,[]))
-                            gap=120 if any(j[x]['service']=='github' for x in ('a','b')) else 2 if watch_ready or not remote else 30
+                            gap=120 if any(ep['service']=='github' for ep in sync_group.endpoints(j)) else 2 if watch_ready or not remote else 30
                             due=self.events.get(ident,float('inf'))<=now and not self.failures.get(ident) and now>=self.last_run.get(ident,-1e9)+gap
                             if ident in self.queued or (j['enabled'] and ((plan is not None and now>=planned_due and now>=self.next.get(ident,0)) or (plan is None and j['mode']!='archive' and (now>=self.next.get(ident,0) or due)))):
                                 peers=[entry[1] for entry in active.values()]+[item[1] for item in batch]

@@ -405,6 +405,35 @@ class StreamSyncTests(unittest.TestCase):
         with self.assertRaises(Exception):execute()
         self.assertTrue(self.a.locate('src/x').exists())
 
+    def test_group_delete_tombstone_and_modify_conflict(self):
+        import sync_group as g
+        c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')
+        job={**self.job,'extra_peers':[{'path':'third'}],'baseline':{}}
+        stores=[self.a,self.b,c]
+        def execute(prefer=None):
+            baseline,conflicts,_,_=g.execute(self.manager,job,stores,prefer)
+            job.update(baseline=baseline,conflicts=conflicts)
+            return conflicts
+        self.a.locate('src/x').write_text('old')
+        execute()
+        self.a.locate('src/x').unlink()
+        c.locate('third/x').write_text('changed')
+        job['_force_full']=True
+        self.assertEqual(execute(),['x'])
+        self.assertEqual(self.b.locate('dst/x').read_text(),'old')
+        execute('c')
+        self.assertEqual(self.a.locate('src/x').read_text(),'changed')
+        self.a.locate('src/x').unlink()
+        self.assertEqual(execute(),[])
+        self.assertFalse(self.b.locate('dst/x').exists())
+        self.assertFalse(c.locate('third/x').exists())
+        self.assertEqual(job['baseline']['x'],[None,None,None])
+        c.locate('third/x').write_text('stale')
+        self.assertEqual(execute(),['x'])
+        self.assertFalse(self.a.locate('src/x').exists())
+        execute('c')
+        self.assertEqual(self.a.locate('src/x').read_text(),'stale')
+
     def test_group_resolution_only_resolves_real_conflict(self):
         import sync_group as g
         self.assertEqual(g.select(['old','new','old'],'old','a'),('new',False))
@@ -419,7 +448,7 @@ class StreamSyncTests(unittest.TestCase):
             ('oneway',['local','sftp'],True,True,False,dict(remote_watch=False,resume=True,block_delta=True,hooks=False,detect_moves=True)),
             ('twoway',['ftp','webdav'],True,True,False,dict(remote_watch=False,resume=False,block_delta=False,file_workers=False,detect_moves=False)),
             ('twoway',['sftp','sftp'],False,True,True,dict(remote_watch=False,resume=True,detect_moves=False,hooks=True)),
-            ('twoway',['sftp','local','sftp'],True,False,False,dict(group=True,remote_watch=False,resume=True,block_delta=True,file_workers=False,hooks=False,recycle=False)),
+            ('twoway',['sftp','local','sftp'],True,False,False,dict(group=True,remote_watch=True,resume=True,block_delta=True,file_workers=False,hooks=False,recycle=False)),
             ('oneway',['local','github'],True,False,False,dict(upload_kib=False,block_delta=False)),
         ]
         for mode,protocols,directory,mirror,scheduled,expected in cases:

@@ -85,7 +85,7 @@ assert.equal(c.resume,false);
 assert.equal(c.delta,true);
 c=syncCapabilities('twoway',['sftp','local','sftp'],true,false,false);
 assert.equal(c.group,true);
-assert.equal(c.remoteWatch,false);
+assert.equal(c.remoteWatch,true);
 assert.equal(c.workers,false);
 assert.equal(c.hooks,false);
 c=syncCapabilities('twoway',['sftp','sftp'],true,true,true);

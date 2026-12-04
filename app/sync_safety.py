@@ -45,9 +45,9 @@ def check_roots(job,stores,peers):
             raise core.SyncError('存储挂载或根目录标识变化，已停止同步，请核对后重新建立任务')
     return actual
 
-def empty_sides(old,files):
+def empty_sides(old,files,minimums=None):
     out=[]
     for i,scan in enumerate(files):
         before=sum(1 for v in old.values() if len(v)>i and v[i] is not None)
-        if before>=10 and not scan:out.append(chr(65+i))
+        if before>=(minimums[i] if minimums else 10) and not scan:out.append(chr(65+i))
     return out
