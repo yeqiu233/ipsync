@@ -93,7 +93,6 @@ try:
         page.evaluate("document.getElementById('filesView').hidden=false; fmCreateWindow()")
         page.wait_for_function("!!document.querySelector('.fmWindow')")
         page.wait_for_function("window.fmState && !window.fmState.busy")
-        page.locator("#fmStorageToggle").click()
         page.locator("#fmConnectionTypes button").first.wait_for()
         page.locator("#fmConnectionPickerToggle").click()
         assert page.locator("#fmConnectionPickerMenu").is_visible()
