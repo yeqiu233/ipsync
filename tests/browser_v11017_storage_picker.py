@@ -130,6 +130,6 @@ try:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         assert not errors, errors
         browser.close()
-        print("PASS: service filters, search, recent connections, favorites, GitHub and server selection, connection management route, mobile overflow")
+        print("PASS: service filters, search, recent connections, favorites, GitHub and server selection, connection management entry, mobile overflow")
 finally:
     case.doCleanups()
