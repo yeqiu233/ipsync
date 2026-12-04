@@ -1308,6 +1308,13 @@ class Manager:
                 draft['_checkpoint']=lambda path,value:self.journal.checkpoint(picked,run,path,value)
                 draft['_register_stage']=lambda path,st:self.journal.register_stage(picked,path,st)
                 draft['_forget_stage']=self.journal.forget_stage
+                if draft['_recoverable']:
+                    recovery_lock=threading.Lock();recovery_disabled=False
+                    def disable_recovery():
+                        nonlocal recovery_disabled
+                        with recovery_lock:
+                            if not recovery_disabled:self.journal.disable_recovery(picked,run);recovery_disabled=True
+                    draft['_disable_recovery']=disable_recovery
                 with self.lock:
                     self.sync_queues[picked]={}
                 last={};progress_lock=threading.Lock()

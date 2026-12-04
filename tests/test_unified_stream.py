@@ -348,6 +348,16 @@ class StreamSyncTests(unittest.TestCase):
         self.assertIn('a',self.job['_partial_baseline'])
         self.assertNotIn('b',self.job['_partial_baseline'])
 
+    def test_small_file_batches_preserve_direction_and_size(self):
+        items=[(str(i),'a','h',None) for i in range(10)]+[('b','b','h',None),('large','a','h',None)]
+        ia={str(i):[['stat',12,1],'h'] for i in range(10)}
+        ia['large']=[['stat',2*1024*1024,1],'h']
+        batches=s.transfer_batches(items,ia,{'b':[['stat',8,1],'h']})
+        self.assertEqual(sum(map(len,batches)),12)
+        self.assertIn(8,list(map(len,batches)))
+        self.assertTrue(all(len({item[1] for item in batch})==1 for batch in batches))
+        self.assertIn([('large','a','h',None)],batches)
+
     def test_parallel_new_files(self):
         self.job['sync_options']['file_workers']=3
         for i in range(12):

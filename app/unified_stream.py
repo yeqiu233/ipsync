@@ -321,6 +321,8 @@ def before_write(job,stop):
     if stop():fail('同步已暂停或服务正在停止')
     guard=job.get('_guard')
     if guard:guard()
+    disable=job.get('_disable_recovery')
+    if disable:disable()
 
 def direct_command(source,target,p,tmp):
     import shlex
@@ -351,7 +353,11 @@ def direct_copy(source,p,target,q,h,previous,job,stop):
     tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+secrets.token_hex(16)+'.direct')
     command=direct_command(sr,tr,p,tmp)
     if command is None:return False
-    if not sync_delta.available(sr) or not sync_delta.available(tr):return False
+    try:
+        if not sync_delta.available(sr) or not sync_delta.available(tr):return False
+    except Exception:
+        if stop():raise
+        return False
     expected(source,p,h,stop);expected(target,q,previous,stop)
     if entry(target,tmp):fail('直连暂存名称冲突')
     published=False
@@ -540,6 +546,7 @@ def retry_copy(source,p,target,q,h,previous,job,stop):
                 for storage in (source,target):
                     if storage.kind!='local':backup.reconnect(storage)
             if attempt:
+                before_write(job,stop)
                 expected(source,p,h,stop)
                 actual=current(target,q,stop)
                 if actual==h:return
@@ -656,6 +663,20 @@ def targeted(manager,j,a,b):
     j['index_a']=ia;j['index_b']=ib;j['_deferred']=deferred
     return baseline,sorted(conflicts),changed,'文件事件同步完成'+('；'+str(deferred)+' 个文件等待稳定' if deferred else '')
 
+def transfer_batches(items,ia,ib,limit=8):
+    buckets={'a':[],'b':[]};out=[]
+    for item in items:
+        rel,side,_,_=item
+        rec=(ia if side=='a' else ib).get(rel)
+        key=rec[0] if isinstance(rec,list) and len(rec)==2 else None
+        small=isinstance(key,list) and len(key)>=3 and key[0]=='stat' and type(key[1]) is int and key[1]<=1024*1024
+        if not small:
+            out.append([item]);continue
+        bucket=buckets[side];bucket.append(item)
+        if len(bucket)>=limit:out.append(bucket[:]);bucket.clear()
+    out.extend(bucket for bucket in buckets.values() if bucket)
+    return out
+
 def execute(manager,j,a,b,resolution):
     import unified_sync as u
     if j.get('sync_options',{}).get('block_delta',False) or j.get('sync_options',{}).get('direct_transfer',False):
@@ -741,34 +762,44 @@ def execute(manager,j,a,b,resolution):
     errors=[]
     if parallel:
         for rel,side,h,previous in parallel:queue_event(j,rel,'waiting',operation=side)
-        def transfer(item):
-            rel,side,h,previous=item
+        def transfer(batch):
+            side=batch[0][1]
             source,target,sroot,troot=(a,b,ap,bp) if side=='a' else (b,a,bp,ap)
-            queue_event(j,rel,'running',operation=side)
+            results=[]
             try:
                 with contextlib.ExitStack() as stack:
                     if source.kind!='local':source=stack.enter_context(manager.open(j[side],True))
                     if target.kind!='local':target=stack.enter_context(manager.open(j['b' if side=='a' else 'a'],True))
-                    retry_copy(source,u.join(sroot,rel),target,u.join(troot,rel),h,previous,j,stop)
-                return rel,side,h,None
-            except Exception as exc:return rel,side,h,core.safe_error(exc)
-        # Batch submission bounds executor memory even for large directories.
+                    for rel,side,h,previous in batch:
+                        queue_event(j,rel,'running',operation=side)
+                        try:
+                            retry_copy(source,u.join(sroot,rel),target,u.join(troot,rel),h,previous,j,stop)
+                            checkpoint(j,rel,[h,h])
+                            results.append((rel,side,h,None))
+                        except Exception as exc:results.append((rel,side,h,core.safe_error(exc)))
+            except Exception as exc:
+                done={x[0] for x in results}
+                results.extend((rel,side,h,core.safe_error(exc)) for rel,side,h,_ in batch if rel not in done)
+            return results
+        # Small files share one worker session per direction; large files remain
+        # independent. Keep bounded batches to preserve cancellation and memory limits.
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for offset in range(0,len(parallel),workers*4):
+            for offset in range(0,len(parallel),workers*8):
                 if stop():fail('服务正在停止')
                 ready=[]
-                for item in parallel[offset:offset+workers*4]:
+                for item in parallel[offset:offset+workers*8]:
                     rel,side,h,previous=item;target,root=(b,bp) if side=='a' else (a,ap)
                     try:
                         save_protection(manager,j,a,b,rel,af.get(rel),bf.get(rel),side,old.get(rel),stop)
-                        u.ensure_directory(target,u.join(root,rel).rpartition('/')[0]);ready.append(item)
+                        before_write(j,stop);u.ensure_directory(target,u.join(root,rel).rpartition('/')[0]);ready.append(item)
                     except Exception as exc:
-                        error=core.safe_error(exc);errors.append((rel,error));moved.add(rel);queue_event(j,rel,'error',error)
-                for future in as_completed([pool.submit(transfer,x) for x in ready]):
-                    rel,side,h,error=future.result();moved.add(rel)
-                    if error:
-                        errors.append((rel,error));queue_event(j,rel,'error',error,operation=side);continue
-                    baseline[rel]=[h,h];partial[rel]=[h,h];checkpoint(j,rel,[h,h]);ia.pop(rel,None);ib.pop(rel,None);changed+=1;queue_event(j,rel,'success',operation=side)
+                        error=core.safe_error(exc);errors.append((rel,error));moved.add(rel);queue_event(j,rel,'error',error,operation=side)
+                for future in as_completed([pool.submit(transfer,x) for x in transfer_batches(ready,ia,ib)]):
+                    for rel,side,h,error in future.result():
+                        moved.add(rel)
+                        if error:
+                            errors.append((rel,error));queue_event(j,rel,'error',error,operation=side);continue
+                        baseline[rel]=[h,h];partial[rel]=[h,h];ia.pop(rel,None);ib.pop(rel,None);changed+=1;queue_event(j,rel,'success',operation=side)
     # Defer both sides of a file that is still being written.
     def order(rel):
         direction=direction_for(j,af.get(rel),bf.get(rel),old.get(rel),resolution)
@@ -840,21 +871,23 @@ def execute(manager,j,a,b,resolution):
             if j['mirror'] and before==[True,True] and (not left or mode=='twoway' and not right):
                 if left and mode=='twoway':
                     if ('a',rel) not in planned_dirs or entry(b,u.join(bp,rel)):fail('目录删除计划已变化，请重新扫描')
+                    before_write(j,stop)
                     if remove_empty(a,u.join(ap,rel)):ad.discard(rel);changed+=1
                     else:blocked.add(rel)
                 if right and not left:
                     if ('b',rel) not in planned_dirs or entry(a,u.join(ap,rel)):fail('目录删除计划已变化，请重新扫描')
+                    before_write(j,stop)
                     if remove_empty(b,u.join(bp,rel)):bd.discard(rel);changed+=1
                     else:blocked.add(rel)
         for rel in sorted(ad-bd,key=lambda x:(x.count('/'),x)):
             if stop():fail('同步已停止')
             if rel in blocked:continue
-            u.ensure_directory(b,u.join(bp,rel));bd.add(rel);changed+=1
+            before_write(j,stop);u.ensure_directory(b,u.join(bp,rel));bd.add(rel);changed+=1
         if mode=='twoway':
             for rel in sorted(bd-ad,key=lambda x:(x.count('/'),x)):
                 if stop():fail('同步已停止')
                 if rel in blocked:continue
-                u.ensure_directory(a,u.join(ap,rel));ad.add(rel);changed+=1
+                before_write(j,stop);u.ensure_directory(a,u.join(ap,rel));ad.add(rel);changed+=1
         j['dir_baseline']={rel:([True,True] if rel in blocked else [rel in ad,rel in bd]) for rel in ad|bd if not excluded(rel,patterns)}
     j['index_a']=ia;j['index_b']=ib
     if full:j['last_full']=time.time()

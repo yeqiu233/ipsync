@@ -81,6 +81,9 @@ class Journal:
         with self.db() as db:
             return bool(db.execute('SELECT 1 FROM recovery WHERE job=? AND run=?',(job,run)).fetchone()) and not db.execute('SELECT 1 FROM events WHERE job=? AND run=? LIMIT 1',(job,run)).fetchone() and not db.execute('SELECT 1 FROM checkpoints WHERE job=? AND run=? LIMIT 1',(job,run)).fetchone()
 
+    def disable_recovery(self,job,run):
+        with self.db() as db:db.execute('DELETE FROM recovery WHERE job=? AND run=?',(job,run))
+
     def begin(self,job):
         ident=job['id'];run=secrets.token_hex(16);now=time.time()
         with self.db() as db:

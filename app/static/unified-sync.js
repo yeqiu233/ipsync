@@ -411,6 +411,8 @@
    refreshSyncOptions=()=>{
     let cap=capabilities();
     gate(type,!cap.group,'directory',groupReason);
+    gate(groupDirDelete,cap.group&&mirror.checked,false,'仅多端任务开启同步删除后可用');
+    gate(offlineCopy,cap.group,false,'仅三端及以上同步组可用');
     gate({i:mirror,w:l1},true,false,groupReason);
     gate(initial,!cap.group,'safe',groupReason);
     gate(conflictPolicy,!cap.group,'manual',groupReason);

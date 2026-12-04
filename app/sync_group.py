@@ -229,7 +229,7 @@ def execute(manager,job,stores,resolution=None):
         for storage,ep in zip(stores,peers):
             path=u.join(ep['path'],rel)
             e=stream.entry(storage,path)
-            if e is None:u.ensure_directory(storage,path);changed+=1
+            if e is None:stream.before_write(job,stop);u.ensure_directory(storage,path);changed+=1
             elif not e['directory']:stream.fail('目录与文件冲突：'+rel)
     # A complete re-scan on the next round after any write avoids stale
     # cached metadata on changed peers, including coarse SFTP timestamps.
