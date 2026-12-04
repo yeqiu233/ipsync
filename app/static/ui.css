@@ -3223,3 +3223,52 @@ button.taskErrorBadge{min-height:0;line-height:inherit;box-shadow:none;cursor:po
 .outputHeaderActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;min-width:0}
 .outputLayoutV122 .outputFieldRow input[list]{text-overflow:ellipsis}
 .qualityTableMap td input{margin-top:5px;min-width:0;width:100%}
+
+/* V1.13.82 · compact storage type tabs and searchable connection picker. */
+#fmStorageHost .fmStoragePanel{display:block;padding:8px 10px}
+#fmStorageHost .fmStorageConnections{display:block;min-width:0}
+#fmStorageHost [data-fm-id="fmConnections"]{display:flex;align-items:center;gap:12px;flex-wrap:wrap;overflow:visible;max-width:100%;padding:2px 0}
+#fmStorageHost .fmConnectionTypes{display:flex;align-items:center;gap:6px;flex:none;min-width:0}
+#fmStorageHost .fmConnectionType{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:31px;padding:5px 10px;border:1px solid var(--line);border-radius:7px;background:var(--surface2);color:var(--text);font-size:calc(12px * var(--system-font-scale,1));white-space:nowrap}
+#fmStorageHost .fmConnectionType.active{background:var(--soft);border-color:var(--accent);color:var(--accent);font-weight:650}
+#fmStorageHost .fmConnectionType small{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:10px;background:var(--surface);color:var(--muted);font-size:10px}
+#fmStorageHost .fmConnectionCurrent{display:flex;align-items:center;gap:6px;min-width:0;flex:0 1 auto;color:var(--muted);font-size:calc(12px * var(--system-font-scale,1))}
+#fmStorageHost .fmConnectionCurrent strong{display:block;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);font-weight:600}
+#fmStorageHost .fmConnectionPicker{position:relative;flex:none}
+#fmStorageHost .fmConnectionPickerToggle{display:inline-flex;align-items:center;gap:10px;min-height:32px;padding:5px 11px;white-space:nowrap}
+#fmStorageHost .fmConnectionPickerToggle span:last-child{color:var(--muted)}
+#fmStorageHost .fmConnectionPickerMenu{position:absolute;top:calc(100% + 7px);left:0;z-index:120;display:flex;flex-direction:column;width:min(360px,calc(100vw - 24px));max-height:min(440px,72vh);overflow:hidden;border:1px solid var(--line);border-radius:11px;background:var(--surface);box-shadow:0 16px 42px #101b3530}
+#fmStorageHost .fmConnectionPickerMenu[hidden]{display:none!important}
+#fmStorageHost .fmConnectionSearchRow{display:flex;flex-direction:column;gap:5px;padding:10px 11px;border-bottom:1px solid var(--line);font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+#fmStorageHost .fmConnectionSearchRow input{width:100%;min-width:0;min-height:34px}
+#fmStorageHost .fmConnectionSections{min-height:0;overflow:auto;padding:5px 8px}
+#fmStorageHost .fmConnectionSection{padding:4px 0 7px}
+#fmStorageHost .fmConnectionSection+.fmConnectionSection{border-top:1px solid var(--line)}
+#fmStorageHost .fmConnectionSectionTitle{margin:0;padding:5px 4px;color:var(--muted);font-size:calc(11px * var(--system-font-scale,1));font-weight:650}
+#fmStorageHost .fmConnectionOption{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:5px;align-items:center}
+#fmStorageHost .fmConnectionPick{display:flex;align-items:center;gap:9px;min-width:0;width:100%;min-height:36px;padding:6px 8px;text-align:left;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text)}
+#fmStorageHost .fmConnectionPick:hover,#fmStorageHost .fmConnectionPick[aria-pressed=true]{background:var(--soft);border-color:var(--line);color:var(--accent)}
+#fmStorageHost .fmConnectionPick svg{width:16px;height:16px;flex:none;color:var(--muted)}
+#fmStorageHost .fmConnectionPick>span:not(.fmConnectionSelectedBadge){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fmStorageHost .fmConnectionSelectedBadge{margin-left:auto;flex:none;padding:2px 6px;border-radius:10px;background:var(--soft);font-size:10px;color:var(--accent)}
+#fmStorageHost .fmConnectionFavorite{min-height:30px;padding:3px 6px;border:0;background:transparent;color:var(--muted);font-size:18px}
+#fmStorageHost .fmConnectionFavorite[aria-pressed=true]{color:#d49a24}
+#fmStorageHost .fmConnectionEmpty{margin:0;padding:13px 8px;color:var(--muted);font-size:calc(12px * var(--system-font-scale,1))}
+#fmStorageHost .fmManageConnections{min-height:31px;padding:5px 10px;white-space:nowrap}
+#fmStorageHost .fmInlineGithub{display:flex;align-items:center;gap:8px;margin:7px 0 0}
+#fmStorageHost .fmInlineGithub label{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+#fmStorageHost .fmInlineGithub select{height:30px;min-height:30px;min-width:74px;max-width:240px;width:auto;padding:3px 7px;font-size:calc(12px * var(--system-font-scale,1))}
+@media(max-width:680px){
+ #fmStorageHost .fmStoragePanel{padding:6px}
+ #fmStorageHost [data-fm-id="fmConnections"]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+ #fmStorageHost .fmConnectionTypes{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ #fmStorageHost .fmConnectionType{min-width:0;padding:5px 6px}
+ #fmStorageHost .fmConnectionCurrent{min-width:0;overflow:hidden}
+ #fmStorageHost .fmConnectionCurrent strong{max-width:100%;font-size:11px}
+ #fmStorageHost .fmConnectionPicker{min-width:0}
+ #fmStorageHost .fmConnectionPickerToggle{width:100%;justify-content:space-between;padding:5px 8px}
+ #fmStorageHost .fmConnectionPickerMenu{left:0;right:auto;width:min(360px,calc(100vw - 24px))}
+ #fmStorageHost .fmManageConnections{grid-column:1/-1;width:100%}
+ #fmStorageHost .fmInlineGithub{flex-wrap:wrap}
+ #fmStorageHost .fmInlineGithub select{max-width:150px}
+}

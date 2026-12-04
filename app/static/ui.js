@@ -3012,13 +3012,28 @@ function fmStoredConnection(connections,saved){
  const connection=(connections?.[saved.service]||[]).find(c=>String(c.id)===String(saved.profile_id));
  return connection?{service:saved.service,connection,preferred:saved}:null;
 }
+const fmServiceLabels={webdav:'WebDAV',github:'GitHub',server:'服务器'};
+const fmConnectionPrefsKey='ipsync.fmConnectionPicker.v1';
+function fmReadConnectionPrefs(){
+ try{
+  const value=JSON.parse(localStorage.getItem(fmConnectionPrefsKey)||'{}');
+  const valid=x=>x&&['webdav','github','server'].includes(x.service)&&typeof x.id==='string'&&x.id.length<=64;
+  return {favorites:Array.isArray(value.favorites)?value.favorites.filter(valid).slice(0,150):[],recent:Array.isArray(value.recent)?value.recent.filter(valid).slice(0,12):[]};
+ }catch(_){return {favorites:[],recent:[]};}
+}
+function fmWriteConnectionPrefs(value){try{localStorage.setItem(fmConnectionPrefsKey,JSON.stringify({favorites:value.favorites.slice(0,150),recent:value.recent.slice(0,12)}));}catch(_){}}
+function fmRememberConnection(service,connection){
+ const prefs=fmReadConnectionPrefs(),item={service,id:String(connection.id)};
+ prefs.recent=[item,...prefs.recent.filter(x=>x.service!==service||x.id!==item.id)].slice(0,12);
+ fmWriteConnectionPrefs(prefs);
+}
 function createFileController(root,updateCaption,ssh=null){
   const storagePanel=root.querySelector('.fmStoragePanel');
   const $=id=>root.querySelector('[data-fm-id="'+id+'"]')||storagePanel.querySelector('[data-fm-id="'+id+'"]');
   const on=(id,fn)=>$(id).addEventListener('click',()=>Promise.resolve().then(fn).catch(fail));
   for(const [id,k,label] of [['fmBack','back','后退'],['fmForward','forward','前进'],['fmUp','home','返回根目录'],['fmReload','refresh','刷新目录']])fmNavIcon($(id),k,label);
 // V1.9.0 standalone remote file workspace. Never sends unsaved credentials or connection URLs.
-const fmState={connections:null,scope:null,folder:'',entries:[],selected:new Set(),busy:false,ready:false,sort:'name',asc:true,history:[''],index:0,cap:0,warning:'',last:'',searchResults:null,searchTerm:'',searchWarning:'',searchStop:false};
+const fmState={connections:null,scope:null,connectionService:'webdav',folder:'',entries:[],selected:new Set(),busy:false,ready:false,sort:'name',asc:true,history:[''],index:0,cap:0,warning:'',last:'',searchResults:null,searchTerm:'',searchWarning:'',searchStop:false};
 const fmCall=(action,scope,extra={})=>api('/api/storage/files',{action,...scope,...extra});
 const fmEditSupported=p=>extText(p)||extOffice(p)||extLegacyOffice(p)||extPreview(p);
 const fmFormatSize=n=>Number.isFinite(n)?n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB':'—';
@@ -3028,7 +3043,7 @@ function fmVisible(){const term=fmState.searchResults!==null?'':$('fmSearchScope
 function fmChosen(){return (fmState.searchResults??fmState.entries).filter(e=>fmState.selected.has(e.path));}
 function fmAddSelectedAudio(){const chosen=fmChosen(),ordered=fmVisible().filter(e=>fmState.selected.has(e.path)),seen=new Set(ordered.map(e=>e.path));return fmQueueAudio([...ordered,...chosen.filter(e=>!seen.has(e.path))],{...fmState.scope});}
 function fmDeleteTargets(selected){return selected.filter(e=>!selected.some(p=>p.directory&&p.path!==e.path&&e.path.startsWith(p.path+'/')));}
-function fmButtons(){updateCaption();const s=fmState,disabled=s.busy||!s.ready,searching=s.searchResults!==null,chosen=fmChosen(),one=chosen.length===1,file=one&&!chosen[0].directory;for(const id of ['fmUpload','fmNewFile','fmNewFolder'])$(id).disabled=disabled||searching;for(const id of ['fmDownload','fmShare','fmRename'])$(id).disabled=disabled||!one;for(const id of ['fmCopy','fmMove'])$(id).disabled=disabled||!chosen.length;const paste=$('fmPaste');paste.dataset.pasteReady=disabled||searching?'0':'1';paste.disabled=disabled||searching||!fmClipboard;$('fmEdit').disabled=disabled||!file||!fmEditSupported(chosen[0].name);$('fmOpenWith').disabled=disabled||!file;$('fmQueueAudio').disabled=disabled||!chosen.some(e=>!e.directory&&fmMediaKind(e.name)==='audio');$('fmDelete').disabled=disabled||!fmDeleteTargets(chosen).length;$('fmDelete').title=chosen.some(e=>e.directory)?'删除所选文件及文件夹（含子项）':'删除所选文件';$('fmReload').disabled=s.busy||!s.scope||!s.scope.service||s.scope.service==='github'&&!s.scope.branch;$('fmUp').disabled=s.busy||!s.scope||!s.folder;$('fmBack').disabled=s.busy||s.index<=0;$('fmForward').disabled=s.busy||s.index>=s.history.length-1;$('fmRepo').disabled=s.busy;$('fmBranch').disabled=s.busy;$('fmSearch').disabled=disabled;$('fmSearchScope').disabled=disabled;$('fmSearchRun').disabled=disabled;$('fmSearchClear').hidden=!searching&&!s.busy;$('fmSearchClear').textContent=s.busy?'停止':'×';$('fmSelectAll').disabled=disabled||!fmVisible().length;for(const b of $('fmConnections').querySelectorAll('button'))b.disabled=s.busy;for(const b of $('fmBreadcrumb').querySelectorAll('button'))b.disabled=disabled;}
+function fmButtons(){updateCaption();const s=fmState,disabled=s.busy||!s.ready,searching=s.searchResults!==null,chosen=fmChosen(),one=chosen.length===1,file=one&&!chosen[0].directory;for(const id of ['fmUpload','fmNewFile','fmNewFolder'])$(id).disabled=disabled||searching;for(const id of ['fmDownload','fmShare','fmRename'])$(id).disabled=disabled||!one;for(const id of ['fmCopy','fmMove'])$(id).disabled=disabled||!chosen.length;const paste=$('fmPaste');paste.dataset.pasteReady=disabled||searching?'0':'1';paste.disabled=disabled||searching||!fmClipboard;$('fmEdit').disabled=disabled||!file||!fmEditSupported(chosen[0].name);$('fmOpenWith').disabled=disabled||!file;$('fmQueueAudio').disabled=disabled||!chosen.some(e=>!e.directory&&fmMediaKind(e.name)==='audio');$('fmDelete').disabled=disabled||!fmDeleteTargets(chosen).length;$('fmDelete').title=chosen.some(e=>e.directory)?'删除所选文件及文件夹（含子项）':'删除所选文件';$('fmReload').disabled=s.busy||!s.scope||!s.scope.service||s.scope.service==='github'&&!s.scope.branch;$('fmUp').disabled=s.busy||!s.scope||!s.folder;$('fmBack').disabled=s.busy||s.index<=0;$('fmForward').disabled=s.busy||s.index>=s.history.length-1;$('fmRepo').disabled=s.busy;$('fmBranch').disabled=s.busy;$('fmSearch').disabled=disabled;$('fmSearchScope').disabled=disabled;$('fmSearchRun').disabled=disabled;$('fmSearchClear').hidden=!searching&&!s.busy;$('fmSearchClear').textContent=s.busy?'停止':'×';$('fmSelectAll').disabled=disabled||!fmVisible().length;for(const b of $('fmConnections').querySelectorAll('button'))b.disabled=s.busy;$('fmConnectionSearch').disabled=s.busy;for(const b of $('fmBreadcrumb').querySelectorAll('button'))b.disabled=disabled;}
 let localDrag=null;function fmBindMoveTarget(node,folder){node.addEventListener('dragover',e=>{if(localDrag&&!fmState.busy&&fmSameScope(localDrag.scope,fmState.scope)){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='move';node.classList.add('fmDropActive');}});node.addEventListener('dragleave',e=>{if(!node.contains(e.relatedTarget))node.classList.remove('fmDropActive');});node.addEventListener('drop',e=>{node.classList.remove('fmDropActive');if(!localDrag||fmState.busy||!fmSameScope(localDrag.scope,fmState.scope))return;e.preventDefault();e.stopPropagation();const items=localDrag.items;localDrag=null;fmMoveItems(items,folder);});}
 const fmLayoutKey=ssh?'ssh.files':'fm.files.'+(root.dataset.uiLayoutSlot||'1');const fmPagerState=uiPageState(fmLayoutKey);const storedSort=uiPreference(fmLayoutKey+'.sort');if(storedSort&&['name','modified','type','size'].includes(storedSort.sort)){fmState.sort=storedSort.sort;fmState.asc=storedSort.asc!==false;}let fmPagerNode=null;function fmRenderRows(){const s=fmState,all=fmVisible(),visible=pageSlice(all,fmPagerState),body=$('fmRows');const next=listPager(all.length,fmPagerState,fmRenderRows,false);if(fmPagerNode)fmPagerNode.replaceWith(next);else root.querySelector('.fmFooter').append(next);fmPagerNode=next;body.replaceChildren();const checked=visible.filter(e=>s.selected.has(e.path)).length;$('fmSelectAll').checked=!!visible.length&&checked===visible.length;$('fmSelectAll').indeterminate=checked>0&&checked<visible.length;
   for(const item of visible){const tr=el('tr');tr.classList.toggle('fmSelected',s.selected.has(item.path));const check=el('input');check.type='checkbox';check.checked=s.selected.has(item.path);check.disabled=s.busy;check.setAttribute('aria-label','选择 '+item.name);const td=el('td');td.append(check);const nameTd=el('td'),name=button('',()=>{if(s.busy)return;if(item.directory)return fmNavigate(item.path);if(fmMediaKind(item.name))return fmMediaPreview(item,{...fmState.scope});if(fmEditSupported(item.name))return fmOpenEditor(item);return fmDownload(item);},'fmFileName');name.title=item.path;const fileLabel=el('span',item.name);if(s.searchResults!==null){const pathLabel=el('small',item.path.split('/').slice(0,-1).join('/')||'根目录','fmSearchPath');fileLabel.append(pathLabel);}name.append(fmColoredIcon(item),fileLabel);name.disabled=s.busy;nameTd.append(name);tr.append(td,nameTd,el('td',item.modified&&Number.isFinite(Date.parse(item.modified))?new Date(item.modified).toLocaleString('zh-CN',{hour12:false}):'—','muted'),el('td',fmType(item),'muted'),el('td',item.directory?'—':fmFormatSize(item.size),'fmSize'));
@@ -3125,7 +3140,79 @@ function sshTreeDraw(){if(!sshTree||sshTree.hidden||!fmState.scope)return;const 
 function sshToggleColumns(){if(!ssh)return false;if(!sshTree){sshTree=el('div',undefined,'sshDirectoryTree');const wrap=root.querySelector('.fmTableWrap'),split=el('div',undefined,'sshFileSplit');wrap.before(split);split.append(sshTree,wrap);sshTree.hidden=true;}sshTree.hidden=!sshTree.hidden;sshTree.parentElement.classList.toggle('sshColumns',!sshTree.hidden);if(!sshTree.hidden){sshTreeCache.clear();sshTreeDraw();}return !sshTree.hidden;}
 function fmCopyablePath(){const s=fmState;if(!s.scope)return '';const c=(s.connections?.[s.scope.service]||[]).find(x=>x.id===s.scope.profile_id);const base=s.scope.service==='server'?(c?.root||'/'):'/';return (base.replace(/\/+$/,'')+'/'+s.folder.replace(/^\/+/,''))||'/';}
 function fmCrumbs(){const nav=$('fmBreadcrumb');$('fmAddressInput').value=fmCopyablePath();$('fmAddressInput').hidden=true;nav.hidden=false;$('fmEditPath').disabled=!fmState.scope;$('fmCopyPath').disabled=!fmState.scope;nav.parentElement.title=fmCopyablePath();const home=button(ssh?'根目录':fmState.scope?$('fmSourceTitle').textContent:'根目录',()=>fmNavigate(''),'fmCrumb');fmBindMoveTarget(home,'');nav.replaceChildren(home);let path='';for(const part of fmState.folder.split('/').filter(Boolean)){path+=(path?'/':'')+part;const p=path;const crumb=button(part,()=>fmNavigate(p),'fmCrumb');fmBindMoveTarget(crumb,p);nav.append(el('span','›','muted'),crumb);}}
-function fmDrawConnections(){const root=$('fmConnections'),controls=$('fmGithubControls');storagePanel.append(controls);root.replaceChildren();for(const service of fmConnectionOrder){const group=el('div',undefined,'fmConnectionGroup');group.append(el('div',service==='webdav'?'WebDAV':service==='github'?'GitHub':'服务器','fmGroupTitle'));for(const c of fmState.connections?.[service]||[]){const b=button('',()=>fmSelectConnection(service,c),'fmConnection'+(fmState.scope?.service===service&&fmState.scope?.profile_id===c.id?' active':''));b.append(fileIcon(true),el('span',c.label));b.title=c.label;group.append(b);if(service==='github'&&fmState.scope?.service===service&&fmState.scope?.profile_id===c.id){group.append(controls);}}root.append(group);}fmButtons();}
+function fmConnectionKey(service,id){return service+':'+String(id);}
+function fmSetConnectionMenu(open,focus=false){
+ const menu=$('fmConnectionPickerMenu'),toggle=$('fmConnectionPickerToggle');
+ menu.hidden=!open;toggle.setAttribute('aria-expanded',String(open));
+ if(open){
+  fmRenderConnectionMenu();
+  requestAnimationFrame(()=>{
+   const box=toggle.getBoundingClientRect(),width=Math.min(360,innerWidth-24),left=Math.max(12,Math.min(box.left,innerWidth-width-12));
+   menu.style.left=(left-box.left)+'px';
+   if(focus)$('fmConnectionSearch').focus({preventScroll:true});
+  });
+ }
+}
+function fmRenderConnectionMenu(){
+ const service=fmState.connectionService||'webdav',all=fmState.connections?.[service]||[],prefs=fmReadConnectionPrefs(),byId=new Map(all.map(c=>[String(c.id),c])),query=$('fmConnectionSearch').value.trim().toLocaleLowerCase();
+ const favorites=prefs.favorites.filter(x=>x.service===service).map(x=>byId.get(x.id)).filter(Boolean);
+ const recent=prefs.recent.filter(x=>x.service===service).map(x=>byId.get(x.id)).filter(Boolean);
+ const used=new Set(),favoritesBox=$('fmConnectionFavorites'),recentBox=$('fmConnectionRecent'),allBox=$('fmConnectionList');
+ favoritesBox.replaceChildren();recentBox.replaceChildren();allBox.replaceChildren();
+ const section=(box,title,items)=>{
+  if(!items.length)return;
+  const wrap=el('section',undefined,'fmConnectionSection');wrap.append(el('h4',title,'fmConnectionSectionTitle'));
+  for(const c of items){
+   const id=String(c.id),key=fmConnectionKey(service,id),favorite=prefs.favorites.some(x=>x.service===service&&x.id===id),current=fmState.scope?.service===service&&String(fmState.scope?.profile_id)===id;
+   const row=el('div',undefined,'fmConnectionOption'),pick=button('',()=>{fmSetConnectionMenu(false);return fmSelectConnection(service,c);},'fmConnectionPick');
+   pick.append(fileIcon(true),el('span',fmConnectionLabel(c)));
+   if(current)pick.append(el('small','当前','fmConnectionSelectedBadge'));
+   pick.title=fmConnectionLabel(c);pick.setAttribute('aria-pressed',String(current));
+   const star=button(favorite?'★':'☆',()=>{},'fmConnectionFavorite');
+   star.textContent=favorite?'★':'☆';star.title=favorite?'取消收藏':'收藏连接';star.setAttribute('aria-label',(favorite?'取消收藏 ':'收藏 ')+fmConnectionLabel(c));star.setAttribute('aria-pressed',String(favorite));
+   star.addEventListener('click',e=>{
+    e.preventDefault();e.stopPropagation();
+    const next=fmReadConnectionPrefs(),exists=next.favorites.some(x=>x.service===service&&x.id===id);
+    next.favorites=exists?next.favorites.filter(x=>x.service!==service||x.id!==id):[{service,id},...next.favorites].slice(0,150);
+    fmWriteConnectionPrefs(next);fmRenderConnectionMenu();
+   });
+   row.append(pick,star);wrap.append(row);used.add(key);
+  }
+  box.append(wrap);
+ };
+ if(query){
+  const matches=all.filter(c=>fmConnectionLabel(c).toLocaleLowerCase().includes(query));
+  section(allBox,'搜索结果',matches);
+  if(!matches.length)allBox.append(el('p','没有找到匹配的连接','fmConnectionEmpty'));
+ }else{
+  section(favoritesBox,'收藏',favorites);
+  section(recentBox,'最近使用',recent.filter(c=>!used.has(fmConnectionKey(service,c.id))));
+  section(allBox,'全部连接',all.filter(c=>!used.has(fmConnectionKey(service,c.id))));
+  if(!all.length)allBox.append(el('p','此类型尚未配置连接，请点击“管理连接”添加。','fmConnectionEmpty'));
+ }
+}
+function fmDrawConnections(){
+ const types=$('fmConnectionTypes'),controls=$('fmGithubControls');
+ storagePanel.append(controls);controls.hidden=fmState.scope?.service!=='github';
+ types.replaceChildren();
+ for(const service of fmConnectionOrder){
+  const count=(fmState.connections?.[service]||[]).length,b=button('',()=>{
+   fmState.connectionService=service;fmDrawConnections();fmSetConnectionMenu(true,true);
+  },'fmConnectionType'+(fmState.connectionService===service?' active':''));
+  b.append(el('span',fmServiceLabels[service]),el('small',String(count)));
+  b.setAttribute('role','tab');b.setAttribute('aria-selected',String(fmState.connectionService===service));b.title=fmServiceLabels[service]+'连接 · '+count+' 个';
+  types.append(b);
+ }
+ const currentService=fmState.scope?.service,current=fmState.scope&&(fmState.connections?.[currentService]||[]).find(c=>String(c.id)===String(fmState.scope.profile_id));
+ $('fmConnectionCurrentName').textContent=current?fmServiceLabels[currentService]+' · '+fmConnectionLabel(current):'尚未连接';
+ $('fmConnectionCurrentName').title=current?fmServiceLabels[currentService]+' · '+fmConnectionLabel(current):'尚未连接';
+ fmRenderConnectionMenu();fmButtons();
+}
+$('fmConnectionPickerToggle').addEventListener('click',()=>fmSetConnectionMenu($('fmConnectionPickerMenu').hidden,true));
+$('fmConnectionSearch').addEventListener('input',fmRenderConnectionMenu);
+$('fmConnectionSearch').addEventListener('keydown',e=>{if(e.key==='Escape'){fmSetConnectionMenu(false);$('fmConnectionPickerToggle').focus({preventScroll:true});}});
+$('fmManageConnections').addEventListener('click',()=>{const service=fmState.connectionService||'webdav';fmSetConnectionMenu(false);view('settings',service).catch(fail);});
+document.addEventListener('pointerdown',e=>{if(!storagePanel.contains(e.target))fmSetConnectionMenu(false);},true);
 function fmSetSide(expanded,persist=true){root.classList.toggle('fmSideCollapsed',!expanded);if(persist&&!ssh)uiRemember(fmLayoutKey+'.expanded',expanded);fmSyncStoragePanel();}
 function fmClearSearch(){const s=fmState;s.searchResults=null;s.searchTerm='';s.searchWarning='';s.searchStop=false;s.selected.clear();$('fmSearch').value='';}
 function fmReset(){fmClearSearch();const s=fmState;s.ready=false;s.entries=[];s.selected.clear();s.folder='';s.history=[''];s.index=0;s.cap=0;s.warning='';s.last='';$('fmSearch').value='';$('fmLimit').textContent='';fmCrumbs();fmRenderRows();}
@@ -3135,15 +3222,17 @@ async function openStorageManager(force=false){
  if(fmState.busy||(fmState.connections&&!force))return;
  let preferred=null;
  await fmWorking(async()=>{
-  fmMessage('正在读取已保存连接…');fmState.connections=await fmCall('connections',{});fmState.scope=null;fmSetSide(ssh||uiPreference(fmLayoutKey+'.expanded',true)!==false,false);$('fmGithubControls').hidden=true;$('fmSourceTitle').textContent='选择连接';$('fmSourceType').textContent='远程存储';fmReset();fmDrawConnections();
+  fmMessage('正在读取已保存连接…');fmState.connections=await fmCall('connections',{});fmState.scope=null;
   preferred=ssh?null:fmStoredConnection(fmState.connections,uiPreference('fm.lastStorage'));
+  fmState.connectionService=preferred?.service||(ssh?'server':fmConnectionOrder.find(service=>(fmState.connections?.[service]||[]).length)||'webdav');
+  fmSetSide(ssh||uiPreference(fmLayoutKey+'.expanded',true)!==false,false);$('fmGithubControls').hidden=true;$('fmSourceTitle').textContent='选择连接';$('fmSourceType').textContent='远程存储';fmReset();fmDrawConnections();
   const available=Object.values(fmState.connections||{}).some(items=>Array.isArray(items)&&items.length);
   fmMessage(preferred?'正在打开上次使用的存储空间…':ssh?'请选择顶部存储连接':available?'请选择要打开的存储空间。':'暂无已配置的存储空间，请先在系统设置中添加连接。');
  });
  if(preferred&&!fmState.scope)await fmSelectConnection(preferred.service,preferred.connection,preferred.preferred);
 }
-async function fmSelectConnection(service,c,preferredScope=null){await fmWorking(async()=>{const s=fmState;s.scope={service,profile_id:c.id};fmReset();fmDrawConnections();$('fmSourceTitle').textContent=c.label;$('fmSourceType').textContent=service==='github'?'GitHub 仓库':service==='server'?'服务器文件空间':'WebDAV 文件空间';$('fmGithubControls').hidden=service!=='github';if(service!=='github'){await fmLoad('');fmRememberStorage();return;}
-  $('fmRepo').replaceChildren();$('fmBranch').replaceChildren();fmMessage('正在读取 GitHub 仓库…');const r=await fmCall('repos',s.scope);const repos=r.repositories||[];for(const repo of repos){const option=el('option',repo.owner+'/'+repo.name+(repo.archived?' · 已归档':'')+(repo.private?' · 私有':''));option.value=repo.owner+'/'+repo.name;option.dataset.branch=repo.default_branch||'main';$('fmRepo').append(option);}if(!repos.length)throw new Error('未发现可访问的仓库，请检查 Token 权限');const preferredRepo=preferredScope?.owner&&preferredScope?.repo?preferredScope.owner+'/'+preferredScope.repo:(c.owner&&c.repo?c.owner+'/'+c.repo:'');if(preferredRepo&&repos.some(r=>r.owner+'/'+r.name===preferredRepo))$('fmRepo').value=preferredRepo;const preferredBranch=preferredScope?.branch||(c.branch||null);await fmLoadBranches($('fmRepo').value,preferredBranch);});}
+async function fmSelectConnection(service,c,preferredScope=null){await fmWorking(async()=>{const s=fmState;s.connectionService=service;fmSetConnectionMenu(false);s.scope={service,profile_id:c.id};fmReset();fmDrawConnections();$('fmSourceTitle').textContent=fmConnectionLabel(c);$('fmSourceType').textContent=service==='github'?'GitHub 仓库':service==='server'?'服务器文件空间':'WebDAV 文件空间';$('fmGithubControls').hidden=service!=='github';if(service!=='github'){await fmLoad('');fmRememberStorage();fmRememberConnection(service,c);return;}
+  $('fmRepo').replaceChildren();$('fmBranch').replaceChildren();fmMessage('正在读取 GitHub 仓库…');const r=await fmCall('repos',s.scope);const repos=r.repositories||[];for(const repo of repos){const option=el('option',repo.owner+'/'+repo.name+(repo.archived?' · 已归档':'')+(repo.private?' · 私有':''));option.value=repo.owner+'/'+repo.name;option.dataset.branch=repo.default_branch||'main';$('fmRepo').append(option);}if(!repos.length)throw new Error('未发现可访问的仓库，请检查 Token 权限');const preferredRepo=preferredScope?.owner&&preferredScope?.repo?preferredScope.owner+'/'+preferredScope.repo:(c.owner&&c.repo?c.owner+'/'+c.repo:'');if(preferredRepo&&repos.some(r=>r.owner+'/'+r.name===preferredRepo))$('fmRepo').value=preferredRepo;const preferredBranch=preferredScope?.branch||(c.branch||null);await fmLoadBranches($('fmRepo').value,preferredBranch);fmRememberConnection(service,c);});}
 async function fmLoadBranches(repo,preferred){const s=fmState,[owner,name]=repo.split('/');s.scope={service:'github',profile_id:s.scope.profile_id,owner,repo:name};fmReset();$('fmBranch').replaceChildren();fmMessage('正在读取分支…');const result=await fmCall('branches',s.scope);for(const b of result.branches||[]){const o=el('option',b.name+(b.protected?' · 受保护':''));o.value=b.name;$('fmBranch').append(o);}if(!$('fmBranch').options.length)throw new Error('仓库没有可访问的分支（空仓库需先初始化）');const def=preferred||$('fmRepo').selectedOptions[0]?.dataset.branch;if([...$('fmBranch').options].some(o=>o.value===def))$('fmBranch').value=def;s.scope.branch=$('fmBranch').value;await fmLoad('');fmRememberStorage();}
 async function fmLoad(path){fmPagerState.page=1;fmClearSearch();const s=fmState;s.ready=false;s.entries=[];s.selected.clear();s.folder=path;s.last='';$('fmSearch').value='';fmCrumbs();fmRenderRows();fmMessage('正在读取目录…');const r=await fmCall('list',s.scope,{path});s.folder=r.path;s.entries=r.entries||[];s.cap=r.max_bytes;s.warning=r.truncated||r.github_limit?'目录可能仅显示部分项目':'';s.ready=true;$('fmLimit').textContent='';fmCrumbs();rememberSshPath(fmCopyablePath());if(sshTree&&!sshTree.hidden){sshTreeCache.set(s.folder,s.entries);sshTreeDraw();}}
 async function fmNavigate(path,mode='push'){if(fmState.busy||!fmState.scope)return;await fmWorking(async()=>{const s=fmState;const oldIndex=s.index;try{await fmLoad(path);if(mode==='push'&&s.history[s.index]!==path){s.history=s.history.slice(0,s.index+1);s.history.push(path);s.index=s.history.length-1;}else if(mode==='back')s.index=oldIndex-1;else if(mode==='forward')s.index=oldIndex+1;}finally{fmRenderRows();}});fmRenderRows();}
@@ -3222,7 +3311,7 @@ const pageHelpContent={
  overview:['运行总览',[['任务状态','查看普通同步、DNS 任务的最近执行结果、下次执行时间与统计；可手动执行、预览或查看历史。'],['优选统计','切换顶部「优选统计」页面，选择数据来源和周期后读取统计；可查看国家明细、复制或删除记录。'],['自动同步流程','从 WebDAV 表格提取数据，自定义组合并去重，写入 GitHub 文本、WebDAV 或本地汇总表格。']]],
  tasksView:['任务管理',[['输出规则','读取手动指定的 IP 列，按指定顺序拼接其他列，空字段自动跳过。'],['任务操作','拖动卡片排序；设置中可配置源文件、目标路径、监控策略与输出列。页面开关及排序自动保存；任务弹窗修改后点击完成保存，取消则放弃。']]],
  dnsView:['DNS 管理',[['先预览，再启用自动同步','DNS 任务仅管理选定域名、记录名称及类型。按日期优先、同日网速降序筛选。'],['上传策略','保守上传保留相同 IP，全量上传重建记录组。无符合条件的 IP 时保留原记录，数量不足时用符合保护规则的旧 IP 补足。'],['任务设置','拖动卡片排序；页面开关及排序自动保存；任务弹窗修改后点击完成保存，取消则放弃。历史记录可查看变更前后 IP。']]],
- filesView:['文件管理',[['多窗口工作区','选择已保存的 WebDAV 或 GitHub 连接，支持多窗口浏览、文件与文件夹上传、下载、复制及移动。'],['打开与预览','文本、表格使用内置或可选在线编辑器；点击音频、视频文件可在线播放，支持格式取决于浏览器。'],['传输保护','同名文件不会自动覆盖。跨存储移动先复制并校验，再安全删除源文件。']]],
+ filesView:['文件管理',[['存储连接','先选择 WebDAV、GitHub 或服务器类型，再通过搜索下拉选择连接；可收藏常用连接并查看最近使用。'],['多窗口工作区','支持多窗口浏览、文件与文件夹上传、下载、复制及移动。'],['打开与预览','文本、表格使用内置或可选在线编辑器；点击音频、视频文件可在线播放，支持格式取决于浏览器。'],['传输保护','同名文件不会自动覆盖。跨存储移动先复制并校验，再安全删除源文件。']]],
  settings:['高级设置',[['连接与运行','管理 WebDAV、GitHub、Cloudflare 连接组、定时监控配置和编辑器服务。'],['保存与备份','完成当前输入或选择后自动保存配置；可在系统设置底部导入或导出配置。导出文件可能包含认证信息，请妥善保管。']]],
  logsView:['运行日志',[['日志查看','按同步任务、DNS 任务、系统分类查看最近运行日志，支持级别筛选、搜索、分页、暂停刷新和复制。'],['日志清理','清空日志仅影响运行日志，不会删除任务配置或远程文件。任务详细历史请在对应任务中查看。']]]
 };
