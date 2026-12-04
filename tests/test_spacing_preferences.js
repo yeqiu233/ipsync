@@ -581,13 +581,13 @@ assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',8.5));
 // Immutable V1.13.64 desktop/mobile default CSS baseline (FNV-1a regression fingerprints).
 const compact64Fingerprints={
   "desktop:overview": "a2e61489",
-  "desktop:quality": "aa6cade9",
+  "desktop:quality": "2d189062",
   "desktop:tasksView": "86c18cad",
   "desktop:dnsView": "bf4ae331",
-  "desktop:filesView": "0230a9f5",
+  "desktop:filesView": "7fcfb8ba",
   "desktop:terminalMain": "c1e53710",
-  "desktop:terminalHosts": "14875a42",
-  "desktop:terminalCommands": "cc9ab37a",
+  "desktop:terminalHosts": "ce059272",
+  "desktop:terminalCommands": "c7c4c13a",
   "desktop:terminalSettings": "cd68bf8a",
   "desktop:unifiedArchiveView": "ddfd444f",
   "desktop:unifiedOnewayView": "81d4067c",
@@ -600,15 +600,15 @@ const compact64Fingerprints={
   "desktop:settingLayout": "425c2908",
   "desktop:settingHelp": "375f047a",
   "desktop:settingAdvanced": "519a578b",
-  "desktop:logsView": "17c58332",
+  "desktop:logsView": "c48df18a",
   "mobile:overview": "01d65b95",
-  "mobile:quality": "5c2df330",
+  "mobile:quality": "2752ed4c",
   "mobile:tasksView": "5e13122f",
   "mobile:dnsView": "4317739d",
-  "mobile:filesView": "e9908470",
+  "mobile:filesView": "ba81cf3c",
   "mobile:terminalMain": "eba1156e",
-  "mobile:terminalHosts": "ebd8804f",
-  "mobile:terminalCommands": "519a159f",
+  "mobile:terminalHosts": "5dc8cc27",
+  "mobile:terminalCommands": "8030da67",
   "mobile:terminalSettings": "c008f5ac",
   "mobile:unifiedArchiveView": "74605acb",
   "mobile:unifiedOnewayView": "daa2acfa",
@@ -621,7 +621,7 @@ const compact64Fingerprints={
   "mobile:settingLayout": "b3293fd4",
   "mobile:settingHelp": "48ecb0ec",
   "mobile:settingAdvanced": "09e23056",
-  "mobile:logsView": "9fe34231"
+  "mobile:logsView": "887abff2"
 };
 function compactFingerprint(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619)>>>0;return h.toString(16).padStart(8,'0');}
 for(const [key,expected] of Object.entries(compact64Fingerprints)){const [device,scope]=key.split(':');assert.equal(compactFingerprint(f.spacingCSS({},device,scope)),expected,'V1.13.64 default layout changed: '+key);}
@@ -635,3 +635,7 @@ for(const device of ['desktop','mobile']){
  const rules=allControls.spacingCSS({},device,'filesView');assert.ok(rules.includes('--fm-picker-default-width:360px'));assert.ok(rules.includes('--fm-picker-default-height:440px'));
  assert.ok(allControls.spacingCSS({['spacing.'+device+'.filesView.storagePickerWidth']:520},device,'filesView').includes('--fm-picker-default-width:520px'));
 }
+
+const adaptiveFns=new Function('matchMedia',source.slice(0,source.indexOf('function spacingRefresh('))+'return {fittedRowHeight,spacingCSS,spacingEditableFields};')(()=>({matches:false}));
+for(const [args,expected] of [[[600,15,1,36,32,48],40],[[1000,15,1,36,32,48],48],[[300,15,1,36,32,48],32],[[300,15,0,42,32,48],42],[[600,15,1,36,50,32],50]])assert.equal(adaptiveFns.fittedRowHeight(...args),expected);
+for(const device of ['desktop','mobile'])for(const scope of ["filesView","terminalHosts","terminalCommands","logsView","quality"]){for(const field of ["tableRowMode","tableRowFixedHeight","tableRowMaxHeight","tableRowFontSize"])assert.ok(adaptiveFns.spacingEditableFields(scope,device).includes(field));assert.ok(adaptiveFns.spacingCSS({['spacing.'+device+'.'+scope+'.tableRowMode']:0},device,scope).includes('--fit-row-mode:0'));}

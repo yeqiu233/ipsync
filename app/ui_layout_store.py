@@ -512,6 +512,11 @@ _SPACING_BOUNDS.update({
 for _scope in ("filesView", "global", "preset1", "preset2", "preset3"):
     _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES[_scope] + ["storagePickerWidth","storagePickerHeight","storagePickerRadius","storagePickerRowHeight","storagePickerSearchHeight","storagePickerFooterHeight"]))
 
+_SPACING_BOUNDS.update({"tableRowMode": (0, 1), "tableRowFixedHeight": (0, 180), "tableRowMaxHeight": (0, 180), "tableRowFontSize": (8, 24)})
+_SPACING_INTEGER_FIELDS.add("tableRowMode")
+for _scope in ["filesView","terminalHosts","terminalCommands","logsView","quality","terminalView","global","preset1","preset2","preset3"]:
+    _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES[_scope] + ["tableRowMode","tableRowFixedHeight","tableRowMaxHeight","tableRowFontSize"]))
+
 def _valid_spacing_scalar(key, value, active_only=False):
     if not isinstance(key, str):
         return False

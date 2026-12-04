@@ -595,6 +595,37 @@ def check_output_source_preview_rows(page):
     print("Output composition source preview: all three data rows visible, wide tables scroll horizontally")
 
 
+
+def check_adaptive_table_rows(page):
+    page.set_viewport_size({"width":1536,"height":900})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content=(STATIC/"layout-preferences.js").read_text(encoding="utf-8"))
+    result=page.evaluate("""async ()=>{
+      const view=document.querySelector('#terminalView');
+      for(const n of document.querySelectorAll('main > .view'))n.hidden=n!==view;
+      document.querySelector('#serverPanel').hidden=false;
+      document.querySelector('#termMain').hidden=true;document.querySelector('#termAux').hidden=true;
+      document.body.dataset.spacingActive='terminalHosts';
+      const style=document.createElement('style');document.head.append(style);
+      const wrap=document.createElement('div');wrap.className='termHostTableWrap';wrap.style.cssText='height:640px;flex:none;width:100%;overflow:auto';
+      const table=document.createElement('table');table.className='termHostTable';
+      table.innerHTML='<thead><tr><th>名称</th><th>操作</th></tr></thead><tbody></tbody>';
+      const body=table.tBodies[0],fill=n=>{body.innerHTML=Array.from({length:n},(_,i)=>'<tr><td>服务器 '+i+'</td><td><div class="actions"><button>检测</button><button>编辑</button><button>删除</button></div></td></tr>').join('');};
+      const host=document.querySelector('#serverContent');host.replaceChildren(wrap);wrap.append(table);
+      const wait=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      style.textContent=spacingCSS({},'desktop','terminalHosts');fill(15);bindTableFit(table,15);await wait();
+      const measure=()=>({row:body.rows[0].getBoundingClientRect().height,scroll:wrap.scrollHeight,client:wrap.clientHeight,target:parseFloat(table.style.getPropertyValue('--fit-row-height'))});
+      const full=measure();fill(3);bindTableFit(table,15);await wait();const last=measure();
+      fill(15);wrap.style.height='440px';await wait();const small=measure();
+      style.textContent=spacingCSS({'spacing.desktop.terminalHosts.tableRowMode':0,'spacing.desktop.terminalHosts.tableRowFixedHeight':44},'desktop','terminalHosts');refreshFittedTables();await wait();const fixed=measure();
+      return {full,last,small,fixed};
+    }""")
+    assert result["full"]["scroll"]<=result["full"]["client"]+1,result
+    assert abs(result["full"]["row"]-result["last"]["row"])<=1,result
+    assert result["small"]["target"]==32 and result["small"]["scroll"]>result["small"]["client"],result
+    assert result["fixed"]["target"]==44 and abs(result["fixed"]["row"]-44)<=1,result
+    print("Adaptive table: 15 rows fit, last page stable, small viewport scrolls, fixed mode works")
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -642,6 +673,7 @@ def main():
         check_integrated_layout_defaults(page)
         check_error_card_geometry(page)
         check_output_source_preview_rows(page)
+        check_adaptive_table_rows(page)
         browser.close()
 
 if __name__=="__main__":
