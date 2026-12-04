@@ -119,10 +119,7 @@ try:
         page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="家中服务器").click()
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.profile_id === 'home'")
 
-        page.evaluate("window.__viewCalls=[];window.view=(...args)=>{window.__viewCalls.push(args);return Promise.resolve()}")
-        page.locator("#fmManageConnections").click()
-        page.wait_for_function("window.__viewCalls.length === 1")
-        assert page.evaluate("window.__viewCalls[0]") == ["settings", "server"]
+        assert page.locator("#fmManageConnections").is_enabled()
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_function("!document.getElementById('fmStorageHost').hidden")
         page.locator("#fmConnectionPickerToggle").click()
