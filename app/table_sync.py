@@ -43,9 +43,8 @@ def validate(task, dav):
         raise core.SyncError('allow_unsafe_put 必须为布尔值')
     if task.get('keep', 'last') != 'last':
         raise core.SyncError('汇总表格仅支持保留最后一条 IP 记录')
-    ip_column = task.get('ip_column', 'A')
-    ip_index = core.col_index(ip_column.strip() if isinstance(ip_column, str) else ip_column, 'IP 列')
-    if task.get('table_mode', 'all') == 'custom' and isinstance(task.get('output_fields'),list) and any(isinstance(f,dict) and str(f.get('column','')).strip().upper() == get_column_letter(ip_index+1) for f in task['output_fields']):
+    ip_column = core.validate_column_selector(task.get('ip_column','A'),'IP 列')
+    if task.get('table_mode', 'all') == 'custom' and isinstance(task.get('output_fields'),list) and any(isinstance(f,dict) and core.validate_column_selector(f.get('column'),'输出字段') == ip_column for f in task['output_fields']):
         raise core.SyncError('指定的 IP 列会自动输出，无需在自定义列中重复添加')
 
 
@@ -92,7 +91,10 @@ def project_row(row, task, rownum, preview=False):
 
 
 def extract_batch(raw, task):
+    original = task
     start = task['start_row']
+    if core.uses_header_selectors(task):
+        task=core.resolve_task_columns(task,core.read_source_header(raw,task))
     first = max(1, start - 1)
     header, rows = [], []
     width = 1
@@ -115,6 +117,12 @@ def extract_batch(raw, task):
     else:
         cols = [ip_index] + [i for i,_ in core.output_spec(task)[0]]
     labels = [core.clean_cell(header[i] if i < len(header) else None) or ('IP 地址' if i == ip_index else get_column_letter(i+1)) for i in cols]
+    selectors = [original.get('ip_column','A')]
+    if task.get('table_mode','all')=='custom':
+        selectors += [f['column'] for f in core.task_fields(original)]
+    for i,selector in enumerate(selectors):
+        names=core.header_aliases(selector)
+        if names: labels[i]=names[0]  # stable logical column name across source aliases
     labels = ['日期'] + labels
     if len(labels)>16384:
         raise core.SyncError('源列数加日期列后超过 XLSX 列数限制')
@@ -130,7 +138,7 @@ def key_for(value):
 def display_values(row, task=None):
     values = list(row)
     if task and task.get('table_mode','all') == 'custom':
-        for j, (_,spec) in enumerate(core.output_spec(task)[0],1):
+        for j, spec in enumerate(core.task_fields(task),1):
             if j<len(values) and values[j] is not None and 'decimals' in spec and not spec.get('prefix') and not spec.get('suffix'):
                 values[j] = core.format_speed(values[j], spec['decimals'], '')
     return values
@@ -273,7 +281,7 @@ def merge_workbook(raw, task, labels, rows, day):
         # Map custom output formats with the same column mapping as incoming values.
         formats = {}
         if task.get('table_mode','all')=='custom':
-            for i,(_,spec) in enumerate(core.output_spec(task)[0],2):
+            for i,spec in enumerate(core.task_fields(task),2):
                 if 'decimals' in spec and not spec.get('prefix') and not spec.get('suffix'):
                     formats[incoming_positions[i]+1] = '0'+('.'+'0'*spec['decimals'] if spec['decimals'] else '')
         # Only support plain tabular data, not formulas that would be invalidated by row movement.

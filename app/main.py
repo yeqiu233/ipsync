@@ -14,6 +14,8 @@ import sys
 import tempfile
 import threading
 import time
+import re
+import unicodedata
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -24,7 +26,7 @@ import task_plan
 from run_history import history_settings
 import yaml
 from openpyxl import load_workbook
-from openpyxl.utils.cell import column_index_from_string
+from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
 LOG = logging.getLogger('sync')
 STOP = threading.Event()
@@ -165,6 +167,87 @@ def col_index(value, label):
         return index
     except (ValueError, AttributeError):
         raise SyncError(f'{label} 不是有效 Excel 列（A 至 XFD）') from None
+
+
+def header_key(value):
+    """Normalize case, Unicode width and whitespace; preserve punctuation and units."""
+    return ''.join(unicodedata.normalize('NFKC', clean_cell(value)).split()).casefold()
+
+
+def header_aliases(value):
+    if not isinstance(value,str) or not value.strip().startswith('表头:'):
+        return None
+    names = [s.strip() for s in value.strip()[3:].split('|')]
+    if (not 1 <= len(names) <= 20 or any(not n or len(n)>200 or any(c in n for c in '\r\n\x00') for n in names)
+            or len({header_key(n) for n in names}) != len(names)):
+        raise SyncError('表头匹配名称无效：请填写表头:名称，多个别名用 | 分隔')
+    return names
+
+
+def validate_column_selector(value, label):
+    names = header_aliases(value)
+    if names is not None:
+        return '表头:'+'|'.join(names)
+    col_index(value.strip() if isinstance(value,str) else value,label)
+    return value.strip().upper()
+
+
+def resolve_column(value, header, label):
+    names = header_aliases(value)
+    if names is None:
+        return col_index(value.strip() if isinstance(value,str) else value,label)
+    return resolve_header_names(names,header,label)
+
+
+def resolve_header_names(names, header, label):
+    keys = {header_key(n) for n in names}
+    hits = [i for i,v in enumerate(header) if header_key(v) in keys]
+    if not hits:
+        raise SyncError(f'列名缺失：{label} 未找到表头 {" | ".join(names)}')
+    if len(hits)!=1:
+        raise SyncError(f'列名重复：{label} 同时匹配 '+', '.join(get_column_letter(i+1) for i in hits))
+    return hits[0]
+
+
+def task_fields(task):
+    fields = task.get('output_fields')
+    return fields if fields is not None else [
+        {'column':task['region_column']},
+        {'column':task['speed_column'],'decimals':task['speed_decimals'],'suffix':task['speed_unit']},
+    ]
+
+
+def uses_header_selectors(task):
+    all_columns = task.get('sync_type') in ('local_table','webdav_table') and task.get('table_mode','all')=='all'
+    return header_aliases(task.get('ip_column','A')) is not None or (
+        not all_columns and any(header_aliases(f['column']) is not None for f in task_fields(task)))
+
+
+def resolve_task_columns(task, header):
+    """Resolve selectors against this exact source snapshot without changing saved config."""
+    result = dict(task)
+    result['ip_column'] = get_column_letter(resolve_column(task.get('ip_column','A'),header,'IP 列')+1)
+    if task.get('sync_type') in ('local_table','webdav_table') and task.get('table_mode','all')=='all':
+        return result
+    fields = [{**f,'column':get_column_letter(resolve_column(f['column'],header,'输出字段 '+str(i))+1)}
+              for i,f in enumerate(task_fields(task),1)]
+    if task.get('sync_type') in ('local_table','webdav_table') and any(f['column']==result['ip_column'] for f in fields):
+        raise SyncError('指定的 IP 列会自动输出，无需在自定义列中重复添加')
+    if 'output_fields' in task:
+        result['output_fields']=fields
+    else:
+        result['region_column'],result['speed_column']=[f['column'] for f in fields]
+    return result
+
+
+def read_source_header(data, task):
+    if task['start_row'] <= 1:
+        raise SyncError('智能表头匹配需要标题行，数据起始行必须大于1')
+    reader=iter_rows(data,dict(task,start_row=task['start_row']-1),None)
+    try:
+        return next(reader,())
+    finally:
+        reader.close()
 
 
 def validate_text(value, label):
@@ -332,8 +415,7 @@ def load_config(path, allow_no_tasks=False):
                 raise SyncError(f'{name}: {k} 必须为布尔值')
         if not isinstance(task['ip_column'], str):
             raise SyncError(f'{name}: IP 列必须为文本列名')
-        task['ip_column'] = task['ip_column'].strip().upper()
-        col_index(task['ip_column'], f'{name}: IP 列')
+        task['ip_column'] = validate_column_selector(task['ip_column'], f'{name}: IP 列')
         if kind in ('webdav_table', 'local_table') and task.get('table_mode','all') == 'all':
             pass  # Unused custom columns do not affect copying the entire row.
         elif 'output_fields' in task:
@@ -344,14 +426,19 @@ def load_config(path, allow_no_tasks=False):
                 label = f'{name}: output_fields[{index}]'
                 if not isinstance(field, dict) or set(field) - {'column', 'prefix', 'suffix', 'decimals'}:
                     raise SyncError(f'{label} 必须包含 column，其他可选项为 prefix、suffix、decimals')
-                col_index(field.get('column'), label)
+                # Preserve existing fixed-column configuration hashes (including lowercase letters).
+                selector = validate_column_selector(field.get('column'), label)
+                if header_aliases(selector): field['column'] = selector
                 for k in ('prefix', 'suffix'):
                     validate_text(field.get(k, ''), f'{label}.{k}')
                 if 'decimals' in field and (type(field['decimals']) is not int or not 0 <= field['decimals'] <= 10):
                     raise SyncError(f'{label}.decimals 必须为 0 到 10 的整数')
         else:
             for k in ('speed_column', 'region_column'):
-                col_index(task[k], f'{name}: {k}')
+                selector = validate_column_selector(task[k], f'{name}: {k}')
+                if header_aliases(selector): task[k] = selector
+        if task['start_row']<=1 and uses_header_selectors(task):
+            raise SyncError('智能表头匹配需要标题行，数据起始行必须大于1')
         enabled.append(task)
     if not enabled and not allow_no_tasks:
         raise SyncError('没有启用的监控任务')
@@ -467,12 +554,7 @@ def iter_rows(data, task, columns):
 
 def output_spec(task):
     # Legacy configuration remains valid when output_fields is absent.
-    fields = task.get('output_fields')
-    if fields is None:
-        fields = [
-            {'column': task['region_column']},
-            {'column': task['speed_column'], 'decimals': task['speed_decimals'], 'suffix': task['speed_unit']},
-        ]
+    fields = task_fields(task)
     indexed = [(col_index(field['column'], 'output_fields'), field) for field in fields]
     separator = task.get('field_separator', ' ') if 'output_fields' in task else ' '
     return indexed, separator
@@ -502,6 +584,8 @@ def format_row(row, i, indexed, separator, ip_index=0):
 
 
 def extract(data, task):
+    if uses_header_selectors(task):
+        task=resolve_task_columns(task,read_source_header(data,task))
     indexed, separator = output_spec(task)
     ip_index = col_index(task.get('ip_column', 'A'), 'IP 列')
     cols = [ip_index] + [index for index, _ in indexed]

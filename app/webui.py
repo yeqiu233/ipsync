@@ -788,7 +788,9 @@ class Console:
         header, samples = [], []
         count = valid = width = data_width = 0
         raw_ip = obj['task'].get('ip_column', 'A')
-        ip_index = core.col_index(task['ip_column'], 'IP 列') if raw_ip else None
+        # Source inspection must work even if a saved selector no longer matches.
+        ip_index = core.col_index(task['ip_column'], 'IP 列') if raw_ip and not core.header_aliases(task['ip_column']) else None
+        header_error = None
         # Read actual cells, not just the currently selected output columns.
         # Header is the row immediately preceding the configured start row.
         first = max(1, start-1)
@@ -803,7 +805,11 @@ class Console:
                 if i < start or len(samples) < 10:
                     cells = [core.clean_cell(v) for v in row]
                     while cells and not cells[-1]: cells.pop()
-                    if i < start: header = cells
+                    if i < start:
+                        header = cells
+                        if raw_ip and core.header_aliases(task['ip_column']):
+                            try: ip_index=core.resolve_column(task['ip_column'],header,'IP 列')
+                            except core.SyncError as exc: header_error=str(exc)
                 # Count records in the selected IP column, or nonempty rows before selection.
                 if i >= start and has_record:
                     count += 1
@@ -817,7 +823,7 @@ class Console:
             if isinstance(exc, core.SyncError): raise
             raise core.SyncError('表格解析失败，请检查文件格式、编码及工作表设置') from None
         result = {'source':task['source'], 'bytes':len(raw), 'sheet':task['sheet'], 'start_row':start,
-                  'count':count, 'valid_ips':valid, 'width':width, 'data_width':data_width, 'header':header, 'samples':samples}
+                  'count':count, 'valid_ips':valid, 'width':width, 'data_width':data_width, 'header':header, 'samples':samples, 'header_error':header_error}
         if len(json.dumps(result,ensure_ascii=False).encode()) > 240*1024:
             raise core.SyncError('表格样本过大（超过 240 KiB），无法在网页安全预览')
         return result
@@ -825,6 +831,11 @@ class Console:
     def format_sample(self, obj):
         task = self.preview_config(obj, formatting=True)['tasks'][0]
         samples = obj.get('samples')
+        if core.uses_header_selectors(task):
+            header=obj.get('header')
+            if not isinstance(header,list) or len(header)>16384 or any(not isinstance(v,str) for v in header):
+                raise core.SyncError('请先读取实际表头，再预览智能匹配结果')
+            task=core.resolve_task_columns(task,header)
         if not isinstance(samples,list) or len(samples)>10:
             raise core.SyncError('预览样本无效')
         if tables.is_table(task):

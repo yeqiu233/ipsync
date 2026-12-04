@@ -283,6 +283,38 @@ const taskSamples = new WeakMap();
 let sampleInvalidators = [];
 function sourceSignature(task){return JSON.stringify([profileSettings('webdav',task.webdav_profile),profileEdits('webdav',task.webdav_profile),task.source,task.sheet??0,task.start_row??2,task.csv_encoding??'utf-8-sig',task.csv_delimiter??',',task.ip_column??'A']);}
 function colLetter(n){let s='';for(n++;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;}
+// Letter selectors remain backward compatible; name selectors are resolved anew for each source.
+function columnHeaderKey(value){return String(value??'').normalize('NFKC').replace(/\s+/gu,'').toLowerCase();}
+function columnSelectorNames(value){const s=String(value??'').trim();return s.startsWith('表头:')?s.slice(3).split('|').map(x=>x.trim()):null;}
+function normalizeColumnSelector(value){
+ const s=String(value??'').trim(),names=columnSelectorNames(s);
+ if(names){if(names.length>20||names.some(n=>!n||n.length>200||/[\r\n\0]/.test(n))||new Set(names.map(columnHeaderKey)).size!==names.length)throw Error('请输入表头:名称，多个别名用 | 分隔');return '表头:'+names.join('|');}
+ const v=s.toUpperCase();if(!/^[A-Z]{1,3}$/.test(v)||[...v].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)>16384)throw Error('请输入 A 至 XFD 列号，或表头:名称');return v;
+}
+function resolveColumnSelector(value,headers){
+ const selector=normalizeColumnSelector(value),names=columnSelectorNames(selector);
+ if(!names)return [...selector].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)-1;
+ const keys=new Set(names.map(columnHeaderKey)),hits=headers.flatMap((h,i)=>keys.has(columnHeaderKey(h))?[i]:[]);
+ if(!hits.length)throw Error('列名缺失：'+names.join(' | '));
+ if(hits.length!==1)throw Error('列名重复：'+names.join(' | '));
+ return hits[0];
+}
+function selectorFromHeader(value,headers){
+ const selector=normalizeColumnSelector(value);if(columnSelectorNames(selector)){resolveColumnSelector(selector,headers);return selector;}
+ const i=resolveColumnSelector(selector,headers),h=String(headers[i]??'').trim();
+ if(!h||h.includes('|'))throw Error('列 '+selector+' 没有可安全匹配的表头，请手动填写或保留固定列号');
+ const result=normalizeColumnSelector('表头:'+h);resolveColumnSelector(result,headers);return result;
+}
+function selectorChoices(headers){
+ const counts=new Map();for(const h of headers){const key=columnHeaderKey(h);counts.set(key,(counts.get(key)||0)+1);}
+ return headers.flatMap((h,i)=>{const label=colLetter(i),name=String(h??'').trim(),opts=[];
+  if(name&&!name.includes('|')&&name.length<=200&&counts.get(columnHeaderKey(name))===1)opts.push(['表头:'+name,name+' · '+label+'（智能匹配）']);
+  opts.push([label,label+' · '+(name||'无表头')+'（固定列号）']);return opts;
+ });
+}
+function selectorCaption(value,headers){
+ try{const index=resolveColumnSelector(value,headers||[]);return (columnSelectorNames(value)?'表头匹配 · ':'固定列号 · ')+colLetter(index)+(headers?.[index]?' · '+headers[index]:'');}catch(e){return columnSelectorNames(value)&&!headers?'尚未读取表头':e.message;}
+}
 const samplePanels=new WeakMap();
 function samplePanel(task,ephemeral=false,cacheTask=null){
   if(!ephemeral&&samplePanels.has(task))return samplePanels.get(task);
@@ -309,6 +341,7 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
     const data=getSample();if(!data)return;
     result.hidden=false;result.replaceChildren();
     const head=el('div',undefined,'fileTestHead');head.append(el('span','读取成功','tag good'),el('strong',data.source));result.append(head);
+    if(data.header_error)result.append(el('p',data.header_error+'，请重新选择 IP 列。','errorText'));
     const rows=(data.samples||[]).slice(0,3),width=Math.min(data.width||0,12);
     result.append(el('small','标题行 + '+rows.length+' 行真实数据 · 共 '+data.count+' 条记录 · '+data.width+' 列','muted outputSourceMeta'));
     if(!rows.length){result.append(el('p','读取成功，但起始行之后没有可预览的记录。','muted'));dataListener(data);update();return;}
@@ -321,12 +354,12 @@ function samplePanel(task,ephemeral=false,cacheTask=null){
   function update(){
     clearTimeout(timer);const data=getSample();const id=++requestId;
     if(!data){if(ephemeral&&!test.disabled){emptySource();test.textContent='读取数据';}code.textContent='暂无数据，请先读取源文件。';return;}
-    if(!String(task.ip_column??'A').trim()){code.textContent='请先手动指定 IP 列。';return;}
+    if(!String(task.ip_column??'A').trim()){code.textContent='请先指定 IP 列或表头。';return;}
     if(!data.samples?.length){code.textContent='没有可预览的数据。';return;}
     code.textContent='正在更新输出预览…';
     timer=setTimeout(async()=>{
       try{
-        const r=await api('/api/task/format-sample',{task,samples:data.samples.slice(0,ephemeral?10:3),width:data.data_width??data.width});
+        const r=await api('/api/task/format-sample',{task,samples:data.samples.slice(0,ephemeral?10:3),header:data.header,width:data.data_width??data.width});
         if(!preview.isConnected||id!==requestId||data!==getSample())return;
         code.replaceChildren();
         for(const line of (r.rows||[]).slice(0,ephemeral?10:3)){
@@ -535,24 +568,27 @@ function outputDialog(task){
  const sourceCard=el('section',undefined,'taskOptionCard outputSourceCard'),sourceHead=el('div',undefined,'outputSourceHead');
  sourceHead.append(title('数据来源预览','▤'),sample.test);sourceCard.append(sourceHead,sample.result);
  const fieldCard=el('section',undefined,'taskOptionCard outputFieldCard'),fieldHead=el('div',undefined,'planSectionHead'),add=button('＋ 添加字段',()=>{fields.push({column:''});draw();sample.update();rows.lastElementChild?.querySelector('input')?.focus();},'primary');
- fieldHead.append(title('自定义字段','▱'),add);fieldCard.append(fieldHead);
+ const convert=button('按表头匹配',()=>{const data=sample.getSample();if(!data)throw Error('请先读取数据来源');const next=selectorFromHeader(ip.i.value,data.header||[]),all=table&&mode.value==='all',cols=all?[]:fields.map(f=>selectorFromHeader(f.column,data.header||[]));draft.ip_column=next;ip.i.value=next;for(let i=0;i<cols.length;i++)fields[i].column=cols[i];taskSamples.set(draft,{sig:sourceSignature(draft),data});draw();sample.update();notice('已转换为表头匹配，请核对预览后保存组合。');});
+ convert.disabled=!sample.getSample();
+ const fieldActions=el('div',undefined,'actions outputHeaderActions');fieldActions.append(convert,add);
+ fieldHead.append(title('自定义字段','▱'),fieldActions);fieldCard.append(fieldHead);
  const previewCard=el('section',undefined,'taskOptionCard outputPreviewCard');previewCard.append(title('输出顺序预览','☷'),structure,sample.preview);
- sample.onData(data=>{columnList.replaceChildren();if(!data)return;for(let i=0;i<Math.min(data.width||0,16384);i++){const option=el('option');option.value=colLetter(i);option.label=colLetter(i)+' · '+(data.header?.[i]||'无标题');columnList.append(option);}});
+ sample.onData(data=>{convert.disabled=!data;if(!data)return;columnList.replaceChildren();const headers=Array.from({length:Math.min(data.width||0,16384)},(_,i)=>data.header?.[i]||'');for(const [value,label] of selectorChoices(headers)){const option=el('option');option.value=value;option.label=label;columnList.append(option);}for(const input of fieldCard.querySelectorAll('input[list]'))input.title=selectorCaption(input.value,headers);});
  const config=el('div',undefined,'outputFieldConfig'),modeBox=el('div',undefined,'outputModeBox'),ipBox=el('div',undefined,'outputIpBox');
  function option(v,label){const o=el('option',label);o.value=v;mode.append(o);}
  if(table)option('all','复制全部数据（整行）');option('custom','自定义输出组合');mode.value=table?(draft.table_mode||'all'):'custom';
  mode.onchange=()=>{if(table)draft.table_mode=mode.value;draw();sample.update();};
  const modeLabel=el('label',undefined,'field');modeLabel.append(title('输出方式','⌘'),mode);modeBox.append(modeLabel);
- const ip=editorField('IP 列（手动指定）','text',draft.ip_column??'A');ip.w.firstElementChild.replaceWith(title('IP 列（手动指定）','◎'));ip.i.placeholder='例如 A、B、C';ip.i.setAttribute('list',columnList.id);
- ip.w.append(el('small','填写源文件中 IP 实际所在列（如：A、B、C…）','muted'));ipBox.append(ip.w);
- ip.i.oninput=()=>{const v=ip.i.value.trim().toUpperCase();if(v===(draft.ip_column??'A'))return;draft.ip_column=v;sample.reset();drawPreview();};
+ const ip=editorField('IP 列匹配','text',draft.ip_column??'A');ip.w.firstElementChild.replaceWith(title('IP 列匹配','◎'));ip.i.placeholder='表头:IP 地址 或 A';ip.i.setAttribute('list',columnList.id);
+ ip.w.append(el('small','推荐选择表头；多个别名用 | 分隔，单独列号保持固定位置。','muted'));ipBox.append(ip.w);
+ ip.i.oninput=()=>{const v=ip.i.value.trim();if(v===(draft.ip_column??'A'))return;draft.ip_column=v;sample.reset();drawPreview();};
  config.append(modeBox,ipBox);fieldCard.append(config);
- const fieldGrid=el('div',undefined,'outputFieldGrid'),header=el('div',undefined,'outputFieldHeader');for(const s of ['#','列名','前缀','后缀','小数位','操作'])header.append(el('span',s));fieldGrid.append(header,rows);fieldCard.append(fieldGrid,columnList);
+ const fieldGrid=el('div',undefined,'outputFieldGrid'),header=el('div',undefined,'outputFieldHeader');for(const s of ['#','列号 / 表头','前缀','后缀','小数位','操作'])header.append(el('span',s));fieldGrid.append(header,rows);fieldCard.append(fieldGrid,columnList);
  function drawPreview(){
   structure.replaceChildren();if(table)structure.append(el('span','日期','outputChip fixed'));
-  structure.append(el('span',ip.i.value.trim()?'IP ['+ip.i.value.trim().toUpperCase()+']':'IP（未指定）','outputChip fixed'));
+  structure.append(el('span',ip.i.value.trim()?'IP ['+ip.i.value.trim()+']':'IP（未指定）','outputChip fixed'));
   if(table&&mode.value==='all')structure.append(el('span','源表其他列（原顺序）','outputChip'));
-  else for(const f of fields)structure.append(el('span',(f.prefix||'')+'['+(String(f.column||'').toUpperCase()||'?')+']'+(f.suffix||''),'outputChip'));
+  else for(const f of fields)structure.append(el('span',(f.prefix||'')+'['+(String(f.column||'')||'?')+']'+(f.suffix||''),'outputChip'));
  }
  function draw(){
   const all=table&&mode.value==='all';rows.replaceChildren();fieldGrid.hidden=all;add.hidden=all;
@@ -561,8 +597,8 @@ function outputDialog(task){
     const row=el('div',undefined,'outputFieldRow');row.append(el('span',String(j+1).padStart(2,'0'),'outputOrdinal'));
     for(const [k,label,type] of [['column','列名','text'],['prefix','前缀','text'],['suffix','后缀','text'],['decimals','小数位','number']]){
      const x=editorField(label,type,f[k]??'');if(k==='decimals'){x.i.min='0';x.i.max='10';}
-     if(k==='column')x.i.setAttribute('list',columnList.id);
-     x.i.oninput=()=>{if(k==='decimals'){if(x.i.value==='')delete f[k];else f[k]=Number(x.i.value);}else f[k]=x.i.value;drawPreview();sample.update();};row.append(x.w);
+     if(k==='column'){x.i.setAttribute('list',columnList.id);x.i.placeholder='表头:名称 或 A';x.i.title=selectorCaption(x.i.value,sample.getSample()?.header);}
+     x.i.oninput=()=>{if(k==='decimals'){if(x.i.value==='')delete f[k];else f[k]=Number(x.i.value);}else f[k]=x.i.value;if(k==='column')x.i.title=selectorCaption(x.i.value,sample.getSample()?.header);drawPreview();sample.update();};row.append(x.w);
     }
     const actions=el('div',undefined,'outputFieldActions'),up=button('↑',()=>{[fields[j-1],fields[j]]=[fields[j],fields[j-1]];draw();sample.update();}),down=button('↓',()=>{[fields[j+1],fields[j]]=[fields[j],fields[j+1]];draw();sample.update();}),del=button('×',()=>{fields.splice(j,1);draw();sample.update();},'danger');
     up.disabled=j===0;down.disabled=j===fields.length-1;up.title='上移';down.title='下移';del.title='删除字段';del.setAttribute('aria-label','删除字段');actions.append(up,down,del);row.append(actions);rows.append(row);
@@ -573,10 +609,9 @@ function outputDialog(task){
  body.append(sourceCard,fieldCard,previewCard);draw();
  const save=button('保存组合',async()=>{
   save.disabled=true;try{
-   const validColumn=s=>/^[A-Z]{1,3}$/.test(s)&&[...s].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)<=16384;
-   const ipColumn=ip.i.value.trim().toUpperCase();if(!validColumn(ipColumn))throw Error('请手动指定有效的 IP 列（A 至 XFD）');
+   const ipColumn=normalizeColumnSelector(ip.i.value),dataHeader=sample.getSample()?.header,ipIndex=dataHeader?resolveColumnSelector(ipColumn,dataHeader):null;
    const all=table&&mode.value==='all';
-   if(!all)for(const f of fields){const col=String(f.column||'').trim().toUpperCase();if(!validColumn(col))throw Error('请输入有效列名（A 至 XFD）');if(table&&col===ipColumn)throw Error('指定的 IP 列会自动输出，无需重复添加');if(f.decimals!=null&&(!Number.isInteger(f.decimals)||f.decimals<0||f.decimals>10))throw Error('小数位必须为 0 到 10 的整数');f.column=col;}
+   if(!all)for(const f of fields){const col=normalizeColumnSelector(f.column);const index=dataHeader?resolveColumnSelector(col,dataHeader):null;if(table&&(col===ipColumn||(dataHeader&&index===ipIndex)))throw Error('指定的 IP 列会自动输出，无需重复添加');if(f.decimals!=null&&(!Number.isInteger(f.decimals)||f.decimals<0||f.decimals>10))throw Error('小数位必须为 0 到 10 的整数');f.column=col;}
    task.ip_column=ipColumn;task.output_fields=fields;if(table)task.table_mode=mode.value;else task.field_separator=draft.field_separator??' ';
    const data=sample.getSample();if(data&&sourceSignature(draft)===sourceSignature(task))taskSamples.set(task,{sig:sourceSignature(task),data});
    changed();await saveTaskOption();renderTasks();d.close();
@@ -1176,6 +1211,8 @@ function taskCardDetails(kind,task,typeName){
 // Presentation only: never put remote error strings into compact task rows.
 function conciseTaskError(error){
   const s=typeof error==='string'?error:'';
+  if(s.includes('列名缺失'))return '列名缺失';
+  if(s.includes('列名重复'))return '列名重复';
   const http=s.match(/\bHTTP(?:\/[\d.]+)?\s*[:：]?\s*(\d{3})\b/i)||s.match(/\b(?:status(?:[ _-]?code)?|response code)\s*[:=]?\s*(\d{3})\b/i);
   const code=http?Number(http[1]):0;
   if(code===401||/\b(?:AuthenticationException|BadAuthenticationType|Unauthorized|InvalidCredentials|Login incorrect)\b|认证失败|身份验证失败|登录失败|密码错误|凭据无效|Token 无效/i.test(s))return '认证失败';
@@ -1555,13 +1592,13 @@ function qualityTableLayoutDialog(source){
   const sheet=qualityInput('工作表',JSON.stringify(initialSheet),'select',[[JSON.stringify(initialSheet),typeof initialSheet==='number'?'第 '+(initialSheet+1)+' 张':initialSheet]]),header=qualityInput('表头行',saved?.header_row??1,'number'),start=qualityInput('数据起始行',saved?.start_row??2,'number');
   for(const input of [header.i,start.i]){input.min=1;input.max=1048576;input.step=1;}
   const roles=[['date','日期'],['ip','IP 地址'],['country','国家 / 地区'],['latency','延迟'],['speed','平均速度']];
-  let sample=null,selection={},request=0,loadedKey='',saving=false;
+  let sample=null,selection={},aliases={},request=0,loadedKey='',saving=false;
   const controls=el('div',undefined,'qualityTableControls'),split=el('div',undefined,'qualityMappingSplit'),left=el('section',undefined,'qualityMappingPane'),right=el('section',undefined,'qualityMappingPane'),fields=el('div',undefined,'qualityMappingFields'),preview=el('div',undefined,'qualityMappingPreview'),status=el('p','正在读取表格…','muted'),warning=el('p','','qualityTableWarning'),sampleBox=el('div',undefined,'qualityTableSamples');warning.hidden=true;
-  const read=button('读取样本',()=>load(),'primary'),infer=button('按表头自动匹配',()=>{if(!sample)return;selection={...sample.suggested};draw();}),restore=button('恢复自动识别',async()=>{if(!(await uiConfirm('恢复原有表头自动识别方式？自定义字段及旧统计缓存将被清除，不修改源文件。',{"title":"恢复自动识别","confirmText":"恢复默认","tone":"warning"})))return;try{await qualityAction({source:source.id,action:'table_layout',layout:null});d.close();}catch(e){error.textContent=e.message;error.hidden=false;}});
-  const save=button('保存字段设置',async()=>{if(!ready()||saving)return;saving=true;save.disabled=true;read.disabled=true;restore.disabled=true;error.hidden=true;try{const layout={sheet:sample.sheet,header_row:Number(header.i.value),start_row:Number(start.i.value),headers:{}};for(const [key] of roles){layout[key]=selection[key]||null;if(layout[key])layout.headers[key]=sample.columns.find(c=>c.column===layout[key]).header;}await qualityAction({source:source.id,action:'table_layout',layout});d.close();notice('表格字段已保存，请点击统计周期重新读取。');}catch(e){error.textContent=e.message;error.hidden=false;}finally{saving=false;read.disabled=false;restore.disabled=!saved;save.disabled=!ready();}},'primary');
+  const read=button('读取样本',()=>load(),'primary'),infer=button('按表头自动匹配',()=>{if(!sample)return;selection={...sample.suggested};aliases={};draw();}),restore=button('恢复自动识别',async()=>{if(!(await uiConfirm('恢复原有表头自动识别方式？自定义字段及旧统计缓存将被清除，不修改源文件。',{"title":"恢复自动识别","confirmText":"恢复默认","tone":"warning"})))return;try{await qualityAction({source:source.id,action:'table_layout',layout:null});d.close();}catch(e){error.textContent=e.message;error.hidden=false;}});
+  const save=button('保存字段设置',async()=>{if(!ready()||saving)return;saving=true;save.disabled=true;read.disabled=true;restore.disabled=true;error.hidden=true;try{const layout={sheet:sample.sheet,header_row:Number(header.i.value),start_row:Number(start.i.value),headers:{}};for(const [key] of roles){layout[key]=selection[key]||null;if(layout[key])layout.headers[key]=aliases[key]?.trim()?normalizeColumnSelector('表头:'+aliases[key]):sample.columns.find(c=>c.column===layout[key]).header;}await qualityAction({source:source.id,action:'table_layout',layout});d.close();notice('表格字段已保存，请点击统计周期重新读取。');}catch(e){error.textContent=e.message;error.hidden=false;}finally{saving=false;read.disabled=false;restore.disabled=!saved;save.disabled=!ready();}},'primary');
   controls.append(sheet.w,header.w,start.w,read);const tools=el('div',undefined,'qualityTableFieldTools');tools.append(el('h3','字段对应关系'),infer);left.append(tools,fields);right.append(el('h3','实际数据预览'),status,preview);split.append(left,right);
   const samplePane=el('section',undefined,'qualityMappingPane');samplePane.append(el('h3','原始表格样本'),el('p','以下仅为读取样本，不会修改表格；横向滚动可查看其他列。','muted'),sampleBox);
-  body.append(el('div','可自由指定列，不要求日期在 A 列、IP 在 B 列。日期、IP、国家必须设置，延迟和速度可留空。保存后按所选列统计、查看和删除；表头变化时会提示重新配置。','qualityHint'),controls,warning,split,samplePane);
+  body.append(el('div','可自由指定列，不要求日期在 A 列、IP 在 B 列。日期、IP、国家必须设置，延迟和速度可留空。保存后按表头动态定位；可填多个别名（用 | 分隔）。缺失或重复匹配时停止处理。','qualityHint'),controls,warning,split,samplePane);
   const footNote=el('span','设置仅作用于当前优选汇总来源，不改变同步任务或 DNS 任务。','muted qualityMappingFootNote');foot.append(footNote,restore,button('取消',()=>d.close()),save);restore.disabled=!saved;save.disabled=true;infer.disabled=true;
   const key=()=>JSON.stringify([sheet.i.value,header.i.value,start.i.value]);
   function ready(){const cols=roles.map(([k])=>selection[k]).filter(Boolean);return !!sample&&loadedKey===key()&&['date','ip','country'].every(k=>selection[k])&&new Set(cols).size===cols.length&&cols.every(c=>sample.columns.some(v=>v.column===c));}
@@ -1569,7 +1606,7 @@ function qualityTableLayoutDialog(source){
   function draw(){fields.replaceChildren();preview.replaceChildren();sampleBox.replaceChildren();infer.disabled=!sample;save.disabled=!ready()||saving;
     if(!sample){fields.append(el('p','请读取工作表样本。','qualityEmpty'));preview.append(el('p','暂无预览','qualityEmpty'));status.textContent='请先读取表格';return;}
     const t=el('table',undefined,'qualityDetailTable qualityTableMap'),head=el('thead'),hr=el('tr'),tb=el('tbody');for(const text of ['字段用途','对应表格列'])hr.append(el('th',text));head.append(hr);t.append(head);
-    for(const [role,label] of roles){const row=el('tr'),cell=el('td'),sel=el('select');sel.setAttribute('aria-label',label+'列');const blank=el('option',['latency','speed'].includes(role)?'不提取':'请选择');blank.value='';sel.append(blank);for(const c of sample.columns){const opt=el('option',c.column+' · '+(c.header||'（无表头）'));opt.value=c.column;sel.append(opt);}sel.value=selection[role]||'';sel.addEventListener('change',()=>{selection[role]=sel.value||null;draw();});cell.append(sel);row.append(el('td',label),cell);tb.append(row);}t.append(tb);fields.append(t);
+    for(const [role,label] of roles){const row=el('tr'),cell=el('td'),sel=el('select');sel.setAttribute('aria-label',label+'列');const blank=el('option',['latency','speed'].includes(role)?'不提取':'请选择');blank.value='';sel.append(blank);for(const c of sample.columns){const opt=el('option',c.column+' · '+(c.header||'（无表头）'));opt.value=c.column;sel.append(opt);}sel.value=selection[role]||'';sel.addEventListener('change',()=>{selection[role]=sel.value||null;delete aliases[role];draw();});const names=el('input');names.placeholder='表头别名（可选，| 分隔）';names.value=aliases[role]||'';names.disabled=!selection[role];names.onchange=()=>{try{if(!names.value.trim()){delete aliases[role];return;}const selector=normalizeColumnSelector('表头:'+names.value);const index=resolveColumnSelector(selector,sample.columns.map(c=>c.header));if(sample.columns[index]?.column!==selection[role])throw Error('别名必须匹配当前所选列');aliases[role]=names.value.trim();}catch(e){names.value=aliases[role]||'';fail(e);}};cell.append(sel,names);row.append(el('td',label),cell);tb.append(row);}t.append(tb);fields.append(t);
     if(ready()){let valid=0;const rows=sample.rows.map(r=>{const value=k=>{const i=sample.columns.findIndex(c=>c.column===selection[k]);return r.clean[i]?.[k]||'—';};if(value('date')!=='—'&&value('ip')!=='—')valid++;return [value('date').replaceAll('-','/'),value('ip'),value('country'),value('latency'),value('speed')];});preview.append(makeTable(['日期','IP 地址','国家 / 地区','延迟','平均速度'],rows));status.textContent=`${valid} / ${rows.length} 条样本具有有效日期和 IP；实际统计再按周期筛选及去重。`;}
     else{preview.append(el('p','请选择三个必填字段，并确保各列不重复。','qualityEmpty'));status.textContent='待完成字段设置';}
     sampleBox.append(makeTable(['行号',...sample.columns.map(c=>c.column+' · '+(c.header||'无表头'))],sample.rows.map(r=>[r.row,...r.values])));if(!sample.rows.length)sampleBox.append(el('p','当前工作表暂无数据样本。','qualityEmpty'));
@@ -1578,7 +1615,7 @@ function qualityTableLayoutDialog(source){
   for(const input of [sheet.i,header.i,start.i])input.addEventListener('change',invalidate);
   async function load(){const id=++request,requested=key();read.disabled=true;save.disabled=true;error.hidden=true;warning.hidden=true;sample=null;draw();status.textContent='正在读取工作表…';try{const result=await api('/api/quality-summary',{source:source.id,action:'table_sample',sheet:JSON.parse(sheet.i.value),header_row:Number(header.i.value),start_row:Number(start.i.value)});if(id!==request||!d.open||requested!==key())return;
     sheet.i.replaceChildren();for(const name of result.sheets){const o=el('option',name);o.value=JSON.stringify(name);sheet.i.append(o);}if(result.missing_sheet){sheet.i.value=JSON.stringify(result.sheets[0]);warning.textContent='原工作表不存在，请重新选择工作表后读取样本。';warning.hidden=false;return;}
-    sheet.i.value=JSON.stringify(result.sheet);sample=result;loadedKey=key();selection={...result.suggested};const changed=[];if(saved&&saved.sheet===result.sheet&&saved.header_row===Number(header.i.value)){for(const [role,label] of roles){const col=saved[role];if(!col){selection[role]=null;continue;}if(result.columns.find(c=>c.column===col)?.header===saved.headers[role])selection[role]=col;else{selection[role]=null;changed.push(label);}}}
+    sheet.i.value=JSON.stringify(result.sheet);sample=result;loadedKey=key();selection={...result.suggested};aliases={};const changed=[];if(saved&&saved.sheet===result.sheet&&saved.header_row===Number(header.i.value)){for(const [role,label] of roles){const col=saved[role];if(!col){selection[role]=null;continue;}try{const expected=saved.headers[role];if(expected){const names=columnSelectorNames(expected)||[expected],keys=new Set(names.map(columnHeaderKey)),hits=result.columns.filter(c=>keys.has(columnHeaderKey(c.header)));if(hits.length!==1)throw Error('表头匹配异常');selection[role]=hits[0].column;if(expected.startsWith('表头:'))aliases[role]=expected.slice(3);}else if(result.columns.find(c=>c.column===col)?.header==='')selection[role]=col;else throw Error('无表头');}catch(_){selection[role]=null;changed.push(label);}}}
     if(changed.length||result.truncated){warning.textContent=(changed.length?'表头发生变化，请重新选择：'+changed.join('、')+'。':'')+(result.truncated?'样本最多展示前 256 列。':'');warning.hidden=false;}draw();
     }catch(e){if(id===request&&d.open){error.textContent=e.message;error.hidden=false;status.textContent='读取失败，请检查文件或行号。';}}finally{if(id===request)read.disabled=false;}}
   showDialog(d);load();d.addEventListener('close',()=>{++request;});
@@ -2159,8 +2196,18 @@ function editRecordGroupDialog(settings,group,records,submit,refreshAfter){
 }
 const dnsColumnCache=new WeakMap();
 function dnsSourceSignature(t){return JSON.stringify([t.source_kind,t.source,t.webdav_profile,t.sheet,t.start_row,t.csv_encoding,t.csv_delimiter,profileSettings('webdav',t.webdav_profile),profileEdits('webdav',t.webdav_profile)]);}
-function dnsColumn(t,label,key,def){const cache=dnsColumnCache.get(t),valid=cache?.sig===dnsSourceSignature(t);if(!valid)return field(label,t,key,'text',def);const opts=cache.headers.map((h,i)=>[colLetter(i),colLetter(i)+' · '+(h||'无表头')]);if(key==='speed_column')opts.unshift(['','不按网速排序（原行序）']);if(!opts.some(x=>x[0]===(t[key]||def)))opts.push([t[key]||def,(t[key]||def)+'（手动值）']);const wrap=field(label,t,key,'select',def,opts,()=>{if(key==='country_column')loadDnsColumns(t).catch(fail);});const manual=button('手动填写',()=>{const input=wrap.querySelector('select');if(!input)return;const f=el('input');f.value=t[key]||def;f.addEventListener('change',()=>{t[key]=f.value.trim().toUpperCase();changed();if(key==='country_column')loadDnsColumns(t).catch(fail);});input.replaceWith(f);manual.remove();f.focus();});wrap.append(manual);return wrap;}
-async function loadDnsColumns(t){const sig=dnsSourceSignature(t),country=t.country_column,req={task:t,profile_id:t.webdav_profile||'default',webdav:profileSettings('webdav',t.webdav_profile),credentials:profileEdits('webdav',t.webdav_profile)};notice('正在读取表格列及国家…');const r=await api('/api/dns/columns',req);if(sig!==dnsSourceSignature(t)||country!==t.country_column)return;dnsColumnCache.set(t,{...r,sig,country});renderDnsTasks();for(const d of document.querySelectorAll('dialog.dnsDataOptionDialog[open]'))if(d.dnsTask===t)d.dispatchEvent(new Event('dns-columns-updated'));notice('已读取 '+r.headers.length+' 列，'+r.countries.length+' 个国家/地区。');}
+function dnsColumn(t,label,key,def){
+ const cache=dnsColumnCache.get(t),headers=cache?.sig===dnsSourceSignature(t)?cache.headers:null;
+ const wrap=el('label',undefined,'field'),input=el('input'),list=el('datalist'),hint=el('small','','muted');
+ list.id='dnsColumn'+key+Math.random().toString(36).slice(2);input.setAttribute('list',list.id);input.value=t[key]??def;input.placeholder='表头:名称 或 A';
+ for(const [value,title] of selectorChoices(headers||[])){const o=el('option');o.value=value;o.label=title;list.append(o);}
+ const update=()=>{hint.textContent=!input.value&&key==='speed_column'?'不按网速排序':selectorCaption(input.value,headers);};
+ input.onchange=()=>{try{t[key]=!input.value.trim()&&key==='speed_column'?'':normalizeColumnSelector(input.value);input.value=t[key];update();changed();if(key==='country_column')loadDnsColumns(t).catch(fail);}catch(e){fail(e);input.value=t[key]??def;update();}};
+ wrap.append(el('span',label),input,list,hint);
+ if(headers)wrap.append(button('按表头匹配',()=>{if(!input.value&&key==='speed_column')return;input.value=selectorFromHeader(input.value,headers);input.onchange();}));
+ update();return wrap;
+}
+async function loadDnsColumns(t){const sig=dnsSourceSignature(t),country=t.country_column,req={task:t,profile_id:t.webdav_profile||'default',webdav:profileSettings('webdav',t.webdav_profile),credentials:profileEdits('webdav',t.webdav_profile)};notice('正在读取表格列及国家…');const r=await api('/api/dns/columns',req);if(sig!==dnsSourceSignature(t)||country!==t.country_column)return;dnsColumnCache.set(t,{...r,sig,country});renderDnsTasks();for(const d of document.querySelectorAll('dialog.dnsDataOptionDialog[open]'))if(d.dnsTask===t)d.dispatchEvent(new Event('dns-columns-updated'));notice(r.header_error||('已读取 '+r.headers.length+' 列，'+r.countries.length+' 个国家/地区。'),!!r.header_error);}
 function countryParts(value){return [...new Map(String(value||'').split(/[,，、;；\n]+/).map(x=>x.trim()).filter(Boolean).map(x=>[x.toLowerCase(),x])).values()];}
 function countryField(t){
   const wrap=el('div',undefined,'field countryField'),mode=el('select'),row=el('div',undefined,'dnsPickRow');
@@ -2176,7 +2223,7 @@ function countryDialog(t,apply){
   function drawOptions(){options.replaceChildren();const match=available.filter(x=>x.toLowerCase().includes(search.value.trim().toLowerCase())),chosen=selected();for(const v of match){const lab=el('label',undefined,'check countryChoice'),input=el('input');input.type='checkbox';input.checked=chosen.has(v.toLowerCase());input.addEventListener('change',()=>{if(input.checked){const empty=draft.findIndex(x=>!x.trim());if(empty>=0)draft[empty]=v;else draft.push(v);}else draft=draft.filter(x=>x.trim().toLowerCase()!==v.toLowerCase());drawRows();drawOptions();});lab.append(input,el('span',v));options.append(lab);}if(!match.length)options.append(el('p',available.length?'没有匹配的国家/地区':'请点击「读取表格国家」获取可选项。','muted'));}
   function drawRows(focus=false){rows.replaceChildren();if(!draft.length)draft.push('');draft.forEach((v,i)=>{const row=el('div',undefined,'countryManualRow'),input=el('input');input.value=v;input.placeholder='例如 新加坡';input.setAttribute('aria-label','国家 '+(i+1));input.addEventListener('input',()=>{draft[i]=input.value;drawOptions();});row.append(input,button('删除',()=>{draft.splice(i,1);drawRows();drawOptions();},'danger'));rows.append(row);});if(focus)rows.lastElementChild?.querySelector('input').focus();}
   search.type='search';search.placeholder='搜索国家/地区';search.setAttribute('aria-label','搜索国家/地区');search.addEventListener('input',drawOptions);
-  const read=button('读取表格国家',async()=>{if(busy)return;if(!t.source){error.textContent='请先在执行策略中设置表格文件路径。';return;}busy=true;read.disabled=true;error.textContent='';info.textContent='正在读取表格…';try{const r=await api('/api/dns/columns',{task:t,profile_id:t.webdav_profile||'default',webdav:profileSettings('webdav',t.webdav_profile),credentials:profileEdits('webdav',t.webdav_profile)});if(!dialog.open)return;if(sig!==dnsSourceSignature(t)||column!==t.country_column)throw new Error('表格配置已变化，请重新打开设置');available=r.countries||[];dnsColumnCache.set(t,{...r,sig,country:column});info.textContent='已读取 '+available.length+' 个国家/地区';drawOptions();}catch(e){if(dialog.open){error.textContent='读取失败：'+e.message;info.textContent='';}}finally{busy=false;read.disabled=false;}},'primary');
+  const read=button('读取表格国家',async()=>{if(busy)return;if(!t.source){error.textContent='请先在执行策略中设置表格文件路径。';return;}busy=true;read.disabled=true;error.textContent='';info.textContent='正在读取表格…';try{const r=await api('/api/dns/columns',{task:t,profile_id:t.webdav_profile||'default',webdav:profileSettings('webdav',t.webdav_profile),credentials:profileEdits('webdav',t.webdav_profile)});if(!dialog.open)return;if(sig!==dnsSourceSignature(t)||column!==t.country_column)throw new Error('表格配置已变化，请重新打开设置');if(r.header_error)throw Error(r.header_error);available=r.countries||[];dnsColumnCache.set(t,{...r,sig,country:column});info.textContent='已读取 '+available.length+' 个国家/地区';drawOptions();}catch(e){if(dialog.open){error.textContent='读取失败：'+e.message;info.textContent='';}}finally{busy=false;read.disabled=false;}},'primary');
   const manual=el('div',undefined,'heading');manual.append(el('h3','当前已设置 / 手动添加'),button('＋ 添加国家',()=>{draft.push('');drawRows(true);}));const table=el('div',undefined,'heading');table.append(el('h3','从表格选择'),read);
   const acts=el('div',undefined,'actions');acts.append(button('取消',()=>dialog.close()),button('确定',()=>{if(!cfg.dns_tasks.includes(t)||sig!==dnsSourceSignature(t)||column!==t.country_column){error.textContent='任务配置已变化，请重新打开设置';return;}if(draft.some(x=>/[,，、;；\r\n]/.test(x))){error.textContent='每个输入框只能填写一个国家名称，请使用添加按钮。';return;}const values=countryParts(draft.join(','));if(!values.length&&t.filter_mode!=='blacklist'){error.textContent='请至少设置一个国家，或选择全部国家。';return;}const serialized=values.join(',');if(serialized.length>8000){error.textContent='国家设置过长，请减少项目。';return;}t.countries=serialized;if(t.filter_mode!=='blacklist')t.all_countries=false;dialog.close();apply();},'primary'));
   body.append(el('h2',t.filter_mode==='blacklist'?'设置排除国家':'设置国家名称'),el('p',t.filter_mode==='blacklist'?'黑名单始终生效，留空表示不排除任何国家。每个输入框填写一个国家。':'每个输入框填写一个国家；从表格勾选的国家将自动加入上方列表。','muted'),manual,rows,table,info,search,options,error,acts);dialog.append(body);drawRows();drawOptions();showDialog(dialog);

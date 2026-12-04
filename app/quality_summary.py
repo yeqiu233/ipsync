@@ -114,6 +114,7 @@ def validate_table_layout(layout):
         if col in columns.values(): raise core.SyncError('各字段必须选择不同的列')
         value=expected.get(role)
         if not isinstance(value,str): raise core.SyncError('缺少字段表头，请重新读取样本')
+        if value.startswith('表头:'): core.validate_column_selector(value,role)
         columns[role]=col;headers[role]=value
     return dict(sheet=sheet,header_row=header,start_row=start,headers=headers,**columns)
 
@@ -140,19 +141,28 @@ def resolve_table_layout(ws, layout=None):
     if layout:
         layout=validate_table_layout(layout)
         for role,col in ((k,layout[k]) for k in TABLE_ROLES if layout[k]):
-            index=core.col_index(col,role)
-            if index>=len(header) or core.clean_cell(header[index])!=layout['headers'][role]:
-                raise core.SyncError('表格模板已变化：'+col+' 列表头不一致，请重新设置表格字段')
+            expected=layout['headers'][role]
+            if expected:
+                names=core.header_aliases(expected) or [expected]
+                try: index=core.resolve_header_names(names,header,role)
+                except core.SyncError as exc:
+                    raise core.SyncError('表格模板已变化：'+str(exc)+'，请重新设置表格字段') from None
+                layout[role]=get_column_letter(index+1)
+            else:
+                # Old unnamed-column mappings have no identity; retain their strict positional check.
+                index=core.col_index(col,role)
+                if index>=len(header) or core.clean_cell(header[index]):
+                    raise core.SyncError('表格模板已变化：'+col+' 列表头不一致，请重新设置表格字段')
+        chosen=[layout[k] for k in TABLE_ROLES if layout[k]]
+        if len(set(chosen))!=len(chosen):raise core.SyncError('各字段必须选择不同的列')
         return {**layout,'sheet':ws.title}
-    # Preserve the old automatic layout; new layouts explicitly allow any columns.
-    matches=[get_column_letter(i+1) for i,v in enumerate(header) if i>=2 and normalize_header(v) in TABLE_HEADERS['country']]
-    if len(matches)!=1:
-        raise core.SyncError('汇总表必须有唯一的「国家/地区」列，请检查表头或设置表格字段')
-    if len(header)<2 or normalize_header(header[0]) not in TABLE_HEADERS['date'] or normalize_header(header[1]) not in TABLE_HEADERS['ip']:
-        raise core.SyncError('自动识别要求 A 列日期、B 列 IP，请设置表格字段')
-    cols={'date':'A','ip':'B','country':matches[0]}
-    for role in ('latency','speed'):
-        cols[role]=next((get_column_letter(i+1) for i,v in enumerate(header) if normalize_header(v) in TABLE_HEADERS[role]),None)
+    cols={}
+    for role,aliases in TABLE_HEADERS.items():
+        hits=[get_column_letter(i+1) for i,v in enumerate(header) if normalize_header(v) in aliases]
+        if len(hits)>1: raise core.SyncError('列名重复：'+role+' 匹配多个表头，请设置表格字段')
+        if not hits and role in ('date','ip','country'):
+            raise core.SyncError('列名缺失：无法识别 '+role+' 表头，请设置表格字段')
+        cols[role]=hits[0] if hits else None
     return dict(sheet=ws.title,header_row=1,start_row=2,headers={k:core.clean_cell(header[core.col_index(v,k)]) for k,v in cols.items() if v},**cols)
 
 

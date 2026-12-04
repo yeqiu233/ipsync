@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import requests
+from openpyxl.utils import get_column_letter
 import main as core
 import table_sync as tables
 import profiles
@@ -244,9 +245,10 @@ def validate(cfg, all_names=None):
             if type(v) is not int or not minimum <= v <= maximum:
                 raise core.SyncError(f'{name}: {k} 必须为 {minimum}~{maximum} 的整数')
         window_days(t)
-        cols = [core.col_index(t.get(k),k) for k in ('ip_column','country_column','date_column')]
-        speed_idx = speed_index(t)
-        if speed_idx is not None: cols.append(speed_idx)
+        cols = [core.validate_column_selector(t.get(k),k) for k in ('ip_column','country_column','date_column')]
+        speed_selector=t.get('speed_column','')
+        if not isinstance(speed_selector,str) or speed_selector.strip():
+            cols.append(core.validate_column_selector(speed_selector,'网速列'))
         if len(set(cols)) != len(cols):
             raise core.SyncError('IP、国家、日期、网速列必须不同')
         if t.get('source_kind') == 'local':
@@ -471,10 +473,17 @@ def country_allowed(task, country, allowed):
 def select_ips(raw,task,today=None):
     today=today or date.today()
     first=today-timedelta(days=window_days(task)-1)
-    indexes=[core.col_index(task[k],k) for k in ('ip_column','country_column','date_column')]
     sheet={'source':task['source'],'sheet':task.get('sheet',0),'start_row':task.get('start_row',2),'csv_encoding':task.get('csv_encoding','utf-8-sig'),'csv_delimiter':task.get('csv_delimiter',',')}
-    speed_idx=speed_index(task)
+    keys=('ip_column','country_column','date_column')
+    speed_selector=task.get('speed_column','')
+    has_speed=not isinstance(speed_selector,str) or bool(speed_selector.strip())
+    selectors=[task[k] for k in keys]+([speed_selector] if has_speed else [])
+    header=core.read_source_header(raw,sheet) if any(core.header_aliases(v) for v in selectors) else ()
+    indexes=[core.resolve_column(task[k],header,k) for k in keys]
+    speed_idx=core.resolve_column(speed_selector,header,'网速列') if has_speed else None
     read_indexes=indexes+([speed_idx] if speed_idx is not None else [])
+    if len(set(read_indexes))!=len(read_indexes):
+        raise core.SyncError('IP、国家、日期、网速列必须不同')
     allowed=countries(task); eligible=[]; total=0; bad_dates=0; bad_speeds=0; known={}
     for n,row in enumerate(dns_rows(raw,sheet,read_indexes)):
         ip,country,day=(row[i] if i<len(row) else None for i in indexes)
@@ -503,7 +512,7 @@ def select_ips(raw,task,today=None):
     for item in eligible: unique.setdefault(item[2],item)
     chosen=list(unique.values())[:task['count']]
     return {'ips':[x[2] for x in chosen],'read_rows':total,'eligible':len(unique),'bad_dates':bad_dates,'bad_speeds':bad_speeds,
-            'speed_column':task.get('speed_column','').strip().upper(),
+            'speed_column':get_column_letter(speed_idx+1) if speed_idx is not None else '',
             'selection_details':[{'ip':x[2],'date':x[0].isoformat(),'speed':str(x[3]) if x[3] is not None else None} for x in chosen],
             'from':first.isoformat(),'to':today.isoformat(),
             '_excluded_ips':[ip for ip,(_,country) in known.items() if not country_allowed(task,country,allowed)]}
@@ -747,20 +756,24 @@ def inspect_columns(raw,task):
     """Return actual headers and unique values of requested country column."""
     start=task.get('start_row',2)
     if type(start) is not int or not 2<=start<=1000000: raise core.SyncError('起始行无效')
-    idx=core.col_index(task.get('country_column','J'),'国家列')
+    idx=None; header_error=None
     cols=[]; values=set(); count=0
     spec={**task,'start_row':start-1,'sheet':task.get('sheet',0),'csv_encoding':task.get('csv_encoding','utf-8-sig'),'csv_delimiter':task.get('csv_delimiter',',')}
     for n,row in enumerate(core.iter_rows(raw,spec,None)):
-        if n==0: cols=[core.clean_cell(v) for v in row];continue
+        if n==0:
+            cols=[core.clean_cell(v) for v in row]
+            try:idx=core.resolve_column(task.get('country_column','J'),cols,'国家列')
+            except core.SyncError as exc:header_error=str(exc)
+            continue
         count+=1
-        if idx<len(row):
+        if idx is not None and idx<len(row):
             val=core.clean_cell(row[idx]);
             if val and len(val)<=200: values.add(val)
         if len(row)>len(cols): cols.extend(['']*(len(row)-len(cols)))
         if len(cols)>16384: raise core.SyncError('表格列数超限')
         if len(values)>5000: raise core.SyncError('国家列不同值过多，请核对所选列')
     if not cols: raise core.SyncError('表格没有表头')
-    return {'headers':cols,'countries':sorted(values),'rows':count}
+    return {'headers':cols,'countries':sorted(values),'rows':count,'header_error':header_error}
 
 
 def canonical_value(kind,value):

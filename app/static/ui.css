@@ -3215,3 +3215,8 @@ body[data-spacing-preset="compact"][data-spacing-active="overview"] #statusPanel
 .taskStatusBadge::before{flex-shrink:0}
 button.taskErrorBadge{min-height:0;line-height:inherit;box-shadow:none;cursor:pointer}
 .taskErrorDetail{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font:inherit;margin:0}
+
+/* Header matching selectors keep the existing output grid; long names remain accessible through tooltips. */
+.outputHeaderActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;min-width:0}
+.outputLayoutV122 .outputFieldRow input[list]{text-overflow:ellipsis}
+.qualityTableMap td input{margin-top:5px;min-width:0;width:100%}
