@@ -45,16 +45,6 @@ try:
         page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.add_init_script("""(() => {
-          const store = new Map();
-          Object.defineProperty(window, 'localStorage', {configurable:true, value:{
-            getItem:k=>store.has(k)?store.get(k):null,
-            setItem:(k,v)=>store.set(k,String(v)),
-            removeItem:k=>store.delete(k),
-            clear:()=>store.clear()
-          }});
-        })();""")
-
         def bridge(path, body):
             response = case.get(path) if body is None else case.post(path, body)
             return {"ok": response.ok, "status": response.status_code, "data": response.json()}
@@ -64,6 +54,15 @@ try:
         html = re.sub(r'<link rel="stylesheet"[^>]+>', "", html)
         html = re.sub(r'<script src="/ui.js[^>]+></script>', "", html)
         page.set_content(html)
+        page.evaluate("""(() => {
+          const store = new Map();
+          Object.defineProperty(window, 'localStorage', {configurable:true, value:{
+            getItem:k=>store.has(k)?store.get(k):null,
+            setItem:(k,v)=>store.set(k,String(v)),
+            removeItem:k=>store.delete(k),
+            clear:()=>store.clear()
+          }});
+        })()""")
         page.add_style_tag(content=case.get("/ui.css").text)
         page.add_style_tag(content=case.get("/editor-vendor.css").text)
         page.add_script_tag(content=case.get("/editor-vendor.js").text)
