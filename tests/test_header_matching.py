@@ -98,7 +98,7 @@ class HeaderMatchingTests(unittest.TestCase):
 
     def test_quality_summary_resolves_saved_fields_by_header_not_old_position(self):
         raw=xlsx(['TCP 延迟（ms）','国家/地区','IP Address','平均速率（MB/s）','日期'])
-        wb=Workbook();ws=wb.active;ws.append(['TCP 延迟（ms）','国家/地区','IP Address','平均速率（MB/s）','日期'])
+        wb=quality_summary.open_summary_book(raw);ws=wb['Sheet']
         layout={'sheet':'Sheet','header_row':1,'start_row':2,
                 'date':'E','ip':'C','country':'B','latency':'A','speed':'D',
                 'headers':{
@@ -113,7 +113,7 @@ class HeaderMatchingTests(unittest.TestCase):
 
     def test_quality_summary_missing_and_duplicate_headers_stop(self):
         for header in (['日期','IP 地址','其他'],['日期','IP 地址','国家/地区','国家/地区']):
-            wb=Workbook();ws=wb.active;ws.append(header)
+            raw=xlsx(header);wb=quality_summary.open_summary_book(raw);ws=wb['Sheet']
             layout={'sheet':'Sheet','header_row':1,'start_row':2,
                     'date':'A','ip':'B','country':'C','latency':None,'speed':None,
                     'headers':{'date':'日期','ip':'IP 地址','country':'表头:国家/地区'}}
