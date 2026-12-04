@@ -2048,16 +2048,17 @@ dialog.modernUnifiedDialog[open]>.externalEditorBody{flex:1 1 auto;min-height:0;
 /* V1.12.22 — UI-001 output composition, scoped to this dialog only. */
 dialog.outputLayoutV122[open]{width:min(1360px,calc(100vw - 24px));height:min(1100px,calc(100dvh - 24px));max-height:calc(100dvh - 24px);--dialog-default-width:min(1360px,calc(100vw - 24px));--dialog-default-height:min(1100px,calc(100dvh - 24px));--dialog-default-max-height:calc(100dvh - 24px)}
 dialog.outputLayoutV122[open]>.externalEditorHead,dialog.outputLayoutV122[open]>.externalEditorFoot{flex:none;padding:14px 20px}
-dialog.outputLayoutV122[open]>.externalEditorBody{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1.28fr) minmax(0,1fr);grid-template-rows:220px minmax(0,1fr);grid-template-areas:"source source" "fields preview";align-content:stretch;align-items:stretch;gap:12px;padding:12px 16px;overflow:hidden}
+dialog.outputLayoutV122[open]>.externalEditorBody{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1.28fr) minmax(0,1fr);grid-template-rows:auto minmax(240px,1fr);grid-template-areas:"source source" "fields preview";align-content:stretch;align-items:stretch;gap:12px;padding:12px 16px;overflow:auto}
 .outputLayoutV122 .taskOptionCard{display:flex;flex-direction:column;min-height:0;min-width:0;gap:10px;padding:12px;background:var(--surface);border-radius:10px}
 .outputLayoutV122 .outputSectionTitle{display:flex;align-items:center;gap:7px;font-size:calc(14px * var(--system-font-scale,1));margin:0;min-width:0;font-weight:650}
 .outputLayoutV122 .outputSectionIcon{display:grid;place-items:center;width:26px;height:26px;flex:none;background:var(--soft);color:var(--accent);border-radius:7px;font-size:calc(17px * var(--system-font-scale,1))}
 .outputLayoutV122 .outputSourceHead,.outputLayoutV122 .planSectionHead{flex:none;min-height:30px}
 .outputLayoutV122 .outputSourceHead .testFileButton,.outputLayoutV122 .planSectionHead button{font-size:calc(12px * var(--system-font-scale,1));min-height:32px;padding:6px 12px}
-.outputLayoutV122 .outputSourceResult{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;padding:8px;gap:6px;background:var(--surface2);overflow:hidden}
-.outputLayoutV122 .outputSourceResult .outputSourceTableScroll{flex:1;min-height:0;max-height:none;overflow:auto}
+.outputLayoutV122 .outputSourceResult{flex:none;min-height:0;display:flex;flex-direction:column;margin:0;padding:8px;gap:6px;background:var(--surface2);overflow:hidden}
+/* The source preview contains at most three sample rows. Keep the whole table visible vertically, including its horizontal scrollbar. */
+.outputLayoutV122 .outputSourceResult .outputSourceTableScroll{flex:none;min-height:0;max-height:none;height:auto;overflow:auto}
 .outputLayoutV122 .outputSourceTable th,.outputLayoutV122 .outputSourceTable td{font-size:calc(11px * var(--system-font-scale,1));padding:5px 8px}
-.outputLayoutV122 .outputEmptyState{display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;gap:6px;text-align:center;min-height:0}
+.outputLayoutV122 .outputEmptyState{display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;gap:6px;text-align:center;min-height:64px}
 .outputLayoutV122 .outputEmptyIcon{font-size:calc(32px * var(--system-font-scale,1));color:var(--accent);line-height:1}
 .outputLayoutV122 .outputEmptyState strong{font-size:calc(16px * var(--system-font-scale,1));color:var(--text)}
 .outputLayoutV122 .outputFieldConfig{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:start;gap:12px;padding:11px;background:var(--surface2);border:1px solid var(--line);border-radius:9px;flex:none}
@@ -2085,12 +2086,12 @@ dialog.outputLayoutV122[open]>.externalEditorBody{flex:1 1 0;min-height:0;displa
 .outputLayoutV122 .outputActualPreview .sampleLine{display:grid;grid-template-columns:65px minmax(0,1fr);align-items:center;flex:none;gap:6px;padding:0;border:0;min-height:28px}
 .outputLayoutV122 .sampleLine .outputLineText{display:block;min-width:0;max-width:100%;white-space:pre;overflow:hidden;text-overflow:ellipsis;font:500 calc(11px * var(--system-font-scale,1))/1.4 ui-monospace,SFMono-Regular,Consolas,"Microsoft YaHei",monospace;font-variant-numeric:tabular-nums;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);tab-size:2}
 .outputLayoutV122 .sampleLine .errorText{color:var(--bad)}
-@media (min-width:901px), (max-height:800px) and (min-width:861px) and (max-width:900px){dialog.outputLayoutV122[open]>.externalEditorBody{grid-template-rows:175px minmax(0,1fr);gap:8px;padding:8px 12px}.outputLayoutV122 .taskOptionCard{padding:8px;gap:7px}.outputLayoutV122 .outputFieldConfig{padding:7px;gap:8px}.outputLayoutV122 .outputFieldRow{min-height:38px;padding-block:3px}.outputLayoutV122 .outputSectionIcon{width:22px;height:22px}.outputLayoutV122 .outputActualPreview .sampleLine{min-height:25px}.outputLayoutV122 .sampleLine .outputLineText{padding-block:4px}}
+@media (min-width:901px), (max-height:800px) and (min-width:861px) and (max-width:900px){dialog.outputLayoutV122[open]>.externalEditorBody{grid-template-rows:auto minmax(240px,1fr);gap:8px;padding:8px 12px}.outputLayoutV122 .taskOptionCard{padding:8px;gap:7px}.outputLayoutV122 .outputFieldConfig{padding:7px;gap:8px}.outputLayoutV122 .outputFieldRow{min-height:38px;padding-block:3px}.outputLayoutV122 .outputSectionIcon{width:22px;height:22px}.outputLayoutV122 .outputActualPreview .sampleLine{min-height:25px}.outputLayoutV122 .sampleLine .outputLineText{padding-block:4px}}
 /* V1.12.25 — mobile forms follow natural document flow; desktop keeps the approved layout. */
 @media (max-width:860px), (max-height:600px) and (pointer:coarse) and (max-width:900px){
  dialog.outputLayoutV122[open]>.externalEditorBody{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;flex:1 1 0;min-height:0;min-width:0;overflow:auto;overscroll-behavior-y:contain;padding:10px;gap:10px}
  .outputLayoutV122 .taskOptionCard{flex:0 0 auto;min-height:auto;max-height:none;min-width:0}
- .outputLayoutV122 .outputSourceCard{height:210px}
+ .outputLayoutV122 .outputSourceCard{height:auto}
  .outputLayoutV122 .outputFieldGrid{flex:none;min-height:0;max-height:none;overflow:visible}
  .outputLayoutV122 .outputRows{flex:none;min-height:0;max-height:none;overflow:visible}
  .outputLayoutV122 .outputActualPreview{flex:none;min-height:180px;overflow:hidden}

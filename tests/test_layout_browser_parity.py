@@ -552,6 +552,49 @@ def check_error_card_geometry(page):
     print("Long network failures preserve overview and task-card geometry")
 
 
+
+def check_output_source_preview_rows(page):
+    # Use the production sample renderer with a deterministic cached source response.
+    # Three rows and a wide table must fit vertically even in a compact dialog.
+    ui = (STATIC / "ui.js").read_text(encoding="utf-8")
+    source = ui[ui.index("const taskSamples = new WeakMap();"):ui.index("function githubPanel(")]
+    for width,height,scale in [(1920,1080,1),(1280,720,1),(1280,720,1.3),(390,844,1),(390,640,1.3)]:
+        page.set_viewport_size({"width":width,"height":height})
+        page.goto("http://ipsync.test/")
+        page.evaluate("""scale=>{
+          document.documentElement.style.setProperty('--system-font-scale',String(scale));
+          window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+          window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n;};
+          window.profileSettings=()=>({});window.profileEdits=()=>({});
+          window.api=async()=>({rows:[]});
+        }""",scale)
+        page.add_script_tag(content=source)
+        result=page.evaluate("""async ({width,height})=>{
+          const task={source:'/opt/docker/cfgui/data/exports/result.csv',ip_column:'A'};
+          const header=['IP 地址','测速端口','已发送','已接收','丢包率','TCP延迟(ms)','平均速率(MB/s)','最高速率(MB/s)','地区码','国家/地区','追踪延迟(ms)','备注'];
+          const samples=Array.from({length:3},(_,i)=>({row:i+2,cells:['192.0.2.'+(i+1),'443','8','8','0','25.5','88.8','95.2','HKG','中国香港','41.5','示例'+i]}));
+          taskSamples.set(task,{sig:sourceSignature(task),data:{source:task.source,header,samples,count:23,width:12,data_width:12}});
+          const panel=samplePanel(task,true,task);
+          const d=el('dialog',undefined,'externalEditorDialog taskOptionDialog outputOptionDialog outputLayoutV122 windowedDialog dialogSized');
+          d.style.width=Math.min(1260,width-24)+'px';d.style.height=Math.min(760,height-24)+'px';
+          const head=el('header','输出组合','externalEditorHead'),body=el('div',undefined,'externalEditorBody'),foot=el('footer','保存组合','externalEditorFoot');
+          const card=el('section',undefined,'taskOptionCard outputSourceCard'),title=el('div',undefined,'outputSourceHead');
+          title.append(el('h3','数据来源预览'),panel.test);card.append(title,panel.result);
+          const fields=el('section','自定义字段','taskOptionCard outputFieldCard'),preview=el('section',undefined,'taskOptionCard outputPreviewCard');preview.append(panel.preview);
+          body.append(card,fields,preview);d.append(head,body,foot);document.body.append(d);d.showModal();
+          await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          const scroll=card.querySelector('.outputSourceTableScroll'),table=scroll.querySelector('table'),rows=[...table.tBodies[0].rows];
+          const box=scroll.getBoundingClientRect(),last=rows.at(-1).getBoundingClientRect();
+          return {rows:rows.length,cols:table.tHead.rows[0].cells.length,client:scroll.clientHeight,scroll:scroll.scrollHeight,visible:last.bottom<=box.top+scroll.clientTop+scroll.clientHeight+1,cardBottom:card.getBoundingClientRect().bottom,tableBottom:box.bottom,wide:scroll.scrollWidth>scroll.clientWidth};
+        }""",{"width":width,"height":height})
+        assert result["rows"]==3 and result["cols"]==13,(width,height,scale,result)
+        assert result["scroll"]<=result["client"]+1 and result["visible"],(width,height,scale,result)
+        assert result["tableBottom"]<=result["cardBottom"]+1,(width,height,scale,result)
+        if width==390:
+            assert result["wide"],(width,height,scale,result)
+    print("Output composition source preview: all three data rows visible, wide tables scroll horizontally")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -598,6 +641,7 @@ def main():
         check_advanced_backup_alignment(page)
         check_integrated_layout_defaults(page)
         check_error_card_geometry(page)
+        check_output_source_preview_rows(page)
         browser.close()
 
 if __name__=="__main__":
