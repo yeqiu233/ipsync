@@ -74,3 +74,11 @@ def guard(job,stores,peers):
     result=check_roots(job,stores,peers)
     check_sentinels(job,stores,peers)
     return result
+
+
+def guard_callback(job,stores,peers):
+    import threading
+    lock=threading.Lock()
+    def verify():
+        with lock:guard(job,stores,peers)
+    return verify

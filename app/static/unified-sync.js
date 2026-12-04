@@ -304,7 +304,7 @@
   if(mode==='twoway'){
    extraTargetsPanel=el('section',undefined,'taskConfigCard');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');
    addExtraTargetButton=button('＋ 添加同步端',()=>addExtraTarget());head.append(addExtraTargetButton);
-   extraTargetsPanel.append(el('h3','多端同步组（选填）'),el('p','添加后使用统一基线，最多6端。仅文件夹，支持文件删除传播（选填）、删除标记与冲突保护；默认保留目录，可选安全空目录删除；支持实时监听与轮询。','muted'),extraTargetsList,head);
+   extraTargetsPanel.append(el('h3','多端同步组（选填）'),el('p','添加后使用统一基线，最多6端。仅文件夹，支持文件删除传播（选填）、删除标记与冲突保护；默认保留目录，可选安全目录删除；支持实时监听与轮询。','muted'),extraTargetsList,head);
    for(const ep of existing?.extra_peers||[])addExtraTarget(ep);
   }
   if(mode==='archive'){
@@ -360,7 +360,7 @@
    };
    body.append(taskConfigCard('备份设置',archiveSettingsTiles));drawArchiveSettingsTiles();
   }
-  const syncOptions=existing?.sync_options||{},syncStable=editorField('文件最短稳定时间（秒，0关闭）','number',syncOptions.stable_seconds??2),syncExclude=multiline('排除规则（每行一个，如 *.log、cache）',(syncOptions.exclude||[]).join('\n')),smartRecovery=flag('智能异常恢复（仅明确的无写入中断）',syncOptions.smart_recovery??false),groupDirDelete=flag('多端空目录删除（需开启同步删除）',syncOptions.group_directory_delete??false),offlineCopy=flag('多端离线容错（仅安全新增）',syncOptions.offline_copy??false),directTransfer=flag('SFTP服务器直连（需源端已配置目标SSH公钥认证）',syncOptions.direct_transfer??false),remoteWatch=flag('SSH 远程实时监听（失败自动轮询）',syncOptions.remote_watch??true),syncResume=flag('SFTP 断点续传',syncOptions.resume??true),permissions=flag('传输时保留普通权限和修改时间',syncOptions.permissions??false);
+  const syncOptions=existing?.sync_options||{},syncStable=editorField('文件最短稳定时间（秒，0关闭）','number',syncOptions.stable_seconds??2),syncExclude=multiline('排除规则（每行一个，如 *.log、cache）',(syncOptions.exclude||[]).join('\n')),smartRecovery=flag('智能异常恢复（仅明确的无写入中断）',syncOptions.smart_recovery??false),groupDirDelete=flag('多端安全目录删除（需开启同步删除）',syncOptions.group_directory_delete??false),offlineCopy=flag('多端离线容错（仅安全新增）',syncOptions.offline_copy??false),directTransfer=flag('SFTP服务器直连（需源端已配置目标SSH公钥认证）',syncOptions.direct_transfer??false),remoteWatch=flag('SSH 远程实时监听（失败自动轮询）',syncOptions.remote_watch??true),syncResume=flag('SFTP 断点续传',syncOptions.resume??true),permissions=flag('传输时保留普通权限和修改时间',syncOptions.permissions??false);
   syncStable.i.min='0';syncStable.i.max='86400';syncStable.i.step='1';
   const protectHistory=flag('保留覆盖前历史版本',syncOptions.history??true),protectRecycle=flag('同步删除前保留回收副本',syncOptions.recycle??true),protectConflict=flag('自动保存各端冲突副本',syncOptions.conflict_copy??true),conflictPolicy=selectField('后续冲突策略',[['manual','保留各端，手动处理'],['a','A 端优先'],...(mode==='twoway'?[['b','B 端优先']]:[])],syncOptions.conflict_policy||'manual');
   const blockDelta=flag('SFTP 双向块级传输（需远端 Python 3.8+）',syncOptions.block_delta??false),detectMoves=flag('识别文件重命名与移动（同步删除开启时）',syncOptions.detect_moves??true),syncBefore=multiline('同步前 SSH 命令',syncOptions.before_command),syncAfter=multiline('同步成功后 SSH 命令',syncOptions.after_command),syncFailure=multiline('同步失败或冲突时 SSH 命令',syncOptions.failure_command);

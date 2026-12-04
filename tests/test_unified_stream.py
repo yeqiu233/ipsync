@@ -74,6 +74,30 @@ class StreamSyncTests(unittest.TestCase):
             self.run_sync()
         self.assertEqual(self.b.locate('dst/x').read_bytes(),b'x'*1024)
 
+    def test_group_subtree_delete_and_excluded_child_protection(self):
+        import sync_group as g
+        c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')
+        job={**self.job,'extra_peers':[{'path':'third'}],'baseline':{},'sync_options':{'stable_seconds':0,'group_directory_delete':True,'exclude':['*.log']}}
+        stores=[self.a,self.b,c]
+        def run():
+            baseline,conflicts,_,_=g.execute(self.manager,job,stores)
+            job.update(baseline=baseline,conflicts=conflicts)
+        for folder in ('src/tree','src/tree/nested','src/keep'):
+            self.a.mkdir(folder)
+        self.a.locate('src/tree/nested/x').write_text('x')
+        self.a.locate('src/keep/y').write_text('y')
+        run()
+        self.b.locate('dst/keep/private.log').write_text('excluded')
+        self.a.locate('src/tree/nested/x').unlink()
+        self.a.locate('src/tree/nested').rmdir()
+        self.a.locate('src/tree').rmdir()
+        self.a.locate('src/keep/y').unlink()
+        self.a.locate('src/keep').rmdir()
+        run()
+        self.assertFalse(self.b.locate('dst/tree').exists())
+        self.assertFalse(c.locate('third/tree').exists())
+        self.assertTrue(self.b.locate('dst/keep/private.log').exists())
+
     def test_group_empty_directory_delete_opt_in(self):
         import sync_group as g
         c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')

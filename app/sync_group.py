@@ -131,16 +131,29 @@ def execute(manager,job,stores,resolution=None):
             candidates.append(dict(side=SIDES[i],path=rel,kind='file',digest=h,size=e.get('size') if type(e.get('size')) is int else 0))
     prior_dirs=job.get('dir_baseline',{});dir_deletions=[]
     if job['mirror'] and opts.get('group_directory_delete',False):
+        planned={(c['side'],c['path']) for c in candidates}
         for rel in sorted(dirs,key=lambda x:(-x.count('/'),x)):
             if not rel or prior_dirs.get(rel)!=[True]*n or stream.excluded(rel,patterns):continue
             present=[rel in x[1] for x in scans]
             if all(present) or not any(present):continue
-            # Only native, nonrecursive rmdir and genuinely empty directories.
+            # Native rmdir only; every current child must already have a file or
+            # deeper-directory deletion in this exact plan. Never remove recursively.
             if not all(stream.move_supported(st) for st in stores):continue
-            if any(any(path.startswith(rel+'/') for path in x[0]) or any(path.startswith(rel+'/') for path in x[3]) for x in scans):continue
-            if any(u.children(st,u.join(ep['path'],rel)) for st,ep,exists in zip(stores,peers,present) if exists):continue
+            safe=True
+            for i,(st,ep,exists) in enumerate(zip(stores,peers,present)):
+                if not exists:continue
+                parent=u.join(ep['path'],rel)
+                for child in u.children(st,parent):
+                    if child['path'].rpartition('/')[0]!=parent:stream.fail('目录返回越界路径')
+                    relative=u.join(rel,child['path'].rsplit('/',1)[-1])
+                    if (SIDES[i],relative) not in planned:safe=False;break
+                if not safe:break
+            if not safe:continue
             dir_deletions.append((rel,present))
-            candidates.extend(dict(side=SIDES[i],path=rel,kind='directory',digest=None,size=0) for i,v in enumerate(present) if v)
+            for i,v in enumerate(present):
+                if v:
+                    planned.add((SIDES[i],rel))
+                    candidates.append(dict(side=SIDES[i],path=rel,kind='directory',digest=None,size=0))
     totals={SIDES[i]:sum(v[i] is not None for v in old.values())+sum(len(v)==n and bool(v[i]) for v in prior_dirs.values()) for i in range(n)}
     empty=sync_safety.empty_sides(old,[set(x[0])|x[3] for x in scans],[10 if st.kind=='local' else 1 for st in stores]) if job['mirror'] else []
     protection.check_deletions(job,candidates,totals,extra=['原有文件全部消失（'+','.join(empty)+'端）'] if empty else [])

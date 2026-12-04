@@ -220,18 +220,16 @@ def delta_from_remote(source,p,target,q,h,previous,job,stop):
     progress=lambda stage,done,total:report(job,stage,q,done,total)
     report(job,'正在准备增量暂存文件',q)
     if target.kind=='local':
-        loc=target.locate(q);fd,tmp=tempfile.mkstemp(prefix='.ipsync-sync-',dir=loc.parent)
-        try:
-            with os.fdopen(fd,'w+b') as out:
-                hashes=sync_delta.local_stage(loc,out,old_size,previous,block,stop)
-                sync_delta.patch_from_remote(source.remote,p,out,info[1],hashes,size,block,stop,progress,opts['download_kib'],opts['upload_kib'])
-                os.fsync(out.fileno());out.seek(0)
-                if backup.digest_stream(out)!=h:fail('块级暂存文件校验失败')
+        loc=target.locate(q)
+        with local_stage(job,loc) as (tmp,out):
+            hashes=sync_delta.local_stage(loc,out,old_size,previous,block,stop)
+            sync_delta.patch_from_remote(source.remote,p,out,info[1],hashes,size,block,stop,progress,opts['download_kib'],opts['upload_kib'])
+            os.fsync(out.fileno());out.seek(0)
+            if backup.digest_stream(out)!=h:fail('块级暂存文件校验失败')
+            out.close()
             before_write(job,stop)
             expected(source,p,h,stop);expected(target,q,previous,stop)
             os.replace(tmp,loc)
-        finally:
-            with contextlib.suppress(FileNotFoundError):os.unlink(tmp)
     else:
         remote=target.remote;tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+secrets.token_hex(16)+'.delta')
         try:

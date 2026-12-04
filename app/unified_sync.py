@@ -354,8 +354,10 @@ class Manager:
         for ident,j in self.jobs.items():
             generation=j.get('index_generation')
             if generation and j['mode']!='archive':
-                cache=self.journal.load_cache(ident,generation)
+                try:cache=self.journal.load_cache(ident,generation)
+                except (ValueError,TypeError,KeyError,core.SyncError):cache={}
                 for key in ('index_a','index_b','group_indexes'):
+                    j.pop(key,None)
                     if key in cache:j[key]=cache[key]
                 if not cache:j['last_full']=0
                 else:self.cache_refs[ident]=(generation,tuple(j.get(key) for key in ('index_a','index_b','group_indexes')))
@@ -1098,7 +1100,7 @@ class Manager:
                 if any(st is None for st in stores):return sync_group.offline_copy(self,j,stores)
                 # All peers are online; use the normal group reconciliation path.
                 j['root_identities']=sync_safety.guard(j,stores,peers)
-                j['_guard']=lambda:sync_safety.guard(j,stores,peers)
+                j['_guard']=sync_safety.guard_callback(j,stores,peers)
                 unified_stream.cleanup_local_stages(self,j,stores,peers)
                 result=sync_group.execute(self,j,stores,resolution)
                 j['root_identities']=sync_safety.identities(stores,peers,j['directory'])
@@ -1132,13 +1134,13 @@ class Manager:
                     for other,other_ep in zip(stores[:i],peers[:i]):
                         if self.same(storage,other,ep,other_ep) or self.endpoint_conflict(ep,other_ep):err('多端同步目录重叠')
                 j['root_identities']=sync_safety.guard(j,stores,peers)
-                j['_guard']=lambda:sync_safety.guard(j,stores,peers)
+                j['_guard']=sync_safety.guard_callback(j,stores,peers)
                 unified_stream.cleanup_local_stages(self,j,stores,peers)
                 result=sync_group.execute(self,j,stores,resolution)
                 j['root_identities']=sync_safety.identities(stores,peers,directory)
                 return result
             j['root_identities']=sync_safety.guard(j,[a,b],[j['a'],j['b']])
-            j['_guard']=lambda:sync_safety.guard(j,[a,b],[j['a'],j['b']])
+            j['_guard']=sync_safety.guard_callback(j,[a,b],[j['a'],j['b']])
             unified_stream.cleanup_local_stages(self,j,[a,b],[j['a'],j['b']])
             def sync():
                 result=unified_stream.execute(self,j,a,b,resolution)
