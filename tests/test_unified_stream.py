@@ -90,6 +90,41 @@ class StreamSyncTests(unittest.TestCase):
         self.assertFalse(self.b.locate('dst/empty').exists())
         self.assertFalse(c.locate('third/empty').exists())
 
+    def test_offline_only_creates_new_files_without_advancing_baseline(self):
+        import sync_group as g
+        c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')
+        job={**self.job,'extra_peers':[{'path':'third'}],'baseline':{},'sync_options':{'stable_seconds':0,'offline_copy':True}}
+        stores=[self.a,self.b,c]
+        self.a.locate('src/old').write_text('original')
+        baseline,_,_,_=g.execute(self.manager,job,stores)
+        job['baseline']=baseline
+        self.a.locate('src/new').write_text('new')
+        self.a.locate('src/old').write_text('changed')
+        with self.assertRaisesRegex(Exception,'未推进共同基线'):
+            g.offline_copy(self.manager,job,[self.a,self.b,None])
+        self.assertEqual(self.b.locate('dst/new').read_text(),'new')
+        self.assertEqual(self.b.locate('dst/old').read_text(),'original')
+        self.assertNotIn('new',job['baseline'])
+        baseline,conflicts,_,_=g.execute(self.manager,job,stores)
+        self.assertFalse(conflicts)
+        self.assertEqual(c.locate('third/new').read_text(),'new')
+
+    def test_direct_command_uses_pinned_key_and_no_credentials(self):
+        import base64
+        import hashlib
+        from types import SimpleNamespace
+        key=SimpleNamespace(asbytes=lambda:b'host-key',get_name=lambda:'ssh-ed25519',get_base64=lambda:base64.b64encode(b'host-key').decode())
+        fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
+        src=SimpleNamespace(absolute=lambda p:'/source/'+p)
+        target=SimpleNamespace(cfg={'host':'node.example','username':'sync','port':2222,'fingerprint':fingerprint,'password':'secret-password'},absolute=lambda p:'/dest/'+p,ssh=SimpleNamespace(get_transport=lambda:SimpleNamespace(get_remote_server_key=lambda:key)))
+        cmd=s.direct_command(src,target,'x','tmp')
+        self.assertIn('StrictHostKeyChecking=yes',cmd)
+        self.assertIn('[node.example]:2222',cmd)
+        self.assertNotIn('secret-password',cmd)
+        self.assertIsNone(s.direct_command(src,target,'x;command','tmp'))
+        target.cfg['fingerprint']='wrong'
+        with self.assertRaisesRegex(Exception,'主机密钥不匹配'):s.direct_command(src,target,'x','tmp')
+
     def test_large_file(self):
         p=self.a.locate('src/large.bin')
         with p.open('wb') as f:f.truncate(129*1024*1024)

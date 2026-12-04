@@ -51,13 +51,14 @@ def stream_source(storage,p,write):
     else:
         sm.stream_file(storage,p,write, GITHUB_LIMIT if storage.kind=='github' else float('inf'))
 
-def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None):
+def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None,stop=None):
     """Drain both streams with inactivity timeout and bounded diagnostics."""
     channel=remote.ssh.get_transport().open_session(timeout=remote.cfg['timeout'])
     last=time.monotonic(); started=last; errors=bytearray(); total=0
     try:
         channel.exec_command(command)
         while True:
+            if stop and stop():fail('服务正在停止')
             moved=False
             if channel.recv_ready():
                 chunk=channel.recv(CHUNK)

@@ -322,16 +322,74 @@ def before_write(job,stop):
     guard=job.get('_guard')
     if guard:guard()
 
+def direct_command(source,target,p,tmp):
+    import shlex
+    from server_storage import host_fingerprint
+    host=target.cfg.get('host','');user=target.cfg.get('username','');port=target.cfg.get('port',22)
+    src=source.absolute(p);dst=target.absolute(tmp)
+    # SFTP batch syntax is deliberately restricted to plain ASCII paths.
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]*',host) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*',user):return None
+    if not all(re.fullmatch(r'/[A-Za-z0-9_./-]+',x) for x in (src,dst)):return None
+    if type(port) is not int or not 1<=port<=65535:return None
+    key=target.ssh.get_transport().get_remote_server_key()
+    if host_fingerprint(key)!=target.cfg.get('fingerprint'):fail('直连目标主机密钥不匹配')
+    keytype=key.get_name();encoded=key.get_base64()
+    if not re.fullmatch(r'[A-Za-z0-9@._+-]+',keytype) or not re.fullmatch(r'[A-Za-z0-9+/=]+',encoded):return None
+    hostfield=host if port==22 else '['+host+']:'+str(port)
+    known=hostfield+' '+keytype+' '+encoded
+    args=['sftp','-F','/dev/null','-b','-','-P',str(port),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null','-o','CheckHostIP=no','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','IdentityAgent=none','-o','IdentitiesOnly=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3']
+    return 'umask 077; f=$(mktemp) || exit 1; trap \'rm -f "$f"\' EXIT; trap \'exit 1\' HUP INT TERM; printf \'%s\\n\' '+shlex.quote(known)+' > "$f" || exit 1; printf \'%s\\n\' '+shlex.quote('put '+src+' '+dst)+' | '+ ' '.join(shlex.quote(x) for x in args)+' -o UserKnownHostsFile="$f" '+shlex.quote(user+'@'+host)
+
+def direct_copy(source,p,target,q,h,previous,job,stop):
+    import unified_sync as u
+    opts=protection.settings(job)
+    if not opts.get('direct_transfer') or opts['upload_kib'] or opts['download_kib']:return False
+    if source.kind!='server' or target.kind!='server' or not source.remote.sftp or not target.remote.sftp:return False
+    sr,tr=source.remote,target.remote
+    e=entry(source,p);size=(e or {}).get('size')
+    if type(size) is not int or size<8*1024*1024:return False
+    tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+secrets.token_hex(16)+'.direct')
+    command=direct_command(sr,tr,p,tmp)
+    if command is None:return False
+    if not sync_delta.available(sr) or not sync_delta.available(tr):return False
+    expected(source,p,h,stop);expected(target,q,previous,stop)
+    if entry(target,tmp):fail('直连暂存名称冲突')
+    published=False
+    try:
+        report(job,'服务器直连传输',q,0,size)
+        try:
+            backup.ssh_command(sr,command,lambda _:None,timeout=300,hard_timeout=86400,stage='服务器直连',stop=stop)
+        except Exception:
+            if stop():raise
+            # Failure before publication: normal relay can safely retry.
+            return False
+        info=sync_delta.manifest(tr,tmp,size,0,stop)
+        if info is None or info[0]!=h:fail('直连暂存文件校验失败')
+        before_write(job,stop);expected(source,p,h,stop);expected(target,q,previous,stop)
+        if previous is None:tr.rename_entry(tmp,q)
+        else:tr.conn.posix_rename(tr.absolute(tmp),tr.absolute(q))
+        published=True
+        expected(target,q,h,stop)
+        report(job,'服务器直连校验完成',q,size,size)
+        try:metadata(source,p,target,q,opts.get('permissions',False))
+        except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
+        return True
+    finally:
+        if not published:
+            with contextlib.suppress(Exception):
+                if tr.occupied(tmp):tr.remove_entry(tmp)
+
 def put(source,p,target,q,h,previous,job,stop):
     import unified_sync as u
     before_write(job,stop)
     opts=job.get('sync_options',{})
-    if opts.get('block_delta',False):
+    if opts.get('block_delta',False) or opts.get('direct_transfer',False):
         for storage in (source,target):
             if storage.kind=='server':storage._sync_remote_hash=True
     u.ensure_directory(target,q.rpartition('/')[0])
     expected(target,q,previous,stop)
     if opts.get('block_delta',False) and delta_from_remote(source,p,target,q,h,previous,job,stop):return
+    if opts.get('direct_transfer') and direct_copy(source,p,target,q,h,previous,job,stop):return
     if target.kind=='local':return put_local(source,p,target,q,h,previous,job,stop)
     with tempfile.SpooledTemporaryFile(max_size=1024*1024) as spool:
         checked=backup.CheckedSpool(spool,RESERVE)
@@ -600,7 +658,7 @@ def targeted(manager,j,a,b):
 
 def execute(manager,j,a,b,resolution):
     import unified_sync as u
-    if j.get('sync_options',{}).get('block_delta',False):
+    if j.get('sync_options',{}).get('block_delta',False) or j.get('sync_options',{}).get('direct_transfer',False):
         for storage in (a,b):
             if storage.kind=='server':storage._sync_remote_hash=True
     if resolution is None:

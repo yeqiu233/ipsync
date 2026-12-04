@@ -649,7 +649,7 @@ class Manager:
             options=obj.get('sync_options',{})
             if not isinstance(options,dict):err('实时同步设置无效')
             result['sync_options']={}
-            for key,default in (('remote_watch',True),('resume',True),('permissions',False),('smart_recovery',False),('group_directory_delete',False)):
+            for key,default in (('remote_watch',True),('resume',True),('permissions',False),('smart_recovery',False),('group_directory_delete',False),('offline_copy',False),('direct_transfer',False)):
                 value=options.get(key,default)
                 if type(value) is not bool:err('实时同步开关无效')
                 result['sync_options'][key]=value
@@ -1080,6 +1080,29 @@ class Manager:
                 targets=[j['b'],*j.get('extra_targets',[])]
                 for i,target in enumerate(targets):
                     if any(self.endpoint_conflict(target,e) for e in sources+targets[:i]):err('运行时检测到源端或目标路径重叠')
+            if j.get('extra_peers') and j.get('sync_options',{}).get('offline_copy') and resolution is None and not j.get('_delete_approval') and not j.get('delete_guard'):
+                peers=sync_group.endpoints(j);stores=[]
+                for idx,ep in enumerate(peers):
+                    if unified_stream.excluded(ep['path'],[]) or any(self.endpoint_conflict(ep,old) for old in peers[:idx]):err('多端同步路径无效或重叠')
+                    try:store=connect(ep)
+                    except Exception:
+                        if ep['service']=='local':raise
+                        store=None
+                    stores.append(store)
+                for idx,(store,ep) in enumerate(zip(stores,peers)):
+                    if store is None:continue
+                    if store.kind=='local' and store.locate(ep['path']).is_relative_to(Path(self.console.data).resolve()/protection.PREFIX):err('禁止同步保护历史目录')
+                    if store.kind!='local':store.max_bytes=archive_backup.GITHUB_LIMIT if store.kind=='github' else float('inf')
+                    for other,old in zip(stores[:idx],peers[:idx]):
+                        if other is not None and self.same(store,other,ep,old):err('多端同步目录重叠')
+                if any(st is None for st in stores):return sync_group.offline_copy(self,j,stores)
+                # All peers are online; use the normal group reconciliation path.
+                j['root_identities']=sync_safety.guard(j,stores,peers)
+                j['_guard']=lambda:sync_safety.guard(j,stores,peers)
+                unified_stream.cleanup_local_stages(self,j,stores,peers)
+                result=sync_group.execute(self,j,stores,resolution)
+                j['root_identities']=sync_safety.identities(stores,peers,j['directory'])
+                return result
             a=connect(j['a']);b=connect(j['b'])
             if j['mode']!='archive':
                 for storage,ep in ((a,j['a']),(b,j['b'])):

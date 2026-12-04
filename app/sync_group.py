@@ -44,6 +44,50 @@ def decision(values,record,mirror,prefer=None):
     chosen,conflict=select(values,previous,prefer)
     return chosen,conflict,False
 
+def offline_copy(manager,job,stores):
+    import unified_sync as u
+    peers=endpoints(job);online=[i for i,st in enumerate(stores) if st is not None]
+    if len(online)<2 or not job.get('dir_baseline') or not job.get('sync_options',{}).get('offline_copy'):
+        stream.fail('同步端不可用，等待所有端点恢复')
+    stop=job.get('_stop',manager.console.stop.is_set)
+    opts=protection.settings(job);patterns=opts.get('exclude',[])
+    # Keep positional identity/sentinel indices stable while checking only reachable nodes.
+    subset={**job,'root_identities':{},'sentinels':{}}
+    for key in ('root_identities','sentinels'):
+        subset[key]={str(k):job.get(key,{}).get(str(idx)) for k,idx in enumerate(online) if str(idx) in job.get(key,{})}
+    active=[stores[i] for i in online];endpoints_online=[peers[i] for i in online]
+    def guard():sync_safety.guard(subset,active,endpoints_online)
+    guard();job['_guard']=guard
+    scans=[stream.snapshot(st,ep['path'],True,False,{},True,patterns,opts.get('stable_seconds',2),stop) for st,ep in zip(active,endpoints_online)]
+    sync_safety.validate_names([(set(x[0])|x[3],x[1]) for x in scans])
+    old=job.get('baseline',{});deferred=set().union(*(x[3] for x in scans))
+    files=[x[0] for x in scans];changed=0
+    for rel in sorted(set().union(*files)):
+        if stop():stream.fail('同步已停止')
+        if rel in deferred or stream.excluded(rel,patterns):continue
+        values=[x.get(rel) for x in files];live={x for x in values if x is not None}
+        if len(live)!=1:continue
+        # Only additions never seen in the shared baseline. No existing-file
+        # overwrite, no deleted-name resurrection, no directory deletion.
+        if rel in old:continue
+        digest=next(iter(live));source=values.index(digest)
+        for k,value in enumerate(values):
+            if value is not None:continue
+            dest=u.join(endpoints_online[k]['path'],rel)
+            from sync_operations import inspect_namespace
+            inspect_namespace(active[k],dest)
+            label=SIDES[online[k]].upper()+':'+rel
+            op=SIDES[online[source]]+'-'+SIDES[online[k]]
+            stream.queue_event(job,label,'running',operation=op)
+            try:
+                guard()
+                stream.retry_copy(active[source],u.join(endpoints_online[source]['path'],rel),active[k],dest,digest,None,job,stop)
+                stream.queue_event(job,label,'success',operation=op);changed+=1
+            except Exception as exc:
+                stream.queue_event(job,label,'error',core.safe_error(exc),operation=op);raise
+    unavailable=','.join(SIDES[i].upper() for i,st in enumerate(stores) if st is None)
+    stream.fail('同步端 '+unavailable+' 暂不可用；在线端安全新增 '+str(changed)+' 项，等待全端重新核对，未推进共同基线')
+
 def execute(manager,job,stores,resolution=None):
     import unified_sync as u
     peers=endpoints(job);n=len(peers)
@@ -61,7 +105,7 @@ def execute(manager,job,stores,resolution=None):
     dirty={rel for _,rel in events if rel is not None}
     scans=[]
     for i,(storage,ep) in enumerate(zip(stores,peers)):
-        if opts.get('block_delta') and storage.kind=='server':storage._sync_remote_hash=True
+        if (opts.get('block_delta') or opts.get('direct_transfer')) and storage.kind=='server':storage._sync_remote_hash=True
         stream.report(job,'正在扫描 '+SIDES[i].upper()+' 端')
         cache=indexes[i] if i<len(indexes) else {}
         scans.append(stream.snapshot(storage,ep['path'],True,True,cache,full,patterns,opts.get('stable_seconds',2),stop,dirty))
