@@ -1,0 +1,40 @@
+name: Header matching regression
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app/main.py'
+      - 'app/table_sync.py'
+      - 'app/dns_sync.py'
+      - 'app/quality_summary.py'
+      - 'app/webui.py'
+      - 'app/static/ui.js'
+      - 'tests/test_header_matching.py'
+      - 'tests/test_sync.py'
+      - 'tests/test_v180_dns.py'
+      - '.github/workflows/header-matching-regression.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  header-matching:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: app:tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m py_compile app/main.py app/table_sync.py app/dns_sync.py app/quality_summary.py app/webui.py
+      - run: node --check app/static/ui.js
+      - run: python -m unittest discover -s tests -p 'test_header_matching.py' -v
+      - run: python -m unittest discover -s tests -p 'test_sync.py' -v
+      - run: python -m unittest discover -s tests -p 'test_v180_dns.py' -v

@@ -122,7 +122,7 @@ def extract_batch(raw, task):
         selectors += [f['column'] for f in core.task_fields(original)]
     for i,selector in enumerate(selectors):
         names=core.header_aliases(selector)
-        if names: labels[i]=names[0]  # stable logical column name across source aliases
+        if names: labels[i+1]=names[0]  # labels[0] is the generated date column
     labels = ['日期'] + labels
     if len(labels)>16384:
         raise core.SyncError('源列数加日期列后超过 XLSX 列数限制')
