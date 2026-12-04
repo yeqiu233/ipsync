@@ -1441,7 +1441,7 @@ function renderQuality(){
     if(key!==qualityRankKey){qualityRankKey=key;qualityRankPage=1;}
     const countries=[...snap.countries].sort((a,b)=>b.count-a.count),rows=el('div',undefined,'qualityRankGrid'),pager=el('div',undefined,'listPager qualityAutoPager');
     listing.append(rows,pager);qualityRankLayout={listing,rows,pager,countries,total:snap.total,source:qualitySource,signature:''};
-  }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);scheduleQualityRank();}
+  }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);qualityRankObserver.observe(qualityRankLayout.pager);scheduleQualityRank();}
   if(snap.needs_country_refresh)results.append(el('p','旧统计含国家连接符，请重新读取统计后再查看、删除。','qualityHint'));
   if(snap.unparsed)results.append(el('p',`有 ${snap.unparsed} 行无法按 TXT 字段规则识别，已跳过并保护这些行不被删除。`,'muted qualityNotes'));
   if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));
