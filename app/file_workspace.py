@@ -1,0 +1,447 @@
+"""File workspace: bounded upload sessions, durable transfer queue and safe recycle plans."""
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import sqlite3
+import stat
+import tempfile
+import threading
+import time
+from pathlib import Path
+import main as core
+
+CHUNK=1024*1024
+RESERVE=128*CHUNK
+PREFIX='.ipsync-sync-workspace-'
+MAX_ITEMS=20000
+def fail(message):raise core.SyncError(message)
+def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+def fingerprint(value):return hashlib.sha256(canonical(value).encode()).hexdigest()
+def path(value,root=False):
+    import storage_manager as sm
+    p=sm.path(value,root)
+    if any(part.startswith(PREFIX) for part in p.split('/')):fail('禁止直接访问文件管理内部目录')
+    return p
+
+def scope(obj):
+    service=obj.get('service')
+    if service not in ('local','server','webdav','github'):fail('请选择存储空间')
+    result={'service':service,'profile_id':obj.get('profile_id','default')}
+    if service=='github':
+        for key in ('owner','repo','branch'):
+            if key in obj:result[key]=obj[key]
+    return result
+
+def local_ids(data):
+    import unified_sync as u
+    return {k:v for k,v in u.local_roots(data).items() if k in ('local-tables','unified-files','custom')}
+
+def configuration(console,ep):
+    import storage_manager as sm
+    if ep['service']=='local':
+        roots=local_ids(console.data)
+        if ep['profile_id'] not in roots:fail('本地工作目录未授权')
+        return {'root':str(roots[ep['profile_id']].absolute())}
+    return sm.saved(console,ep,ep['service'])
+
+def seal(console,ep):return fingerprint(configuration(console,ep))
+
+def adapter(console,ep):
+    import storage_manager as sm
+    import unified_sync as u
+    cfg=configuration(console,ep)
+    if ep['service']=='local':return u.Local(console.data,ep['profile_id'])
+    return sm.ManagedStorage(ep['service'],cfg,console.data,max_bytes=float('inf'))
+
+def guarded_path(storage,p):
+    if storage.kind=='local':
+        from sync_protection import PREFIX as protected
+        loc=storage.locate(p)
+        # Do not expose IPSync internal history if custom root includes the data directory.
+        data=getattr(storage,'_workspace_data',None)
+        if data and (loc.is_relative_to(Path(data).resolve()/protected) or loc.is_relative_to(Path(data).resolve()/'workspace-private')):fail('禁止操作系统保护目录')
+    return p
+
+def native(storage):return storage.kind=='local' or storage.kind=='server' and storage.remote.sftp
+def rename(storage,p,q,directory):
+    import archive_restore as restore
+    if storage.kind=='local':restore.LocalRestore(storage).rename_entry(p,q,directory)
+    elif native(storage):storage.remote.rename_entry(p,q,directory)
+    else:fail('此存储不支持安全无覆盖移动')
+
+def rows(storage,p,directory,stop=lambda:False):
+    import unified_stream as stream
+    import unified_sync as u
+    e=stream.entry(storage,p)
+    if not e or bool(e['directory'])!=directory:fail('源路径不存在或类型变化')
+    result=[];todo=[(p,e)];seen=set()
+    for q,entry in todo:
+        if stop():fail('操作已暂停')
+        if q in seen or len(seen)>=MAX_ITEMS:fail('目录过大或路径重复')
+        if any(part.startswith(PREFIX) for part in q.split('/')):fail('目录包含回收站或内部数据，请先处理')
+        seen.add(q);result.append(dict(entry,path=q,name=q.rsplit('/',1)[-1]))
+        if entry['directory']:
+            for child in u.children(storage,q):
+                name=path(child['path'])
+                if name.rpartition('/')[0]!=q:fail('目录返回越界路径')
+                todo.append((name,child))
+    return result
+
+def hash_file(storage,p,stop=lambda:False):
+    import unified_stream as stream
+    h=hashlib.sha256();stream.stream(storage,p,h.update,stop);return h.hexdigest()
+
+def verify_namespace(storage,p):
+    import sync_safety as safety
+    import unified_stream as stream
+    import unified_sync as u
+    safety.portable_key(p)
+    parts=p.split('/')
+    for i in range(1,len(parts)+1):
+        q='/'.join(parts[:i]);parent=q.rpartition('/')[0]
+        if parent and not stream.entry(storage,parent):continue
+        key=safety.portable_key(q)
+        for e in u.children(storage,parent):
+            if e['path']==q:continue
+            try:other=safety.portable_key(e['path'])
+            except core.SyncError:continue
+            if other==key:fail('目标存在跨平台同名冲突：'+e['path'])
+
+class Workspace:
+    def __init__(self,console):
+        self.console=console;self.root=Path(console.data)/'workspace-private'
+        self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if self.root.is_symlink():fail('工作区数据目录无效')
+        self.lock=threading.RLock();self.wake=threading.Event();self.active=None
+        with self.db() as db:
+            db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS markers(scope TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
+            for ident,raw in db.execute("SELECT id,payload FROM tasks WHERE state='running'").fetchall():
+                job=json.loads(raw);job.update(state='interrupted',message='上次传输中断，请核对目标后重试')
+                self.save(job,db)
+        self.worker=threading.Thread(target=self.loop,daemon=True,name='workspace-transfer');self.worker.start()
+    @contextlib.contextmanager
+    def db(self):
+        db=sqlite3.connect(self.root/'workspace.sqlite3',timeout=30)
+        try:
+            with db:yield db
+        finally:db.close()
+    def get(self,ident,db):
+        row=db.execute('SELECT payload FROM tasks WHERE id=?',(ident,)).fetchone()
+        if not row:fail('传输任务不存在')
+        return json.loads(row[0])
+    def save(self,job,db):
+        db.execute('INSERT OR REPLACE INTO tasks VALUES(?,?,?)',(job['id'],job['state'],canonical(job)))
+    def event(self,job,db):
+        db.execute('INSERT INTO events(id,time,state,detail) VALUES(?,?,?,?)',(job['id'],time.time(),job['state'],job.get('message','')[:500]))
+        db.execute('DELETE FROM events WHERE seq < (SELECT coalesce(max(seq),0)-20000 FROM events)')
+    def spool(self,ident):
+        if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):fail('任务标识无效')
+        return self.root/(ident+'.upload')
+    def public(self,job):
+        return {k:v for k,v in job.items() if k not in ('seal','source_seal','digest')}
+    def new(self,obj,action):
+        ep=scope(obj);p=path(obj.get('path',''))
+        j=dict(id=secrets.token_hex(16),kind=action,scope=ep,path=p,seal=seal(self.console,ep),created=time.time(),state='queued',done=0,total=0,speed=0,message='等待执行')
+        if obj.get('confirm') is not True:fail('请确认操作')
+        if action=='upload':
+            total=obj.get('size')
+            if type(total) is not int or not 0<=total<=2**40:fail('上传大小无效')
+            if ep['service']=='github' and total>100*CHUNK:fail('GitHub 单文件最多100 MiB')
+            j.update(state='receiving',total=total,received=0,message='等待浏览器上传')
+        elif action=='copy':
+            src=scope(obj.get('source',{}));sp=path(obj['source'].get('path',''))
+            j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True)
+            if src==ep and (sp==p or p.startswith(sp+'/')):fail('不能复制到自身或子目录')
+        elif action in ('compress','extract'):
+            j['source_path']=path(obj.get('source_path',''))
+            if p==j['source_path'] or p.startswith(j['source_path']+'/'):fail('目标与源路径重叠')
+            j['directory']=obj.get('directory') is True
+            j['selection']=obj.get('selection',[])
+            if not isinstance(j['selection'],list) or len(j['selection'])>1000 or any(not isinstance(x,str) for x in j['selection']):fail('恢复选择无效')
+        else:fail('任务类型无效')
+        with self.lock,self.db() as db:
+            if db.execute("SELECT count(*) FROM tasks WHERE state IN ('queued','running','receiving','paused','interrupted','error')").fetchone()[0]>=500:fail('未完成任务过多')
+            if action=='upload':
+                with self.spool(j['id']).open('xb'):pass
+            self.save(j,db);self.event(j,db)
+        self.wake.set();return self.public(j)
+    def append(self,obj):
+        ident=obj.get('id');offset=obj.get('offset')
+        raw=obj.get('content')
+        if not isinstance(raw,str) or len(raw)>2*CHUNK:fail('上传分片过大')
+        try:data=base64.b64decode(raw,validate=True)
+        except Exception:fail('上传分片编码无效')
+        if not data or len(data)>CHUNK or type(offset) is not int:fail('上传分片无效')
+        with self.lock,self.db() as db:
+            j=self.get(ident,db)
+            if j['state']!='receiving' or j['kind']!='upload' or offset!=j['received'] or offset+len(data)>j['total']:fail('上传分片位置或状态无效')
+            p=self.spool(ident)
+            if p.is_symlink() or p.stat().st_size!=offset:fail('上传暂存文件异常，禁止继续')
+            if shutil.disk_usage(self.root).free<RESERVE+len(data):fail('主控暂存空间不足')
+            with p.open('ab') as out:out.write(data);out.flush();os.fsync(out.fileno())
+            j.update(received=offset+len(data),message='接收本地文件');self.save(j,db)
+            return self.public(j)
+    def command(self,obj):
+        import archive_backup as backup
+        action=obj['action'];ident=obj.get('id')
+        with self.lock,self.db() as db:
+            j=self.get(ident,db)
+            if action=='workspace_upload_finish':
+                if j['kind']!='upload' or j['state']!='receiving' or j['received']!=j['total']:fail('文件尚未完整接收')
+                p=self.spool(ident)
+                if p.is_symlink() or p.stat().st_size!=j['total']:fail('暂存大小异常')
+                with p.open('rb') as f:j['digest']=backup.digest_stream(f)
+                j.update(state='queued',message='文件已接收，等待校验上传')
+            elif action=='workspace_pause':
+                if j['state'] not in ('queued','running'):fail('当前任务无法暂停')
+                j.update(state='pausing' if j['state']=='running' else 'paused',message='请求暂停')
+            elif action=='workspace_cancel':
+                if j['state'] not in ('queued','running','receiving','paused','interrupted','error'):fail('当前任务无法取消')
+                j.update(state='cancelling' if j['state']=='running' else 'cancelled',message='请求取消')
+                if j['state']=='cancelled' and j['kind']=='upload':self.spool(ident).unlink(missing_ok=True)
+            elif action=='workspace_retry':
+                if j['state'] not in ('error','paused','interrupted'):fail('当前任务无法重试')
+                # No blind replay of uncertain publications: user must inspect existing target.
+                if obj.get('confirm') is not True:fail('请确认重试')
+                j.update(state='queued',message='重新核对目标后执行',done=0,speed=0)
+            else:fail('未知队列操作')
+            self.save(j,db);self.event(j,db)
+        self.wake.set();return self.public(j)
+    def guard(self,ep,storage):
+        import unified_stream as stream
+        with self.db() as db:row=db.execute('SELECT payload FROM markers WHERE scope=?',(fingerprint(ep),)).fetchone()
+        if row:
+            marker=json.loads(row[0])
+            if marker['seal']!=seal(self.console,ep):fail('存储配置已改变，请核对原存储哨兵')
+            e=stream.entry(storage,marker['path'])
+            if not e or e['directory'] or e.get('size')!=64 or hash_file(storage,marker['path'])!=marker['digest']:fail('存储哨兵缺失或变化，禁止操作')
+    def open(self,ep,expected=None):
+        if expected is not None and seal(self.console,ep)!=expected:fail('存储配置已变化，请重新提交')
+        storage=adapter(self.console,ep)
+        storage._workspace_data=self.console.data
+        return storage
+    def loop(self):
+        while not self.console.stop.is_set():
+            job=None
+            try:
+                with self.lock,self.db() as db:
+                    row=db.execute("SELECT payload FROM tasks WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
+                    if row:
+                        job=json.loads(row[0]);job.update(state='running',started=time.time(),message='正在检查源和目标');self.save(job,db);self.event(job,db)
+                if job:self.run(job)
+                else:self.wake.wait(1);self.wake.clear()
+            except Exception as exc:
+                core.LOG.warning('文件队列异常：%s',core.safe_error(exc));self.console.stop.wait(1)
+    def run(self,job):
+        import unified_stream as stream
+        import archive_backup as backup
+        import archive_restore as restore
+        import unified_sync as u
+        ident=job['id'];last=0.;start=time.monotonic()
+        def stop():
+            if self.console.stop.is_set():return True
+            with self.lock,self.db() as db:return self.get(ident,db)['state'] in ('pausing','cancelling')
+        def report(stage,done=0,total=None,*args):
+            nonlocal last
+            if stop():fail('任务已暂停或取消')
+            now=time.monotonic()
+            if now-last<.4 and done!=total:return
+            last=now
+            with self.lock,self.db() as db:
+                live=self.get(ident,db);live.update(message=stage,done=done or 0,speed=round((done or 0)/max(.001,now-start)))
+                if total is not None:live['total']=total
+                self.save(live,db)
+        def write_checked(storage,p):
+            if stop():fail('操作已暂停')
+            self.guard(job['scope'],storage);guarded_path(storage,p);verify_namespace(storage,p)
+        try:
+            with self.console.file_write_lock,contextlib.ExitStack() as stack:
+                dest=stack.enter_context(self.open(job['scope'],job['seal']))
+                p=job['path'];write_checked(dest,p)
+                if stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除')
+                parent=p.rpartition('/')[0]
+                if parent and not (stream.entry(dest,parent) or {}).get('directory'):fail('目标父目录不存在')
+                if job['kind']=='upload':
+                    spool=self.spool(ident)
+                    if spool.is_symlink() or spool.stat().st_size!=job['total']:fail('上传暂存文件异常')
+                    with spool.open('rb') as body:
+                        if backup.digest_stream(body)!=job['digest']:fail('上传暂存哈希不一致')
+                        write_checked(dest,p);backup.upload(dest,p,body,job['digest'],'timestamp',report)
+                elif job['kind']=='copy':
+                    src=stack.enter_context(self.open(job['source'],job['source_seal']))
+                    self.guard(job['source'],src);sp=guarded_path(src,job['source_path'])
+                    if src.kind==dest.kind=='local' and (dest.locate(p)==src.locate(sp) or dest.locate(p).is_relative_to(src.locate(sp))):fail('源目标重叠')
+                    if src.kind==dest.kind=='server' and all(src.cfg.get(k)==dest.cfg.get(k) for k in ('host','port','username')):
+                        a,b=src.remote.absolute(sp),dest.remote.absolute(p)
+                        if a==b or b.startswith(a.rstrip('/')+'/'):fail('源目标重叠')
+                    if job['directory']:fail('本轮队列暂只支持单文件复制')
+                    h=hash_file(src,sp,stop)
+                    stream.put(src,sp,dest,p,h,None,{'id':ident,'sync_options':{'resume':False},'_guard':lambda:write_checked(dest,p),'_report':lambda stage,path,done,total:report(stage,done,total)},stop)
+                elif job['kind'] in ('compress','extract'):
+                    sp=guarded_path(dest,job['source_path']);write_checked(dest,p)
+                    with tempfile.TemporaryFile(dir=self.root) as body:
+                        checked=backup.CheckedSpool(body,RESERVE,self.root)
+                        if job['kind']=='compress':
+                            kind='tar' if dest.kind=='server' else 'zip'
+                            if not p.lower().endswith('.tar.gz' if kind=='tar' else '.zip'):fail('当前存储压缩后缀不匹配')
+                            backup.make_archive(dest,[{'path':sp,'directory':job['directory']}],checked,report,{'parallel_compress':True})
+                            backup.verify_archive(body,kind,stop)
+                            h=backup.digest_stream(body);write_checked(dest,p);backup.upload(dest,p,body,h,'timestamp',report)
+                        else:
+                            if not native(dest):fail('流式解压暂支持本地及 SFTP')
+                            stream.stream(dest,sp,checked.write,stop)
+                            record={'path':sp,'size':backup.size_of(body)}
+                            kind='zip' if sp.lower().endswith('.zip') else 'tar'
+                            backup.verify_archive(body,kind,stop)
+                            write_checked(dest,p)
+                            remote=restore.LocalRestore(dest) if dest.kind=='local' else dest.remote
+                            restore.restore_archive(remote,body,record,p,report,stop,False,job['selection'])
+            state='success';message='传输完成并校验'
+        except Exception as exc:
+            state='error';message=core.safe_error(exc)
+        with self.lock,self.db() as db:
+            live=self.get(ident,db)
+            if state!='success':
+                if live['state']=='pausing':state='paused'
+                elif live['state']=='cancelling':state='cancelled'
+                elif self.console.stop.is_set():state='interrupted'
+            live.update(state=state,message=message,ended=time.time(),speed=0)
+            if state=='success':live['done']=live['total']
+            self.save(live,db);self.event(live,db)
+            if live['kind']=='upload' and state in ('success','cancelled'):self.spool(ident).unlink(missing_ok=True)
+    def marker(self,obj,ep,storage):
+        import unified_stream as stream
+        key=fingerprint(ep);p=PREFIX+'guard'
+        with self.db() as db:row=db.execute('SELECT payload FROM markers WHERE scope=?',(key,)).fetchone()
+        if obj.get('enroll') is not True:
+            if row:self.guard(ep,storage)
+            return {'enrolled':bool(row)}
+        if obj.get('confirm') is not True:fail('请确认挂载正确')
+        if row:self.guard(ep,storage);return {'enrolled':True}
+        if stream.entry(storage,p):fail('哨兵已存在，禁止覆盖')
+        raw=secrets.token_hex(32).encode();record={'path':p,'digest':hashlib.sha256(raw).hexdigest(),'seal':seal(self.console,ep)}
+        with self.db() as db:db.execute('INSERT INTO markers VALUES(?,?)',(key,canonical(record)))
+        storage.apply(p,raw,None,create=True);self.guard(ep,storage)
+        return {'enrolled':True}
+    def recycle_action(self,obj,ep,storage):
+        import unified_stream as stream
+        action=obj['action']
+        if not native(storage):fail('回收站暂支持本地与SFTP，其他协议不会自动永久删除')
+        self.guard(ep,storage)
+        if action=='workspace_delete_plan' or action=='workspace_recycle':
+            items=obj.get('items')
+            if not isinstance(items,list) or not 1<=len(items)<=500:fail('请选择1至500个项目')
+            selected=[];total=0;count=0
+            for item in items:
+                p=guarded_path(storage,path(item['path']));directory=item.get('directory') is True
+                snapshot=rows(storage,p,directory)
+                count+=len(snapshot);total+=sum(e.get('size') or 0 for e in snapshot if not e['directory'])
+                if count>MAX_ITEMS:fail('删除计划超过20000项')
+                selected.append({'path':p,'directory':directory,'snapshot':fingerprint(snapshot),'count':len(snapshot)})
+            if len({x['path'] for x in selected})!=len(selected) or any(a['path'].startswith(b['path']+'/') for a in selected for b in selected if a!=b):fail('删除项目重复或重叠')
+            token=fingerprint([ep,seal(self.console,ep),selected])
+            if action=='workspace_delete_plan':return {'token':token,'count':count,'bytes':total,'items':[{k:v for k,v in x.items() if k!='snapshot'} for x in selected],'large':count>=100 or total>=10*1024**3}
+            if obj.get('confirm') is not True or obj.get('token')!=token:fail('删除计划已变化，请重新检查')
+            if (count>=100 or total>=10*1024**3) and obj.get('large_confirm') is not True:fail('大批量删除须再次确认')
+            for x in selected:
+                p=x['path'];ident=secrets.token_hex(16);q=(p.rpartition('/')[0]+'/' if '/' in p else '')+PREFIX+'trash-'+ident
+                record={**x,'id':ident,'scope':ep,'seal':seal(self.console,ep),'trash':q,'time':time.time(),'state':'moving'}
+                self.guard(ep,storage)
+                if fingerprint(rows(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
+                with self.db() as db:db.execute('INSERT INTO recycle VALUES(?,?)',(ident,canonical(record)))
+                rename(storage,p,q,x['directory'])
+                record['state']='recycled'
+                with self.db() as db:db.execute('UPDATE recycle SET payload=? WHERE id=?',(canonical(record),ident))
+            return {'ok':True,'count':count}
+        with self.db() as db:row=db.execute('SELECT payload FROM recycle WHERE id=?',(obj.get('id'),)).fetchone()
+        if not row:fail('回收记录不存在')
+        record=json.loads(row[0])
+        if record['scope']!=ep or record['seal']!=seal(self.console,ep) or obj.get('confirm') is not True:fail('回收位置已变化或未确认')
+        if stream.entry(storage,record['path']) or not stream.entry(storage,record['trash']):fail('原路径已存在或回收文件不存在，请手动核对')
+        verify_namespace(storage,record['path']);rename(storage,record['trash'],record['path'],record['directory'])
+        with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
+        return {'ok':True}
+    def search(self,obj,ep,storage):
+        import unified_sync as u
+        root=guarded_path(storage,path(obj.get('path',''),True));term=obj.get('term','')
+        if not isinstance(term,str) or len(term)>256:fail('搜索关键词无效')
+        mode=obj.get('mode','name');minimum=obj.get('minimum',0)
+        if mode not in ('name','content','large','empty') or type(minimum) is not int or minimum<0:fail('搜索条件无效')
+        key=fingerprint([ep,seal(self.console,ep)]);todo=[root];seen=set();found=[];all_rows=[];partial=False
+        for folder in todo:
+            if len(seen)>=MAX_ITEMS or len(todo)>2000:partial=True;break
+            if self.console.stop.is_set():fail('服务正在停止')
+            entries=[x for x in u.children(storage,folder) if not any(part.startswith(PREFIX) for part in x['path'].split('/'))]
+            if not entries and mode=='empty' and folder:found.append({'path':folder,'name':folder.rsplit('/',1)[-1],'directory':True,'size':None})
+            for e in entries:
+                p=guarded_path(storage,path(e['path']))
+                if p in seen or p.rpartition('/')[0]!=folder:fail('目录返回重复或越界路径')
+                seen.add(p);all_rows.append(e)
+                if e['directory']:todo.append(p)
+                match=mode=='name' and term.casefold() in e['name'].casefold() or mode=='large' and not e['directory'] and (e.get('size') or 0)>=minimum
+                if mode=='content' and not e['directory'] and type(e.get('size')) is int and e['size']<=CHUNK:
+                    try:
+                        import unified_stream as stream
+                        data=bytearray()
+                        def add(chunk):
+                            if len(data)+len(chunk)>CHUNK:fail('文件过大')
+                            data.extend(chunk)
+                        stream.stream(storage,p,add,self.console.stop.is_set)
+                        match=b'\x00' not in data and term.casefold() in data.decode('utf-8').casefold()
+                    except UnicodeError:pass
+                    except Exception:partial=True
+                if match:found.append(e)
+                if len(seen)>=MAX_ITEMS:partial=True;break
+        with self.db() as db:
+            db.execute('DELETE FROM search_index WHERE scope=? AND root=?',(key,root))
+            db.executemany('INSERT INTO search_index VALUES(?,?,?,?)',((key,root,e['path'],canonical(e)) for e in all_rows))
+        return {'entries':found[:1000],'partial':partial or len(found)>1000,'scanned':len(seen)}
+    def handle(self,obj):
+        import unified_stream as stream
+        import archive_backup as backup
+        import archive_restore as restore
+        action=obj['action']
+        if action=='workspace_enqueue':return self.new(obj,obj.get('kind'))
+        if action=='workspace_upload_chunk':return self.append(obj)
+        if action in ('workspace_upload_finish','workspace_pause','workspace_cancel','workspace_retry'):return self.command(obj)
+        if action=='workspace_tasks':
+            with self.db() as db:
+                jobs=[self.public(json.loads(x[0])) for x in db.execute('SELECT payload FROM tasks ORDER BY rowid DESC LIMIT 200')]
+                stats=dict(db.execute('SELECT state,count(*) FROM tasks GROUP BY state'))
+                return {'tasks':jobs,'stats':stats,'events':[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events ORDER BY seq DESC LIMIT 100')]}
+        if action=='workspace_recycle_list':
+            with self.db() as db:return {'items':[json.loads(x[0]) for x in db.execute('SELECT payload FROM recycle ORDER BY rowid DESC LIMIT 200')]}
+        ep=scope(obj)
+        with self.console.file_write_lock,self.open(ep) as storage:
+            if action=='workspace_sentinel':return self.marker(obj,ep,storage)
+            if action in ('workspace_delete_plan','workspace_recycle','workspace_restore'):return self.recycle_action(obj,ep,storage)
+            self.guard(ep,storage)
+            p=guarded_path(storage,path(obj.get('path',''),True))
+            if action=='workspace_search':return self.search(obj,ep,storage)
+            if action=='workspace_hash':
+                p=path(p);hashes={k:hashlib.new(k) for k in ('md5','sha1','sha256')}
+                def add(chunk):
+                    for h in hashes.values():h.update(chunk)
+                stream.stream(storage,p,add,self.console.stop.is_set)
+                return {k:h.hexdigest() for k,h in hashes.items()}
+            if action=='workspace_capacity':
+                if storage.kind=='local':
+                    d=shutil.disk_usage(storage.locate(p));return {'total':d.total,'used':d.used,'free':d.free}
+                fail('当前协议未提供可靠容量接口')
+            if action=='workspace_catalog':
+                with tempfile.TemporaryFile(dir=self.root) as spool:
+                    checked=backup.CheckedSpool(spool,RESERVE,self.root);stream.stream(storage,path(p),checked.write,self.console.stop.is_set)
+                    record={'path':p,'size':backup.size_of(spool)}
+                    rows=restore.catalog(spool,record,False,self.console.stop.is_set)
+                    return {'items':[rows[k] for k in sorted(rows)][:1000],'total':len(rows)}
+            fail('未知工作区操作')
+
+_INIT=threading.Lock()
+def instance(console):
+    with _INIT:
+        if not getattr(console,'file_workspace',None):console.file_workspace=Workspace(console)
+        return console.file_workspace

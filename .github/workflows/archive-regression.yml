@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - 'app/archive_backup.py'
+      - 'app/file_workspace.py'
+      - 'app/storage_manager.py'
+      - 'tests/test_file_workspace.py'
       - 'app/archive_restore.py'
       - 'app/unified_sync.py'
       - 'app/unified_stream.py'

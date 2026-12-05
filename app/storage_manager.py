@@ -112,6 +112,8 @@ def connections(console):
                         for ident,s in [('default',cfg.get(service,{})),*cfg.get('profiles',{}).get(service,{}).items()]]
     with console.lock:
         out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol'],'root':c.get('root','/')} for i,c in servers.profiles(console.data).items()]
+    import file_workspace as ws
+    out['local']=[{'id':k,'label':{'local-tables':'本地表格','unified-files':'本地同步文件','custom':'自定义授权目录'}[k],'root':str(v)} for k,v in ws.local_ids(console.data).items()]
     return out
 
 
@@ -127,7 +129,7 @@ def existing(storage, p, obj):
 
 
 def create(storage, p, raw):
-    storage.bounded(raw)
+    if storage.kind!='local':storage.bounded(raw)
     current, _ = storage.read(p, True)
     if current is not None:
         raise core.SyncError('目标已存在，不允许覆盖')
@@ -171,6 +173,7 @@ def transfer(source, destination, obj):
 
 
 def children(storage, folder):
+    if storage.kind=='local':return storage.list(folder,strict=True)
     if storage.kind=='server': return storage.remote.list(folder)
     rows = (browse.github(storage.cfg, folder, metadata=True, strict=True)
             if storage.kind == 'github' else browse.webdav(storage.cfg, folder, metadata=True, strict=True))
@@ -452,7 +455,10 @@ def stream_file(storage,p,write,limit=float('inf')):
         total+=len(chunk)
         if total>limit:raise core.SyncError('文件超过配置的下载大小上限')
         write(chunk)
-    if storage.kind=='server':
+    if storage.kind=='local':
+        with storage.locate(p).open('rb') as f:
+            while chunk:=f.read(1024*1024):add(chunk)
+    elif storage.kind=='server':
         storage.remote.stream_read(p,add)
     elif storage.kind=='webdav':
         c=storage.cfg
@@ -666,6 +672,7 @@ def operate(storage, obj):
             return {'ok':True}
         action='mkdir'
     if action == 'mkdir':
+        if storage.kind=='local':storage.mkdir(p);return {'ok':True}
         if storage.kind=='server':
             storage.remote.mkdir(p);return {'ok':True}
         if storage.kind=='github':
@@ -701,7 +708,21 @@ def operate(storage, obj):
 def handle(console,obj,stream_download=False):
     action=obj.get('action')
     if action=='connections': return connections(console)
+    import file_workspace as ws
+    if isinstance(action,str) and action.startswith('workspace_'):return ws.instance(console).handle(obj)
     service=obj.get('service')
+    if service=='local':
+        ep=ws.scope(obj);storage=ws.adapter(console,ep);storage._workspace_data=console.data
+        p=ws.guarded_path(storage,ws.path(obj.get('path',''),root=action=='list'))
+        if action=='list':return {'path':p,'entries':[{**e,'modified':__import__('datetime').datetime.fromtimestamp(e['modified']/1e9,__import__('datetime').timezone.utc).isoformat()} for e in storage.list(p) if not e['name'].startswith(ws.PREFIX)],'truncated':False,'max_bytes':None}
+        if action in ('download','preview_download') and stream_download:return download_payload(storage,p,obj.get('directory') is True),p.rsplit('/',1)[-1]+('.zip' if obj.get('directory') is True else '')
+        if action not in ('properties','stat','read','save','mkdir','ensure_dir','create'):raise core.SyncError('本地存储请使用传输中心或回收站操作')
+        with console.file_write_lock:
+            ws.instance(console).guard(ep,storage)
+            if action in ('mkdir','create','ensure_dir'):ws.verify_namespace(storage,p)
+            return operate(storage,obj)
+    for key in ('path','target'):
+        if key in obj:ws.path(obj[key],root=key=='path' and action=='list')
     if service not in ('github','webdav','server'): raise core.SyncError('请选择存储连接')
     if action in ('repos','branches'):
         if service!='github': raise core.SyncError('仅 GitHub 支持仓库和分支')
@@ -724,6 +745,8 @@ def handle(console,obj,stream_download=False):
             cfg=saved(console,obj,service)
             dest_cfg=saved(console,dest,dest_service)
         with console.file_write_lock, ManagedStorage(service,cfg,console.data,max_bytes=limit_for(service,cfg)) as source, ManagedStorage(dest_service,dest_cfg,console.data,max_bytes=limit_for(dest_service,dest_cfg)) as destination:
+            ws.instance(console).guard(ws.scope(obj),source);ws.instance(console).guard(ws.scope(dest),destination)
+            ws.verify_namespace(destination,obj['target'])
             return (transfer_tree if obj.get('directory') is True else transfer)(source,destination,obj)
     cfg=saved(console,obj,service)
     cap=limit_for(service,cfg)
@@ -732,7 +755,7 @@ def handle(console,obj,stream_download=False):
         if service=='server':
             with ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage: items=children(storage,folder)
         else: items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
-        return {'path':folder,'entries':sorted(items,key=lambda e:(not e['directory'],e['name'].casefold())),
+        return {'path':folder,'entries':sorted((e for e in items if not e['name'].startswith(ws.PREFIX)),key=lambda e:(not e['directory'],e['name'].casefold())),
                 'truncated':False,'max_bytes':None,'github_limit':service=='github' and len(items)>=1000}
     if stream_download and action in ('download','preview_download'):
         p=path(obj.get('path',''))
@@ -743,4 +766,7 @@ def handle(console,obj,stream_download=False):
             limit=core.webdav_download_limit(cfg) if service=='webdav' and action=='download' else float('inf')
             return download_payload(storage,p,directory,limit),p.rsplit('/',1)[-1]+('.zip' if directory else '')
     with console.file_write_lock, ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
+        if action in ('save','mkdir','ensure_dir','create','upload','delete','copy','move','compress','extract'):
+            ws.instance(console).guard(ws.scope(obj),storage)
+        if action in ('mkdir','create','upload','copy','move','compress','extract'):ws.verify_namespace(storage,obj.get('target',obj.get('path','')))
         return operate(storage,obj)
