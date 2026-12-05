@@ -36,7 +36,7 @@ class FileConnectionPickerTests(unittest.TestCase):
             "next.favorites=exists?",
             "prefs.recent=[item,...prefs.recent",
             "view('settings',service)",
-            "fmServiceLabels={webdav:'WebDAV',github:'GitHub',server:'服务器'}",
+            "fmServiceLabels={webdav:'WebDAV',github:'GitHub',server:'服务器',local:'本地'}",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, js)

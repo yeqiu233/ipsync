@@ -193,6 +193,7 @@ def tree(storage, root, strict_server=False, total_limit=float('inf')):
         entries=storage.remote.strict_list(folder) if strict_server and storage.kind=='server' else children(storage,folder)
         for e in entries:
             p=path(e['path'])
+            if any(part.startswith('.ipsync-sync-workspace-') for part in p.split('/')):raise core.SyncError('目录包含内部回收数据，禁止递归操作')
             if p.rpartition('/')[0]!=folder: raise core.SyncError('目录返回非法路径')
             if storage.kind=='server' and len(dirs)+len(files)>=2000:raise core.SyncError('服务器目录超过2000项，请缩小范围')
             if e['directory']: dirs.append(p)
@@ -266,6 +267,7 @@ def server_snapshot(remote,p,directory):
         folder=p+('/'+rel if rel else '')
         for e in sorted(remote.strict_list(folder),key=lambda x:x['name']):
             q=path(e['path'])
+            if any(part.startswith('.ipsync-sync-workspace-') for part in q.split('/')):raise core.SyncError('目录包含内部回收数据，禁止递归操作')
             if q.rpartition('/')[0]!=folder:raise core.SyncError('目录返回非法路径')
             d=e['directory'];rows.append((q[len(p)+1:],d,remote.entry_token(q,d)))
     return rows
@@ -485,6 +487,7 @@ def download_payload(storage,p,directory=False,limit=float('inf')):
                     z.writestr(folder[offset:]+'/',b'')
                     for e in children(storage,folder):
                         q=path(e['path'])
+                        if any(part.startswith('.ipsync-sync-workspace-') for part in q.split('/')):continue
                         if q.rpartition('/')[0]!=folder or q in seen:raise core.SyncError('目录路径重复或无效')
                         seen.add(q)
                         if e['directory']:todo.append(q)
@@ -516,6 +519,7 @@ def metadata_tree(storage,root):
     for folder in dirs:
         for e in children(storage,folder):
             q=path(e['path'])
+            if any(part.startswith('.ipsync-sync-workspace-') for part in q.split('/')):raise core.SyncError('目录包含内部回收数据，禁止递归操作')
             if q.rpartition('/')[0]!=folder or q in seen:raise core.SyncError('目录返回非法或重复路径')
             seen.add(q)
             if len(seen)>ARCHIVE_ITEMS:raise core.SyncError('目录超过2000项')

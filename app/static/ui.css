@@ -3264,7 +3264,7 @@ button.taskErrorBadge{min-height:0;line-height:inherit;box-shadow:none;cursor:po
 @media(max-width:680px){
  #fmStorageHost .fmStoragePanel{padding:6px}
  #fmStorageHost [data-fm-id="fmConnections"]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
- #fmStorageHost .fmConnectionTypes{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ #fmStorageHost .fmConnectionTypes{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
  #fmStorageHost .fmConnectionType{min-width:0;padding:5px 6px}
  #fmStorageHost .fmConnectionCurrent{min-width:0;overflow:hidden}
  #fmStorageHost .fmConnectionCurrent strong{max-width:100%;font-size:11px}

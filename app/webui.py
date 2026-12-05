@@ -1987,6 +1987,8 @@ def main():
         for sig in (signal.SIGINT,signal.SIGTERM): signal.signal(sig,stop)
         worker = threading.Thread(target=console.worker, daemon=True); worker.start()
         unified_worker=threading.Thread(target=console.unified.loop,daemon=True); unified_worker.start()
+        import file_workspace
+        file_workspace.instance(console)
         if windows:
             import sys
             def watch_parent():

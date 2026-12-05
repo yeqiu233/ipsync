@@ -91,7 +91,7 @@ def native_tar(storage,items,out,report,options=None):
             compressor='pigz -p 2'
         except Exception:pass
     args=['tar','-cf','-','-I',compressor+' -'+str(options.get('compression_level',6))]
-    for pattern in ['.ipsync-archive-guard-*',*options.get('exclude',[])]:
+    for pattern in ['.ipsync-archive-guard-*','.ipsync-sync-workspace-*',*options.get('exclude',[])]:
         args.append('--exclude='+pattern)
     for item in items:
         p=item['path'];remote.verify(p,directory=item['directory'])
@@ -108,7 +108,7 @@ def native_tar(storage,items,out,report,options=None):
 def excluded(member,patterns):
     name=member.rstrip('/')
     parts=name.split('/')
-    if any(x.startswith('.ipsync-archive-guard-') for x in parts):return True
+    if any(x.startswith(('.ipsync-archive-guard-','.ipsync-sync-workspace-')) for x in parts):return True
     return any(fnmatch.fnmatchcase(name,p.rstrip('/')) or fnmatch.fnmatchcase(name.rsplit('/',1)[-1],p.rstrip('/')) or any(fnmatch.fnmatchcase('/'.join(parts[i:]),p.rstrip('/')) for i in range(len(parts))) for p in patterns)
 
 def walk(storage,items,patterns=()):

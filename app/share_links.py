@@ -114,7 +114,8 @@ class Shares:
             raise core.SyncError('分享参数无效')
         service=obj.get('service')
         if service not in ('webdav','github','server') or type(obj.get('directory')) is not bool: raise core.SyncError('分享参数无效')
-        p=sm.path(obj.get('path',''));seconds=share_duration(obj)
+        import file_workspace as ws
+        p=ws.path(obj.get('path',''));seconds=share_duration(obj)
         perms=obj.get('permissions',['view','download'])
         if not isinstance(perms,list) or not perms or any(not isinstance(v,str) or v not in SHARE_PERMISSIONS for v in perms) or len(set(perms))!=len(perms):
             raise core.SyncError('请选择有效的分享权限')
@@ -188,7 +189,8 @@ class Shares:
     @staticmethod
     def target(storage,e,rel):
         root=e['path']
-        rel=sm.path(rel,root=True)
+        import file_workspace as ws
+        ws.path(root);rel=ws.path(rel,root=True)
         if not e['directory'] and rel: raise core.SyncError('超出分享范围')
         item=sm.find_entry(storage,root)
         if not item or item['directory']!=e['directory']: raise core.SyncError('原始分享已失效')
@@ -213,6 +215,7 @@ class Shares:
                 z.writestr(folder[offset:]+'/',b'')
                 for item in sm.children(storage,folder):
                     q=sm.path(item['path'])
+                    if any(part.startswith('.ipsync-sync-workspace-') for part in q.split('/')):continue
                     if q.rpartition('/')[0]!=folder: raise core.SyncError('目录路径无效')
                     if item['directory']:
                         todo.append(q)
@@ -273,7 +276,7 @@ class Shares:
                 if 'read' in perms and not item['directory'] and not read:parts.append('<a class="btn secondary" href="'+url(rel,'read')+'">在线读取</a>')
                 parts.append('</div>')
                 if item['directory'] and 'view' in perms:
-                    rows=sm.children(storage,p)
+                    rows=[x for x in sm.children(storage,p) if not x['name'].startswith('.ipsync-sync-workspace-')]
                     if len(rows)>MAX_ENTRIES:raise core.SyncError('目录过大，请联系分享者')
                     parts.append('<p class="muted">'+str(len(rows))+' 项 · 文件夹与文件</p>')
                     for child in sorted(rows,key=lambda x:(not x['directory'],x['name'].casefold())):

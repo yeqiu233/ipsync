@@ -19,7 +19,7 @@ RESERVE=128*CHUNK
 PREFIX='.ipsync-sync-workspace-'
 MAX_ITEMS=20000
 def fail(message):raise core.SyncError(message)
-def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),default=str)
 def fingerprint(value):return hashlib.sha256(canonical(value).encode()).hexdigest()
 def path(value,root=False):
     import storage_manager as sm
@@ -45,7 +45,10 @@ def configuration(console,ep):
     if ep['service']=='local':
         roots=local_ids(console.data)
         if ep['profile_id'] not in roots:fail('本地工作目录未授权')
-        return {'root':str(roots[ep['profile_id']].absolute())}
+        root=roots[ep['profile_id']].resolve()
+        data=Path(console.data).resolve()
+        if ep['profile_id']=='custom' and (data.is_relative_to(root) or root.is_relative_to(data) and not any(root.is_relative_to(data/x) for x in ('unified-files','local-tables'))):fail('自定义目录不得包含系统配置数据')
+        return {'root':str(root)}
     return sm.saved(console,ep,ep['service'])
 
 def seal(console,ep):return fingerprint(configuration(console,ep))
@@ -85,11 +88,11 @@ def rows(storage,p,directory,stop=lambda:False):
         if any(part.startswith(PREFIX) for part in q.split('/')):fail('目录包含回收站或内部数据，请先处理')
         seen.add(q);result.append(dict(entry,path=q,name=q.rsplit('/',1)[-1]))
         if entry['directory']:
-            for child in u.children(storage,q):
+            for child in sorted(u.children(storage,q),key=lambda x:x['path']):
                 name=path(child['path'])
                 if name.rpartition('/')[0]!=q:fail('目录返回越界路径')
                 todo.append((name,child))
-    return result
+    return sorted(result,key=lambda x:x['path'])
 
 def hash_file(storage,p,stop=lambda:False):
     import unified_stream as stream
@@ -119,7 +122,7 @@ class Workspace:
         self.lock=threading.RLock();self.wake=threading.Event();self.active=None
         with self.db() as db:
             db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS markers(scope TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
-            for ident,raw in db.execute("SELECT id,payload FROM tasks WHERE state='running'").fetchall():
+            for ident,raw in db.execute("SELECT id,payload FROM tasks WHERE state IN ('running','pausing','cancelling')").fetchall():
                 job=json.loads(raw);job.update(state='interrupted',message='上次传输中断，请核对目标后重试')
                 self.save(job,db)
         self.worker=threading.Thread(target=self.loop,daemon=True,name='workspace-transfer');self.worker.start()
@@ -147,6 +150,8 @@ class Workspace:
         ep=scope(obj);p=path(obj.get('path',''))
         j=dict(id=secrets.token_hex(16),kind=action,scope=ep,path=p,seal=seal(self.console,ep),created=time.time(),state='queued',done=0,total=0,speed=0,message='等待执行')
         if obj.get('confirm') is not True:fail('请确认操作')
+        import sync_safety
+        sync_safety.portable_key(p)
         if action=='upload':
             total=obj.get('size')
             if type(total) is not int or not 0<=total<=2**40:fail('上传大小无效')
@@ -156,6 +161,7 @@ class Workspace:
             src=scope(obj.get('source',{}));sp=path(obj['source'].get('path',''))
             j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True)
             if src==ep and (sp==p or p.startswith(sp+'/')):fail('不能复制到自身或子目录')
+            if j['directory']:fail('当前后台队列仅支持单文件复制，请使用原目录传输')
         elif action in ('compress','extract'):
             j['source_path']=path(obj.get('source_path',''))
             if p==j['source_path'] or p.startswith(j['source_path']+'/'):fail('目标与源路径重叠')
@@ -414,7 +420,7 @@ class Workspace:
                 stats=dict(db.execute('SELECT state,count(*) FROM tasks GROUP BY state'))
                 return {'tasks':jobs,'stats':stats,'events':[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events ORDER BY seq DESC LIMIT 100')]}
         if action=='workspace_recycle_list':
-            with self.db() as db:return {'items':[json.loads(x[0]) for x in db.execute('SELECT payload FROM recycle ORDER BY rowid DESC LIMIT 200')]}
+            with self.db() as db:return {'items':[{k:v for k,v in json.loads(x[0]).items() if k not in ('seal','snapshot')} for x in db.execute('SELECT payload FROM recycle ORDER BY rowid DESC LIMIT 200')]}
         ep=scope(obj)
         with self.console.file_write_lock,self.open(ep) as storage:
             if action=='workspace_sentinel':return self.marker(obj,ep,storage)
@@ -432,7 +438,28 @@ class Workspace:
                 if storage.kind=='local':
                     d=shutil.disk_usage(storage.locate(p));return {'total':d.total,'used':d.used,'free':d.free}
                 fail('当前协议未提供可靠容量接口')
-            if action=='workspace_catalog':
+            if action=='workspace_rename_batch':
+            if not native(storage):fail('批量重命名暂支持本地及 SFTP')
+            items=obj.get('items')
+            if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=500:fail('请确认重命名计划')
+            plans=[];seen=set()
+            for item in items:
+                old=guarded_path(storage,path(item['path']));new=guarded_path(storage,path(item['target']));e=stream.entry(storage,old)
+                if not e or old.rpartition('/')[0]!=new.rpartition('/')[0] or new in seen or stream.entry(storage,new):fail('重命名目标已存在或无效：'+new)
+                verify_namespace(storage,new);seen.add(new);plans.append((old,new,bool(e['directory']),rows(storage,old,bool(e['directory']))))
+            done=[]
+            for old,new,directory,snapshot in plans:
+                self.guard(ep,storage)
+                if rows(storage,old,directory)!=snapshot:fail('源已变化，已完成：'+str(len(done))+' 项')
+                rename(storage,old,new,directory);done.append(new)
+            return {'items':done,'count':len(done)}
+        if action=='workspace_compare':
+            other=scope(obj.get('other',{}));q=path(obj['other'].get('path',''))
+            with self.open(other) as right:
+                self.guard(other,right);guarded_path(right,q)
+                left=hash_file(storage,path(p));right_hash=hash_file(right,q)
+                return {'equal':left==right_hash,'left':left,'right':right_hash}
+        if action=='workspace_catalog':
                 with tempfile.TemporaryFile(dir=self.root) as spool:
                     checked=backup.CheckedSpool(spool,RESERVE,self.root);stream.stream(storage,path(p),checked.write,self.console.stop.is_set)
                     record={'path':p,'size':backup.size_of(spool)}
