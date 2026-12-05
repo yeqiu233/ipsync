@@ -3156,6 +3156,18 @@ async function fmArchive(item,extract){
     const parent=item.path.split('/').slice(0,-1).join('/'),target=(parent?parent+'/':'')+n,scope={...fmState.scope};
     await fmWorking(async()=>{fmState.last='';fmMessage(extract?'正在解压…':'正在压缩…');if(extract&&(!/\.(zip|tar\.gz)$/i.test(item.name)||scope.service!=='local'&&!(scope.service==='server'&&fmState.connections?.server?.find(c=>c.id===scope.profile_id)?.protocol==='sftp'))){const r=await fmCall('extract',scope,{path:item.path,target,confirm:true});await fmLoad(fmState.folder);notice('解压完成 · '+r.files+' 个文件');return;}await fmCall('workspace_enqueue',scope,{kind:extract?'extract':'compress',path:target,source_path:item.path,directory:!!item.directory,confirm:true});notice('已加入传输中心');});
 }
+async function fmBatchPermissions(items){
+ if(!ssh?.batchPermissions||!items.length||items.length>200)throw Error('请选择1至200个文件或目录');
+ const {d,body,footer}=editorModal('批量权限及属主','仅修改选中对象，不递归；执行前核对现有权限。'),mode=el('input'),uid=el('input'),gid=el('input'),list=el('div');
+ mode.placeholder='八进制权限，例如 0644；留空不修改';uid.placeholder='数字 UID；留空不修改';gid.placeholder='数字 GID；留空不修改';
+ body.append(mode,uid,gid,list);const values=[];const apply=button('确认修改',async()=>{
+  const m=mode.value.trim(),a=uid.value.trim(),b=gid.value.trim();if(!m&&!a&&!b)throw Error('请填写修改内容');if(m&&!/^[0-7]{3,4}$/.test(m)||Boolean(a)!==Boolean(b)||a&&(!/^\d+$/.test(a)||!/^\d+$/.test(b)))throw Error('权限或UID/GID无效');
+  if(!await uiConfirm('确认修改 '+values.length+' 项？权限 '+(m||'不变')+'；UID/GID '+(a?a+'/'+b:'不变')+'。操作可能影响服务，部分完成时不会自动回滚。',{title:'批量权限确认',confirmText:'修改',tone:'warning'}))return;
+  apply.disabled=true;try{const r=await ssh.batchPermissions(values,m?parseInt(m,8):null,a?Number(a):null,b?Number(b):null);d.close();notice('已修改 '+r.changed+' 项');await fmReload();}finally{apply.disabled=false;}
+ },'primary');apply.disabled=true;footer.append(button('关闭',()=>d.close()),apply);
+ for(const item of items){const info=await ssh.permissions(item);if(!d.open)return;values.push({path:item.path,directory:!!item.directory,previous:[info.mode,info.uid,info.gid]});list.append(el('p',item.path+' · '+info.mode.toString(8)+' · '+info.uid+'/'+info.gid,'muted'));}
+ apply.disabled=false;
+}
 async function fmPermissions(item){
     const info=await ssh.permissions(item),{d,body,footer}=editorModal('修改文件权限',item.name),grid=el('div',undefined,'sshPermGrid'),inputs=[],oct=el('input');
     oct.type='text';oct.inputMode='numeric';oct.maxLength=4;oct.value=info.mode.toString(8).padStart(4,'0');
@@ -3204,7 +3216,7 @@ function sshMenu(x,y,item){
   if(chosen.length===2&&chosen.every(x=>!x.directory))add('比较所选文件哈希',async()=>{const r=await fmCall('workspace_compare',fmState.scope,{path:chosen[0].path,other:{...fmState.scope,path:chosen[1].path}});notice(r.equal?'两个文件内容一致':'文件内容不同');});
   if(chosen.length>1&&(fmState.scope.service==='local'||fmState.scope.service==='server'&&fmState.connections?.server?.find(c=>c.id===fmState.scope.profile_id)?.protocol==='sftp'))add('批量重命名（添加前缀）',async()=>{const prefix=await uiPrompt('为所选项目添加前缀','',{title:'批量重命名',confirmText:'下一步'});if(!prefix)return;const items=chosen.map(x=>({path:x.path,target:fmJoin(fmParent(x.path),prefix+x.name)}));if(!await uiConfirm(items.map(x=>x.path+' → '+x.target).join('\n'),{title:'确认批量重命名',confirmText:'重命名'}))return;await fmWorking(async()=>{await fmCall('workspace_rename_batch',fmState.scope,{items,confirm:true});await fmLoad(fmState.folder);});});
   if(!item.directory&&/\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i.test(item.name))add('解压',onItem(()=>fmArchive(item,true)));
-  if(ssh)add('文件权限',onItem(()=>fmPermissions(item)));
+  if(ssh){add('文件权限',onItem(()=>fmPermissions(item)));add('批量权限 / 属主属组',()=>fmBatchPermissions(chosen));}
   divider();
  }
  if(!item){add('粘贴',()=>fmPasteSelection(fmState.folder),false,!fmClipboard||fmState.searchResults!==null);divider();}

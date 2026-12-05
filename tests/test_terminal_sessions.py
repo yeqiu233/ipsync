@@ -60,3 +60,27 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(m['memory_available'],409600)
         self.assertEqual(m['network']['eth0'],[10,20])
         self.assertEqual(m['disks'][0]['mount'],'/mnt/data')
+
+class JobLibraryTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from types import SimpleNamespace
+        from terminal_jobs import Jobs
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        console=SimpleNamespace(data=Path(self.tmp.name),stop=threading.Event(),lock=threading.RLock())
+        console.stop.set()
+        self.jobs=Jobs(console)
+    def test_revision_conflict_and_history(self):
+        first=self.jobs.library({'action':'commands_save','revision':'','confirm':True,'commands':[{'name':'a','command':'true','favorite':True}]})
+        with self.assertRaises(Exception):self.jobs.library({'action':'commands_save','revision':'','confirm':True,'commands':[]})
+        self.jobs.library({'action':'commands_save','revision':first['revision'],'confirm':True,'commands':[]})
+        old=self.jobs.library({'action':'commands_version','revision':first['revision']})
+        self.assertTrue(old['commands'][0]['favorite'])
+    def test_enqueue_owner_and_no_auto_retry(self):
+        import time
+        self.jobs.config=lambda ident:{'label':'test','timeout':10,'protocol':'sftp','fingerprint':'p'}
+        job=self.jobs.enqueue('owner',{'hosts':['a'*20],'command':'true','confirm':True,'run_at':time.time()+60},lambda:True)
+        self.assertEqual(job['state'],'queued')
+        with self.assertRaises(Exception):self.jobs.handle('other',{'action':'batch_detail','id':job['id']},lambda:True)
+        self.jobs.handle('owner',{'action':'batch_cancel','id':job['id']},lambda:True)
+        self.assertTrue(self.jobs.cancel[job['id']].is_set())

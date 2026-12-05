@@ -173,7 +173,7 @@ class Terminals:
             idle=obj.get('idle',600)
             if type(idle) is not int or not 90<=idle<=3600:raise core.SyncError('后台保留时间必须为90至3600秒')
             token=secrets.token_urlsafe(32)
-            s={'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'metrics_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
+            s={'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'metrics_lock':threading.Lock(),'input_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
             with self.lock:
                 if self.closed or len(self.sessions)>=16 or sum(x['owner']==owner for x in self.sessions.values())>=8:raise core.SyncError('终端会话已达上限')
                 self.sessions[token]=s
@@ -218,10 +218,12 @@ class Terminals:
             result=self.output(s,obj.get('offset',s['legacy_offset']))
             if legacy:s['legacy_offset']=result['offset']
             return result
-        with s['lock']:
+        with (s['input_lock'] if action in ('resize','input') else s['lock']):
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             ch=s['channel']
             if not ch:raise core.SyncError('终端尚未连接')
+            if action=='permissions_batch':
+                return self.permissions_batch(s,obj,valid)
             if action in ('permissions','chmod','properties'):
                 remote=s['remote'];path=obj.get('path')
                 if not isinstance(path,str) or not path:raise core.SyncError('请选择文件或目录')
@@ -260,6 +262,35 @@ class Terminals:
                 ch.sendall(value.encode('utf-8'))
             else:raise core.SyncError('未知终端操作')
             return {'ok':True}
+
+    def permissions_batch(self,s,obj,valid):
+        items=obj.get('items');mode=obj.get('mode');uid=obj.get('uid');gid=obj.get('gid')
+        if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=200:raise core.SyncError('请确认1至200个权限修改对象')
+        if mode is None and uid is None and gid is None:raise core.SyncError('没有修改项目')
+        if mode is not None and (type(mode) is not int or not 0<=mode<=0o7777):raise core.SyncError('八进制权限无效')
+        if (uid is None)!=(gid is None) or uid is not None and any(type(x) is not int or not 0<=x<=2147483647 for x in (uid,gid)):raise core.SyncError('UID/GID无效')
+        remote=s['remote'];plans=[];seen=set()
+        def inspect(item):
+            if not isinstance(item,dict) or not isinstance(item.get('path'),str) or not item['path']:raise core.SyncError('文件路径无效')
+            remote.verify(item['path'],directory=item.get('directory') is True);absolute=remote.absolute(item['path'])
+            now=remote.conn.lstat(absolute)
+            if not (stat.S_ISREG(now.st_mode) or stat.S_ISDIR(now.st_mode)) or remote.conn.normalize(absolute)!=absolute:raise core.SyncError('路径包含链接或特殊文件')
+            if [stat.S_IMODE(now.st_mode),now.st_uid,now.st_gid]!=item.get('previous'):raise core.SyncError('权限或属主已变化')
+            return absolute
+        for item in items:
+            absolute=inspect(item)
+            if absolute in seen:raise core.SyncError('重复路径')
+            seen.add(absolute);plans.append(item)
+        changed=[]
+        for item in plans:
+            if s['closed'] or not valid():raise core.SyncError('会话已结束，已完成 '+str(len(changed))+' 项')
+            try:
+                absolute=inspect(item)
+                if uid is not None:remote.conn.chown(absolute,uid,gid)
+                if mode is not None:remote.conn.chmod(absolute,mode)
+                changed.append(item['path'])
+            except Exception as exc:raise core.SyncError('批量操作部分完成 '+str(len(changed))+' 项；当前项可能已修改：'+core.safe_error(exc)) from None
+        return {'changed':len(changed),'items':changed}
 
     @staticmethod
     def size(obj):

@@ -192,11 +192,16 @@ class Jobs:
             for item in items:
                 if not isinstance(item,dict):fail('命令格式无效')
                 entry={}
-                for k,limit in (('name',200),('command',16384),('group',100),('notes',1000),('tags',500)):
+                for k,limit in (('name',200),('command',16384),('group',100),('notes',1000),('tags',500),('host',128),('host_group',100)):
                     value=item.get(k,'')
                     if not isinstance(value,str) or len(value)>limit or '\x00' in value:fail('命令字段无效')
                     entry[k]=value
                 if not entry['name'].strip() or not entry['command'].strip():fail('命令名称或内容为空')
+                entry['favorite']=item.get('favorite') is True
+                for key in ('uses','last_used'):
+                    value=item.get(key,0)
+                    if type(value) is not int or not 0<=value<=2**53-1:fail('命令使用统计无效')
+                    entry[key]=value
                 clean.append(entry)
             if row:db.execute('INSERT OR REPLACE INTO versions VALUES(?,?,?)',(revision,time.time(),row[1]))
             rev=secrets.token_hex(16);db.execute('INSERT OR REPLACE INTO library VALUES(1,?,?)',(rev,dump(clean)))
