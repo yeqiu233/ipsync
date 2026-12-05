@@ -602,6 +602,10 @@ def validate_display_preferences(values):
             valid = type(value) is int and 1 <= value <= 1000
         elif isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,180}\.sort", key):
             valid = isinstance(value, dict) and set(value) == {"sort", "asc"} and isinstance(value["sort"], str) and len(value["sort"]) <= 100 and type(value["asc"]) is bool
+        elif isinstance(key,str) and re.fullmatch(r"(?:fm\.files\.\d+|ssh\.files)\.view",key):
+            valid=isinstance(value,str) and value in ("xl","large","medium","small","list","details","tiles","content")
+        elif isinstance(key,str) and re.fullmatch(r"(?:fm\.files\.\d+|ssh\.files)\.pane",key):
+            valid=isinstance(value,str) and value in ("none","details","preview")
         elif isinstance(key, str) and re.fullmatch(r"fm\.[A-Za-z0-9._-]{1,180}\.expanded", key):
             valid = type(value) is bool
         elif isinstance(key, str) and _DISPLAY_KEY.fullmatch(key):

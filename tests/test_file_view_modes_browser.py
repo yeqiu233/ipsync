@@ -1,0 +1,43 @@
+"""Exercise production file-controller rendering with mocked storage responses."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+STATIC=Path(__file__).resolve().parents[1]/'app/static'
+source=(STATIC/'ui.js').read_text(encoding='utf-8')
+start=source.index('let fmPagerNode=null;')
+end=source.index('async function fmProperties',start)
+helpers=r"""
+const root=document.querySelector('.fmWorkspace'),$=id=>root.querySelector('[id="'+id+'"]');
+const fmLayoutKey='fm.files.1',fmPagerState={size:20},ssh=null;
+const fmViewModes={xl:'超大图标',large:'大图标',medium:'中图标',small:'小图标',list:'列表',details:'详细信息',tiles:'平铺',content:'内容'};
+let prefs={};function uiPreference(k,v){return prefs[k]??v;}function uiRemember(k,v){prefs[k]=v;}
+function el(t,v,c){const n=document.createElement(t);if(v!==undefined)n.textContent=v;if(c)n.className=c;return n;}
+function button(label,fn,c='secondary'){const b=el('button',label,c);b.onclick=fn;return b;}
+const fmState={scope:{service:'local',profile_id:'unified-files'},selected:new Set(),entries:[{path:'a.png',name:'a.png',size:10},{path:'b.txt',name:'b.txt',size:20}],busy:false,ready:true,searchResults:null,sort:'name',asc:true};
+const fmVisible=()=>fmState.entries,fmChosen=()=>fmVisible().filter(x=>fmState.selected.has(x.path));
+const pageSlice=x=>x,listPager=()=>el('div'),fmMediaKind=()=>'',fmImageSupported=n=>n.endsWith('.png'),fmEditSupported=()=>true,fmOpenEditor=()=>{},fmImagePreview=()=>{},fmMediaPreview=()=>{},fmNavigate=()=>{},fmDownload=()=>{},fmFormatSize=n=>n+' B',fmType=e=>e.name.split('.').pop(),fmTopItems=x=>x,fmSameScope=()=>true,fmBindMoveTarget=()=>{},fmMessage=()=>{},fmButtons=()=>{},bindTableFit=()=>{},uiSortLabel=x=>x;
+function fmColoredIcon(){return el('span','▣','fmDocIcon');}
+let localDrag=null;
+window.fetch=async()=>new Response(new Uint8Array(),{status:400});
+"""
+with sync_playwright() as p:
+    browser=p.chromium.launch()
+    page=browser.new_page(viewport={'width':1000,'height':700})
+    page.set_content('<div class="fmWorkspace"><div class="fmMain"><button id="fmView">查看</button><div class="fmTableWrap"><table class="fmTable"><thead><tr><th><input id="fmSelectAll" type="checkbox"></th><th><button data-fm-sort="name">名称</button></th></tr></thead><tbody id="fmRows"></tbody></table><div id="fmEmpty"></div></div><div class="fmFooter"></div></div></div>')
+    page.add_style_tag(path=str(STATIC/'ui.css'))
+    page.add_script_tag(content=helpers+source[start:end]+';fmRenderRows();')
+    for mode,label in [('xl','超大图标'),('large','大图标'),('medium','中图标'),('small','小图标'),('list','列表'),('tiles','平铺'),('content','内容'),('details','详细信息')]:
+        page.locator('#fmView').click()
+        page.get_by_role('menuitemradio',name=label,exact=False).filter(has_text=label).first.click()
+        assert page.locator('.fmTableWrap').get_attribute('data-view')==mode
+        assert page.locator('#fmRows tr').count()==2
+        if mode!='details':assert page.locator('#fmRows').evaluate('e=>getComputedStyle(e).display')=='grid'
+    page.locator('#fmRows tr').first.locator('input').check()
+    page.locator('#fmView').click()
+    page.get_by_role('menuitemradio',name='详细信息窗格',exact=False).click()
+    assert page.locator('.fmViewPane').is_visible()
+    assert 'a.png' in page.locator('.fmViewPane').inner_text()
+    assert page.evaluate("prefs['fm.files.1.pane']")=='details'
+    page.locator('#fmView').click()
+    page.get_by_role('menuitemradio',name='预览窗格',exact=False).click()
+    assert page.get_by_role('button',name='打开完整图片').is_visible()
+    browser.close()

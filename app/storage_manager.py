@@ -528,11 +528,12 @@ def image_preview(console,obj):
     import file_workspace as ws
     ep=ws.scope(obj);p=ws.path(obj.get('path',''))
     if obj.get('directory') is True or Path(p).suffix.lower() not in IMAGE_PREVIEW_TYPES:raise core.SyncError('不支持此图片格式')
+    limit=min(IMAGE_PREVIEW_LIMIT,8*1024*1024) if obj.get('thumbnail') is True else IMAGE_PREVIEW_LIMIT
     cfg=ws.configuration(console,ep)
-    adapter=ws.adapter(console,ep) if ep['service']=='local' else ManagedStorage(ep['service'],cfg,console.data,max_bytes=IMAGE_PREVIEW_LIMIT)
+    adapter=ws.adapter(console,ep) if ep['service']=='local' else ManagedStorage(ep['service'],cfg,console.data,max_bytes=limit)
     with adapter as storage:
         storage._workspace_data=console.data;ws.guarded_path(storage,p)
-        result=download_payload(storage,p,False,IMAGE_PREVIEW_LIMIT)
+        result=download_payload(storage,p,False,limit)
         try:
             kind=image_preview_type(p,result.file.read(256));result.file.seek(0)
             return result,kind

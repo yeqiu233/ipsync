@@ -14,6 +14,8 @@ on:
       - 'tests/test_layout_browser_parity.py'
       - 'tests/test_resource_dashboard_browser.py'
       - 'tests/test_image_preview_browser.py'
+      - 'tests/test_file_view_modes_browser.py'
+      - 'app/webdav_read.py'
       - 'tests/test_quick_command_width.py'
       - 'app/static/ui.js'
       - 'app/static/terminal.js'
@@ -50,6 +52,8 @@ on:
       - 'tests/test_layout_browser_parity.py'
       - 'tests/test_resource_dashboard_browser.py'
       - 'tests/test_image_preview_browser.py'
+      - 'tests/test_file_view_modes_browser.py'
+      - 'app/webdav_read.py'
       - 'tests/test_quick_command_width.py'
       - 'app/static/ui.js'
       - 'app/static/index.html'
@@ -112,6 +116,7 @@ jobs:
       - run: python tests/test_quick_command_width.py
       - run: python tests/test_resource_dashboard_browser.py
       - run: python tests/test_image_preview_browser.py
+      - run: python tests/test_file_view_modes_browser.py
       - run: python tests/test_terminal_viewport.py "$RUNNER_TEMP/ipsync-xterm-test/node_modules"
       - run: python tests/test_console_startup.py
       - run: python tests/browser_v11017_storage_picker.py
