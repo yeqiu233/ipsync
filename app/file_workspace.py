@@ -76,7 +76,7 @@ def rename(storage,p,q,directory):
     elif native(storage):storage.remote.rename_entry(p,q,directory)
     else:fail('此存储不支持安全无覆盖移动')
 
-def rows(storage,p,directory,stop=lambda:False):
+def rows(storage,p,directory,stop=lambda:False,internal_root=None):
     import unified_stream as stream
     import unified_sync as u
     e=stream.entry(storage,p)
@@ -85,11 +85,13 @@ def rows(storage,p,directory,stop=lambda:False):
     for q,entry in todo:
         if stop():fail('操作已暂停')
         if q in seen or len(seen)>=MAX_ITEMS:fail('目录过大或路径重复')
-        if any(part.startswith(PREFIX) for part in q.split('/')):fail('目录包含回收站或内部数据，请先处理')
+        relative=q[len(internal_root):].lstrip('/') if internal_root and (q==internal_root or q.startswith(internal_root+'/')) else q
+        if any(part.startswith(PREFIX) for part in relative.split('/')):fail('目录包含回收站或内部数据，请先处理')
         seen.add(q);result.append(dict(entry,path=q,name=q.rsplit('/',1)[-1]))
         if entry['directory']:
             for child in sorted(u.children(storage,q),key=lambda x:x['path']):
-                name=path(child['path'])
+                import storage_manager as sm
+                name=sm.path(child['path']) if internal_root else path(child['path'])
                 if name.rpartition('/')[0]!=q:fail('目录返回越界路径')
                 todo.append((name,child))
     return sorted(result,key=lambda x:x['path'])
@@ -184,13 +186,57 @@ class Workspace:
         if not data or len(data)>CHUNK or type(offset) is not int:fail('上传分片无效')
         with self.lock,self.db() as db:
             j=self.get(ident,db)
-            if j['state']!='receiving' or j['kind']!='upload' or offset!=j['received'] or offset+len(data)>j['total']:fail('上传分片位置或状态无效')
-            p=self.spool(ident)
-            if p.is_symlink() or p.stat().st_size!=offset:fail('上传暂存文件异常，禁止继续')
+            if j['state']!='receiving' or j['kind']!='upload' or offset<0 or offset>j['received'] or offset+len(data)>j['total']:fail('上传分片位置或状态无效')
+            p=self.receiving_spool(j)
+            if offset<j['received']:
+                if offset+len(data)>j['received']:fail('分片跨越已确认边界')
+                with p.open('rb') as f:
+                    f.seek(offset)
+                    if f.read(len(data))!=data:fail('重发分片内容不匹配')
+                return self.public(j)
             if shutil.disk_usage(self.root).free<RESERVE+len(data):fail('主控暂存空间不足')
             with p.open('ab') as out:out.write(data);out.flush();os.fsync(out.fileno())
-            j.update(received=offset+len(data),message='接收本地文件');self.save(j,db)
+            j.update(received=offset+len(data),message='接收本地文件',updated=time.time());self.save(j,db)
             return self.public(j)
+    def receiving_spool(self,j):
+        p=self.spool(j['id'])
+        if p.is_symlink() or not p.is_file():fail('上传暂存文件异常')
+        size=p.stat().st_size
+        if not j['received']<=size<=j['total']:fail('上传暂存长度异常，禁止继续')
+        if size>j['received']:
+            # A crash between fsync and the SQLite commit may leave unacknowledged bytes.
+            with p.open('r+b') as f:
+                f.truncate(j['received']);f.flush();os.fsync(f.fileno())
+        return p
+    def resume_upload(self,obj):
+        offset=obj.get('offset',0)
+        if type(offset) is not int or offset<0 or offset%CHUNK:fail('校验分片位置无效')
+        with self.lock,self.db() as db:
+            j=self.get(obj.get('id'),db)
+            if j['kind']!='upload' or j['state']!='receiving' or obj.get('size')!=j['total']:fail('请选择原上传文件')
+            if offset>j['received']:fail('校验位置超出已接收长度')
+            p=self.receiving_spool(j)
+            hashes=[];end=min(j['received'],offset+64*CHUNK)
+            with p.open('rb') as f:
+                f.seek(offset);pos=offset
+                while pos<end:
+                    chunk=f.read(min(CHUNK,end-pos))
+                    if not chunk:fail('暂存文件读取失败')
+                    hashes.append({'offset':pos,'length':len(chunk),'sha256':hashlib.sha256(chunk).hexdigest()});pos+=len(chunk)
+            return {'received':j['received'],'next':end,'hashes':hashes}
+    def cleanup(self,obj):
+        # Never expire resumable uploads or delete arbitrary remote paths.
+        if obj.get('confirm') is not True:fail('请确认清理已取消、已完成及孤立暂存文件')
+        removed=0;released=0
+        with self.lock,self.db() as db:
+            for p in self.root.glob('*.upload'):
+                ident=p.stem
+                if len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident) or p.is_symlink() or not p.is_file():continue
+                row=db.execute('SELECT state FROM tasks WHERE id=?',(ident,)).fetchone()
+                info=p.stat()
+                if (row and row[0] in ('success','cancelled')) or (not row and time.time()-info.st_mtime>86400):
+                    p.unlink();removed+=1;released+=info.st_size
+        return {'removed':removed,'bytes':released}
     def command(self,obj):
         import archive_backup as backup
         action=obj['action'];ident=obj.get('id')
@@ -198,8 +244,8 @@ class Workspace:
             j=self.get(ident,db)
             if action=='workspace_upload_finish':
                 if j['kind']!='upload' or j['state']!='receiving' or j['received']!=j['total']:fail('文件尚未完整接收')
-                p=self.spool(ident)
-                if p.is_symlink() or p.stat().st_size!=j['total']:fail('暂存大小异常')
+                p=self.receiving_spool(j)
+                if p.stat().st_size!=j['total']:fail('暂存大小异常')
                 with p.open('rb') as f:j['digest']=backup.digest_stream(f)
                 j.update(state='queued',message='文件已接收，等待校验上传')
             elif action=='workspace_pause':
@@ -276,7 +322,7 @@ class Workspace:
                     if spool.is_symlink() or spool.stat().st_size!=job['total']:fail('上传暂存文件异常')
                     with spool.open('rb') as body:
                         if backup.digest_stream(body)!=job['digest']:fail('上传暂存哈希不一致')
-                        write_checked(dest,p);backup.upload(dest,p,body,job['digest'],'timestamp',report)
+                        write_checked(dest,p);backup.upload(dest,p,body,job['digest'],'timestamp',report,resume_key=ident,guard=lambda:write_checked(dest,p))
                 elif job['kind']=='copy':
                     src=stack.enter_context(self.open(job['source'],job['source_seal']))
                     self.guard(job['source'],src);sp=guarded_path(src,job['source_path'])
@@ -284,9 +330,13 @@ class Workspace:
                     if src.kind==dest.kind=='server' and all(src.cfg.get(k)==dest.cfg.get(k) for k in ('host','port','username')):
                         a,b=src.remote.absolute(sp),dest.remote.absolute(p)
                         if a==b or b.startswith(a.rstrip('/')+'/'):fail('源目标重叠')
-                    options={'id':ident,'sync_options':{'resume':False},'_guard':lambda:write_checked(dest,p),'_report':lambda stage,path,done,total:report(stage,done,total)}
+                    options={'id':ident,'sync_options':{'resume':not job['directory']},'_guard':lambda:write_checked(dest,p),'_report':lambda stage,path,done,total:report(stage,done,total)}
                     if not job['directory']:
-                        h=hash_file(src,sp,stop);stream.put(src,sp,dest,p,h,None,options,stop)
+                        h=hash_file(src,sp,stop)
+                        if job.get('digest') and job['digest']!=h:fail('源文件已变化，禁止续传原任务')
+                        with self.lock,self.db() as db:
+                            live=self.get(ident,db);live['digest']=h;self.save(live,db)
+                        stream.put(src,sp,dest,p,h,None,options,stop)
                     else:
                         if not native(dest):fail('目录后台复制目标暂支持本地及SFTP')
                         snapshot=rows(src,sp,True,stop)
@@ -321,7 +371,7 @@ class Workspace:
                             if not p.lower().endswith('.tar.gz' if kind=='tar' else '.zip'):fail('当前存储压缩后缀不匹配')
                             backup.make_archive(dest,[{'path':sp,'directory':job['directory']}],checked,report,{'parallel_compress':True})
                             backup.verify_archive(body,kind,stop)
-                            h=backup.digest_stream(body);write_checked(dest,p);backup.upload(dest,p,body,h,'timestamp',report)
+                            h=backup.digest_stream(body);write_checked(dest,p);backup.upload(dest,p,body,h,'timestamp',report,guard=lambda:write_checked(dest,p))
                         else:
                             if not native(dest):fail('流式解压暂支持本地及 SFTP')
                             stream.stream(dest,sp,checked.write,stop)
@@ -412,6 +462,31 @@ class Workspace:
         if not row:fail('回收记录不存在')
         record=json.loads(row[0])
         if record['scope']!=ep or record['seal']!=seal(self.console,ep) or obj.get('confirm') is not True:fail('回收位置已变化或未确认')
+        if action=='workspace_purge':
+            if record['state']!='recycled':fail('回收状态异常，请手工核对')
+            expected=(record['path'].rpartition('/')[0]+'/' if '/' in record['path'] else '')+PREFIX+'trash-'+record['id']
+            if record['trash']!=expected:fail('回收路径异常')
+            snapshot=rows(storage,expected,record['directory'],internal_root=expected)
+            original=[]
+            for entry in snapshot:
+                q=record['path']+entry['path'][len(expected):]
+                original.append({**entry,'path':q,'name':q.rsplit('/',1)[-1]})
+            if fingerprint(original)!=record['snapshot']:fail('回收文件已变化，禁止清理')
+            record['state']='purging'
+            with self.db() as db:db.execute('UPDATE recycle SET payload=? WHERE id=?',(canonical(record),record['id']))
+            for entry in sorted(snapshot,key=lambda e:(e['path'].count('/'),e['path']),reverse=True):
+                self.guard(ep,storage)
+                q=entry['path'];now=stream.entry(storage,q)
+                if not now or now['directory']!=entry['directory']:fail('回收文件已变化，清理中断')
+                if not entry['directory'] and any(now.get(k)!=entry.get(k) for k in ('size','modified','mode')):fail('回收文件已变化，清理中断')
+                if storage.kind=='local':
+                    loc=storage.locate(q)
+                    if entry['directory']:loc.rmdir()
+                    else:loc.unlink()
+                else:storage.remote.remove_entry(q,entry['directory'])
+            with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
+            return {'ok':True,'count':len(snapshot)}
+        if record['state']!='recycled':fail('回收状态异常，请手工核对')
         if stream.entry(storage,record['path']) or not stream.entry(storage,record['trash']):fail('原路径已存在或回收文件不存在，请手动核对')
         verify_namespace(storage,record['path']);rename(storage,record['trash'],record['path'],record['directory'])
         with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
@@ -480,6 +555,8 @@ class Workspace:
         action=obj['action']
         if action=='workspace_enqueue':return self.new(obj,obj.get('kind'))
         if action=='workspace_upload_chunk':return self.append(obj)
+        if action=='workspace_upload_resume':return self.resume_upload(obj)
+        if action=='workspace_cleanup':return self.cleanup(obj)
         if action in ('workspace_upload_finish','workspace_pause','workspace_cancel','workspace_retry'):return self.command(obj)
         if action=='workspace_tasks':
             with self.db() as db:
@@ -491,7 +568,7 @@ class Workspace:
         ep=scope(obj)
         with self.console.file_write_lock,self.open(ep) as storage:
             if action=='workspace_sentinel':return self.marker(obj,ep,storage)
-            if action in ('workspace_delete_plan','workspace_recycle','workspace_restore'):return self.recycle_action(obj,ep,storage)
+            if action in ('workspace_delete_plan','workspace_recycle','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
             self.guard(ep,storage)
             p=guarded_path(storage,path(obj.get('path',''),True))
             if action=='workspace_search':return self.search(obj,ep,storage)

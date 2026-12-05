@@ -1512,6 +1512,8 @@ def make_handler(console, username, password):
     compatible_media = media_compat.Previews(console)
     media_links = {}
     media_lock = threading.Lock()
+    download_tickets = {}
+    download_lock = threading.Lock()
     def prune_media_links():
         now = time.monotonic()
         for key, entry in list(media_links.items()):
@@ -1806,6 +1808,25 @@ def make_handler(console, username, password):
                 except Exception as exc: self.send(400,{'error':core.safe_error(exc)})
                 return
             if not self.authorized(): return
+            if path.startswith('/api/storage/download/'):
+                # Browser-native download: a short-lived, single-use same-session ticket.
+                if self.headers.get('Sec-Fetch-Site')=='cross-site':
+                    self.send(403,{'error':'请求来源校验失败'});return
+                token=path.rsplit('/',1)[-1];sid=self.session_id()
+                with download_lock:
+                    entry=download_tickets.get(token)
+                    if not entry or not sid or entry[0]!=sid or entry[1]<=time.monotonic():
+                        entry=None
+                    else:download_tickets.pop(token,None)
+                if not entry:
+                    self.send(403,{'error':'下载授权已失效，请重新发起下载'});return
+                try:
+                    import file_workspace as ws
+                    if ws.seal(console,ws.scope(entry[2]))!=entry[3]:raise core.SyncError('存储配置已变化，请重新发起下载')
+                    result=storage_manager.handle(console,entry[2],stream_download=True)
+                except Exception as exc:
+                    self.send(400,{'error':core.safe_error(exc)});return
+                self.send(200,result[0],'application/octet-stream',attachment=result[1]);return
             if path=='/api/terminal/ws':
                 sid=self.session_id()
                 def valid():
@@ -1960,6 +1981,27 @@ def make_handler(console, username, password):
                 elif path == '/api/storage/compatible': self.send(200,compatible_media.manage(obj,self.session_id() or 'basic-auth'))
                 elif path == '/api/unified-sync': self.send(200,console.unified.handle(obj))
                 elif path == '/api/storage/files':
+                    if obj.get('action')=='download_ticket':
+                        import file_workspace as ws
+                        sid=self.session_id()
+                        with session_lock:
+                            if not sid or sessions.get(sid,0)<=time.time():raise core.SyncError('请使用网页登录')
+                        kind=obj.get('kind')
+                        if kind not in ('download','workspace_batch_download'):raise core.SyncError('无效下载类型')
+                        ep=ws.scope(obj)
+                        request={**ep,'action':kind,'path':ws.path(obj.get('path',''),root=kind=='workspace_batch_download'),'directory':obj.get('directory') is True}
+                        if kind=='workspace_batch_download':
+                            items=obj.get('items')
+                            if not isinstance(items,list) or not 1<=len(items)<=500:raise core.SyncError('下载数量无效')
+                            request['items']=[{'path':ws.path(x['path']),'directory':x.get('directory') is True} for x in items]
+                        token=secrets.token_urlsafe(32);config=ws.seal(console,ep)
+                        with download_lock:
+                            now=time.monotonic()
+                            for key,value in list(download_tickets.items()):
+                                if value[1]<=now:download_tickets.pop(key,None)
+                            if len(download_tickets)>=128:raise core.SyncError('下载请求过多')
+                            download_tickets[token]=(sid,now+60,request,config)
+                        self.send(200,{'url':'/api/storage/download/'+token});return
                     result=storage_manager.handle(console,obj,stream_download=True)
                     if obj.get('action') in ('download','preview_download','workspace_batch_download'): self.send(200,result[0],'application/octet-stream',attachment=result[1])
                     else: self.send(200,result)

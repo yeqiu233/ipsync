@@ -312,7 +312,7 @@ class ProgressReader:
             if wait>0:time.sleep(wait)
         self.report('正在上传',self.stream.tell(),self.size);return data
 
-def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
+def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=lambda:None):
     if storage.kind=='multi':
         routes=storage.routes(p);results=[];errors=[];lock=threading.RLock()
         def deliver(i,dest,path,body):
@@ -325,7 +325,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
             try:
                 body.seek(0)
                 with lock:storage.target_state(i,p,digest,dict(state='running',path=path,failures=prior.get('failures',0)))
-                result=upload(dest,path,body,digest,policy,progress,rate,resume_key)
+                result=upload(dest,path,body,digest,policy,progress,rate,resume_key,guard)
                 if result=='skipped':fail('多目标备份存在不同内容的同名文件：'+path)
                 if target_digest(dest,path,native=True)!=digest:fail('目标备份校验失败')
                 with lock:
@@ -355,6 +355,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
         return 'uploaded' if 'uploaded' in results else 'identical'
     import unified_sync as u
     u.ensure_directory(storage,p.rpartition('/')[0])
+    guard()
     found=existing(storage,p)
     if found:
         actual=target_digest(storage,p)
@@ -368,6 +369,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
         fd,tmp=tempfile.mkstemp(prefix='.ipsync-archive-',dir=target.parent)
         try:
             with os.fdopen(fd,'wb') as f:shutil.copyfileobj(reader,f,CHUNK);f.flush();os.fsync(f.fileno())
+            guard()
             if found:
                 if target_digest(storage,p)!=actual:fail('目标在上传期间变化')
                 os.replace(tmp,target)
@@ -385,6 +387,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
             if stable:resume_sftp(remote,tmp,stream,reader,size,report)
             else:remote.stream_create(tmp,reader)
             if target_digest(storage,tmp)!=digest:fail('服务器临时压缩包校验失败')
+            guard()
             if found:
                 if target_digest(storage,p)!=actual:fail('目标在上传期间变化')
                 remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(p))
@@ -398,6 +401,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
         tag=dav_version(storage,p) if found else None
         if found and target_digest(storage,p)!=actual:fail('目标在上传期间变化')
         headers={'Content-Type':'application/octet-stream','Content-Length':str(size),**({'If-Match':tag} if found else {'If-None-Match':'*'})}
+        guard()
         with storage.client.session.put(core.source_url(c['url'],p),headers=headers,data=reader,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as r:
             if r.status_code not in (200,201,204):fail('WebDAV 上传失败 HTTP '+str(r.status_code))
     else:
@@ -407,6 +411,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
         _,version=storage.read(p,True)
         if found and target_digest(storage,p)!=actual:fail('目标在上传期间变化')
         if not found and version is not None:fail('目标已出现')
+        guard()
         storage.apply(p,raw,version,create=not found)
     report('正在校验上传结果',0,size)
     if target_digest(storage,p)!=digest:fail('上传后 SHA-256 校验失败：'+p)

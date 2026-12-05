@@ -184,3 +184,18 @@ class OverviewInspectionTests(unittest.TestCase):
             self.manager.handle('owner',{'action':'overview_inspect','id':'token','kind':'docker'},lambda:True)
         self.channel.close.assert_called()
         self.assertFalse(self.session['inspect_lock'].locked())
+
+
+class DeadlineWatchTests(unittest.TestCase):
+    def test_ack_wait_watchdog(self):
+        import ssh_deadline
+        from unittest.mock import Mock
+        channel=Mock()
+        watch=ssh_deadline.Watch(channel,.01)
+        try:
+            self.assertTrue(watch.expired.wait(2))
+            for _ in range(100):
+                if channel.close.called:break
+                threading.Event().wait(.01)
+            channel.close.assert_called_once()
+        finally:watch.finish()

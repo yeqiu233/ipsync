@@ -69,9 +69,6 @@ class Terminals:
             try:
                 if s.get('remote'):s['remote'].__exit__()
             except Exception:pass
-            try:
-                if s.get('file_remote'):s['file_remote'].__exit__()
-            except Exception:pass
 
     def revoke(self,owner):
         with self.lock:tokens=[token for token,s in self.sessions.items() if s['owner']==owner]
@@ -139,6 +136,29 @@ class Terminals:
             value=struct.unpack_from('=I',info,68)[0]
             return round(value/1000,2) if value else None
         except Exception:return None
+
+    def shell_home(self,remote,s):
+        ch=None;watch=None
+        try:
+            ch=remote.ssh.get_transport().open_session(timeout=2);ch.settimeout(2)
+            watch=ssh_deadline.Watch(ch,2,lambda:s['closed'] or self.console.stop.is_set())
+            ch.exec_command('printf "%s" "$HOME"');ch.shutdown_write()
+            data=bytearray()
+            while not watch.expired.is_set():
+                if ch.recv_ready():
+                    data.extend(ch.recv(4096))
+                    if len(data)>4096:return None
+                if ch.exit_status_ready() and not ch.recv_ready():
+                    value=data.decode('utf-8','strict')
+                    return value if ch.recv_exit_status()==0 and value.startswith('/') and not any(ord(c)<32 or ord(c)==127 for c in value) else None
+                time.sleep(.025)
+        except Exception:return None
+        finally:
+            if watch:watch.finish()
+            if ch:
+                try:ch.close()
+                except Exception:pass
+        return None
 
     def metrics(self,s):
         gate=s['metrics_lock']
@@ -240,7 +260,7 @@ class Terminals:
                     if s['closed']:remote.__exit__();raise core.SyncError('会话已关闭')
                     # A disabled SFTP subsystem must not prevent SSH shell access.
                     # The terminal learns the actual working directory from OSC 7/prompt.
-                    home=None
+                    home=self.shell_home(remote,s)
                     ch=remote.ssh.invoke_shell(term='xterm-256color',width=cols,height=rows)
                     s['channel']=ch;ch.settimeout(2)
                     remote.ssh.get_transport().set_keepalive(15)
