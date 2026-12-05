@@ -1902,7 +1902,7 @@ def make_handler(console, username, password):
                 if path in static:
                     filename, kind = static[path]
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
-                    page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
+                    page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https:; media-src 'self' https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
                     self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8', csp=page_csp)
                 elif path == '/api/ui-layout': self.send(200, window_layouts.read())
                 elif path == '/api/ui-help': self.send(200, help_settings.read())
@@ -2050,6 +2050,8 @@ def make_handler(console, username, password):
                             resumable=ep['service']=='local' and kind=='download' and not request['directory']
                             download_tickets[token]=(sid,now+86400,request,config,None) if resumable else (sid,now+60,request,config)
                         self.send(200,{'url':'/api/storage/download/'+token});return
+                    if obj.get('action')=='media_direct':
+                        self.send(200,storage_manager.direct_media_url(console,obj));return
                     if obj.get('action')=='image_preview':
                         content,kind=storage_manager.image_preview(console,obj)
                         self.send(200,content,kind);return

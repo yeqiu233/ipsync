@@ -2,8 +2,8 @@
 
 Same origin and standard same-host HTTP-to-HTTPS upgrades may use the saved
 session. Other targets must use public HTTPS, with DNS pinned to an approved
-address and independent TLS hostname verification. Never forward cookies, auth,
-proxy configuration or signed URLs to the browser. Write methods are unchanged.
+address and independent TLS hostname verification. Never forward cookies or auth to external hosts. Explicit media discovery
+returns only an eligible short-lived URL to the authenticated browser. Write methods are unchanged.
 """
 from contextlib import contextmanager
 import ipaddress
@@ -95,3 +95,30 @@ def open_read(session,url,headers,timeout,verify):
             parsed(next_url)
             current=next_url;previous=where
     raise core.SyncError('WebDAV 重定向次数过多')
+
+
+def discover_direct(session,url,timeout,verify):
+    """Inspect only the configured WebDAV origin, never fetch cloud content.
+    A returned capability is untrusted until the browser decodes the media.
+    Same-origin redirects may require authentication, so follow them server-side.
+    """
+    _,origin=parsed(url);current=url;seen=set()
+    for hop in range(MAX_REDIRECTS+1):
+        _,where=parsed(current)
+        if current in seen:return None
+        seen.add(current)
+        upgraded=origin[0]=='http' and origin[2]==80 and where==('https',origin[1],443)
+        if where!=origin and not upgraded:return None
+        # A streamed request closes immediately even if the origin ignores Range.
+        with session.get(current,headers={'Range':'bytes=0-0','Accept-Encoding':'identity','Cache-Control':'no-cache'},timeout=timeout,verify=True if upgraded else verify,allow_redirects=False,stream=True) as response:
+            if response.status_code not in REDIRECTS:return None
+            location=response.headers.get('Location')
+            if not location or hop==MAX_REDIRECTS:return None
+            target=urljoin(current,location);u,dest=parsed(target)
+            if where[0]=='https' and dest[0]=='http':return None
+            if dest==origin or origin[0]=='http' and origin[2]==80 and dest==('https',origin[1],443):
+                current=target;continue
+            if dest[0]!='https' or dest[2]!=443:return None
+            public_addresses(dest[1],dest[2])
+            return requests.utils.requote_uri(urlunsplit((u.scheme,u.netloc,u.path or '/',u.query,'')))
+    return None

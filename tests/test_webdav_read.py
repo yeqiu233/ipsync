@@ -61,3 +61,18 @@ class RedirectTests(unittest.TestCase):
         session.get.return_value=Response(302)
         with self.assertRaises(core.SyncError):
             with rd.open_read(session,'https://dav.test/a',{},5,True):pass
+
+    def test_discover_direct_does_not_read_or_fetch_external_body(self):
+        session=Mock();first=Response(302,{'Location':'/new'});second=Response(302,{'Location':'https://cdn.test/file?sig=abc#ignored'})
+        session.get.side_effect=[first,second]
+        with patch.object(rd,'public_addresses',return_value=['8.8.8.8']),patch.object(rd,'public_get',side_effect=AssertionError('must not proxy')):
+            self.assertEqual(rd.discover_direct(session,'https://dav.test/file',5,True),'https://cdn.test/file?sig=abc')
+        self.assertEqual(session.get.call_count,2);self.assertTrue(first.closed and second.closed)
+    def test_discover_direct_falls_back_on_proxy_or_unsafe_address(self):
+        session=Mock();session.get.return_value=Response(200)
+        self.assertIsNone(rd.discover_direct(session,'https://dav.test/file',5,True))
+        session.get.return_value=Response(302,{'Location':'http://cdn.test/file'})
+        self.assertIsNone(rd.discover_direct(session,'https://dav.test/file',5,True))
+        session.get.return_value=Response(302,{'Location':'https://127.0.0.1/file'})
+        with patch.object(rd,'public_addresses',side_effect=core.SyncError('private')):
+            with self.assertRaises(core.SyncError):rd.discover_direct(session,'https://dav.test/file',5,True)
