@@ -439,27 +439,27 @@ class Workspace:
                     d=shutil.disk_usage(storage.locate(p));return {'total':d.total,'used':d.used,'free':d.free}
                 fail('当前协议未提供可靠容量接口')
             if action=='workspace_rename_batch':
-            if not native(storage):fail('批量重命名暂支持本地及 SFTP')
-            items=obj.get('items')
-            if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=500:fail('请确认重命名计划')
-            plans=[];seen=set()
-            for item in items:
-                old=guarded_path(storage,path(item['path']));new=guarded_path(storage,path(item['target']));e=stream.entry(storage,old)
-                if not e or old.rpartition('/')[0]!=new.rpartition('/')[0] or new in seen or stream.entry(storage,new):fail('重命名目标已存在或无效：'+new)
-                verify_namespace(storage,new);seen.add(new);plans.append((old,new,bool(e['directory']),rows(storage,old,bool(e['directory']))))
-            done=[]
-            for old,new,directory,snapshot in plans:
-                self.guard(ep,storage)
-                if rows(storage,old,directory)!=snapshot:fail('源已变化，已完成：'+str(len(done))+' 项')
-                rename(storage,old,new,directory);done.append(new)
-            return {'items':done,'count':len(done)}
-        if action=='workspace_compare':
-            other=scope(obj.get('other',{}));q=path(obj['other'].get('path',''))
-            with self.open(other) as right:
-                self.guard(other,right);guarded_path(right,q)
-                left=hash_file(storage,path(p));right_hash=hash_file(right,q)
-                return {'equal':left==right_hash,'left':left,'right':right_hash}
-        if action=='workspace_catalog':
+                if not native(storage):fail('批量重命名暂支持本地及 SFTP')
+                items=obj.get('items')
+                if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=500:fail('请确认重命名计划')
+                plans=[];seen=set()
+                for item in items:
+                    old=guarded_path(storage,path(item['path']));new=guarded_path(storage,path(item['target']));e=stream.entry(storage,old)
+                    if not e or old.rpartition('/')[0]!=new.rpartition('/')[0] or new in seen or stream.entry(storage,new):fail('重命名目标已存在或无效：'+new)
+                    verify_namespace(storage,new);seen.add(new);plans.append((old,new,bool(e['directory']),rows(storage,old,bool(e['directory']))))
+                done=[]
+                for old,new,directory,snapshot in plans:
+                    self.guard(ep,storage)
+                    if rows(storage,old,directory)!=snapshot:fail('源已变化，已完成：'+str(len(done))+' 项')
+                    rename(storage,old,new,directory);done.append(new)
+                return {'items':done,'count':len(done)}
+            if action=='workspace_compare':
+                other=scope(obj.get('other',{}));q=path(obj['other'].get('path',''))
+                with self.open(other) as right:
+                    self.guard(other,right);guarded_path(right,q)
+                    left=hash_file(storage,path(p));right_hash=hash_file(right,q)
+                    return {'equal':left==right_hash,'left':left,'right':right_hash}
+            if action=='workspace_catalog':
                 with tempfile.TemporaryFile(dir=self.root) as spool:
                     checked=backup.CheckedSpool(spool,RESERVE,self.root);stream.stream(storage,path(p),checked.write,self.console.stop.is_set)
                     record={'path':p,'size':backup.size_of(spool)}
