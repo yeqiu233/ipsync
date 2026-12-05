@@ -477,7 +477,10 @@ def direct_file_download(console,obj,expected_seal):
             info=os.fstat(file.fileno()) if ep['service']=='local' else file.stat()
             if not stat.S_ISREG(info.st_mode) or info.st_size<0:raise core.SyncError('下载目标不是普通文件')
             from types import SimpleNamespace
-            yield SimpleNamespace(file=file,size=info.st_size),p.rsplit('/',1)[-1]
+            identity=None
+            if ep['service']=='local':
+                identity=ws.fingerprint([info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns])
+            yield SimpleNamespace(file=file,size=info.st_size,identity=identity),p.rsplit('/',1)[-1]
 
 
 def stream_file(storage,p,write,limit=float('inf')):

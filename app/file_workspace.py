@@ -490,6 +490,8 @@ class Workspace:
                 live=self.get(ident,db)
                 if live['state']!=job['state']:fail('任务状态已变化')
                 live.update(state='success',message='目标内容已核对一致（不判定文件创建者）',done=live['total'],speed=0,ended=time.time());self.save(live,db);self.event(live,db)
+            if live['kind']=='upload':
+                with contextlib.suppress(OSError):self.spool(ident).unlink(missing_ok=True)
             return self.public(live)
 
     def sentinel_list(self):
