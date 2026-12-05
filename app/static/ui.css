@@ -3558,3 +3558,5 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 /* Full-viewport fallback for browsers without element fullscreen. */
 dialog.fmImagePseudoFull[open]{position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;padding:0!important;border:0!important;border-radius:0!important;overflow:visible!important;background:#0b0d10!important}
 dialog.fmImagePseudoFull .externalEditorBody{overflow:visible!important}
+
+.fmMediaDialog select[aria-label="播放线路"]{min-width:128px;max-width:100%;min-height:32px;padding:5px 9px;font-size:12px;border-radius:6px}

@@ -1,0 +1,32 @@
+"""Verify actual route selection, strict manual mode, and sequential fallback."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+source=(Path(__file__).resolve().parents[1]/'app/static/ui.js').read_text(encoding='utf-8')
+start=source.index('const fmPlaybackLabels=')
+end=source.index('const fmImageSupported=',start)
+helpers=r"""
+function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
+let calls=[],links={direct:null,openlist:'https://dav.example/p/video.mp4?sign=x'};
+window.fetch=async (url,opt)=>{const obj=JSON.parse(opt.body);calls.push(obj.mode);return new Response(JSON.stringify({url:links[obj.mode]}),{headers:{'Content-Type':'application/json'}});};
+const scope={service:'webdav'};
+const resolve=(mode,after='')=>fmResolvePlayback(scope,'video.mp4','/relay',mode,after);
+"""
+with sync_playwright() as p:
+    browser=p.chromium.launch()
+    page=browser.new_page()
+    page.set_content('<html><body></body></html>')
+    page.add_script_tag(content=helpers+source[start:end])
+    assert page.evaluate("resolve('auto')")=={'key':'openlist','url':'https://dav.example/p/video.mp4?sign=x'}
+    assert page.evaluate('calls')==['direct','openlist']
+    assert page.evaluate("calls=[];resolve('direct')") is None
+    assert page.evaluate('calls')==['direct']
+    assert page.evaluate("calls=[];resolve('relay')")=={'key':'relay','url':'/relay'}
+    assert page.evaluate('calls')==[]
+    assert page.evaluate("calls=[];resolve('auto','openlist')")=={'key':'relay','url':'/relay'}
+    assert page.evaluate("calls=[];resolve('openlist','openlist')") is None
+    assert page.evaluate('calls')==[]
+    assert page.evaluate("links.openlist=null;resolve('auto')")=={'key':'relay','url':'/relay'}
+    page.evaluate("document.body.append(fmPlaybackSelect(true,()=>{}))")
+    assert page.locator('select option').count()==4
+    assert page.locator('select').input_value()=='auto'
+    browser.close()

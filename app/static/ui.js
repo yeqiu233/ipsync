@@ -2787,20 +2787,29 @@ function fmCreateAudioQueue(){
  const stage=el('div',undefined,'fmMediaStage audio'),art=el('span','♫','fmMediaArtwork'),now=el('strong','未选择音频','fmAudioNow'),status=el('p','请选择音频','fmMediaStatus muted'),tools=el('div',undefined,'fmAudioQueueTools'),list=el('div',undefined,'fmAudioQueueList'),summary=el('span','','muted'),modeSelect=el('select');
  stage.append(art,now,player);modeSelect.setAttribute('aria-label','播放模式');
  for(const [v,label] of [['sequence','顺序播放'],['shuffle','随机播放']]){const o=el('option',label);o.value=v;modeSelect.append(o);}
- let audioGeneration=0,audioDirect=false,audioTimer=0,audioRoute='';let tracks=[],current='',played=new Set(),history=[],mode=uiPreference('audioQueue.mode','sequence')==='shuffle'?'shuffle':'sequence',closed=false;
+ let audioGeneration=0,audioTimer=0,audioRoute='',audioKey='',audioAbort=null,audioRestore=null;let tracks=[],current='',played=new Set(),history=[],mode=uiPreference('audioQueue.mode','sequence')==='shuffle'?'shuffle':'sequence',closed=false;
  modeSelect.value=mode;
  const active=()=>tracks.find(t=>t.key===current);
+ const routeSelect=fmPlaybackSelect(true,()=>{const t=active();if(t)loadAudio(t,{time:player.currentTime,resume:!player.paused,rate:player.playbackRate});});
+ async function loadAudio(t,{after='',time=0,resume=true,rate=1}={}){
+  const seq=++audioGeneration;clearTimeout(audioTimer);audioAbort?.abort();audioAbort=new AbortController();audioKey='';audioRestore=null;player.pause();player.removeAttribute('src');player.load();status.classList.remove('errorText');status.textContent='正在获取媒体地址…';
+  const chosen=routeSelect.value,found=await fmResolvePlayback(Object.fromEntries(t.params),t.params.get('path'),t.url,chosen,after,audioAbort.signal);
+  if(closed||seq!==audioGeneration)return;
+  if(!found){status.textContent=fmPlaybackUnavailable(chosen);status.classList.add('errorText');return;}
+  audioKey=found.key;audioRoute=fmPlaybackLabels[audioKey];audioRestore={time:Number.isFinite(time)?time:0,resume,rate};player.src=found.url;player.load();if(resume)start();
+  if(audioKey!=='relay')audioTimer=setTimeout(()=>{if(seq===audioGeneration&&player.readyState<1)audioFallback();},15000);
+ }
  async function play(key,record=true,autoplay=true){
   if(closed)return;
   const t=tracks.find(x=>x.key===key);if(!t)return;
   if(current===key&&player.getAttribute('src')){if(autoplay){if(player.ended)player.currentTime=0;start();}return;}
   if(record&&current&&current!==key)history.push(current);
-  current=key;played.add(key);const seq=++audioGeneration;clearTimeout(audioTimer);audioDirect=false;player.pause();player.removeAttribute('src');player.load();status.classList.remove('errorText');status.textContent='正在获取媒体地址…';draw();
-  const direct=await fmDirectMedia(Object.fromEntries(t.params),t.params.get('path'));if(closed||seq!==audioGeneration)return;
-  audioDirect=!!direct;audioRoute=direct?'网盘直连':'服务端中转';player.src=direct||t.url;player.load();if(autoplay)start();
-  if(direct)audioTimer=setTimeout(()=>{if(audioDirect&&player.readyState<1)audioFallback();},15000);
+  current=key;played.add(key);draw();await loadAudio(t,{resume:autoplay});
  }
- function audioFallback(){const t=active();if(!t||!audioDirect)return;audioDirect=false;clearTimeout(audioTimer);audioRoute='服务端中转';player.src=t.url;player.load();start();}
+ function audioFallback(){const t=active();if(!t||!audioKey||audioKey==='relay')return;
+  if(routeSelect.value!=='auto'){status.textContent=fmPlaybackUnavailable(audioKey)+' 可手动切换线路。';status.classList.add('errorText');return;}
+  loadAudio(t,{after:audioKey,time:audioRestore?.time??player.currentTime,resume:audioRestore?.resume??!player.paused,rate:audioRestore?.rate??player.playbackRate});
+ }
  function start(){const key=current;player.play().catch(()=>{if(!closed&&key===current&&player.paused&&!player.error)status.textContent='请点击播放按钮开始播放。';});}
  function next(auto=false){
   const t=fmAudioNext(tracks,current,mode,played);
@@ -2812,7 +2821,7 @@ function fmCreateAudioQueue(){
   while(history.length){const key=history.pop();if(tracks.some(t=>t.key===key)&&key!==current){play(key,false);return;}}
   const index=tracks.findIndex(t=>t.key===current);if(index>0)play(tracks[index-1].key,false);else if(active()){player.currentTime=0;start();}
  }
- function reset(){++audioGeneration;audioDirect=false;clearTimeout(audioTimer);player.pause();player.removeAttribute('src');player.load();current='';history=[];played.clear();status.classList.remove('errorText');status.textContent='播放队列为空';draw();}
+ function reset(){++audioGeneration;audioKey='';audioAbort?.abort();audioRestore=null;clearTimeout(audioTimer);player.pause();player.removeAttribute('src');player.load();current='';history=[];played.clear();status.classList.remove('errorText');status.textContent='播放队列为空';draw();}
  function remove(key){
   const index=tracks.findIndex(t=>t.key===key);if(index<0)return;
   const wasCurrent=key===current,wasPlaying=!player.paused;
@@ -2833,21 +2842,42 @@ function fmCreateAudioQueue(){
   prev.disabled=!t;nextBtn.disabled=!t||!fmAudioNext(tracks,current,mode,played,()=>0);restart.disabled=clear.disabled=!tracks.length;external.disabled=download.disabled=!t;
   player.dispatchEvent(new Event('fmtrackchange'));
  }
- tools.append(modeSelect,prev,nextBtn,restart,clear,summary);body.append(stage,status,tools,list);footer.append(minimize,external,download,button('关闭',()=>d.close(),'primary'));
+ tools.append(routeSelect,modeSelect,prev,nextBtn,restart,clear,summary);body.append(stage,status,tools,list);footer.append(minimize,external,download,button('关闭',()=>d.close(),'primary'));
  const chrome=d.querySelector('.dialogWindowBar');if(chrome){const b=button('−',()=>fmMinimizeMedia(d,player,()=>active()?.name||'播放队列','audio'),'dialogWindowMax');b.title='最小化并继续播放';b.setAttribute('aria-label',b.title);dialogWindowIcon(b,'minimize');chrome.insertBefore(b,chrome.querySelector('.dialogWindowMax'));}
  player.addEventListener('waiting',()=>{if(active())status.textContent='正在缓冲媒体…';});
- player.addEventListener('loadedmetadata',()=>{if(active()){status.classList.remove('errorText');clearTimeout(audioTimer);status.textContent='可播放 · '+audioRoute+' · '+fmFormatMediaDuration(player.duration);}});
+ player.addEventListener('loadedmetadata',()=>{if(active()){status.classList.remove('errorText');clearTimeout(audioTimer);const pending=audioRestore;audioRestore=null;if(pending){try{if(Number.isFinite(player.duration))player.currentTime=Math.min(pending.time,player.duration);player.playbackRate=pending.rate;}catch(_){}if(pending.resume)start();}status.textContent='可播放 · '+audioRoute+' · '+fmFormatMediaDuration(player.duration);}});
  player.addEventListener('playing',()=>{status.classList.remove('errorText');status.textContent='正在播放 · '+audioRoute+' · '+fmFormatMediaDuration(player.duration);});
  player.addEventListener('ended',()=>next(true));
- player.addEventListener('error',()=>{if(!active()||!player.getAttribute('src'))return;if(audioDirect){audioFallback();return;}status.textContent='无法播放当前音频：文件读取失败或浏览器不支持该编码。可切换下一首。';status.classList.add('errorText');});
- d.addEventListener('close',()=>{if(d.dataset.mediaMinimized==='true'||closed)return;closed=true;++audioGeneration;clearTimeout(audioTimer);player.pause();player.removeAttribute('src');player.load();fmAudioQueue=null;});
+ player.addEventListener('error',()=>{if(!active()||!player.getAttribute('src'))return;if(audioKey&&audioKey!=='relay'){audioFallback();return;}status.textContent='无法播放当前音频：文件读取失败或浏览器不支持该编码。可切换下一首。';status.classList.add('errorText');});
+ d.addEventListener('close',()=>{if(d.dataset.mediaMinimized==='true'||closed)return;closed=true;++audioGeneration;audioAbort?.abort();clearTimeout(audioTimer);player.pause();player.removeAttribute('src');player.load();fmAudioQueue=null;});
  draw();
  return {current:()=>active(),play,add(incoming){const keys=new Set(tracks.map(t=>t.key));let count=0;for(const t of incoming){if(keys.has(t.key))continue;keys.add(t.key);tracks.push(t);count++;}draw();return count;}};
 }
 
-async function fmDirectMedia(scope,path,signal){
+const fmPlaybackLabels={auto:'智能播放',direct:'网盘直连',openlist:'OpenList 中转',relay:'IP Sync 中转'};
+function fmPlaybackMode(){try{const v=localStorage.getItem('ipsync.mediaPlaybackMode');return Object.hasOwn(fmPlaybackLabels,v)?v:'auto';}catch(_){return 'auto';}}
+function fmPlaybackSelect(webdav,onChange){
+ const select=el('select');select.setAttribute('aria-label','播放线路');select.title='播放线路（智能模式自动回退，手动模式不自动切换）';
+ for(const [key,label] of Object.entries(fmPlaybackLabels)){const o=el('option',label);o.value=key;o.disabled=!webdav&&['direct','openlist'].includes(key);select.append(o);}
+ const selected=fmPlaybackMode();select.value=!webdav&&['direct','openlist'].includes(selected)?'auto':selected;
+ select.addEventListener('change',()=>{try{localStorage.setItem('ipsync.mediaPlaybackMode',select.value);}catch(_){}onChange(select.value);});return select;
+}
+function fmPlaybackOrder(mode,after=''){
+ const order=mode==='auto'?['direct','openlist','relay']:[mode];
+ return after?(order.includes(after)?order.slice(order.indexOf(after)+1):[]):order;
+}
+async function fmResolvePlayback(scope,path,relay,mode,after='',signal){
+ for(const key of fmPlaybackOrder(mode,after)){
+  if(signal?.aborted)return null;
+  if(key==='relay')return {key,url:relay};
+  const url=await fmDirectMedia(scope,path,signal,key);
+  if(signal?.aborted)return null;if(url)return {key,url};
+ }return null;
+}
+function fmPlaybackUnavailable(key){return key==='openlist'?'OpenList 中转不可用：请确认 HTTPS /dav 地址、账号可登录 OpenList、网页代理已开启且 site_url 正确。':key==='direct'?'当前存储未提供浏览器可访问的网盘直链。':'当前播放线路不可用，请选择其他线路。';}
+async function fmDirectMedia(scope,path,signal,mode='direct'){
  if(scope.service!=='webdav')return null;
- try{const r=await fetch('/api/storage/files',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify({...scope,action:'media_direct',path}),signal});if(!r.ok)return null;const data=await r.json();if(typeof data.url!=='string')return null;const u=new URL(data.url);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch(_){return null;}
+ try{const r=await fetch('/api/storage/files',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify({...scope,action:'media_direct',path,mode}),signal});if(!r.ok)return null;const data=await r.json();if(typeof data.url!=='string')return null;const u=new URL(data.url);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch(_){return null;}
 }
 const fmImageSupported=name=>/\.(jpe?g|png|gif|webp|bmp|ico|avif)$/i.test(String(name));
 function fmImagePreview(item,scope,items=[item]){
@@ -2951,21 +2981,32 @@ function fmMediaPreview(item,scope){
  const {d,body,footer}=editorModal('视频预览',item.name,true,'fmMediaDialog'),player=el('video');
  player.controls=true;player.preload='metadata';player.playsInline=true;player.className='fmMediaPlayer';
  const panel=el('div',undefined,'fmMediaStage video'),status=el('p','正在读取媒体信息…','fmMediaStatus muted');panel.append(player);
- body.append(panel,status,el('p','优先原画直放。编码不兼容时自动准备 WebM 兼容视频，也可手动切换；原文件不会修改。','muted'));
+ body.append(panel,status,el('p','智能播放依次尝试网盘直连、OpenList 中转、IP Sync 中转；手动线路不自动切换。兼容播放需服务端转码。','muted'));
  const params=new URLSearchParams();for(const k of ['service','profile_id','owner','repo','branch'])if(scope[k]!=null)params.set(k,scope[k]);params.set('path',item.path);
- const url='/api/storage/media?'+params.toString();let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directActive=false,directTimer=0,seekTimer=0,restoreTarget=null,route='服务端中转';
- async function loadNative(){const seq=++generation;clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;directActive=false;setStatus('正在获取网盘直链…');const direct=await fmDirectMedia(scope,item.path);if(closed||seq!==generation||mode!=='native')return;directActive=!!direct;route=direct?'网盘直连':'服务端中转';player.src=direct||url;player.load();if(direct)directTimer=setTimeout(()=>{if(directActive&&player.readyState<1)fallbackDirect();},15000);}
- function fallbackDirect(target=player.currentTime){
-  if(!directActive)return;
-  gestures.cancelBoost();const resume=!player.paused,rate=player.playbackRate,seq=++generation;
-  directActive=false;clearTimeout(directTimer);clearTimeout(seekTimer);route='服务端中转';
-  restoreTarget={time:Number.isFinite(target)?target:0,resume,rate,seq};
-  setStatus('直链无法读取或跳转，切换服务端中转…');player.src=url;player.load();
+ const url='/api/storage/media?'+params.toString();let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directTimer=0,seekTimer=0,restoreTarget=null,route='',routeKey='',routeAbort=null;
+ const routeSelect=fmPlaybackSelect(scope.service==='webdav',()=>{
+  const time=player.currentTime,resume=!player.paused;
+  release();mode='native';busy=false;attempted=false;compatible.textContent='兼容播放';loadNative({time,resume,rate:player.playbackRate});
+ });
+ async function loadNative({after='',time=0,resume=false,rate=1}={}){
+  const seq=++generation;clearTimeout(directTimer);clearTimeout(seekTimer);routeAbort?.abort();routeAbort=new AbortController();
+  gestures.cancelBoost();routeKey='';route='';restoreTarget=null;player.pause();player.removeAttribute('src');player.load();
+  setStatus(after?'当前线路不可用，正在尝试下一条线路…':'正在获取播放地址…');
+  const chosen=routeSelect.value,found=await fmResolvePlayback(scope,item.path,url,chosen,after,routeAbort.signal);
+  if(closed||seq!==generation||mode!=='native')return;
+  if(!found){setStatus(fmPlaybackUnavailable(chosen),true);return;}
+  routeKey=found.key;route=fmPlaybackLabels[routeKey];restoreTarget={time:Number.isFinite(time)?time:0,resume,rate,seq};
+  player.src=found.url;player.load();
+  if(routeKey!=='relay')directTimer=setTimeout(()=>{if(seq===generation&&player.readyState<1)fallbackRoute();},15000);
+ }
+ function fallbackRoute(target=player.currentTime){
+  if(routeKey==='relay'||!routeKey)return false;
+  if(routeSelect.value!=='auto'){setStatus(fmPlaybackUnavailable(routeKey)+' 可手动切换线路。',true);return false;}
+  gestures.cancelBoost();const old=routeKey,pending=restoreTarget;
+  loadNative({after:old,time:pending&&target===0?pending.time:target,resume:pending?.resume??!player.paused,rate:pending?.rate??player.playbackRate});return true;
  }
  const gestures=fmVideoGestures(panel,player,target=>{
-  // Try the requested position on the authenticated range-capable relay only
-  // when direct playback cannot seek. Normal playback stays direct.
-  if(directActive)fallbackDirect(target);
+  if(routeKey&&routeKey!=='relay')fallbackRoute(target);
   else if(restoreTarget&&restoreTarget.seq===generation)restoreTarget.time=target;
   else setStatus('当前媒体源不支持该位置跳转，可尝试兼容播放。');
  });
@@ -2973,9 +3014,9 @@ function fmMediaPreview(item,scope){
  function release(){clearTimeout(timer);const old=id;id='';if(old)request('cancel',{id:old}).catch(()=>{});}
  function setStatus(message,error=false){status.textContent=message;status.classList.toggle('errorText',error);}
  const compatible=button('兼容播放',()=>mode==='native'?prepare():original(),'secondary');
- function original(){release();busy=false;mode='native';attempted=true;compatible.disabled=false;compatible.textContent='兼容播放';player.pause();loadNative();}
+ function original(){release();busy=false;mode='native';attempted=true;compatible.disabled=false;compatible.textContent='兼容播放';loadNative();}
  async function prepare(){
-  if(closed||busy||mode!=='native')return;attempted=true;busy=true;mode='preparing';directActive=false;clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;const seq=++generation;compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();setStatus('正在准备兼容播放，首次可能自动安装解码组件…');
+  if(closed||busy||mode!=='native')return;attempted=true;busy=true;mode='preparing';routeKey='';routeAbort?.abort();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;const seq=++generation;compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();setStatus('正在准备兼容播放，首次可能自动安装解码组件…');
   try{
    const r=await request('prepare',Object.fromEntries(params));
    if(closed||seq!==generation){if(r.id)request('cancel',{id:r.id}).catch(()=>{});return;}
@@ -2990,9 +3031,8 @@ function fmMediaPreview(item,scope){
    await poll(r);
   }catch(e){if(!closed&&seq===generation){busy=false;setStatus(e.message||'兼容播放准备失败',true);}}
  }
- const relay=button('中转播放',()=>{if(mode==='native'&&directActive)fallbackDirect();else setStatus('当前已经使用服务端播放。');});
  const download=button('下载原文件',()=>{const a=el('a');a.href=url+'&download=1';a.download=item.name;document.body.append(a);a.click();a.remove();},'secondary');
- footer.append(button('最小化',()=>fmMinimizeMedia(d,player,item.name,'video'),'secondary'),compatible,relay,button('外部播放器',()=>fmExternalMedia(params,item.name),'secondary'),download,button('关闭',()=>d.close(),'primary'));
+ footer.append(routeSelect,button('最小化',()=>fmMinimizeMedia(d,player,item.name,'video'),'secondary'),compatible,button('外部播放器',()=>fmExternalMedia(params,item.name),'secondary'),download,button('关闭',()=>d.close(),'primary'));
  const chrome=d.querySelector('.dialogWindowBar');if(chrome){const min=button('−',()=>fmMinimizeMedia(d,player,item.name,'video'),'dialogWindowMax');min.title='最小化并继续播放';min.setAttribute('aria-label',min.title);dialogWindowIcon(min,'minimize');chrome.insertBefore(min,chrome.querySelector('.dialogWindowMax'));}
  player.addEventListener('waiting',()=>{if(mode!=='preparing')setStatus('正在缓冲媒体…');});
  player.addEventListener('playing',()=>setStatus((mode==='compatible'?'兼容播放 · 服务端转码':'原画播放 · '+route)+' · '+fmFormatMediaDuration(player.duration)));
@@ -3004,10 +3044,10 @@ function fmMediaPreview(item,scope){
    if(pending.resume)player.play().catch(()=>{});
   }
  });
- player.addEventListener('seeking',()=>{clearTimeout(seekTimer);if(directActive){const target=player.currentTime;seekTimer=setTimeout(()=>{if(!closed&&directActive&&player.seeking)fallbackDirect(target);},8000);}});
+ player.addEventListener('seeking',()=>{clearTimeout(seekTimer);if(routeKey&&routeKey!=='relay'){const target=player.currentTime;seekTimer=setTimeout(()=>{if(!closed&&routeKey&&routeKey!=='relay'&&player.seeking)fallbackRoute(target);},8000);}});
  player.addEventListener('seeked',()=>clearTimeout(seekTimer));
- player.addEventListener('error',()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='native'&&directActive){fallbackDirect();return;}if(mode==='native'&&!attempted){prepare();return;}setStatus('无法播放（媒体错误 '+(player.error?.code||'未知')+'），可切换播放模式或使用外部播放器。',true);});
- d.addEventListener('close',()=>{gestures.cancelBoost();if(d.dataset.mediaMinimized==='true')return;closed=true;generation++;gestures.dispose();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;player.pause();player.removeAttribute('src');player.load();release();});
+ player.addEventListener('error',()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='native'&&routeKey&&routeKey!=='relay'){fallbackRoute();return;}if(mode==='native'&&!attempted&&routeSelect.value==='auto'){prepare();return;}setStatus('无法播放（媒体错误 '+(player.error?.code||'未知')+'），可切换播放模式或使用外部播放器。',true);});
+ d.addEventListener('close',()=>{gestures.cancelBoost();if(d.dataset.mediaMinimized==='true')return;closed=true;generation++;routeAbort?.abort();gestures.dispose();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;player.pause();player.removeAttribute('src');player.load();release();});
  loadNative();
 }
 
