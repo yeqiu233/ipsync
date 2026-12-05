@@ -16,6 +16,16 @@ class WorkspaceTests(unittest.TestCase):
         self.console.stop.set();self.manager.worker.join(3)
         self.ep={'service':'local','profile_id':'unified-files'}
         self.storage=ws.adapter(self.console,self.ep)
+    def test_native_local_download(self):
+        import storage_manager as sm
+        self.storage.locate('native.bin').write_bytes(b'abc')
+        request={**self.ep,'path':'native.bin','action':'download'}
+        with sm.direct_file_download(self.console,request,ws.seal(self.console,self.ep)) as direct:
+            self.assertEqual(direct[1],'native.bin')
+            self.assertEqual(direct[0].size,3)
+            self.assertEqual(direct[0].file.read(),b'abc')
+        with self.assertRaises(Exception):
+            with sm.direct_file_download(self.console,request,'bad'):pass
     def test_chunk_upload(self):
         import base64
         job=self.manager.new({**self.ep,'path':'x','size':3,'confirm':True},'upload')
@@ -28,6 +38,45 @@ class WorkspaceTests(unittest.TestCase):
         self.manager.run(internal)
         self.assertEqual(self.storage.locate('x').read_bytes(),b'abc')
         self.console.stop.set()
+    def test_resume_verified_prefix_and_uncommitted_tail(self):
+        import base64,hashlib
+        j=self.manager.new({**self.ep,'path':'x','size':6,'confirm':True},'upload')
+        chunk={'id':j['id'],'offset':0,'content':base64.b64encode(b'abc').decode()}
+        self.manager.append(chunk)
+        self.assertEqual(self.manager.append(chunk)['received'],3)
+        with self.assertRaises(Exception):self.manager.append({**chunk,'content':base64.b64encode(b'xyz').decode()})
+        with self.manager.spool(j['id']).open('ab') as f:f.write(b'???')
+        r=self.manager.resume_upload({'id':j['id'],'size':6})
+        self.assertEqual(r['received'],3)
+        self.assertEqual(r['hashes'][0]['sha256'],hashlib.sha256(b'abc').hexdigest())
+        self.assertEqual(self.manager.spool(j['id']).read_bytes(),b'abc')
+        self.manager.append({'id':j['id'],'offset':3,'content':base64.b64encode(b'def').decode()})
+        self.assertEqual(self.manager.spool(j['id']).read_bytes(),b'abcdef')
+    def test_marker_pending_repair_and_mismatch(self):
+        from unittest.mock import patch
+        from main import SyncError
+        with patch.object(self.storage,'apply',side_effect=SyncError('failed')):
+            with self.assertRaises(SyncError):self.manager.marker({'enroll':True,'confirm':True},self.ep,self.storage)
+        with self.assertRaises(SyncError):self.manager.guard(self.ep,self.storage)
+        self.assertTrue(self.manager.marker({'enroll':True,'confirm':True},self.ep,self.storage)['healthy'])
+        marker=self.storage.locate(ws.PREFIX+'guard')
+        marker.write_bytes(b'x'*64)
+        with self.assertRaises(SyncError):self.manager.marker({'enroll':True,'confirm':True,'repair':True},self.ep,self.storage)
+        self.assertEqual(marker.read_bytes(),b'x'*64)
+    def test_recycle_purge_keeps_original_and_other_files(self):
+        self.storage.mkdir('folder')
+        self.storage.locate('folder/a').write_bytes(b'a')
+        self.storage.locate('other').write_bytes(b'b')
+        items=[{'path':'folder','directory':True}]
+        plan=self.manager.recycle_action({'action':'workspace_delete_plan','items':items},self.ep,self.storage)
+        self.manager.recycle_action({'action':'workspace_recycle','items':items,'token':plan['token'],'confirm':True},self.ep,self.storage)
+        record=self.manager.handle({'action':'workspace_recycle_list'})['items'][0]
+        self.storage.mkdir('folder')
+        self.storage.locate('folder/new').write_bytes(b'new')
+        self.manager.recycle_action({'action':'workspace_purge','id':record['id'],'confirm':True},self.ep,self.storage)
+        self.assertEqual(self.storage.locate('folder/new').read_bytes(),b'new')
+        self.assertEqual(self.storage.locate('other').read_bytes(),b'b')
+        self.assertFalse(self.manager.handle({'action':'workspace_recycle_list'})['items'])
     def test_plan_changed_and_restore(self):
         self.storage.locate('x').write_bytes(b'x')
         items=[{'path':'x','directory':False}]
@@ -59,6 +108,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_reject_internal_and_portable_names(self):
         with self.assertRaises(Exception):ws.path(ws.PREFIX+'trash-a')
+        with self.assertRaises(Exception):ws.path('.ipsync-sync-'+'a'*40+'.part')
         with self.assertRaises(Exception):ws.verify_namespace(self.storage,'CON.txt')
         self.storage.locate('File.txt').write_bytes(b'x')
         with self.assertRaises(Exception):ws.verify_namespace(self.storage,'file.txt')

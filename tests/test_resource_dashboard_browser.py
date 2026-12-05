@@ -85,6 +85,6 @@ with sync_playwright() as p:
     assert page.locator('.resourceMonitorDialog').evaluate("d=>d.classList.contains('rmExpanded')")
     page.get_by_role('button',name='还原窗口',exact=True).click()
     page.get_by_role('button',name='暂停刷新',exact=True).click()
-    assert '已暂停' in page.locator('.rmStatus').inner_text()
+    assert '已暂停' in page.locator('.resourceMonitorDialog .rmStatus').inner_text()
     page.get_by_role('button',name='关闭',exact=True).click()
     browser.close()

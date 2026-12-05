@@ -9,18 +9,21 @@ import socket
 import struct
 import sys
 import terminal_jobs
+import ssh_deadline
 import main as core
 import server_storage as servers
 
 
 def permission_targets(remote,p):
     # Preflight the whole tree, never follow symbolic links or special files.
+    import file_workspace as ws
     root=remote.absolute(p);targets=[];pending=[root];skipped=0;seen=set()
     while pending:
         a=pending.pop()
         if a in seen:raise core.SyncError('目录包含重复路径')
         seen.add(a)
         if len(seen)>2000:raise core.SyncError('递归操作最多2000项')
+        if any(ws.internal_name(part) for part in a.split('/')):raise core.SyncError('目录包含内部保护数据，禁止递归权限修改')
         info=remote.conn.lstat(a)
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
             skipped+=1;continue
@@ -135,27 +138,59 @@ class Terminals:
             return round(value/1000,2) if value else None
         except Exception:return None
 
+    def shell_home(self,remote,s):
+        ch=None;watch=None
+        try:
+            ch=remote.ssh.get_transport().open_session(timeout=2);ch.settimeout(2)
+            watch=ssh_deadline.Watch(ch,2,lambda:s['closed'] or self.console.stop.is_set())
+            ch.exec_command('printf "%s" "$HOME"');ch.shutdown_write()
+            data=bytearray()
+            while not watch.expired.is_set():
+                if ch.recv_ready():
+                    data.extend(ch.recv(4096))
+                    if len(data)>4096:return None
+                if ch.exit_status_ready() and not ch.recv_ready():
+                    value=data.decode('utf-8','strict')
+                    return value if ch.recv_exit_status()==0 and value.startswith('/') and not any(ord(c)<32 or ord(c)==127 for c in value) else None
+                time.sleep(.025)
+        except Exception:return None
+        finally:
+            if watch:watch.finish()
+            if ch:
+                try:ch.close()
+                except Exception:pass
+        return None
+
     def metrics(self,s):
         gate=s['metrics_lock']
         if not gate.acquire(blocking=False):raise core.SyncError('上次资源采集尚未完成')
-        ch=None
+        ch=None;watch=None
         try:
             transport=s['remote'].ssh.get_transport()
             ch=transport.open_session(timeout=5);ch.settimeout(5)
+            watch=ssh_deadline.Watch(ch,8,lambda:s['closed'] or self.console.stop.is_set() or not s['valid']())
             ch.exec_command(terminal_jobs.METRICS_COMMAND);ch.shutdown_write()
             data=bytearray();deadline=time.monotonic()+8
-            while time.monotonic()<deadline:
+            while time.monotonic()<deadline and not watch.expired.is_set():
                 if s['closed'] or self.console.stop.is_set():raise core.SyncError('会话已关闭')
                 if ch.recv_ready():
                     data.extend(ch.recv(16384))
                     if len(data)>131072:raise core.SyncError('采集结果过大')
                 if ch.recv_stderr_ready():ch.recv_stderr(16384)
-                if ch.exit_status_ready() and not ch.recv_ready() and not ch.recv_stderr_ready():return terminal_jobs.parse_metrics(data.decode('utf-8','replace'))
+                if ch.exit_status_ready() and not ch.recv_ready() and not ch.recv_stderr_ready():
+                    if watch.expired.is_set():break
+                    if ch.recv_exit_status()!=0:raise core.SyncError('资源采集未成功完成')
+                    return terminal_jobs.parse_metrics(data.decode('utf-8','replace'))
                 time.sleep(.05)
             raise core.SyncError('资源采集超时')
+        except Exception:
+            if watch and watch.expired.is_set():raise core.SyncError('资源采集超时或会话已关闭') from None
+            raise
         finally:
-            if ch:ch.close()
-            gate.release()
+            if watch:watch.finish()
+            try:
+                if ch:ch.close()
+            finally:gate.release()
 
     def overview_inspect(self,s,kind,valid):
         command=terminal_jobs.OVERVIEW_INSPECT.get(kind) if isinstance(kind,str) else None
@@ -167,13 +202,9 @@ class Terminals:
         try:
             transport=s['remote'].ssh.get_transport()
             ch=transport.open_session(timeout=5);ch.settimeout(3)
-            def expire():
-                expired.set()
-                try:ch.close()
-                except Exception:pass
-            # Paramiko's exec request acknowledgement can block independently
-            # of channel read timeouts. Closing this channel bounds that wait.
-            watchdog=threading.Timer(15,expire);watchdog.daemon=True;watchdog.start()
+            # Bound exec acknowledgement as well as output reads.
+            watchdog=ssh_deadline.Watch(ch,15,lambda:s['closed'] or s['ended'] or not valid() or self.console.stop.is_set())
+            expired=watchdog.expired
             deadline=time.monotonic()+15
             ch.exec_command('LC_ALL=C; export LC_ALL; '+command);ch.shutdown_write()
             out=bytearray();err=bytearray();truncated=False
@@ -197,7 +228,7 @@ class Terminals:
             if expired.is_set():raise core.SyncError('运维巡检超时，请稍后刷新') from None
             raise
         finally:
-            if watchdog:watchdog.cancel()
+            if watchdog:watchdog.finish()
             try:
                 if ch:ch.close()
             finally:gate.release()
@@ -225,13 +256,22 @@ class Terminals:
             try:
                 with s['lock']:
                     if s['closed']:raise core.SyncError('会话已关闭')
-                    remote=servers.Remote(cfg,self.console.data)
+                    remote=servers.Remote(cfg,self.console.data,shell_only=True)
                     remote.__enter__();s['remote']=remote
                     if s['closed']:remote.__exit__();raise core.SyncError('会话已关闭')
-                    try:home=remote.conn.normalize('.')
-                    except Exception:home=None
-                    ch=remote.ssh.invoke_shell(term='xterm-256color',width=cols,height=rows)
+                    # A disabled SFTP subsystem must not prevent SSH shell access.
+                    # The terminal learns the actual working directory from OSC 7/prompt.
+                    home=self.shell_home(remote,s)
+                    ch=remote.ssh.get_transport().open_session(timeout=cfg['timeout'])
                     s['channel']=ch;ch.settimeout(2)
+                    watch=ssh_deadline.Watch(ch,cfg['timeout'],lambda:s['closed'] or not valid() or self.console.stop.is_set())
+                    try:
+                        ch.get_pty(term='xterm-256color',width=cols,height=rows);ch.invoke_shell()
+                        if watch.expired.is_set():raise core.SyncError('SSH Shell 初始化超时')
+                    except Exception:
+                        if watch.expired.is_set():raise core.SyncError('SSH Shell 初始化超时或会话关闭') from None
+                        raise
+                    finally:watch.finish()
                     remote.ssh.get_transport().set_keepalive(15)
                     s['last']=time.monotonic()
                     if s['closed'] or not valid():remote.__exit__();raise core.SyncError('登录已失效或会话已关闭')
@@ -270,10 +310,35 @@ class Terminals:
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             ch=s['channel']
             if not ch:raise core.SyncError('终端尚未连接')
+            if action in ('permissions_batch','permissions','chmod','properties'):
+                # File permissions use a separate SFTP transport, never the PTY.
+                return self.file_operation(s,obj,valid)
+            if s['ended']:raise core.SyncError('SSH 会话已结束')
+            if action=='resize':
+                cols,rows=self.size(obj);ch.resize_pty(width=cols,height=rows)
+            elif action=='input':
+                value=obj.get('data')
+                if not isinstance(value,str) or len(value.encode('utf-8'))>16384:raise core.SyncError('终端输入过长')
+                ch.sendall(value.encode('utf-8'))
+            else:raise core.SyncError('未知终端操作')
+            return {'ok':True}
+
+    def file_operation(self,s,obj,valid):
+        import file_workspace as ws
+        import storage_manager as sm
+        action=obj['action']
+        ep={'service':'server','profile_id':s['profile_id']}
+        with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
+        if terminal_jobs.config_seal(cfg)!=s['config_seal']:raise core.SyncError('主机配置已变化，请重新连接')
+        with self.console.file_write_lock,sm.ManagedStorage('server',cfg,self.console.data,max_bytes=float('inf')) as storage:
+            if s['closed'] or not valid():raise core.SyncError('会话已关闭')
+            if action in ('chmod','permissions_batch'):
+                ws.instance(self.console).guard(ep,storage)
+            remote=storage.remote
             if action=='permissions_batch':
-                return self.permissions_batch(s,obj,valid)
+                return self.permissions_batch(s,obj,valid,remote,lambda:ws.instance(self.console).guard(ep,storage))
             if action in ('permissions','chmod','properties'):
-                remote=s['remote'];path=obj.get('path')
+                path=ws.path(obj.get('path'))
                 if not isinstance(path,str) or not path:raise core.SyncError('请选择文件或目录')
                 remote.verify(path,directory=obj.get('directory') is True)
                 absolute=remote.absolute(path)
@@ -293,6 +358,8 @@ class Terminals:
                         targets,skipped=permission_targets(remote,path);changed=0
                         for a,old in reversed(targets):
                             try:
+                                if s['closed'] or not valid():raise core.SyncError('会话已关闭')
+                                ws.instance(self.console).guard(ep,storage)
                                 now=remote.conn.lstat(a)
                                 if now.st_mode!=old.st_mode or remote.conn.normalize(a)!=a:raise core.SyncError('路径已变化')
                                 remote.conn.chmod(a,value);changed+=1
@@ -300,27 +367,19 @@ class Terminals:
                         return {'mode':value,'uid':info.st_uid,'gid':info.st_gid,'changed':changed,'skipped':skipped}
                     remote.conn.chmod(absolute,value);mode=stat.S_IMODE(remote.conn.lstat(absolute).st_mode)
                 return {'mode':mode,'uid':info.st_uid,'gid':info.st_gid}
-            if s['ended']:raise core.SyncError('SSH 会话已结束')
-            if action=='resize':
-                cols,rows=self.size(obj);ch.resize_pty(width=cols,height=rows)
-            elif action=='input':
-                value=obj.get('data')
-                if not isinstance(value,str) or len(value.encode('utf-8'))>16384:raise core.SyncError('终端输入过长')
-                # An exception may mean partially delivered input. Never replay.
-                ch.sendall(value.encode('utf-8'))
-            else:raise core.SyncError('未知终端操作')
-            return {'ok':True}
 
-    def permissions_batch(self,s,obj,valid):
+    def permissions_batch(self,s,obj,valid,remote,guard=lambda:None):
         items=obj.get('items');mode=obj.get('mode');uid=obj.get('uid');gid=obj.get('gid')
         if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=200:raise core.SyncError('请确认1至200个权限修改对象')
         if mode is None and uid is None and gid is None:raise core.SyncError('没有修改项目')
         if mode is not None and (type(mode) is not int or not 0<=mode<=0o7777):raise core.SyncError('八进制权限无效')
         if (uid is None)!=(gid is None) or uid is not None and any(type(x) is not int or not 0<=x<=2147483647 for x in (uid,gid)):raise core.SyncError('UID/GID无效')
-        remote=s['remote'];plans=[];seen=set()
+        import file_workspace as ws
+        plans=[];seen=set()
         def inspect(item):
             if not isinstance(item,dict) or not isinstance(item.get('path'),str) or not item['path']:raise core.SyncError('文件路径无效')
-            remote.verify(item['path'],directory=item.get('directory') is True);absolute=remote.absolute(item['path'])
+            p=ws.path(item['path'])
+            remote.verify(p,directory=item.get('directory') is True);absolute=remote.absolute(p)
             now=remote.conn.lstat(absolute)
             if not (stat.S_ISREG(now.st_mode) or stat.S_ISDIR(now.st_mode)) or remote.conn.normalize(absolute)!=absolute:raise core.SyncError('路径包含链接或特殊文件')
             if [stat.S_IMODE(now.st_mode),now.st_uid,now.st_gid]!=item.get('previous'):raise core.SyncError('权限或属主已变化')
@@ -333,7 +392,7 @@ class Terminals:
         for item in plans:
             if s['closed'] or not valid():raise core.SyncError('会话已结束，已完成 '+str(len(changed))+' 项')
             try:
-                absolute=inspect(item)
+                absolute=inspect(item);guard()
                 if uid is not None:remote.conn.chown(absolute,uid,gid)
                 if mode is not None:remote.conn.chmod(absolute,mode)
                 changed.append(item['path'])

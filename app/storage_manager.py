@@ -1,5 +1,7 @@
 """Standalone file workspace: saved connections, scoped paths and verified transfers."""
 import base64
+import contextlib
+import os
 import hashlib
 import io
 import json
@@ -450,6 +452,33 @@ class DownloadPayload:
     def close(self):self.file.close()
 
 
+@contextlib.contextmanager
+def direct_file_download(console,obj,expected_seal):
+    """Stream ordinary local/SFTP files while their source handle stays open."""
+    import file_workspace as ws
+    ep=ws.scope(obj)
+    if obj.get('action')!='download' or obj.get('directory') is True or ep['service'] not in ('local','server'):
+        yield None;return
+    cfg=ws.configuration(console,ep)
+    if ws.fingerprint(cfg)!=expected_seal:raise core.SyncError('存储配置已变化，请重新发起下载')
+    if ep['service']=='server' and cfg.get('protocol')!='sftp':
+        yield None;return
+    p=ws.path(obj.get('path',''))
+    with (ws.adapter(console,ep) if ep['service']=='local' else ManagedStorage('server',cfg,console.data,max_bytes=float('inf'))) as storage:
+        storage._workspace_data=console.data;ws.guarded_path(storage,p)
+        if ep['service']=='local':
+            loc=storage.locate(p)
+            if not loc.is_file():raise core.SyncError('下载目标不是普通文件')
+            file=loc.open('rb')
+        else:
+            remote=storage.remote;remote.verify(p);file=remote.conn.open(remote.absolute(p),'rb')
+        with file:
+            info=os.fstat(file.fileno()) if ep['service']=='local' else file.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size<0:raise core.SyncError('下载目标不是普通文件')
+            from types import SimpleNamespace
+            yield SimpleNamespace(file=file,size=info.st_size),p.rsplit('/',1)[-1]
+
+
 def stream_file(storage,p,write,limit=float('inf')):
     total=0
     def add(chunk):
@@ -718,7 +747,7 @@ def handle(console,obj,stream_download=False):
     if service=='local':
         ep=ws.scope(obj);storage=ws.adapter(console,ep);storage._workspace_data=console.data
         p=ws.guarded_path(storage,ws.path(obj.get('path',''),root=action=='list'))
-        if action=='list':return {'path':p,'entries':[{**e,'modified':__import__('datetime').datetime.fromtimestamp(e['modified']/1e9,__import__('datetime').timezone.utc).isoformat()} for e in storage.list(p) if not e['name'].startswith(ws.PREFIX)],'truncated':False,'max_bytes':None}
+        if action=='list':return {'path':p,'entries':[{**e,'modified':__import__('datetime').datetime.fromtimestamp(e['modified']/1e9,__import__('datetime').timezone.utc).isoformat()} for e in storage.list(p) if not ws.internal_name(e['name'])],'truncated':False,'max_bytes':None}
         if action in ('download','preview_download') and stream_download:return download_payload(storage,p,obj.get('directory') is True),p.rsplit('/',1)[-1]+('.zip' if obj.get('directory') is True else '')
         if action not in ('properties','stat','read','save','mkdir','ensure_dir','create'):raise core.SyncError('本地存储请使用传输中心或回收站操作')
         with console.file_write_lock:
@@ -759,7 +788,7 @@ def handle(console,obj,stream_download=False):
         if service=='server':
             with ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage: items=children(storage,folder)
         else: items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
-        return {'path':folder,'entries':sorted((e for e in items if not e['name'].startswith(ws.PREFIX)),key=lambda e:(not e['directory'],e['name'].casefold())),
+        return {'path':folder,'entries':sorted((e for e in items if not ws.internal_name(e['name'])),key=lambda e:(not e['directory'],e['name'].casefold())),
                 'truncated':False,'max_bytes':None,'github_limit':service=='github' and len(items)>=1000}
     if stream_download and action in ('download','preview_download'):
         p=path(obj.get('path',''))
