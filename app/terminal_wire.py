@@ -62,6 +62,7 @@ def serve(handler,terminals,owner,valid):
         accept=accept_key(h.get('Sec-WebSocket-Key',''))
         if not valid():raise ProtocolError('login expired')
         token,s=terminals.consume_ticket(owner,protocol[7:])
+        terminals.check_config(s)
     except Exception:
         handler.send(403,{'error':'实时连接不可用，请使用 HTTP 兼容模式'});return
     sock=handler.connection

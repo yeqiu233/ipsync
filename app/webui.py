@@ -1509,7 +1509,11 @@ def make_handler(console, username, password):
     bridge = editor_bridge.Bridge(console)
     if getattr(console,'auto_editor_assets',False): threading.Thread(target=bridge.assets.loop,args=(console.stop,),daemon=True).start()
     shares = share_links.Shares(console)
-    terminals = terminal_service.Terminals(console)
+    # Single administrator identity, stable across logins/restarts but rotated
+    # when account credentials change. Never persist the underlying secret.
+    def terminal_principal():
+        return session_key('ipsync-terminal-persistent-owner')
+    terminals = terminal_service.Terminals(console,terminal_principal)
     compatible_media = media_compat.Previews(console)
     media_links = {}
     media_lock = threading.Lock()

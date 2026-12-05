@@ -199,3 +199,11 @@ class DeadlineWatchTests(unittest.TestCase):
                 threading.Event().wait(.01)
             channel.close.assert_called_once()
         finally:watch.finish()
+
+
+class ConnectionIdentityTests(unittest.TestCase):
+    def test_display_changes_do_not_invalidate_connection(self):
+        from terminal_jobs import connection_seal
+        a={'host':'example','username':'root','label':'a','group':'x'}
+        self.assertEqual(connection_seal(a),connection_seal({**a,'label':'b','group':'y'}))
+        self.assertNotEqual(connection_seal(a),connection_seal({**a,'host':'other'}))
