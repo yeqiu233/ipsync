@@ -5,6 +5,7 @@ import re
 from urllib.parse import parse_qs
 import main as core
 import storage_manager as sm
+import webdav_read
 
 TYPES = {
     'mp4':'video/mp4','m4v':'video/mp4','webm':'video/webm','ogv':'video/ogg',
@@ -114,13 +115,14 @@ def open_media(console,obj,path,range_value,frozen_cfg=None):
             return
         headers={'Accept-Encoding':'identity','Cache-Control':'no-cache'}
         if r is not None: headers['Range']=range_value
-        with storage.client.session.get(core.source_url(cfg['url'],path),headers=headers,timeout=cfg['timeout'],verify=cfg['verify_ssl'],allow_redirects=False,stream=True) as response:
+        with webdav_read.open_read(storage.client.session,core.source_url(cfg['url'],path),headers=headers,timeout=cfg['timeout'],verify=cfg['verify_ssl']) as response:
             status=response.status_code
             if status==416 and r is not None:
                 cr=response.headers.get('Content-Range','')
                 if not re.fullmatch(r'bytes \*/\d{1,20}',cr): raise core.SyncError('WebDAV 范围响应无效')
                 yield (416,0,cr,(),True);return
             if status not in (200,206): raise core.SyncError(f'WebDAV 媒体读取失败 HTTP {status}')
+            if response.headers.get('Content-Type','').split(';')[0].strip().lower() in ('text/html','application/xhtml+xml','application/json'):raise core.SyncError('WebDAV 返回登录页或错误信息，而非媒体文件，请核对存储授权')
             if response.headers.get('Content-Encoding','identity').lower()!='identity': raise core.SyncError('WebDAV 媒体响应使用了不支持的压缩方式')
             length=header_int(response,'Content-Length'); cr=None
             if status==206:

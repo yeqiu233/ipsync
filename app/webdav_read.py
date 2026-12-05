@@ -1,0 +1,97 @@
+"""Follow bounded read-only WebDAV redirects without forwarding credentials.
+
+Same origin and standard same-host HTTP-to-HTTPS upgrades may use the saved
+session. Other targets must use public HTTPS, with DNS pinned to an approved
+address and independent TLS hostname verification. Never forward cookies, auth,
+proxy configuration or signed URLs to the browser. Write methods are unchanged.
+"""
+from contextlib import contextmanager
+import ipaddress
+import socket
+from urllib.parse import urlsplit,urljoin,urlunsplit
+
+import requests
+import urllib3
+import main as core
+
+REDIRECTS={301,302,303,307,308}
+MAX_REDIRECTS=5
+
+def parsed(url):
+    try:
+        if not isinstance(url,str) or len(url)>16384 or any(ord(c)<32 or ord(c)==127 for c in url) or '\\' in url:raise ValueError()
+        u=urlsplit(url)
+        if u.scheme not in ('http','https') or not u.hostname or u.username is not None or u.password is not None or '%' in u.hostname:raise ValueError()
+        port=u.port or (443 if u.scheme=='https' else 80)
+        if not 1<=port<=65535:raise ValueError()
+        host=u.hostname.encode('idna').decode('ascii').lower().rstrip('.')
+        if not host:raise ValueError()
+        return u,(u.scheme,host,port)
+    except (ValueError,UnicodeError):
+        raise core.SyncError('WebDAV 重定向地址无效') from None
+
+def public_addresses(host,port):
+    try:infos=socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)
+    except OSError:raise core.SyncError('WebDAV 外链域名解析失败') from None
+    addresses=[]
+    for info in infos:
+        ip=ipaddress.ip_address(info[4][0])
+        if not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local or ip.is_unspecified or getattr(ip,'ipv4_mapped',None) is not None:
+            raise core.SyncError('WebDAV 外链指向非公网地址，已拒绝；请使用原存储地址或配置可信公网 HTTPS 下载地址')
+        if str(ip) not in addresses:addresses.append(str(ip))
+    if not addresses:raise core.SyncError('WebDAV 外链域名无可用地址')
+    return addresses
+
+class ExternalResponse:
+    def __init__(self,raw):
+        self.raw=raw;self.status_code=raw.status;self.headers=raw.headers
+    def iter_content(self,n):
+        yield from self.raw.stream(n,decode_content=True)
+
+@contextmanager
+def public_get(url,headers,timeout):
+    u,(_,host,port)=parsed(url)
+    if u.scheme!='https' or port!=443:raise core.SyncError('WebDAV 跨域重定向仅允许公网 HTTPS 标准端口')
+    addresses=public_addresses(host,port)
+    # A direct pool connects to the already checked IP; SNI and certificate
+    # validation still use the original hostname. No DNS rebinding on connect.
+    target=requests.utils.requote_uri(urlunsplit(('', '',u.path or '/',u.query,'')))
+    authority='['+host+']' if ':' in host else host
+    pool=None;raw=None
+    try:
+        for address in addresses[:4]:
+            pool=urllib3.HTTPSConnectionPool(address,port=port,server_hostname=host,assert_hostname=host,cert_reqs='CERT_REQUIRED',ca_certs=requests.certs.where(),maxsize=1)
+            try:
+                raw=pool.urlopen('GET',target,headers={**headers,'Host':authority},timeout=urllib3.Timeout(connect=timeout,read=timeout),redirect=False,retries=False,preload_content=False)
+                break
+            except (urllib3.exceptions.HTTPError,OSError,ValueError):
+                pool.close();pool=None
+        if raw is None:raise core.SyncError('WebDAV 公网 HTTPS 外链连接失败')
+        yield ExternalResponse(raw)
+    finally:
+        if raw is not None:raw.close()
+        if pool is not None:pool.close()
+
+@contextmanager
+def open_read(session,url,headers,timeout,verify):
+    _,origin=parsed(url);current=url;previous=origin;seen=set();crossed=False
+    # Never forward arbitrary caller headers to a public redirect.
+    safe={k:v for k,v in headers.items() if k.lower() in ('range','accept-encoding','cache-control','accept')}
+    for hop in range(MAX_REDIRECTS+1):
+        u,where=parsed(current)
+        if previous[0]=='https' and where[0]=='http':raise core.SyncError('WebDAV HTTPS 重定向到 HTTP，已拒绝')
+        if current in seen:raise core.SyncError('WebDAV 重定向循环')
+        seen.add(current)
+        upgraded=origin[0]=='http' and origin[2]==80 and where==('https',origin[1],443)
+        trusted=not crossed and (where==origin or upgraded)
+        if not trusted:crossed=True
+        request=session.get(current,headers=safe,timeout=timeout,verify=True if upgraded else verify,allow_redirects=False,stream=True) if trusted else public_get(current,safe,timeout)
+        with request as response:
+            if response.status_code not in REDIRECTS:
+                yield response;return
+            location=response.headers.get('Location')
+            if not location or hop==MAX_REDIRECTS:raise core.SyncError('WebDAV 重定向缺少地址或超过5次')
+            next_url=urljoin(current,location)
+            parsed(next_url)
+            current=next_url;previous=where
+    raise core.SyncError('WebDAV 重定向次数过多')

@@ -1,0 +1,63 @@
+import unittest
+from unittest.mock import Mock,patch
+from contextlib import contextmanager
+import socket
+import webdav_read as rd
+import main as core
+import storage_manager as sm
+
+class Response:
+    def __init__(self,status,headers=None,data=b''):
+        self.status_code=status;self.headers=headers or {};self.data=data;self.closed=False
+    def __enter__(self):return self
+    def __exit__(self,*args):self.closed=True
+    def iter_content(self,n):yield self.data
+
+class RedirectTests(unittest.TestCase):
+    def test_relative_redirect_retains_session_and_range(self):
+        session=Mock();a=Response(302,{'Location':'/files/photo.jpg'});b=Response(206,{},b'abc')
+        session.get.side_effect=[a,b]
+        with rd.open_read(session,'https://dav.test/a',{'Range':'bytes=0-2'},5,True) as r:self.assertEqual(r.data,b'abc')
+        self.assertTrue(a.closed and b.closed)
+        self.assertEqual(session.get.call_args.args[0],'https://dav.test/files/photo.jpg')
+        self.assertEqual(session.get.call_args.kwargs['headers']['Range'],'bytes=0-2')
+    def test_signed_external_redirect_uses_isolated_transport(self):
+        session=Mock();session.get.return_value=Response(302,{'Location':'https://cdn.test/file?signature=secret'})
+        @contextmanager
+        def public(url,headers,timeout):
+            self.assertEqual(url,'https://cdn.test/file?signature=secret')
+            self.assertEqual(headers,{'Range':'bytes=2-4'})
+            yield Response(206,{},b'abc')
+        with patch.object(rd,'public_get',side_effect=public):
+            with rd.open_read(session,'https://dav.test/a',{'Range':'bytes=2-4','Authorization':'bad','Cookie':'bad'},5,False) as r:self.assertEqual(r.status_code,206)
+        self.assertEqual(session.get.call_count,1)
+    def test_private_and_downgrade_blocked(self):
+        session=Mock()
+        session.get.return_value=Response(302,{'Location':'http://dav.test/a'})
+        with self.assertRaises(core.SyncError):
+            with rd.open_read(session,'https://dav.test/a',{},5,True):pass
+        for ip in ('127.0.0.1','192.168.1.1','169.254.169.254','::1','224.0.0.1'):
+            with patch.object(rd.socket,'getaddrinfo',return_value=[(socket.AF_INET,socket.SOCK_STREAM,6,'',(ip,443))]):
+                with self.assertRaises(core.SyncError):rd.public_addresses('cdn.test',443)
+    def test_public_ip_pinned_and_tls_hostname(self):
+        raw=Mock(status=200,headers={});pool=Mock();pool.urlopen.return_value=raw
+        with patch.object(rd,'public_addresses',return_value=['8.8.8.8']),patch.object(rd.urllib3,'HTTPSConnectionPool',return_value=pool) as factory:
+            with rd.public_get('https://cdn.test/file?q=1',{'Range':'bytes=0-5'},5) as r:self.assertEqual(r.status_code,200)
+        self.assertEqual(factory.call_args.args,('8.8.8.8',))
+        self.assertEqual(factory.call_args.kwargs['server_hostname'],'cdn.test')
+        self.assertEqual(factory.call_args.kwargs['assert_hostname'],'cdn.test')
+        self.assertEqual(pool.urlopen.call_args.args,('GET','/file?q=1'))
+        self.assertEqual(pool.urlopen.call_args.kwargs['headers']['Host'],'cdn.test')
+        raw.close.assert_called_once();pool.close.assert_called_once()
+    def test_storage_stream_302(self):
+        session=Mock();session.get.side_effect=[Response(302,{'Location':'/new'}),Response(200,{},b'photo')]
+        from types import SimpleNamespace
+        storage=SimpleNamespace(kind='webdav',cfg={'url':'https://dav.test','timeout':5,'verify_ssl':True},client=SimpleNamespace(session=session))
+        out=bytearray();self.assertEqual(sm.stream_file(storage,'photo.jpg',out.extend),5);self.assertEqual(out,b'photo')
+    def test_loop_and_missing_location(self):
+        session=Mock();session.get.return_value=Response(302,{'Location':'/a'})
+        with self.assertRaises(core.SyncError):
+            with rd.open_read(session,'https://dav.test/a',{},5,True):pass
+        session.get.return_value=Response(302)
+        with self.assertRaises(core.SyncError):
+            with rd.open_read(session,'https://dav.test/a',{},5,True):pass

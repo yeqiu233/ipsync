@@ -42,6 +42,23 @@ class MediaTests(unittest.TestCase):
                 self.assertEqual(result[:3],(206,4,'bytes 4-7/10'))
                 self.assertEqual(b''.join(result[3]),b'4567')
 
+    def test_webdav_302_preserves_range(self):
+        from unittest.mock import Mock
+        from contextlib import contextmanager
+        class Response:
+            status_code=206
+            headers={'Content-Length':'3','Content-Range':'bytes 2-4/10'}
+            def iter_content(self,n):return iter([b'234'])
+        @contextmanager
+        def redirected(*a,**kw):
+            self.assertEqual(kw['headers']['Range'],'bytes=2-4')
+            yield Response()
+        storage=Mock();storage.__enter__=Mock(return_value=SimpleNamespace(client=SimpleNamespace(session=Mock())));storage.__exit__=Mock(return_value=False)
+        cfg={'url':'https://dav.test','timeout':5,'verify_ssl':True}
+        with patch.object(media.sm,'saved',return_value=cfg),patch.object(media.sm,'ManagedStorage',return_value=storage),patch.object(media.webdav_read,'open_read',side_effect=redirected):
+            with media.open_media(SimpleNamespace(data='.'),{'service':'webdav'},'x.mp4','bytes=2-4') as result:
+                self.assertEqual(result[:3],(206,3,'bytes 2-4/10'))
+                self.assertEqual(b''.join(result[3]),b'234')
     def test_actual_ffmpeg_and_seekable_cache(self):
         binary=imageio_ffmpeg.get_ffmpeg_exe()
         with tempfile.TemporaryDirectory() as root:
