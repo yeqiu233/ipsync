@@ -3560,3 +3560,15 @@ dialog.fmImagePseudoFull[open]{position:fixed!important;inset:0!important;width:
 dialog.fmImagePseudoFull .externalEditorBody{overflow:visible!important}
 
 .fmMediaDialog select[aria-label="播放线路"]{min-width:128px;max-width:100%;min-height:32px;padding:5px 9px;font-size:12px;border-radius:6px}
+
+/* Visual preview: the canvas follows the actual dialog rather than the viewport. */
+ dialog.fmVisualDialog[open]{display:flex;flex-direction:column;--dialog-default-width:min(940px,94vw);--dialog-default-height:min(720px,86dvh);width:min(940px,94vw);height:min(720px,86dvh);max-width:94vw;max-height:94dvh;min-width:0;min-height:0;box-sizing:border-box;overflow:hidden}
+ dialog.windowedDialog.fmVisualDialog[open]:not(.dialogSized):not(.fileWorkspace){width:var(--dialog-fit-width)!important;height:var(--dialog-fit-height)!important;min-width:0!important;min-height:0!important}
+ dialog.fmVisualDialog[open]>.fmVisualBody,dialog.windowedDialog.fmVisualDialog[open]>.fmVisualBody{display:flex!important;flex-direction:column;flex:1 1 0!important;align-items:stretch;justify-content:flex-start;min-width:0;min-height:0;max-height:none;overflow:hidden;gap:8px}
+ .fmVisualBody>.fmImageName{flex:0 0 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+ .fmVisualBody>.fmMediaStatus{flex:0 0 auto;margin:0;max-height:4.5em;overflow:auto}
+ .fmVisualBody>.fmImageStage,.fmVisualBody>.fmMediaStage.video{flex:1 1 0;min-height:0;min-width:0;width:100%;height:auto;max-height:none;box-sizing:border-box}
+ .fmVisualBody>.fmMediaStage.video>video{display:block;width:100%;height:100%;min-height:0;max-height:none;aspect-ratio:auto;object-fit:contain}
+ dialog.fmVisualDialog[open]>.fmVisualFooter{display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;max-height:42dvh;overflow:auto}
+ .fmVisualFooter>.fmVisualRoute{margin-right:auto;min-width:128px;max-width:100%;min-height:32px;padding:5px 9px;font-size:12px;border-radius:6px}
+ @media(max-width:680px){dialog.fmVisualDialog[open]>.fmVisualFooter{justify-content:flex-start}.fmVisualFooter>.fmVisualRoute{margin-right:0}}

@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 import base64
 
 source=(Path(__file__).resolve().parents[1]/'app/static/ui.js').read_text(encoding='utf-8')
-start=source.index('async function fmDirectMedia(')
+start=source.index('const fmPlaybackLabels=')
 end=source.index('function fmMediaPreview(',start)
 helpers=r"""
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
@@ -15,7 +15,7 @@ const photos=[{name:'照片.png',path:'照片.png'},{name:'second.png',path:'sec
 let requests=[],downloads=[];
 async function fmNativeDownload(s,p,n){downloads.push({s,p,n});}
 const nativeFetch=window.fetch;
-window.fetch=async (url,opt)=>{const obj=JSON.parse(opt.body);requests.push(obj);if(obj.action==='media_direct')return new Response(JSON.stringify({url:'https://cdn.example.test/'+obj.path}),{headers:{'Content-Type':'application/json'}});if(obj.path==='bad.png')return new Response(JSON.stringify({error:'文件无法读取'}),{status:400,headers:{'Content-Type':'application/json'}});return nativeFetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII=');};
+window.fetch=async (url,opt)=>{const obj=JSON.parse(opt.body);requests.push(obj);if(obj.action==='media_direct')return new Response(JSON.stringify({url:obj.mode==='openlist'?'https://proxy.example.test/'+obj.path:'https://cdn.example.test/'+obj.path}),{headers:{'Content-Type':'application/json'}});if(obj.path==='bad.png')return new Response(JSON.stringify({error:'文件无法读取'}),{status:400,headers:{'Content-Type':'application/json'}});return nativeFetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII=');};
 """
 with sync_playwright() as p:
     browser=p.chromium.launch()
@@ -27,6 +27,12 @@ with sync_playwright() as p:
     dialog=page.locator('.fmImageDialog')
     page.wait_for_function("document.querySelector('.fmImageStatus, .fmMediaStatus').textContent.includes('像素')")
     assert dialog.locator('img').evaluate('e=>e.naturalWidth')==1
+    assert dialog.get_by_role('combobox',name='查看线路').locator('option').count()==4
+    assert dialog.locator('footer select').count()==1
+    stage=dialog.locator('.fmImageStage')
+    initial=stage.bounding_box()['height']
+    dialog.evaluate("e=>{e.style.height='780px';e.style.maxHeight='none';e.style.width='1160px';e.style.maxWidth='none'}")
+    page.wait_for_function("document.querySelector('.fmImageStage').clientHeight > "+str(initial+30))
     assert dialog.get_by_role('button',name='上一张').is_disabled()
     dialog.get_by_role('button',name='全屏观看').click()
     page.wait_for_function("document.querySelector('.fmImageStage').classList.contains('fmImageFull')")
@@ -56,7 +62,23 @@ with sync_playwright() as p:
     dialog.get_by_role('button',name='关闭').click()
     page.unroute('https://cdn.example.test/**')
     page.route('https://cdn.example.test/**',lambda route:route.abort())
+    page.route('https://proxy.example.test/**',lambda route:route.abort())
     page.evaluate("requests=[];fmImagePreview(photos[0],{service:'webdav',profile_id:'dav'},photos)")
-    page.wait_for_function("document.querySelector('.fmImageDialog[open] .fmMediaStatus').textContent.includes('服务端中转')")
-    assert page.evaluate('requests.map(x=>x.action)')==['media_direct','image_preview']
+    page.wait_for_function("document.querySelector('.fmImageDialog[open] .fmMediaStatus').textContent.includes('IP Sync 中转')")
+    assert page.evaluate('requests.map(x=>x.action)')==['media_direct','media_direct','image_preview']
+    dialog=page.locator('.fmImageDialog[open]')
+    page.unroute('https://proxy.example.test/**')
+    page.route('https://proxy.example.test/**',lambda route:route.fulfill(status=200,content_type='image/png',body=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII=')))
+    page.evaluate('requests=[]')
+    dialog.get_by_role('combobox',name='查看线路').select_option('openlist')
+    page.wait_for_function("document.querySelector('.fmImageDialog[open] .fmMediaStatus').textContent.includes('OpenList 中转')")
+    assert page.evaluate('requests.map(x=>x.mode)')==['openlist']
+    page.evaluate('requests=[]')
+    dialog.get_by_role('combobox',name='查看线路').select_option('direct')
+    page.wait_for_function("document.querySelector('.fmImageDialog[open] .fmMediaStatus').classList.contains('errorText')")
+    assert page.evaluate('requests.map(x=>x.mode)')==['direct']
+    page.evaluate('requests=[]')
+    dialog.get_by_role('combobox',name='查看线路').select_option('relay')
+    page.wait_for_function("document.querySelector('.fmImageDialog[open] .fmMediaStatus').textContent.includes('IP Sync 中转')")
+    assert page.evaluate('requests.map(x=>x.action)')==['image_preview']
     browser.close()

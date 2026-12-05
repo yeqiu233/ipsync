@@ -29,4 +29,12 @@ with sync_playwright() as p:
     page.evaluate("document.body.append(fmPlaybackSelect(true,()=>{}))")
     assert page.locator('select option').count()==4
     assert page.locator('select').input_value()=='auto'
+    page.add_style_tag(path=str(Path(__file__).resolve().parents[1]/'app/static/ui.css'))
+    page.evaluate("""document.body.innerHTML='<dialog open class=\"externalEditorDialog fmMediaDialog fmVisualDialog\" style=\"height:400px;width:600px\"><div class=\"externalEditorBody fmVisualBody\"><strong>video.mp4</strong><div class=\"fmMediaStage video\"><video class=fmMediaPlayer></video></div><p class=fmMediaStatus>ready</p></div><footer class=\"externalEditorFoot fmVisualFooter\"></footer></dialog>';document.querySelector('footer').append(fmPlaybackSelect(true,()=>{}));""")
+    stage=page.locator('.fmMediaStage.video')
+    before=stage.bounding_box()['height']
+    page.locator('dialog').evaluate("e=>{e.style.height='650px';e.style.width='900px'}")
+    page.wait_for_function("document.querySelector('.fmMediaStage.video').clientHeight > "+str(before+100))
+    assert abs(stage.bounding_box()['height']-page.locator('video').bounding_box()['height'])<2
+    assert page.locator('footer select').count()==1
     browser.close()
