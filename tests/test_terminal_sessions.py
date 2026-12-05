@@ -84,3 +84,47 @@ class JobLibraryTests(unittest.TestCase):
         with self.assertRaises(Exception):self.jobs.handle('other',{'action':'batch_detail','id':job['id']},lambda:True)
         self.jobs.handle('owner',{'action':'batch_cancel','id':job['id']},lambda:True)
         self.assertTrue(self.jobs.cancel[job['id']].is_set())
+
+class WireIntegrationTests(unittest.TestCase):
+    def test_real_socket_upgrade_and_acknowledged_output(self):
+        import socket
+        import json
+        import terminal_wire as wire
+        import terminal_service as service
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        server,client=socket.socketpair()
+        self.addCleanup(server.close);self.addCleanup(client.close);client.settimeout(3)
+        manager=object.__new__(service.Terminals);manager.lock=threading.RLock();manager.tickets={}
+        manager.console=SimpleNamespace(stop=threading.Event())
+        session={'owner':'owner','closed':False,'ended':False,'buffer_lock':threading.Lock(),'buffer':bytearray(b'hello'),'end':5,'last':0}
+        manager.sessions={'token':session}
+        ticket=manager.wire_ticket('owner','token',session)['ticket']
+        handler=Mock();handler.connection=server;handler.headers={'Origin':'https://example.test','Host':'example.test','Upgrade':'websocket','Connection':'Upgrade','Sec-WebSocket-Version':'13','Sec-WebSocket-Key':'dGhlIHNhbXBsZSBub25jZQ==','Sec-WebSocket-Protocol':'ipsync.'+ticket}
+        ready=threading.Event();handler.wfile.flush.side_effect=ready.set
+        worker=threading.Thread(target=wire.serve,args=(handler,manager,'owner',lambda:True),daemon=True);worker.start()
+        self.assertTrue(ready.wait(2));handler.send_response.assert_called_once_with(101)
+        def send(obj):
+            raw=json.dumps(obj).encode();mask=b'abcd'
+            client.sendall(bytes([0x81,0x80|len(raw)])+mask+bytes(x^mask[i%4] for i,x in enumerate(raw)))
+        def exact(n):
+            data=b''
+            while len(data)<n:
+                x=client.recv(n-len(data))
+                if not x:raise AssertionError('closed')
+                data+=x
+            return data
+        def receive():
+            import struct
+            a,b=exact(2);size=b&127
+            if size==126:size=struct.unpack('!H',exact(2))[0]
+            if size==127:size=struct.unpack('!Q',exact(8))[0]
+            self.assertEqual(a,0x81)
+            return json.loads(exact(size))
+        send({'action':'subscribe','offset':0})
+        first=receive();self.assertEqual(base64.b64decode(first['data']),b'hello')
+        with session['buffer_lock']:session['buffer'].extend(b'!');session['end']=6
+        send({'action':'ack','offset':5})
+        second=receive();self.assertEqual(base64.b64decode(second['data']),b'!')
+        manager.console.stop.set();worker.join(2)
+        self.assertFalse(worker.is_alive());self.assertFalse(session['wire'])

@@ -24,6 +24,7 @@ def mock_storage(console, obj):
                 {"id": "backup", "label": "备用 WebDAV"},
             ],
             "github": [{"id": "gh-main", "label": "GitHub 账户", "owner": "demo", "repo": "ipsync", "branch": "main"}],
+            "local": [{"id": "unified-files", "label": "本地同步文件", "root": "/authorized"}],
             "server": [
                 {"id": "home", "label": "家中服务器"},
                 {"id": "office", "label": "办公室服务器"},
@@ -77,6 +78,7 @@ try:
               if (action === 'connections') data = {
                 webdav:[{id:'default',label:'默认 WebDAV'},{id:'backup',label:'备用 WebDAV'}],
                 github:[{id:'gh-main',label:'GitHub 账户',owner:'demo',repo:'ipsync',branch:'main'}],
+                local:[{id:'unified-files',label:'本地同步文件',root:'/authorized'}],
                 server:[{id:'home',label:'家中服务器'},{id:'office',label:'办公室服务器'},...Array.from({length:20},(_,i)=>({id:'test-'+i,label:'测试服务器 '+i}))]
               };
               else if (action === 'repos') data = {repositories:[{owner:'demo',name:'ipsync',default_branch:'main'}]};
@@ -97,7 +99,8 @@ try:
         page.locator("#fmConnectionTypes button").first.wait_for()
         page.locator("#fmConnectionPickerToggle").click()
         assert page.locator("#fmConnectionPickerMenu").is_visible()
-        assert page.locator("#fmConnectionTypes button").count() == 3
+        assert page.locator("#fmConnectionTypes button").count() == 4
+        assert page.locator("#fmConnectionTypes button").nth(3).inner_text() == "本地"
 
         page.locator("#fmConnectionSearch").fill("备用")
         assert page.locator("#fmConnectionList .fmConnectionPick").count() == 1
@@ -121,6 +124,12 @@ try:
         page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="家中服务器").click()
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.profile_id === 'home'")
 
+        page.locator("#fmConnectionTypes button").nth(3).click()
+        page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="本地同步文件").click()
+        page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.service === 'local'")
+        page.locator("#fmConnectionTypes button").nth(2).click()
+        page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="家中服务器").click()
+        page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.profile_id === 'home'")
         assert page.locator("#fmManageConnections").is_enabled()
         page.locator("#fmConnectionPickerToggle").click()
         menu = page.locator("#fmConnectionPickerMenu")

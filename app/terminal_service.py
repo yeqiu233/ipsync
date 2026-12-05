@@ -190,7 +190,7 @@ class Terminals:
                     remote.ssh.get_transport().set_keepalive(15)
                     s['last']=time.monotonic()
                     if s['closed'] or not valid():remote.__exit__();raise core.SyncError('登录已失效或会话已关闭')
-                    s.update(root=cfg['root'],home=home)
+                    s.update(root=cfg['root'],home=home,config_seal=terminal_jobs.config_seal(cfg))
                     threading.Thread(target=self.reader,args=(token,s),daemon=True).start()
                 return {'id':token,'root':cfg['root'],'home':home,'offset':0,'idle':idle}
             except Exception:
@@ -210,6 +210,8 @@ class Terminals:
         if action=='ws_ticket':return self.wire_ticket(owner,token,s)
         if action=='attach':
             if s['ended'] or not s.get('channel'):raise core.SyncError('SSH 会话已结束，请新建连接')
+            with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
+            if terminal_jobs.config_seal(cfg)!=s['config_seal']:raise core.SyncError('原主机配置已改变，请关闭旧会话并新建连接')
             # Same authenticated owner only. Start at oldest retained output.
             with s['buffer_lock']:offset=s['end']-len(s['buffer'])
             return {'id':token,'profile_id':s['profile_id'],'root':s['root'],'home':s['home'],'offset':offset,'idle':s['idle']}

@@ -4,7 +4,8 @@ const sessions=new Map();let serial=0,active=null,assets=null,hosts=[],page='mai
 function readTerminalPrefs(){prefs={...defaultTerminalPrefs};try{const parts=legacyTerminalPreferences();Object.assign(prefs,parts.terminalPrefs,parts.terminalFunctions);}catch(_){}}
 readTerminalPrefs();
 try{const c=JSON.parse(localStorage.getItem('ipsync.terminalCommands')||'[]');if(Array.isArray(c))commands=c.filter(x=>typeof x.name==='string'&&typeof x.command==='string').slice(0,5000);}catch(_){}
-const call=(action,extra={})=>api('/api/terminal',{action,...extra});
+const call=(action,extra={},signal)=>api('/api/terminal',{action,...extra},signal);
+async function boundedCall(action,extra={},ms=8000){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),ms);try{return await call(action,extra,controller.signal);}finally{clearTimeout(timer);}}
 const status=t=>{$('termStatus').textContent=t;$('termStatus').hidden=!t;};
 function script(src){return new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=()=>{s.remove();reject(Error('终端组件加载失败'));};document.head.append(s);});}
 async function prepare(){if(window.Terminal&&window.FitAddon)return;if(!assets)assets=(async()=>{const s=await call('assets');if(s.xterm!=='ready'||s.xterm_fit!=='ready')throw Error('终端组件正在自动安装，请稍后重新连接');if(!document.querySelector('link[data-xterm]')){const css=el('link');css.rel='stylesheet';css.href='/editor-assets/xterm/css/xterm.css';css.dataset.xterm='1';await new Promise((resolve,reject)=>{css.onload=resolve;css.onerror=()=>{css.remove();reject(Error('终端样式加载失败'));};document.head.append(css);});}if(!window.Terminal)await script('/editor-assets/xterm/lib/xterm.js');if(!window.FitAddon)await script('/editor-assets/xterm_fit/lib/addon-fit.js');})().finally(()=>assets=null);return assets;}
@@ -17,7 +18,7 @@ const fitObserver=new ResizeObserver(fit);fitObserver.observe($('termScreens'));
 window.addEventListener('resize',fit);document.addEventListener('fullscreenchange',fit);
 document.fonts?.ready.then(fit);document.fonts?.addEventListener('loadingdone',fit);
 async function loadHosts(){const r=await serverApi('list');hosts=(r.entries||[]).filter(h=>h.protocol==='sftp');const select=$('termHost'),old=select.value;select.replaceChildren();for(const h of hosts){const o=el('option',h.label+(h.host_trusted?'':' · 未验证'));o.value=h.id;select.append(o);}if(hosts.some(h=>h.id===old))select.value=old;select.disabled=!hosts.length;$('termConnect').disabled=!hosts.length;if(!hosts.length)status('请在主机管理添加 SFTP 连接并验证主机指纹。');}
-function draw(){updateFollowButton();$('termSessionBar').hidden=!sessions.size;const tabs=$('termTabs');tabs.replaceChildren();for(const s of sessions.values()){const wrap=el('div',undefined,'termTab'+(s.key===active?' active':''));const select=button('',()=>activate(s.key),'termSessionSelect');const dot=el('i',undefined,'termSessionDot '+(s.recovering?'pending':s.connected?'online':s.connecting?'pending':'offline'));const label=el('span',s.host.label,'termSessionName'),latency=el('small',s.recovering?'恢复通信中':s.connected&&Number.isFinite(s.tcpRtt)?s.tcpRtt+' ms':s.wire?.readyState===WebSocket.OPEN?'实时连接':s.connected&&Number.isFinite(s.latency)?s.latency+' ms':s.connecting?'连接中':s.connected?'已连接':'已断开','termSessionLatency');latency.title=Number.isFinite(s.tcpRtt)?'SSH 对端 TCP 平滑往返时间（Linux TCP_INFO）':'浏览器到 IP Sync 终端接口往返时间（含服务端处理），不是 SSH 主机网络 RTT';select.append(dot,label,latency);select.title=(s.connected?'已连接 ':s.connecting?'连接中 ':'已断开 ')+s.host.label;if(!s.connected&&!s.connecting)wrap.append(button('重连',async()=>{if(!await uiConfirm('建立新的 SSH Shell？旧进程状态不会恢复，旧命令不会重发。'))return;if(s.controller?.state.busy)throw Error('文件操作尚未完成');$('termHost').value=s.host.id;await close(s.key);await connect();},'termSessionClose'));const closeBtn=button('×',()=>close(s.key),'termSessionClose');closeBtn.setAttribute('aria-label','关闭 '+s.host.label);wrap.append(select,closeBtn);s.latencyNode=latency;tabs.append(wrap);}for(const s of sessions.values()){s.screen.hidden=s.key!==active;s.files.hidden=s.key!==active;}requestAnimationFrame(fit);}
+function draw(){updateFollowButton();$('termSessionBar').hidden=!sessions.size;const tabs=$('termTabs');tabs.replaceChildren();for(const s of sessions.values()){const wrap=el('div',undefined,'termTab'+(s.key===active?' active':''));const select=button('',()=>activate(s.key),'termSessionSelect');const dot=el('i',undefined,'termSessionDot '+(s.recovering?'pending':s.connected?'online':s.connecting?'pending':'offline'));const label=el('span',s.host.label,'termSessionName'),latency=el('small',s.recovering?'恢复通信中':s.connected&&Number.isFinite(s.tcpRtt)?s.tcpRtt+' ms':s.wire?.readyState===1?'实时连接':s.connected&&Number.isFinite(s.latency)?s.latency+' ms':s.connecting?'连接中':s.connected?'已连接':'已断开','termSessionLatency');latency.title=Number.isFinite(s.tcpRtt)?'SSH 对端 TCP 平滑往返时间（Linux TCP_INFO）':'浏览器到 IP Sync 终端接口往返时间（含服务端处理），不是 SSH 主机网络 RTT';select.append(dot,label,latency);select.title=(s.connected?'已连接 ':s.connecting?'连接中 ':'已断开 ')+s.host.label;if(!s.connected&&!s.connecting)wrap.append(button('重连',async()=>{if(!await uiConfirm('建立新的 SSH Shell？旧进程状态不会恢复，旧命令不会重发。'))return;if(s.controller?.state.busy)throw Error('文件操作尚未完成');$('termHost').value=s.host.id;await close(s.key);await connect();},'termSessionClose'));const closeBtn=button('×',()=>close(s.key),'termSessionClose');closeBtn.setAttribute('aria-label','关闭 '+s.host.label);wrap.append(select,closeBtn);s.latencyNode=latency;tabs.append(wrap);}for(const s of sessions.values()){s.screen.hidden=s.key!==active;s.files.hidden=s.key!==active;}requestAnimationFrame(fit);}
 function updateFollowButton(){const s=sessions.get(active),b=$('termSyncCwd');b.disabled=!s?.connected;b.textContent=s?.followEnabled===false?'目录跟随':'取消跟随';b.setAttribute('aria-pressed',String(!!s?.followEnabled));}
 function activate(key){active=key;draw();quickOptions();updateFollowButton();$('termColumns').setAttribute('aria-pressed',String(!!sessions.get(key)?.controller?.columnsEnabled()));sessions.get(key)?.term.focus();}
 function send(s,data){if(!s?.connected||s.recovering||!s.id)return Promise.resolve();const epoch=s.inputEpoch||0,id=s.id;s.pendingInput=(s.pendingInput||0)+data.length;if(s.pendingInput>65536){s.pendingInput-=data.length;status('输入队列已满，请稍后输入');return Promise.resolve();}s.chain=s.chain.catch(()=>{}).then(async()=>{if(!s.connected||s.recovering||id!==s.id||epoch!==(s.inputEpoch||0))return;for(const chunk of data.match(/[\s\S]/gu)?.reduce((a,c)=>{if(!a.length||a.at(-1).length>=2048)a.push('');a[a.length-1]+=c;return a;},[])||[]){if(!s.connected||s.recovering||epoch!==(s.inputEpoch||0))break;await terminalAction(s,'input',{data:chunk});}}).catch(e=>{s.inputEpoch=(s.inputEpoch||0)+1;status('输入状态不明，未自动重发：'+e.message);}).finally(()=>{s.pendingInput-=data.length;});return s.chain;}
@@ -175,7 +176,7 @@ async function receiveOutput(s,r){
 }
 function terminalAction(s,action,extra={}){
  const ws=s.wire;
- if(!ws||ws.readyState!==WebSocket.OPEN)return call(action,{id:s.id,...extra});
+ if(!ws||ws.readyState!==1)return boundedCall(action,{id:s.id,...extra});
  const seq=++s.wireSeq;
  return new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>{s.wirePending.delete(seq);ws.close();reject(Error('实时命令应答超时，未重发'));},8000);
@@ -187,7 +188,7 @@ async function startWire(s){
  if(terminalSettings().transport==='http'||typeof WebSocket==='undefined'){poll(s);return;}
  let ws;
  try{
-  const r=await call('ws_ticket',{id:s.id});if(!sessions.has(s.key)||!s.connected)return;
+  const r=await boundedCall('ws_ticket',{id:s.id});if(!sessions.has(s.key)||!s.connected)return;
   const url=new URL('/api/terminal/ws',location.href);url.protocol=location.protocol==='https:'?'wss:':'ws:';
   ws=new WebSocket(url,'ipsync.'+r.ticket);
  }catch(_){poll(s);return;}
@@ -218,10 +219,10 @@ function pauseDisplay(s){
 
 async function poll(s){
  if(!s.connected||!sessions.has(s.key)||s.wire)return;
- if(s.paused){try{const r=await call('touch',{id:s.id});if(r.closed){s.connected=false;draw();return;}}catch(_){}s.timer=setTimeout(()=>poll(s),3000);return;}
+ if(s.paused){try{const r=await boundedCall('touch',{id:s.id});if(r.closed){s.connected=false;draw();return;}}catch(_){}s.timer=setTimeout(()=>poll(s),3000);return;}
  let delay=180;
  try{
-  const started=performance.now(),r=await call('poll',{id:s.id,offset:s.offset||0});if(!sessions.has(s.key))return;
+  const started=performance.now(),r=await boundedCall('poll',{id:s.id,offset:s.offset||0});if(!sessions.has(s.key))return;
   const now=performance.now();s.latency=Math.round(now-started);if(s.latencyNode&&!Number.isFinite(s.tcpRtt))s.latencyNode.textContent=s.latency+' ms';
   if(s.recovering){s.recovering=false;s.failures=0;draw();status('已恢复原 SSH 会话，未重发输入');}
   await receiveOutput(s,r);if(!s.connected)return;
