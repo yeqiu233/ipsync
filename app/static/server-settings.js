@@ -63,12 +63,12 @@ async function serverEdit(existing,refresh){
   const testBtn=button('检测连接',async()=>{if(busy)return;verified=null;error.hidden=true;setBusy(true);status('正在检测…');try{
     const config=readConfig(true),r=await serverCheck('test_draft',{...args,config},config.host);
     if(!d.open)return;if(!r){status('已取消检测');return;}
-    verified={key:connectionKey(config),fingerprint:r.fingerprint||''};status('连接成功 · '+r.count+' 项','good');
+    verified={key:connectionKey(config),fingerprint:r.fingerprint||'',sftp_ok:r.sftp_ok};if(r.sftp_ok===false){status('SSH 成功 · SFTP 不可用');error.textContent=r.message||'文件子系统不可用，仍可使用 SSH 终端';error.hidden=false;}else status('连接成功 · '+r.count+' 项','good');
   }catch(e){if(d.open){status('检测失败','bad');error.textContent=e.message;error.hidden=false;}}finally{setBusy(false);}},'secondary serverTestButton');
   const saveBtn=button('保存',async()=>{if(busy)return;setBusy(true);error.hidden=true;try{
     const config=readConfig(),trusted=verified&&verified.key===connectionKey(config)&&verified.fingerprint;
     const r=await serverApi('save',{...args,config,...(trusted?{trust_fingerprint:trusted}:{})});
-    d.close();await refresh(r.id);if(verified&&verified.key===connectionKey(config)){serverResults.set(r.id,['连接成功','good']);renderServers();}notice('服务器配置已保存');
+    d.close();await refresh(r.id);if(verified&&verified.key===connectionKey(config)){serverResults.set(r.id,verified.sftp_ok===false?['SSH 成功 · SFTP 不可用','muted']:['连接成功','good']);renderServers();}notice('服务器配置已保存');
   }catch(e){error.textContent=e.message;error.hidden=false;}finally{setBusy(false);}},'primary');
   const cancelBtn=button('取消',()=>{if(!busy)d.close();},'secondary');
   testArea.append(testBtn,testStatus);auth.append(testArea);
@@ -88,7 +88,7 @@ async function testServerHosts(items,batch=false){
  try{
   // Sequential checks reuse the single-host trust confirmation without overlapping dialogs.
   for(const c of targets){serverResults.set(c.id,['检测中','busy']);renderServers();
-   try{const r=await serverCheck('test',{id:c.id},c.host);if(r){success++;serverResults.set(c.id,['连接成功','good']);}else{cancelled++;serverResults.set(c.id,['已取消检测','muted']);}}
+   try{const r=await serverCheck('test',{id:c.id},c.host);if(r){if(r.sftp_ok===false){failed++;serverResults.set(c.id,['SSH 成功 · SFTP 不可用','muted']);}else{success++;serverResults.set(c.id,['连接成功','good']);}}else{cancelled++;serverResults.set(c.id,['已取消检测','muted']);}}
    catch(e){failed++;serverResults.set(c.id,['连接失败：'+e.message,'bad']);}
    finally{serverTestProgress.done++;renderServers();}
   }

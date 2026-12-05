@@ -175,6 +175,14 @@ def test_connection(c,data,accepted=None):
         if accepted is None:return {'ok':False,'trust_required':True,'fingerprint':actual}
         if not isinstance(accepted,str) or not secrets.compare_digest(accepted,actual):raise core.SyncError('SSH 主机密钥已变化，请重新检测')
         c['fingerprint']=actual
+    if c['protocol']=='sftp':
+        # Authentication/fingerprint trust is independent of the file subsystem.
+        with Remote(c,data,shell_only=True) as remote:
+            try:
+                remote.open_files();count=len(remote.list(''))
+            except Exception as exc:
+                return {'ok':True,'ssh_ok':True,'sftp_ok':False,'count':None,'fingerprint':c['fingerprint'],'message':core.safe_error(exc)}
+        return {'ok':True,'ssh_ok':True,'sftp_ok':True,'count':count,'fingerprint':c['fingerprint']}
     with Remote(c,data) as remote:count=len(remote.list(''))
     return {'ok':True,'count':count,'fingerprint':c.get('fingerprint','')}
 
@@ -266,8 +274,7 @@ class Remote:
                     if pkey is None:raise core.SyncError('SSH 私钥或口令无效')
                 self.ssh.connect(c['host'],port=c['port'],username=c['username'],password=(c.get('password') or None) if mode=='password' else None,pkey=pkey,allow_agent=False,look_for_keys=False,timeout=c['timeout'],banner_timeout=c['timeout'],auth_timeout=c['timeout'])
                 if self.shell_only:return self
-                self.conn=self.ssh.open_sftp();self.conn.get_channel().settimeout(c['timeout'])
-                if self.conn.normalize(c['root'])!=c['root'] or not stat.S_ISDIR(self.conn.lstat(c['root']).st_mode):raise core.SyncError('根目录不存在或包含符号链接')
+                self.open_files()
             else:
                 self.conn=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=c['timeout']) if c['protocol']=='ftps' else ftplib.FTP(timeout=c['timeout'])
                 self.conn.connect(c['host'],c['port']);self.conn.login(c['username'],c.get('password',''))
@@ -279,6 +286,26 @@ class Remote:
             self.__exit__()
             if isinstance(exc,core.SyncError):raise
             raise core.SyncError('服务器连接失败：'+type(exc).__name__) from None
+    def open_files(self):
+        import paramiko
+        import ssh_deadline
+        c=self.cfg;ch=None;watch=None
+        try:
+            ch=self.ssh.get_transport().open_session(timeout=c['timeout']);ch.settimeout(c['timeout'])
+            watch=ssh_deadline.Watch(ch,c['timeout'])
+            ch.invoke_subsystem('sftp');self.conn=paramiko.SFTPClient(ch)
+            if self.conn.normalize(c['root'])!=c['root'] or not stat.S_ISDIR(self.conn.lstat(c['root']).st_mode):raise core.SyncError('根目录不存在或包含符号链接')
+            if watch.expired.is_set():raise core.SyncError('SFTP 初始化超时')
+        except Exception as exc:
+            if ch:
+                try:ch.close()
+                except Exception:pass
+            self.conn=None
+            if watch and watch.expired.is_set():raise core.SyncError('SFTP 初始化超时') from None
+            if isinstance(exc,core.SyncError):raise
+            raise core.SyncError('SFTP 子系统不可用：'+type(exc).__name__) from None
+        finally:
+            if watch:watch.finish()
     def __exit__(self,*_):
         if self.conn:
             try:self.conn.close()

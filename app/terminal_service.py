@@ -16,13 +16,14 @@ import server_storage as servers
 
 def permission_targets(remote,p):
     # Preflight the whole tree, never follow symbolic links or special files.
+    import file_workspace as ws
     root=remote.absolute(p);targets=[];pending=[root];skipped=0;seen=set()
     while pending:
         a=pending.pop()
         if a in seen:raise core.SyncError('目录包含重复路径')
         seen.add(a)
         if len(seen)>2000:raise core.SyncError('递归操作最多2000项')
-        if any(part.startswith('.ipsync-sync-workspace-') for part in a.split('/')):raise core.SyncError('目录包含内部保护数据，禁止递归权限修改')
+        if any(ws.internal_name(part) for part in a.split('/')):raise core.SyncError('目录包含内部保护数据，禁止递归权限修改')
         info=remote.conn.lstat(a)
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
             skipped+=1;continue
@@ -261,8 +262,16 @@ class Terminals:
                     # A disabled SFTP subsystem must not prevent SSH shell access.
                     # The terminal learns the actual working directory from OSC 7/prompt.
                     home=self.shell_home(remote,s)
-                    ch=remote.ssh.invoke_shell(term='xterm-256color',width=cols,height=rows)
+                    ch=remote.ssh.get_transport().open_session(timeout=cfg['timeout'])
                     s['channel']=ch;ch.settimeout(2)
+                    watch=ssh_deadline.Watch(ch,cfg['timeout'],lambda:s['closed'] or not valid() or self.console.stop.is_set())
+                    try:
+                        ch.get_pty(term='xterm-256color',width=cols,height=rows);ch.invoke_shell()
+                        if watch.expired.is_set():raise core.SyncError('SSH Shell 初始化超时')
+                    except Exception:
+                        if watch.expired.is_set():raise core.SyncError('SSH Shell 初始化超时或会话关闭') from None
+                        raise
+                    finally:watch.finish()
                     remote.ssh.get_transport().set_keepalive(15)
                     s['last']=time.monotonic()
                     if s['closed'] or not valid():remote.__exit__();raise core.SyncError('登录已失效或会话已关闭')
@@ -327,7 +336,7 @@ class Terminals:
                 ws.instance(self.console).guard(ep,storage)
             remote=storage.remote
             if action=='permissions_batch':
-                return self.permissions_batch(s,obj,valid,remote)
+                return self.permissions_batch(s,obj,valid,remote,lambda:ws.instance(self.console).guard(ep,storage))
             if action in ('permissions','chmod','properties'):
                 path=ws.path(obj.get('path'))
                 if not isinstance(path,str) or not path:raise core.SyncError('请选择文件或目录')
@@ -359,7 +368,7 @@ class Terminals:
                     remote.conn.chmod(absolute,value);mode=stat.S_IMODE(remote.conn.lstat(absolute).st_mode)
                 return {'mode':mode,'uid':info.st_uid,'gid':info.st_gid}
 
-    def permissions_batch(self,s,obj,valid,remote):
+    def permissions_batch(self,s,obj,valid,remote,guard=lambda:None):
         items=obj.get('items');mode=obj.get('mode');uid=obj.get('uid');gid=obj.get('gid')
         if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=200:raise core.SyncError('请确认1至200个权限修改对象')
         if mode is None and uid is None and gid is None:raise core.SyncError('没有修改项目')
@@ -383,7 +392,7 @@ class Terminals:
         for item in plans:
             if s['closed'] or not valid():raise core.SyncError('会话已结束，已完成 '+str(len(changed))+' 项')
             try:
-                absolute=inspect(item)
+                absolute=inspect(item);guard()
                 if uid is not None:remote.conn.chown(absolute,uid,gid)
                 if mode is not None:remote.conn.chmod(absolute,mode)
                 changed.append(item['path'])
