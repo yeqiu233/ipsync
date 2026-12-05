@@ -568,21 +568,48 @@ class Workspace:
         action=obj['action']
         if not native(storage):fail('回收站暂支持本地与SFTP，其他协议不会自动永久删除')
         self.guard(ep,storage)
-        if action=='workspace_delete_plan' or action=='workspace_recycle':
+        if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent'):
+            permanent=action=='workspace_delete_permanent' or action=='workspace_delete_plan' and obj.get('permanent') is True
             items=obj.get('items')
             if not isinstance(items,list) or not 1<=len(items)<=500:fail('请选择1至500个项目')
-            selected=[];total=0;count=0
+            selected=[];snapshots={};total=0;count=0
             for item in items:
+                if not isinstance(item,dict):fail('删除项目格式无效')
                 p=guarded_path(storage,path(item['path']));directory=item.get('directory') is True
                 snapshot=rows(storage,p,directory)
                 count+=len(snapshot);total+=sum(e.get('size') or 0 for e in snapshot if not e['directory'])
                 if count>MAX_ITEMS:fail('删除计划超过20000项')
                 selected.append({'path':p,'directory':directory,'snapshot':fingerprint(snapshot),'count':len(snapshot)})
+                if permanent:snapshots[p]=snapshot
             if len({x['path'] for x in selected})!=len(selected) or any(a['path'].startswith(b['path']+'/') for a in selected for b in selected if a!=b):fail('删除项目重复或重叠')
-            token=fingerprint([ep,seal(self.console,ep),selected])
+            token=fingerprint([ep,seal(self.console,ep),selected,'permanent']) if permanent else fingerprint([ep,seal(self.console,ep),selected])
             if action=='workspace_delete_plan':return {'token':token,'count':count,'bytes':total,'items':[{k:v for k,v in x.items() if k!='snapshot'} for x in selected],'large':count>=100 or total>=10*1024**3}
             if obj.get('confirm') is not True or obj.get('token')!=token:fail('删除计划已变化，请重新检查')
             if (count>=100 or total>=10*1024**3) and obj.get('large_confirm') is not True:fail('大批量删除须再次确认')
+            if permanent:
+                if obj.get('permanent_confirm') is not True:fail('彻底删除须明确确认')
+                deleted=0
+                try:
+                    for x in selected:
+                        p=x['path'];self.guard(ep,storage)
+                        if fingerprint(rows(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
+                        # Delete only the confirmed manifest, children before parents.
+                        # Never recursively delete a newly discovered directory or item.
+                        for entry in sorted(snapshots[p],key=lambda e:(e['path'].count('/'),e['path']),reverse=True):
+                            self.guard(ep,storage)
+                            q=guarded_path(storage,path(entry['path']))
+                            now=stream.entry(storage,q)
+                            if not now or now['directory']!=entry['directory']:fail('源项目已变化，删除中断')
+                            if not entry['directory'] and any(now.get(k)!=entry[k] for k in ('size','modified','mode') if k in entry):fail('源文件已变化，删除中断')
+                            if storage.kind=='local':
+                                loc=storage.locate(q)
+                                if entry['directory']:loc.rmdir()
+                                else:loc.unlink()
+                            else:storage.remote.remove_entry(q,entry['directory'])
+                            deleted+=1
+                except Exception as exc:
+                    fail('彻底删除已完成 '+str(deleted)+' 项，剩余项目未删除；'+core.safe_error(exc))
+                return {'ok':True,'count':deleted}
             for x in selected:
                 p=x['path'];ident=secrets.token_hex(16);q=(p.rpartition('/')[0]+'/' if '/' in p else '')+PREFIX+'trash-'+ident
                 record={**x,'id':ident,'scope':ep,'seal':seal(self.console,ep),'trash':q,'time':time.time(),'state':'moving'}
@@ -733,7 +760,7 @@ class Workspace:
         endpoints=[ep]+([scope(obj.get('other',{}))] if action=='workspace_compare' else [])
         with scope_lock(self.console,*endpoints),self.open(ep) as storage:
             if action=='workspace_sentinel':return self.marker(obj,ep,storage)
-            if action in ('workspace_delete_plan','workspace_recycle','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
+            if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
             self.guard(ep,storage)
             p=guarded_path(storage,path(obj.get('path',''),True))
             if action=='workspace_search':return self.search(obj,ep,storage)

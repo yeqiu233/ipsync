@@ -103,6 +103,37 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.storage.locate('folder/new').read_bytes(),b'new')
         self.assertEqual(self.storage.locate('other').read_bytes(),b'b')
         self.assertFalse(self.manager.handle({'action':'workspace_recycle_list'})['items'])
+    def test_permanent_delete_requires_separate_plan_and_confirmation(self):
+        self.storage.mkdir('folder')
+        self.storage.mkdir('folder/sub')
+        self.storage.locate('folder/sub/a').write_bytes(b'a')
+        self.storage.locate('other').write_bytes(b'b')
+        items=[{'path':'folder','directory':True}]
+        recycle=self.manager.handle({**self.ep,'action':'workspace_delete_plan','items':items})
+        plan=self.manager.handle({**self.ep,'action':'workspace_delete_plan','items':items,'permanent':True})
+        self.assertNotEqual(plan['token'],recycle['token'])
+        request={**self.ep,'action':'workspace_delete_permanent','items':items,'token':plan['token'],'confirm':True,'permanent_confirm':True}
+        for changes in ({'token':recycle['token']},{'confirm':False},{'permanent_confirm':False}):
+            with self.assertRaises(Exception):self.manager.handle({**request,**changes})
+            self.assertTrue(self.storage.locate('folder/sub/a').exists())
+        self.storage.locate('folder/sub/new').write_bytes(b'new')
+        with self.assertRaises(Exception):self.manager.handle(request)
+        plan=self.manager.handle({**self.ep,'action':'workspace_delete_plan','items':items,'permanent':True})
+        result=self.manager.handle({**request,'token':plan['token']})
+        self.assertEqual(result['count'],4)
+        self.assertFalse(self.storage.locate('folder').exists())
+        self.assertEqual(self.storage.locate('other').read_bytes(),b'b')
+        self.assertFalse(self.manager.handle({'action':'workspace_recycle_list'})['items'])
+    def test_permanent_delete_large_batch_and_internal_paths(self):
+        self.storage.mkdir('folder')
+        for i in range(100):self.storage.locate('folder/'+str(i)).write_bytes(b'x')
+        items=[{'path':'folder','directory':True}]
+        plan=self.manager.handle({**self.ep,'action':'workspace_delete_plan','items':items,'permanent':True})
+        self.assertTrue(plan['large'])
+        with self.assertRaises(Exception):self.manager.handle({**self.ep,'action':'workspace_delete_permanent','items':items,'token':plan['token'],'confirm':True,'permanent_confirm':True})
+        self.assertEqual(len(list(self.storage.locate('folder').iterdir())),100)
+        for path in ('','../outside',ws.PREFIX+'guard'):
+            with self.assertRaises(Exception):self.manager.handle({**self.ep,'action':'workspace_delete_plan','items':[{'path':path,'directory':False}],'permanent':True})
     def test_plan_changed_and_restore(self):
         self.storage.locate('x').write_bytes(b'x')
         items=[{'path':'x','directory':False}]
