@@ -563,6 +563,34 @@ class Workspace:
             record.pop('pending',None);record.update(scope=ep,identity=identity,seal=current,last_check=time.time(),healthy=True,message='校验通过')
             with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
         return {'enrolled':True,'healthy':True}
+    def recycle_clear(self,obj):
+        # Capture all records, not just the visible page. Only confirmed,
+        # unchanged records can be purged; new or ambiguous records remain.
+        with self.db() as db:
+            records=[(ident,json.loads(payload)) for ident,payload in db.execute('SELECT id,payload FROM recycle ORDER BY id')]
+        eligible=[(ident,record) for ident,record in records if record.get('state') in ('recycled','purging')]
+        token=fingerprint([(ident,fingerprint(record)) for ident,record in records])
+        total=len(records);skipped=total-len(eligible)
+        if obj['action']=='workspace_recycle_clear_plan':
+            return {'token':token,'total':total,'count':len(eligible),'skipped':skipped}
+        if obj.get('confirm') is not True or obj.get('token')!=token:fail('回收站清理计划已变化，请刷新后重新确认')
+        cleared=0;failed=0;errors=[]
+        for ident,record in eligible:
+            if self.console.stop.is_set():break
+            try:
+                ep=scope(record['scope'])
+                with scope_lock(self.console,ep),self.open(ep) as storage:
+                    with self.db() as db:
+                        live=db.execute('SELECT payload FROM recycle WHERE id=?',(ident,)).fetchone()
+                    if not live or fingerprint(json.loads(live[0]))!=fingerprint(record):fail('回收记录已变化，请重新确认')
+                    self.recycle_action({'action':'workspace_purge','id':ident,'confirm':True},ep,storage)
+                    cleared+=1
+            except Exception as exc:
+                failed+=1
+                if len(errors)<20:errors.append({'path':record.get('path',''),'error':core.safe_error(exc)})
+        with self.db() as db:remaining=db.execute('SELECT count(*) FROM recycle').fetchone()[0]
+        return {'total':total,'cleared':cleared,'failed':failed,'skipped':skipped,'unprocessed':len(eligible)-cleared-failed,'remaining':remaining,'errors':errors}
+
     def recycle_action(self,obj,ep,storage):
         import unified_stream as stream
         action=obj['action']
@@ -725,6 +753,7 @@ class Workspace:
         if action=='workspace_upload_chunk':return self.append(obj)
         if action=='workspace_upload_resume':return self.resume_upload(obj)
         if action=='workspace_cleanup':return self.cleanup(obj)
+        if action in ('workspace_recycle_clear_plan','workspace_recycle_clear'):return self.recycle_clear(obj)
         if action in ('workspace_upload_finish','workspace_pause','workspace_cancel','workspace_retry'):return self.command(obj)
         if action in ('workspace_tasks','workspace_recycle_list'):
             page=obj.get('page',1);size=obj.get('page_size',200)

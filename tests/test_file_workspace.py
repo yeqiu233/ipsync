@@ -134,6 +134,52 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(len(list(self.storage.locate('folder').iterdir())),100)
         for path in ('','../outside',ws.PREFIX+'guard'):
             with self.assertRaises(Exception):self.manager.handle({**self.ep,'action':'workspace_delete_plan','items':[{'path':path,'directory':False}],'permanent':True})
+    def test_clear_recycle_all_pages_and_preserve_original(self):
+        # Workspace tests stop the background worker; clear is an explicit foreground operation.
+        for i in range(32):
+            name='file-'+str(i)
+            self.storage.locate(name).write_bytes(b'x')
+            items=[{'path':name,'directory':False}]
+            plan=self.manager.recycle_action({'action':'workspace_delete_plan','items':items},self.ep,self.storage)
+            self.manager.recycle_action({'action':'workspace_recycle','items':items,'token':plan['token'],'confirm':True},self.ep,self.storage)
+        self.storage.locate('file-0').write_bytes(b'new')
+        self.storage.locate('other').write_bytes(b'keep')
+        records=self.manager.handle({'action':'workspace_recycle_list','page_size':30})
+        self.assertEqual(records['total'],32)
+        plan=self.manager.handle({'action':'workspace_recycle_clear_plan'})
+        self.assertEqual(plan['count'],32)
+        with self.assertRaises(Exception):self.manager.handle({'action':'workspace_recycle_clear','token':plan['token']})
+        self.console.stop.clear()
+        try:result=self.manager.handle({'action':'workspace_recycle_clear','token':plan['token'],'confirm':True})
+        finally:self.console.stop.set()
+        self.assertEqual((result['cleared'],result['remaining']),(32,0))
+        self.assertEqual(self.storage.locate('file-0').read_bytes(),b'new')
+        self.assertEqual(self.storage.locate('other').read_bytes(),b'keep')
+    def test_clear_recycle_changed_plan_and_failed_records(self):
+        import json
+        for name in ('a','b','c'):
+            self.storage.locate(name).write_bytes(b'x')
+            items=[{'path':name,'directory':False}]
+            plan=self.manager.recycle_action({'action':'workspace_delete_plan','items':items},self.ep,self.storage)
+            self.manager.recycle_action({'action':'workspace_recycle','items':items,'token':plan['token'],'confirm':True},self.ep,self.storage)
+        old=self.manager.handle({'action':'workspace_recycle_clear_plan'})
+        records={r['path']:r for r in self.manager.handle({'action':'workspace_recycle_list'})['items']}
+        with self.manager.db() as db:
+            ident=records['b']['id']
+            record=json.loads(db.execute('SELECT payload FROM recycle WHERE id=?',(ident,)).fetchone()[0])
+            record['state']='moving'
+            db.execute('UPDATE recycle SET payload=? WHERE id=?',(ws.canonical(record),ident))
+        self.storage.locate(records['c']['trash']).write_bytes(b'changed')
+        with self.assertRaises(Exception):self.manager.handle({'action':'workspace_recycle_clear','token':old['token'],'confirm':True})
+        plan=self.manager.handle({'action':'workspace_recycle_clear_plan'})
+        self.assertEqual((plan['count'],plan['skipped']),(2,1))
+        self.console.stop.clear()
+        try:result=self.manager.handle({'action':'workspace_recycle_clear','token':plan['token'],'confirm':True})
+        finally:self.console.stop.set()
+        self.assertEqual((result['cleared'],result['failed'],result['skipped'],result['remaining']),(1,1,1,2))
+        self.assertEqual(result['errors'][0]['path'],'c')
+        self.assertTrue(self.storage.locate(records['b']['trash']).exists())
+        self.assertTrue(self.storage.locate(records['c']['trash']).exists())
     def test_plan_changed_and_restore(self):
         self.storage.locate('x').write_bytes(b'x')
         items=[{'path':'x','directory':False}]

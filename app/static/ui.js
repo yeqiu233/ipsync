@@ -3156,9 +3156,25 @@ async function fmTransferCenter(){
 }
 async function fmRecycleCenter(){
  const {d,body,footer}=editorModal('文件回收站','同存储隔离保留，不自动永久删除；恢复时禁止覆盖原路径。',false,'archiveHistoryDialog');
- let page=1;const count=el('span','','muted'),prev=button('上一页',()=>{page--;return draw();}),next=button('下一页',()=>{page++;return draw();});
- async function draw(){const r=await fmStorageCall('workspace_recycle_list',{}, {page,page_size:30});page=r.page;count.textContent='第 '+page+' 页 / 共 '+r.total+' 条';prev.disabled=page<=1;next.disabled=page*r.page_size>=r.total;body.replaceChildren();for(const x of r.items){const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',x.path),el('small',x.scope.service+' · '+x.state+' · '+new Date(x.time*1000).toLocaleString(),'muted'));row.append(info);if(['recycled','moving'].includes(x.state)){row.append(button('恢复原位置',async()=>{if(!await uiConfirm('恢复 '+x.path+'？原位置必须不存在。',{title:'回收站恢复',confirmText:'恢复'}))return;await fmStorageCall('workspace_restore',x.scope,{id:x.id,confirm:true});await draw();}));}if(['recycled','purging'].includes(x.state)){row.append(button(x.state==='purging'?'继续清理':'永久删除',async()=>{if(!await uiConfirm('永久删除 '+x.path+' 及其内容？此操作不可恢复，仅清理已回收对象。',{title:'永久删除',confirmText:'永久删除',tone:'warning'}))return;await fmStorageCall('workspace_purge',x.scope,{id:x.id,confirm:true});await draw();}));}body.append(row);}if(!r.items.length)body.append(el('p','回收站为空','muted'));}
- footer.append(prev,count,next,button('刷新',draw),button('关闭',()=>d.close(),'primary'));await draw();
+ let page=1,busy=false,total=0;const count=el('span','','muted'),prev=button('上一页',()=>{if(!busy){page--;return draw();}}),next=button('下一页',()=>{if(!busy){page++;return draw();}}),refresh=button('刷新',()=>{if(!busy)return draw();}),clear=button('一键清空',clearAll,'danger');
+ clear.disabled=true;clear.title='永久删除所有分页、所有存储中可安全清理的回收记录';
+ function setBusy(value){busy=value;clear.disabled=value||!total;refresh.disabled=value;for(const b of body.querySelectorAll('button'))b.disabled=value;if(value)prev.disabled=next.disabled=true;}
+ async function draw(){const r=await fmStorageCall('workspace_recycle_list',{}, {page,page_size:30});if(!d.open)return;page=r.page;total=r.total;count.textContent='第 '+page+' 页 / 共 '+total+' 条';prev.disabled=busy||page<=1;next.disabled=busy||page*r.page_size>=total;clear.disabled=busy||!total;body.replaceChildren();for(const x of r.items){const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',x.path),el('small',x.scope.service+' · '+x.state+' · '+new Date(x.time*1000).toLocaleString(),'muted'));row.append(info);if(['recycled','moving'].includes(x.state)){row.append(button('恢复原位置',async()=>{if(busy||!await uiConfirm('恢复 '+x.path+'？原位置必须不存在。',{title:'回收站恢复',confirmText:'恢复'}))return;await fmStorageCall('workspace_restore',x.scope,{id:x.id,confirm:true});await draw();}));}if(['recycled','purging'].includes(x.state)){row.append(button(x.state==='purging'?'继续清理':'永久删除',async()=>{if(busy||!await uiConfirm('永久删除 '+x.path+' 及其内容？此操作不可恢复，仅清理已回收对象。',{title:'永久删除',confirmText:'永久删除',tone:'warning'}))return;await fmStorageCall('workspace_purge',x.scope,{id:x.id,confirm:true});await draw();}));}body.append(row);}if(!r.items.length)body.append(el('p','回收站为空','muted'));if(busy)for(const b of body.querySelectorAll('button'))b.disabled=true;}
+ async function clearAll(){
+  if(busy||!total)return;setBusy(true);
+  try{
+   const plan=await fmStorageCall('workspace_recycle_clear_plan');
+   if(!d.open)return;
+   if(!plan.count){notice('没有可安全清理的回收记录'+(plan.skipped?'；'+plan.skipped+' 条异常记录需人工核对':''));return;}
+   if(!await uiConfirm('彻底清空所有存储、所有分页中的 '+plan.count+' 条回收记录？\n清理后无法恢复，不会删除原位置的文件。'+(plan.skipped?'\n另有 '+plan.skipped+' 条异常状态记录将保留。':''),{title:'确认清空回收站',confirmText:'清空回收站',tone:'danger'}))return;
+   count.textContent='正在清空回收站…';
+   const r=await fmStorageCall('workspace_recycle_clear',{}, {token:plan.token,confirm:true});
+   const summary='已清理 '+r.cleared+' 条；失败 '+r.failed+' 条；剩余 '+r.remaining+' 条'+(r.skipped?'（含 '+r.skipped+' 条异常状态）':'');
+   notice(summary,!!(r.failed||r.remaining));page=1;
+   if(d.open&&r.errors?.length){const message=r.errors.map(x=>x.path+'：'+x.error).join('\n');await uiConfirm(summary+'\n'+message,{title:'部分回收记录未清理',confirmText:'完成',tone:'warning'});}
+  }finally{setBusy(false);if(d.open)await draw();}
+ }
+ footer.append(prev,count,next,clear,refresh,button('关闭',()=>d.close(),'primary'));await draw();
 }
 async function fmSentinelCenter(){
  const {d,body,footer}=editorModal('存储哨兵管理','显示最近一次校验结果；操作前仍会重新校验。');
