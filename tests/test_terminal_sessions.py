@@ -30,3 +30,24 @@ class TerminalBufferTests(unittest.TestCase):
         self.assertTrue(r['more']);self.assertFalse(r['closed'])
         self.assertEqual(r['offset'],65536)
         self.assertTrue(service.output(s,r['offset'])['closed'])
+
+class WireTests(unittest.TestCase):
+    def test_masked_split_frames(self):
+        import terminal_wire as wire
+        payload=b'hello';mask=b'abcd';packet=b'\x81\x85'+mask+bytes(v^mask[i%4] for i,v in enumerate(payload))
+        d=wire.Decoder()
+        self.assertEqual(d.feed(packet[:4]),[])
+        self.assertEqual(d.feed(packet[4:]),[(1,payload)])
+        self.assertEqual(wire.accept_key('dGhlIHNhbXBsZSBub25jZQ=='),'s3pPLMBiTxaQ9kYGzzhZRbK+xOo=')
+    def test_reject_unmasked_or_fragmented(self):
+        import terminal_wire as wire
+        for packet in (b'\x81\x01a',b'\x01\x80abcd',b'\x89\xfe\x00\x7e'):
+            with self.assertRaises(wire.ProtocolError):wire.Decoder().feed(packet)
+    def test_ticket_owner_and_single_use(self):
+        service=object.__new__(term.Terminals)
+        service.lock=threading.RLock();service.tickets={};s={'closed':False};service.sessions={'abc':s}
+        ticket=service.wire_ticket('owner','abc',s)['ticket']
+        with self.assertRaises(Exception):service.consume_ticket('other',ticket)
+        self.assertEqual(service.consume_ticket('owner',ticket),('abc',s))
+        with self.assertRaises(Exception):service.consume_ticket('owner',ticket)
+        service.release_wire(s);self.assertFalse(s['wire'])

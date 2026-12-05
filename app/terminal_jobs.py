@@ -148,7 +148,7 @@ class Jobs:
                 return {'commands':json.loads(old[0])}
             if action!='commands_save' or obj.get('confirm') is not True or obj.get('revision')!=revision:fail('命令库版本已变化或未确认')
             items=obj.get('commands')
-            if not isinstance(items,list) or len(items)>5000 or len(dump(items).encode())>1024*1024:fail('命令库过大')
+            if not isinstance(items,list) or len(items)>5000 or len(dump(items).encode())>384*1024:fail('命令库过大')
             clean=[]
             for item in items:
                 if not isinstance(item,dict):fail('命令格式无效')

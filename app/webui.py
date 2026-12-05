@@ -28,6 +28,7 @@ import unified_sync
 import task_plan
 import server_storage
 import terminal_service
+import terminal_wire
 import media_preview
 import media_compat
 import share_links
@@ -1805,6 +1806,11 @@ def make_handler(console, username, password):
                 except Exception as exc: self.send(400,{'error':core.safe_error(exc)})
                 return
             if not self.authorized(): return
+            if path=='/api/terminal/ws':
+                sid=self.session_id()
+                def valid():
+                    with session_lock:return bool(sid) and sessions.get(sid,0)>time.time()
+                terminal_wire.serve(self,terminals,sid,valid);return
             if path=='/api/storage/media':
                 if self.headers.get('Sec-Fetch-Site')=='cross-site': self.send(403,{'error':'请求来源校验失败'});return
                 self.serve_media(urlsplit(self.path).query);return

@@ -36,7 +36,7 @@ class Terminals:
     def __init__(self, console):
         self.console=console
         self.lock=threading.RLock()
-        self.sessions={}
+        self.sessions={};self.tickets={}
         self.closed=False
         self.jobs=terminal_jobs.Jobs(console)
         threading.Thread(target=self.reap,daemon=True).start()
@@ -44,7 +44,9 @@ class Terminals:
     def reap(self):
         while not self.console.stop.wait(2):
             with self.lock:
-                expired=[token for token,s in self.sessions.items() if time.monotonic()-s['last']>s['idle'] or not s['valid']()]
+                now=time.monotonic();self.tickets={k:v for k,v in self.tickets.items() if v[2]>now}
+                snapshot=list(self.sessions.items())
+            expired=[token for token,s in snapshot if now-s['last']>s['idle'] or not s['valid']()]
             for token in expired:self.close(token)
         with self.lock:
             self.closed=True;tokens=list(self.sessions)
@@ -65,6 +67,25 @@ class Terminals:
         with self.lock:tokens=[token for token,s in self.sessions.items() if s['owner']==owner]
         for token in tokens:self.close(token)
         self.jobs.revoke(owner)
+
+    def wire_ticket(self,owner,token,s):
+        ticket=secrets.token_urlsafe(32)
+        with self.lock:
+            if len(self.tickets)>=64:raise core.SyncError('实时连接请求过多')
+            self.tickets[ticket]=(owner,token,time.monotonic()+20)
+        return {'ticket':ticket}
+
+    def consume_ticket(self,owner,ticket):
+        with self.lock:
+            entry=self.tickets.get(ticket)
+            if not entry or entry[0]!=owner or entry[2]<=time.monotonic():raise core.SyncError('实时连接授权已失效')
+            self.tickets.pop(ticket,None);token=entry[1];s=self.sessions.get(token)
+            if not s or s['closed'] or s.get('wire'):raise core.SyncError('会话不可用或已存在实时连接')
+            s['wire']=True
+            return token,s
+
+    def release_wire(self,s):
+        with self.lock:s['wire']=False
 
     def reader(self,token,s):
         ch=s['channel']
@@ -139,6 +160,8 @@ class Terminals:
             s['last']=time.monotonic()
         if action=='close':
             self.close(token);return {'ok':True}
+        if action=='touch':return {'ok':True,'closed':s['ended']}
+        if action=='ws_ticket':return self.wire_ticket(owner,token,s)
         if action=='attach':
             if s['ended'] or not s.get('channel'):raise core.SyncError('SSH 会话已结束，请新建连接')
             # Same authenticated owner only. Start at oldest retained output.
