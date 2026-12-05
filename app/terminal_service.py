@@ -157,6 +157,51 @@ class Terminals:
             if ch:ch.close()
             gate.release()
 
+    def overview_inspect(self,s,kind,valid):
+        command=terminal_jobs.OVERVIEW_INSPECT.get(kind) if isinstance(kind,str) else None
+        if command is None:raise core.SyncError('未知运维巡检项目')
+        if s['closed'] or s['ended'] or not valid():raise core.SyncError('SSH 会话已结束或登录失效')
+        gate=s['inspect_lock']
+        if not gate.acquire(blocking=False):raise core.SyncError('上次巡检尚未完成，请稍后刷新')
+        ch=None;watchdog=None;expired=threading.Event()
+        try:
+            transport=s['remote'].ssh.get_transport()
+            ch=transport.open_session(timeout=5);ch.settimeout(3)
+            def expire():
+                expired.set()
+                try:ch.close()
+                except Exception:pass
+            # Paramiko's exec request acknowledgement can block independently
+            # of channel read timeouts. Closing this channel bounds that wait.
+            watchdog=threading.Timer(15,expire);watchdog.daemon=True;watchdog.start()
+            deadline=time.monotonic()+15
+            ch.exec_command('LC_ALL=C; export LC_ALL; '+command);ch.shutdown_write()
+            out=bytearray();err=bytearray();truncated=False
+            def append(target,chunk,limit):
+                nonlocal truncated
+                remaining=limit-len(target)
+                if len(chunk)>remaining:truncated=True
+                target.extend(chunk[:remaining])
+            while time.monotonic()<deadline and not expired.is_set():
+                if s['closed'] or s['ended'] or not valid() or self.console.stop.is_set():raise core.SyncError('SSH 会话已结束或登录失效')
+                if ch.recv_ready():append(out,ch.recv(16384),131072)
+                if ch.recv_stderr_ready():append(err,ch.recv_stderr(16384),16384)
+                if ch.exit_status_ready() and not ch.recv_ready() and not ch.recv_stderr_ready():
+                    code=ch.recv_exit_status()
+                    if expired.is_set():break
+                    if s['closed'] or not valid():raise core.SyncError('SSH 会话已结束或登录失效')
+                    return {'kind':kind,'exit_code':code,'stdout':out.decode('utf-8','replace'),'stderr':err.decode('utf-8','replace'),'truncated':truncated}
+                time.sleep(.025)
+            raise core.SyncError('运维巡检超时，请稍后刷新')
+        except Exception:
+            if expired.is_set():raise core.SyncError('运维巡检超时，请稍后刷新') from None
+            raise
+        finally:
+            if watchdog:watchdog.cancel()
+            try:
+                if ch:ch.close()
+            finally:gate.release()
+
     def handle(self,owner,obj,valid):
         if not owner or not valid():raise core.SyncError('请重新登录')
         action=obj.get('action')
@@ -173,7 +218,7 @@ class Terminals:
             idle=obj.get('idle',600)
             if type(idle) is not int or not 90<=idle<=3600:raise core.SyncError('后台保留时间必须为90至3600秒')
             token=secrets.token_urlsafe(32)
-            s={'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'metrics_lock':threading.Lock(),'input_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
+            s={'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'metrics_lock':threading.Lock(),'inspect_lock':threading.Lock(),'input_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
             with self.lock:
                 if self.closed or len(self.sessions)>=16 or sum(x['owner']==owner for x in self.sessions.values())>=8:raise core.SyncError('终端会话已达上限')
                 self.sessions[token]=s
@@ -203,6 +248,7 @@ class Terminals:
             s['last']=time.monotonic()
         if action=='close':
             self.close(token);return {'ok':True}
+        if action=='overview_inspect':return self.overview_inspect(s,obj.get('kind'),valid)
         if action=='metrics':
             if s['ended']:raise core.SyncError('SSH 会话已结束')
             return self.metrics(s)

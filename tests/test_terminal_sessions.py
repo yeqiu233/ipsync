@@ -130,3 +130,57 @@ class WireIntegrationTests(unittest.TestCase):
         second=receive();self.assertEqual(base64.b64decode(second['data']),b'!')
         manager.console.stop.set();worker.join(2)
         self.assertFalse(worker.is_alive());self.assertFalse(session['wire'])
+
+
+class OverviewInspectionTests(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        self.manager=object.__new__(term.Terminals)
+        self.manager.lock=threading.RLock()
+        self.manager.console=SimpleNamespace(stop=threading.Event())
+        self.channel=Mock()
+        self.channel.recv_ready.side_effect=[True,False]
+        self.channel.recv_stderr_ready.side_effect=[True,False]
+        self.channel.recv.return_value=b'actual output'
+        self.channel.recv_stderr.return_value=b'warning'
+        self.channel.exit_status_ready.return_value=True
+        self.channel.recv_exit_status.return_value=0
+        self.transport=Mock()
+        self.transport.open_session.return_value=self.channel
+        ssh=Mock();ssh.get_transport.return_value=self.transport
+        self.session={'owner':'owner','closed':False,'ended':False,'inspect_lock':threading.Lock(),'remote':SimpleNamespace(ssh=ssh)}
+        self.manager.sessions={'token':self.session}
+    def test_direct_current_session_and_real_output(self):
+        from terminal_jobs import OVERVIEW_INSPECT
+        for kind,command in OVERVIEW_INSPECT.items():
+            with self.subTest(kind=kind):
+                self.channel.recv_ready.side_effect=[True,False]
+                self.channel.recv_stderr_ready.side_effect=[True,False]
+                r=self.manager.handle('owner',{'action':'overview_inspect','id':'token','kind':kind,'command':'ignored','host':'ignored'},lambda:True)
+                self.channel.exec_command.assert_called_with('LC_ALL=C; export LC_ALL; '+command)
+                self.assertEqual(r,{'kind':kind,'exit_code':0,'stdout':'actual output','stderr':'warning','truncated':False})
+                self.assertFalse(self.session['inspect_lock'].locked())
+    def test_failure_is_not_empty_success(self):
+        self.channel.recv_exit_status.return_value=127
+        r=self.manager.handle('owner',{'action':'overview_inspect','id':'token','kind':'docker'},lambda:True)
+        self.assertEqual(r['exit_code'],127)
+        self.assertEqual(r['stderr'],'warning')
+    def test_owner_kind_and_ended_checks(self):
+        for owner,kind in [('other','docker'),('owner','arbitrary'),('owner',[])]:
+            with self.assertRaises(Exception):
+                self.manager.handle(owner,{'action':'overview_inspect','id':'token','kind':kind},lambda:True)
+        self.session['ended']=True
+        with self.assertRaises(Exception):
+            self.manager.handle('owner',{'action':'overview_inspect','id':'token','kind':'ports'},lambda:True)
+        self.transport.open_session.assert_not_called()
+    def test_concurrent_and_exception_release(self):
+        self.session['inspect_lock'].acquire()
+        with self.assertRaises(Exception):
+            self.manager.handle('owner',{'action':'overview_inspect','id':'token','kind':'docker'},lambda:True)
+        self.session['inspect_lock'].release()
+        self.channel.exec_command.side_effect=RuntimeError('channel rejected')
+        with self.assertRaises(RuntimeError):
+            self.manager.handle('owner',{'action':'overview_inspect','id':'token','kind':'docker'},lambda:True)
+        self.channel.close.assert_called()
+        self.assertFalse(self.session['inspect_lock'].locked())

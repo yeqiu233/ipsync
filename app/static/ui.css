@@ -3420,3 +3420,9 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 
 :root[data-palette]:not([data-palette=classic]) dialog.resourceMonitorDialog{background-color:var(--bg);background-image:var(--theme-wall)}
 .rmStatus{max-width:100%;overflow-wrap:anywhere}.rmStatus::before{flex:none}
+
+/* Current-host read-only inspection results: preserve terminal columns and theme. */
+dialog.overviewInspectDialog .externalEditorBody{min-width:0;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.overviewInspectOutput,.overviewInspectError{margin:0;max-width:100%;min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font:calc(13px * var(--system-font-scale,1))/1.55 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto;user-select:text;-webkit-user-select:text;flex-shrink:0;max-height:50dvh}
+.overviewInspectError{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);max-height:25dvh}
+.overviewInspectDialog .rmStatus[data-state=error]{color:var(--danger,#d45a69)}

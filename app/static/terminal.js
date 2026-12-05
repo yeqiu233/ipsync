@@ -336,6 +336,34 @@ async function sharedCommands(){
  const versions=await call('commands_versions');for(const x of versions.versions)body.append(button(new Date(x.time*1000).toLocaleString()+' · 载入历史到本地',async()=>{if(!await uiConfirm('替换本地命令库为所选历史版本？'))return;commands=(await call('commands_version',{revision:x.revision})).commands;commandSelected.clear();storeCommands();d.close();if(page==='commands')drawCommands();}));
  footer.append(download,upload,built,button('关闭',()=>d.close()));
 }
+// Direct, read-only inspection of the dashboard's captured SSH session.
+async function overviewInspect(s,kind,label){
+ if(!s?.connected)throw Error('SSH 已断开，请重新连接');
+ const {d,body,footer}=editorModal(label,s.host.label+' · 当前 SSH 会话 · 只读巡检',false,'terminalTextDialog overviewInspectDialog');
+ const state=el('p','正在读取…','rmStatus'),output=el('pre',undefined,'overviewInspectOutput'),error=el('pre',undefined,'overviewInspectError');
+ state.setAttribute('role','status');output.hidden=true;error.hidden=true;body.append(state,output,error);
+ let controller=null;
+ async function refresh(){
+  if(controller||!d.open)return;
+  if(!s.connected){state.dataset.state='error';state.textContent='SSH 已断开，请重新连接';return;}
+  controller=new AbortController();const current=controller,timer=setTimeout(()=>current.abort(),25000);
+  refreshButton.disabled=true;state.dataset.state='';state.textContent='正在读取 '+label+'…';output.hidden=true;error.hidden=true;
+  try{
+   const r=await call('overview_inspect',{id:s.id,kind},current.signal);
+   if(!d.open||controller!==current)return;
+   if(r.kind!==kind||!Number.isInteger(r.exit_code))throw Error('巡检响应无效，请检查后端版本');
+   const ok=r.exit_code===0;
+   state.dataset.state=ok?'live':'error';state.textContent=(ok?'读取成功':'读取失败 · 退出码 '+(r.exit_code<0?'未知':r.exit_code))+' · '+new Date().toLocaleTimeString()+(r.truncated?' · 输出已截断':'');
+   output.textContent=r.stdout||(ok?'没有返回记录':'没有标准输出');output.hidden=false;
+   error.textContent=r.stderr||(!ok?'请检查服务器命令是否可用及当前账号权限。':'');error.hidden=!error.textContent;
+  }catch(e){if(d.open){state.dataset.state='error';state.textContent='读取失败 · '+(e.name==='AbortError'?'请求超时':e.message);}}
+  finally{clearTimeout(timer);if(controller===current){controller=null;refreshButton.disabled=false;}}
+ }
+ const refreshButton=button('刷新',refresh,'secondary');
+ footer.append(refreshButton,button('关闭',()=>d.close(),'primary'));
+ d.addEventListener('close',()=>controller?.abort(),{once:true});
+ await refresh();
+}
 // Resource dashboard uses measured samples only; gaps never become synthetic zeroes.
 function resourceSample(x,previous){
  const finite=Number.isFinite,percent=(a,b)=>finite(a)&&finite(b)&&b>0&&a>=0&&a<=b?100*a/b:null;
@@ -412,7 +440,7 @@ async function resourceMonitor(){
  for(const title of ['进程','PID','CPU %','内存 %'])tr.append(el('th',title));thead.append(tr);table.append(thead,tbody);tableWrap.append(table);process.card.append(tableWrap);
  const quick=section('运维概览','当前主机 · 只读巡检'),tools=el('div',undefined,'rmQuick');
  for(const [label,kind,desc] of [['Docker 容器','docker','容器运行状态'],['监听端口','ports','TCP / UDP 监听'],['系统日志','logs','查看近期日志'],['系统服务','services','服务运行状态'],['进程查询','processes','完整进程列表'],['网络连接','network','连接状态']]){
-  const b=button('',()=>batchDialog(kind,s.host.id),'secondary rmQuickTile'),copy=el('span',undefined,'rmQuickCopy');copy.append(el('strong',label),el('small',desc));b.append(copy,el('span','›','rmQuickArrow'));tools.append(b);
+  const b=button('',()=>overviewInspect(s,kind,label),'secondary rmQuickTile'),copy=el('span',undefined,'rmQuickCopy');copy.append(el('strong',label),el('small',desc));b.append(copy,el('span','›','rmQuickArrow'));tools.append(b);
  }
  quick.card.append(tools);
  const main=el('div',undefined,'rmMain');
