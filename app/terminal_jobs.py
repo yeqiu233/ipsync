@@ -1,0 +1,196 @@
+"""Bounded non-interactive SSH jobs and versioned command library.
+No command is retried automatically after an uncertain result."""
+import concurrent.futures
+import contextlib
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from pathlib import Path
+import main as core
+import server_storage as servers
+
+LIMIT=256*1024
+def fail(message):raise core.SyncError(message)
+def dump(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':'))
+def config_seal(cfg):return hashlib.sha256(json.dumps(cfg,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+INSPECT={
+ 'system':"uname -a; uptime; cat /proc/loadavg; cat /proc/uptime; cat /proc/meminfo; df -Pk; cat /proc/stat; cat /proc/net/dev; lscpu",
+ 'processes':"ps -eo pid,ppid,user,pcpu,pmem,stat,comm --sort=-pcpu | head -n 101",
+ 'services':"systemctl list-units --type=service --all --no-pager --plain",
+ 'docker':"docker ps -a --no-trunc",
+ 'ports':"ss -lntup",
+ 'logs':"journalctl -n 100 --no-pager",
+ 'network':"ip -brief address; ip route; ss -tunap"
+}
+BUILTINS=[
+ {'name':'系统负载','command':'uptime','group':'Linux'},
+ {'name':'磁盘空间','command':'df -h','group':'Linux'},
+ {'name':'内存使用','command':'free -h','group':'Linux'},
+ {'name':'Docker 容器','command':'docker ps -a','group':'Docker'},
+ {'name':'系统服务','command':'systemctl list-units --type=service --state=running --no-pager','group':'systemd'},
+ {'name':'Tailscale 状态','command':'tailscale status','group':'网络'},
+ {'name':'sing-box 状态','command':'systemctl status sing-box --no-pager','group':'网络'},
+ {'name':'监听端口','command':'ss -lntup','group':'网络'}
+]
+
+class Jobs:
+    def __init__(self,console):
+        self.console=console;self.lock=threading.RLock();self.cancel={};self.owners={};self.valid={};self.wake=threading.Event()
+        self.path=Path(console.data)/'terminal-jobs.sqlite3'
+        with self.db() as db:
+            db.executescript('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,owner TEXT,state TEXT,payload TEXT); CREATE TABLE IF NOT EXISTS library(id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT,payload TEXT); CREATE TABLE IF NOT EXISTS versions(revision TEXT PRIMARY KEY,time REAL,payload TEXT);')
+            for row in db.execute("SELECT id,payload FROM jobs WHERE state IN ('queued','running')").fetchall():
+                j=json.loads(row[1]);j['state']='interrupted'
+                for item in j['targets']:
+                    if item['state'] in ('queued','running'):item.update(state='interrupted',message='服务重启，执行结果未确认')
+                self.save(db,j)
+        try:os.chmod(self.path,0o600)
+        except OSError:pass
+        threading.Thread(target=self.loop,daemon=True,name='terminal-jobs').start()
+    @contextlib.contextmanager
+    def db(self):
+        db=sqlite3.connect(self.path,timeout=15)
+        try:
+            with db:yield db
+        finally:db.close()
+    def save(self,db,j):db.execute('INSERT OR REPLACE INTO jobs VALUES(?,?,?,?)',(j['id'],j['owner'],j['state'],dump(j)))
+    def public(self,j):
+        return {**{k:v for k,v in j.items() if k not in ('owner','targets')},'targets':[{k:v for k,v in t.items() if k!='seal'} for t in j['targets']]}
+    def revoke(self,owner):
+        with self.lock:
+            for ident,value in list(self.owners.items()):
+                if value==owner:self.cancel[ident].set()
+    def config(self,ident):
+        if not isinstance(ident,str) or not re.fullmatch('[a-f0-9]{20}',ident):fail('主机标识无效')
+        with self.console.lock:cfg=servers.saved(self.console.data,ident)
+        if cfg.get('protocol')!='sftp' or not cfg.get('fingerprint'):fail('仅支持已验证 SSH 主机')
+        return cfg
+    def enqueue(self,owner,obj,valid):
+        ids=obj.get('hosts');command=obj.get('command');timeout=obj.get('timeout',60);workers=obj.get('workers',1)
+        if obj.get('confirm') is not True:fail('请核对命令及目标后确认')
+        if not isinstance(ids,list) or not 1<=len(ids)<=16 or any(not isinstance(x,str) for x in ids) or len(set(ids))!=len(ids):fail('请选择1至16个不同主机')
+        if not isinstance(command,str) or not command.strip() or len(command.encode())>16384 or '\x00' in command:fail('命令为空或过长')
+        if type(timeout) is not int or not 5<=timeout<=600 or type(workers) is not int or not 1<=workers<=4:fail('执行参数无效')
+        targets=[]
+        for ident in ids:
+            cfg=self.config(ident);targets.append(dict(profile_id=ident,label=cfg.get('label',ident),seal=config_seal(cfg),state='queued'))
+        j=dict(id=secrets.token_hex(16),owner=owner,command=command,timeout=timeout,workers=workers,state='queued',created=time.time(),targets=targets)
+        with self.lock,self.db() as db:
+            if db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]>=16:fail('批量任务队列已满')
+            self.save(db,j);self.cancel[j['id']]=threading.Event();self.owners[j['id']]=owner;self.valid[j['id']]=valid
+        self.wake.set();return self.public(j)
+    def loop(self):
+        while not self.console.stop.is_set():
+            try:
+                with self.lock,self.db() as db:
+                    row=db.execute("SELECT payload FROM jobs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
+                    j=json.loads(row[0]) if row else None
+                    if j:j['state']='running';self.save(db,j)
+                if not j:self.wake.wait(.5);self.wake.clear();continue
+                self.run(j)
+            except Exception as exc:core.LOG.warning('终端任务队列异常：%s',core.safe_error(exc));self.console.stop.wait(1)
+    def run(self,j):
+        ident=j['id'];cancel=self.cancel[ident];valid=self.valid[ident]
+        def stopped():return cancel.is_set() or self.console.stop.is_set() or not valid()
+        def update(t,**fields):
+            with self.lock,self.db() as db:t.update(fields);self.save(db,j)
+        def run_one(t):
+            if stopped():update(t,state='cancelled',message='执行前取消');return
+            start=time.monotonic();update(t,state='running')
+            out=bytearray();err=bytearray();truncated=False
+            try:
+                cfg=self.config(t['profile_id'])
+                if config_seal(cfg)!=t['seal']:fail('主机配置已变化，禁止执行')
+                cfg={**cfg,'timeout':min(cfg['timeout'],j['timeout'])}
+                with servers.Remote(cfg,self.console.data) as remote:
+                    if stopped():update(t,state='cancelled',message='执行前取消');return
+                    transport=remote.ssh.get_transport()
+                    ch=transport.open_session(timeout=min(cfg['timeout'],10))
+                    try:
+                        ch.settimeout(min(10,j['timeout']));ch.exec_command(j['command']);ch.shutdown_write()
+                        while True:
+                            for ready,recv,buf in ((ch.recv_ready,ch.recv,out),(ch.recv_stderr_ready,ch.recv_stderr,err)):
+                                if ready():
+                                    data=recv(32768);left=max(0,LIMIT-len(buf));buf.extend(data[:left]);truncated=truncated or len(data)>left
+                            if ch.exit_status_ready() and not ch.recv_ready() and not ch.recv_stderr_ready():
+                                code=ch.recv_exit_status()
+                                state='success' if code==0 else 'unknown' if code<0 else 'failed'
+                                update(t,state=state,exit_code=code,message='已返回退出状态' if code>=0 else '远程退出状态不明');break
+                            if stopped() or time.monotonic()-start>=j['timeout']:
+                                update(t,state='unknown',message='取消或超时，已关闭通道；远程进程可能仍在运行');break
+                            time.sleep(.05)
+                    finally:ch.close()
+            except Exception as exc:update(t,state='unknown',message=core.safe_error(exc))
+            finally:update(t,stdout=out.decode('utf-8','replace'),stderr=err.decode('utf-8','replace'),truncated=truncated,elapsed=round(time.monotonic()-start,3))
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=j['workers']) as pool:list(pool.map(run_one,j['targets']))
+        finally:
+            with self.lock,self.db() as db:
+                j['state']='success' if all(x['state']=='success' for x in j['targets']) else 'finished'
+                j['ended']=time.time();self.save(db,j);self.cancel.pop(ident,None);self.owners.pop(ident,None);self.valid.pop(ident,None)
+                db.execute("DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE state NOT IN ('queued','running') ORDER BY rowid DESC LIMIT -1 OFFSET 100)")
+    def library(self,obj):
+        action=obj['action']
+        with self.lock,self.db() as db:
+            row=db.execute('SELECT revision,payload FROM library WHERE id=1').fetchone()
+            revision=row[0] if row else '';commands=json.loads(row[1]) if row else []
+            if action=='commands_get':return {'revision':revision,'commands':commands,'builtins':BUILTINS}
+            if action=='commands_versions':return {'versions':[{'revision':r,'time':t} for r,t in db.execute('SELECT revision,time FROM versions ORDER BY time DESC LIMIT 20')]}
+            if action=='commands_version':
+                old=db.execute('SELECT payload FROM versions WHERE revision=?',(obj.get('revision'),)).fetchone()
+                if not old:fail('历史版本不存在')
+                return {'commands':json.loads(old[0])}
+            if action!='commands_save' or obj.get('confirm') is not True or obj.get('revision')!=revision:fail('命令库版本已变化或未确认')
+            items=obj.get('commands')
+            if not isinstance(items,list) or len(items)>5000 or len(dump(items).encode())>1024*1024:fail('命令库过大')
+            clean=[]
+            for item in items:
+                if not isinstance(item,dict):fail('命令格式无效')
+                entry={}
+                for k,limit in (('name',200),('command',16384),('group',100),('notes',1000),('tags',500)):
+                    value=item.get(k,'')
+                    if not isinstance(value,str) or len(value)>limit or '\x00' in value:fail('命令字段无效')
+                    entry[k]=value
+                if not entry['name'].strip() or not entry['command'].strip():fail('命令名称或内容为空')
+                clean.append(entry)
+            if row:db.execute('INSERT OR REPLACE INTO versions VALUES(?,?,?)',(revision,time.time(),row[1]))
+            rev=secrets.token_hex(16);db.execute('INSERT OR REPLACE INTO library VALUES(1,?,?)',(rev,dump(clean)))
+            db.execute('DELETE FROM versions WHERE revision IN (SELECT revision FROM versions ORDER BY time DESC LIMIT -1 OFFSET 20)')
+            return {'revision':rev,'commands':clean}
+    def handle(self,owner,obj,valid):
+        action=obj['action']
+        if action.startswith('commands_'):return self.library(obj)
+        if action=='batch_create':return self.enqueue(owner,obj,valid)
+        if action=='inspect_create':
+            command=INSPECT.get(obj.get('kind'))
+            if command is None:fail('未知巡检项目')
+            return self.enqueue(owner,{**obj,'command':command,'workers':1,'timeout':30},valid)
+        if action=='batch_list':
+            with self.lock,self.db() as db:
+                # Full output is read separately, avoiding enormous list responses.
+                rows=[]
+                for (raw,) in db.execute('SELECT payload FROM jobs WHERE owner=? ORDER BY rowid DESC LIMIT 50',(owner,)):
+                    j=self.public(json.loads(raw));j['targets']=[{k:v for k,v in t.items() if k not in ('stdout','stderr')} for t in j['targets']];rows.append(j)
+                return {'jobs':rows}
+        with self.lock,self.db() as db:
+            row=db.execute('SELECT payload FROM jobs WHERE id=? AND owner=?',(obj.get('id'),owner)).fetchone()
+            if not row:fail('批量任务不存在')
+            j=json.loads(row[0])
+            if action=='batch_detail':return self.public(j)
+            if action=='batch_cancel':
+                if j['id'] not in self.cancel:fail('任务已结束')
+                self.cancel[j['id']].set();return {'ok':True}
+            if action=='batch_retry':
+                if j['state'] not in ('finished','interrupted'):fail('任务尚未结束')
+                ident=obj.get('host')
+                target=next((t for t in j['targets'] if t['profile_id']==ident and t['state']!='success'),None)
+                if not target:fail('请选择未成功主机')
+                if obj.get('confirm') is not True:fail('请确认上次命令可能已执行')
+                return self.enqueue(owner,dict(hosts=[ident],command=j['command'],timeout=j['timeout'],workers=1,confirm=True),valid)
+            fail('未知终端任务')

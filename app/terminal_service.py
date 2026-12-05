@@ -5,6 +5,7 @@ import re
 import secrets
 import threading
 import time
+import terminal_jobs
 import main as core
 import server_storage as servers
 
@@ -37,37 +38,67 @@ class Terminals:
         self.lock=threading.RLock()
         self.sessions={}
         self.closed=False
+        self.jobs=terminal_jobs.Jobs(console)
         threading.Thread(target=self.reap,daemon=True).start()
 
     def reap(self):
-        while not self.console.stop.wait(5):
+        while not self.console.stop.wait(2):
             with self.lock:
-                for token,s in list(self.sessions.items()):
-                    if time.monotonic()-s['last']>90:
-                        self.close(token)
+                expired=[token for token,s in self.sessions.items() if time.monotonic()-s['last']>s['idle'] or not s['valid']()]
+            for token in expired:self.close(token)
         with self.lock:
-            self.closed=True
-            for token in list(self.sessions): self.close(token)
+            self.closed=True;tokens=list(self.sessions)
+        for token in tokens:self.close(token)
 
     def close(self,token):
-        with self.lock:
-            s=self.sessions.pop(token,None)
+        with self.lock:s=self.sessions.pop(token,None)
         if s:
-            with s['lock']:
-                s['closed']=True
-                try:
-                    if s.get('channel'):s['channel'].close()
-                finally:
-                    if s.get('remote'):s['remote'].__exit__()
+            s['closed']=True
+            # Close transport outside the session registry lock. A blocked SFTP
+            # request must not prevent other sessions from being created or read.
+            try:
+                if s.get('channel'):s['channel'].close()
+            finally:
+                if s.get('remote'):s['remote'].__exit__()
 
     def revoke(self,owner):
-        with self.lock:
-            for token,s in list(self.sessions.items()):
-                if s['owner']==owner:self.close(token)
+        with self.lock:tokens=[token for token,s in self.sessions.items() if s['owner']==owner]
+        for token in tokens:self.close(token)
+        self.jobs.revoke(owner)
+
+    def reader(self,token,s):
+        ch=s['channel']
+        try:
+            while not s['closed'] and not self.console.stop.is_set():
+                if ch.recv_ready():
+                    chunk=ch.recv(32768)
+                    if not chunk:break
+                    with s['buffer_lock']:
+                        s['buffer'].extend(chunk);s['end']+=len(chunk)
+                        excess=len(s['buffer'])-2*1024*1024
+                        if excess>0:del s['buffer'][:excess]
+                    continue
+                if ch.closed or ch.exit_status_ready():break
+                self.console.stop.wait(.035)
+        except Exception:
+            s['reason']='transport'
+        finally:s['ended']=True
+
+    def output(self,s,offset):
+        if type(offset) is not int or offset<0:raise core.SyncError('终端输出位置无效')
+        with s['buffer_lock']:
+            end=s['end'];start=end-len(s['buffer'])
+            if offset>end:raise core.SyncError('终端输出位置已失效')
+            gap=offset<start;offset=max(offset,start)
+            raw=bytes(s['buffer'][offset-start:offset-start+65536]);next_offset=offset+len(raw)
+        return {'data':base64.b64encode(raw).decode('ascii'),'offset':next_offset,'gap':gap,'closed':s['ended'] and next_offset==end,'reason':s.get('reason','ended'),'more':next_offset<end}
 
     def handle(self,owner,obj,valid):
         if not owner or not valid():raise core.SyncError('请重新登录')
         action=obj.get('action')
+        if isinstance(action,str) and action.startswith(('batch_','commands_','inspect_')):return self.jobs.handle(owner,obj,valid)
+        if action=='list':
+            with self.lock:return {'sessions':[{'id':k,'profile_id':s['profile_id'],'ended':s['ended'],'idle':s['idle']} for k,s in self.sessions.items() if s['owner']==owner and not s['closed'] and s.get('channel')]}
         if action=='open':
             ident=obj.get('profile_id')
             if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('无效主机')
@@ -75,8 +106,10 @@ class Terminals:
                 cfg=servers.saved(self.console.data,ident)
             if cfg.get('protocol')!='sftp' or not cfg.get('fingerprint'):raise core.SyncError('仅支持已验证主机指纹的 SFTP 连接，请先在 VPS 配置中测试')
             cols,rows=self.size(obj)
+            idle=obj.get('idle',600)
+            if type(idle) is not int or not 90<=idle<=3600:raise core.SyncError('后台保留时间必须为90至3600秒')
             token=secrets.token_urlsafe(32)
-            s={'owner':owner,'last':time.monotonic(),'lock':threading.RLock(),'closed':False,'remote':None,'channel':None}
+            s={'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
             with self.lock:
                 if self.closed or len(self.sessions)>=16 or sum(x['owner']==owner for x in self.sessions.values())>=8:raise core.SyncError('终端会话已达上限')
                 self.sessions[token]=s
@@ -85,14 +118,17 @@ class Terminals:
                     if s['closed']:raise core.SyncError('会话已关闭')
                     remote=servers.Remote(cfg,self.console.data)
                     remote.__enter__();s['remote']=remote
+                    if s['closed']:remote.__exit__();raise core.SyncError('会话已关闭')
                     try:home=remote.conn.normalize('.')
                     except Exception:home=None
                     ch=remote.ssh.invoke_shell(term='xterm-256color',width=cols,height=rows)
                     s['channel']=ch;ch.settimeout(2)
                     remote.ssh.get_transport().set_keepalive(15)
                     s['last']=time.monotonic()
-                    if not valid():raise core.SyncError('登录已失效')
-                return {'id':token,'root':cfg['root'],'home':home}
+                    if s['closed'] or not valid():remote.__exit__();raise core.SyncError('登录已失效或会话已关闭')
+                    s.update(root=cfg['root'],home=home)
+                    threading.Thread(target=self.reader,args=(token,s),daemon=True).start()
+                return {'id':token,'root':cfg['root'],'home':home,'offset':0,'idle':idle}
             except Exception:
                 self.close(token);raise
         token=obj.get('id')
@@ -103,6 +139,16 @@ class Terminals:
             s['last']=time.monotonic()
         if action=='close':
             self.close(token);return {'ok':True}
+        if action=='attach':
+            if s['ended'] or not s.get('channel'):raise core.SyncError('SSH 会话已结束，请新建连接')
+            # Same authenticated owner only. Start at oldest retained output.
+            with s['buffer_lock']:offset=s['end']-len(s['buffer'])
+            return {'id':token,'profile_id':s['profile_id'],'root':s['root'],'home':s['home'],'offset':offset,'idle':s['idle']}
+        if action=='poll':
+            legacy='offset' not in obj
+            result=self.output(s,obj.get('offset',s['legacy_offset']))
+            if legacy:s['legacy_offset']=result['offset']
+            return result
         with s['lock']:
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             ch=s['channel']
@@ -135,22 +181,16 @@ class Terminals:
                         return {'mode':value,'uid':info.st_uid,'gid':info.st_gid,'changed':changed,'skipped':skipped}
                     remote.conn.chmod(absolute,value);mode=stat.S_IMODE(remote.conn.lstat(absolute).st_mode)
                 return {'mode':mode,'uid':info.st_uid,'gid':info.st_gid}
+            if s['ended']:raise core.SyncError('SSH 会话已结束')
             if action=='resize':
                 cols,rows=self.size(obj);ch.resize_pty(width=cols,height=rows)
             elif action=='input':
                 value=obj.get('data')
                 if not isinstance(value,str) or len(value.encode('utf-8'))>16384:raise core.SyncError('终端输入过长')
+                # An exception may mean partially delivered input. Never replay.
                 ch.sendall(value.encode('utf-8'))
-            elif action!='poll':raise core.SyncError('未知终端操作')
-            if action!='poll':return {'ok':True}
-            output=bytearray()
-            while ch.recv_ready() and len(output)<65536:
-                chunk=ch.recv(min(16384,65536-len(output)))
-                if not chunk:break
-                output.extend(chunk)
-            ended=(ch.closed or ch.exit_status_ready()) and not ch.recv_ready()
-        if ended:self.close(token)
-        return {'data':base64.b64encode(output).decode('ascii'),'closed':ended}
+            else:raise core.SyncError('未知终端操作')
+            return {'ok':True}
 
     @staticmethod
     def size(obj):
