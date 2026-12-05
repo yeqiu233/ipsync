@@ -33,12 +33,12 @@ INSPECT={
 # Dashboard inspections run on the existing authenticated SSH transport.
 # Never accept a command, hostname or shell argument from the browser.
 OVERVIEW_INSPECT={
- 'docker':"docker ps -a",
+ 'docker':"docker ps -a --format '{{json .}}'",
  'ports':"if command -v ss >/dev/null 2>&1; then ss -lntup; else netstat -lntup; fi",
  'logs':"if command -v journalctl >/dev/null 2>&1; then journalctl -n 100 --no-pager; elif [ -r /var/log/syslog ]; then tail -n 100 /var/log/syslog; elif [ -r /var/log/messages ]; then tail -n 100 /var/log/messages; else printf '%s\\n' 'No readable system log available' >&2; exit 1; fi",
  'services':"if command -v systemctl >/dev/null 2>&1; then systemctl list-units --type=service --all --no-pager --plain; else service --status-all; fi",
  'processes':"ps -eo pid,ppid,user,pcpu,pmem,stat,comm --sort=-pcpu",
- 'network':"ip -brief address && ip route && ss -tunap"
+ 'network':"printf '%s\\n' '@@ADDRESS'; ip -brief address && printf '%s\\n' '@@ROUTE' && ip route && printf '%s\\n' '@@SOCKET' && ss -tunap"
 }
 BUILTINS=[
  {'name':'系统负载','command':'uptime','group':'Linux'},

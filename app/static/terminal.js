@@ -339,30 +339,102 @@ async function sharedCommands(){
 // Direct, read-only inspection of the dashboard's captured SSH session.
 async function overviewInspect(s,kind,label){
  if(!s?.connected)throw Error('SSH 已断开，请重新连接');
- const {d,body,footer}=editorModal(label,s.host.label+' · 当前 SSH 会话 · 只读巡检',false,'terminalTextDialog overviewInspectDialog');
- const state=el('p','正在读取…','rmStatus'),output=el('pre',undefined,'overviewInspectOutput'),error=el('pre',undefined,'overviewInspectError');
- state.setAttribute('role','status');output.hidden=true;error.hidden=true;body.append(state,output,error);
- let controller=null;
+ const {d,body,footer}=editorModal(label,s.host.label+' · 只读巡检',false,'terminalTextDialog overviewInspectDialog');
+ d.setAttribute('aria-label',label+' · '+s.host.label);d.dataset.inspectKind=kind;
+ const header=el('div',undefined,'oiHeader'),identity=el('div',undefined,'oiIdentity'),title=el('h3',label),state=el('span','正在读取…','rmStatus');
+ identity.append(title,el('small',s.host.label+' · 只读巡检','muted'));state.setAttribute('role','status');
+ const search=el('input');search.type='search';search.placeholder='搜索当前结果…';search.setAttribute('aria-label','搜索巡检结果');search.autocomplete='off';
+ const toolbar=el('div',undefined,'oiToolbar'),count=el('span','等待数据','muted oiCount'),view=el('section',undefined,'oiView'),content=el('div',undefined,'oiContent');
+ const output=el('pre',undefined,'overviewInspectOutput'),error=el('pre',undefined,'overviewInspectError');
+ const empty=el('div','正在读取服务器数据…','oiEmpty');output.hidden=true;error.hidden=true;
+ let controller=null,last=null,raw=false,model=null;
+ const rawButton=button('原始输出',()=>{raw=!raw;rawButton.textContent=raw?'表格视图':'原始输出';draw();},'secondary');
+ const refreshButton=button('刷新',refresh,'secondary');rawButton.disabled=true;search.disabled=true;
+ header.append(identity,state,refreshButton);toolbar.append(search,count,rawButton);
+ view.append(content,output);body.append(header,toolbar,error,view);content.append(empty);
+ function draw(){
+  if(!last)return;
+  const q=search.value.trim().toLocaleLowerCase(),filter=x=>x.toLocaleLowerCase().includes(q);
+  content.replaceChildren();output.hidden=!raw&&!model;content.hidden=raw||!model;
+  output.textContent=(raw?last.stdout:!model?last.stdout.split(/\r?\n/).filter(filter).join('\n'):'')||(last.exit_code===0?'没有返回记录':'没有标准输出');
+  if(raw){count.textContent='原始输出';return;}
+  if(!model){count.textContent='文本视图';return;}
+  let visible=0,total=0;
+  for(const section of model){
+   total+=section.rows.length;
+   const rows=section.rows.filter(row=>filter(row.join(' ')));visible+=rows.length;
+   const panel=el('section',undefined,'oiSection');
+   if(section.title)panel.append(el('h4',section.title,'oiSectionTitle'));
+   if(!rows.length){panel.append(el('div',q?'没有匹配记录':'没有返回记录','oiEmpty'));content.append(panel);continue;}
+   const table=el('table',undefined,'oiTable'),thead=el('thead'),tr=el('tr'),tbody=el('tbody');
+   for(const name of section.columns){const th=el('th',name);th.scope='col';tr.append(th);}thead.append(tr);
+   for(const row of rows){const r=el('tr');row.forEach((value,index)=>{const td=el('td');td.title=value;const tone=section.status===index?overviewTone(kind,value):'';if(tone){const badge=el('span',value,'oiBadge');badge.dataset.tone=tone;td.append(badge);}else td.textContent=value||'—';r.append(td);});tbody.append(r);}
+   table.append(thead,tbody);panel.append(table);content.append(panel);
+  }
+  count.textContent=(q?visible+' / ':'')+total+' 条记录'+(last.truncated?' · 已截断':'');
+ }
+ search.addEventListener('input',draw);
  async function refresh(){
   if(controller||!d.open)return;
-  if(!s.connected){state.dataset.state='error';state.textContent='SSH 已断开，请重新连接';return;}
+  if(!s.connected){state.dataset.state='error';state.textContent='SSH 已断开'+(last?' · 保留上次结果':'');return;}
   controller=new AbortController();const current=controller,timer=setTimeout(()=>current.abort(),25000);
-  refreshButton.disabled=true;state.dataset.state='';state.textContent='正在读取 '+label+'…';output.hidden=true;error.hidden=true;
+  refreshButton.disabled=true;state.dataset.state='';state.textContent='正在读取…';
   try{
    const r=await call('overview_inspect',{id:s.id,kind},current.signal);
    if(!d.open||controller!==current)return;
-   if(r.kind!==kind||!Number.isInteger(r.exit_code))throw Error('巡检响应无效，请检查后端版本');
+   if(r.kind!==kind||!Number.isInteger(r.exit_code)||typeof r.stdout!=='string')throw Error('巡检响应无效，请检查后端版本');
    const ok=r.exit_code===0;
-   state.dataset.state=ok?'live':'error';state.textContent=(ok?'读取成功':'读取失败 · 退出码 '+(r.exit_code<0?'未知':r.exit_code))+' · '+new Date().toLocaleTimeString()+(r.truncated?' · 输出已截断':'');
-   output.textContent=r.stdout||(ok?'没有返回记录':'没有标准输出');output.hidden=false;
+   state.dataset.state=ok?'live':'error';state.textContent=(ok?'读取成功':'读取失败 · 退出码 '+(r.exit_code<0?'未知':r.exit_code))+' · '+new Date().toLocaleTimeString()+(r.truncated?' · 已截断':'');
+   last=r;model=ok?overviewRows(kind,r.stdout):null;raw=false;rawButton.textContent='原始输出';rawButton.disabled=!model;search.disabled=false;
    error.textContent=r.stderr||(!ok?'请检查服务器命令是否可用及当前账号权限。':'');error.hidden=!error.textContent;
-  }catch(e){if(d.open){state.dataset.state='error';state.textContent='读取失败 · '+(e.name==='AbortError'?'请求超时':e.message);}}
+   draw();
+  }catch(e){if(d.open){state.dataset.state='error';state.textContent='读取失败 · '+(e.name==='AbortError'?'请求超时':e.message)+(last?' · 保留上次结果':'');if(!last){content.replaceChildren(el('div','未获得服务器数据，请刷新重试。','oiEmpty'));}}}
   finally{clearTimeout(timer);if(controller===current){controller=null;refreshButton.disabled=false;}}
  }
- const refreshButton=button('刷新',refresh,'secondary');
- footer.append(refreshButton,button('关闭',()=>d.close(),'primary'));
- d.addEventListener('close',()=>controller?.abort(),{once:true});
- await refresh();
+ footer.append(el('span','当前主机 · 只读结果','muted'),button('关闭',()=>d.close(),'primary'));
+ d.addEventListener('close',()=>controller?.abort(),{once:true});await refresh();
+}
+function overviewTone(kind,value){
+ const v=value.toLowerCase();
+ if(kind==='docker'){if(/^up\b/.test(v))return 'good';if(/^(exited|dead)\b/.test(v))return 'bad';if(/^(restarting|paused|created)\b/.test(v))return 'warn';}
+ if(kind==='services'){if(v==='active'||v==='+')return 'good';if(v==='failed')return 'bad';if(v==='inactive'||v==='-'||v==='activating'||v==='deactivating'||v==='?')return 'warn';}
+ if(kind==='ports'&&/^(listen|unconn)$/.test(v))return 'good';
+ if(kind==='network'&&/^(estab|established|up)$/.test(v))return 'good';
+ return '';
+}
+// Preserve the original output on unknown formats. Never infer a row from
+// incomplete columns; a raw view remains available for every parsed result.
+function overviewRows(kind,raw){
+ const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const section=(columns,rows,status=-1,title='')=>({columns,rows,status,title});
+ if(!lines.length)return [section(['记录'],[])];
+ if(kind==='docker'){
+  try{const rows=lines.map(line=>{const x=JSON.parse(line);if(!x||typeof x.ID!=='string'||typeof x.Names!=='string'||typeof x.Status!=='string'||typeof x.Image!=='string')throw Error('unknown docker format');return [x.Names,x.Image,x.Status,String(x.Ports||''),x.ID,String(x.CreatedAt||'')];});return [section(['容器名称','镜像','运行状态','端口映射','容器 ID','创建时间'],rows,2)];}catch(_){return null;}
+ }
+ if(kind==='processes'){
+  if(!/^PID\s+PPID\s+USER\s+%CPU\s+%MEM\s+STAT\s+COMMAND$/i.test(lines[0]))return null;
+  const rows=[];for(const line of lines.slice(1)){const m=line.match(/^(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\S+)\s+(.+)$/);if(!m)return null;rows.push([m[7],m[1],m[2],m[3],m[4],m[5],m[6]]);}return [section(['进程','PID','父 PID','用户','CPU %','内存 %','状态'],rows)];
+ }
+ if(kind==='services'){
+  if(lines.every(line=>/^\[\s*[+?\-]\s*\]\s+.+$/.test(line))){return [section(['服务','状态'],lines.map(line=>{const m=line.match(/^\[\s*([+?\-])\s*\]\s+(.+)$/);return [m[2],m[1]];}),1)];}
+  if(!/^UNIT\s+LOAD\s+ACTIVE\s+SUB\s+DESCRIPTION$/i.test(lines[0]))return null;
+  const rows=[];for(const line of lines.slice(1)){const m=line.match(/^(\S+\.service)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);if(m){rows.push(m.slice(1).map(x=>x||''));continue;}if(/^\d+ loaded units listed\.$/.test(line)||/^(LOAD|ACTIVE|SUB)\s*=/.test(line)||/^To show all installed unit files/.test(line))continue;return null;}
+  return [section(['服务名称','加载','运行状态','子状态','描述'],rows,2)];
+ }
+ if(kind==='ports'){
+  if(/^Netid\s+State\s+Recv-Q\s+Send-Q\s+Local Address:Port\s+Peer Address:Port/i.test(lines[0])){
+   const rows=[];for(const line of lines.slice(1)){const m=line.match(/^(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);if(!m)return null;rows.push([m[1],m[2],m[5],m[6],m[7]||'',m[3],m[4]]);}return [section(['协议','状态','本地地址','远端地址','进程','接收队列','发送队列'],rows,1)];
+  }
+  const h=lines.findIndex(line=>/^Proto\s+Recv-Q\s+Send-Q\s+Local Address\s+Foreign Address/.test(line));if(h<0)return null;
+  const rows=[];for(const line of lines.slice(h+1)){const m=line.match(/^(\S+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s*(.*)$/);if(!m)return null;const rest=m[6].trim().split(/\s+/);rows.push([m[1],rest.length>1?rest.shift():'',m[4],m[5],rest.join(' '),m[2],m[3]]);}return [section(['协议','状态','本地地址','远端地址','进程','接收队列','发送队列'],rows,1)];
+ }
+ if(kind==='logs')return [section(['序号','日志内容'],lines.map((line,index)=>[String(index+1),line]))];
+ if(kind==='network'){
+  const groups=[],labels={'@@ADDRESS':'网络接口','@@ROUTE':'路由表','@@SOCKET':'网络连接'};let group=null;
+  for(const line of lines){if(labels[line]){group=section(['记录'],[],-1,labels[line]);groups.push(group);}else if(group)group.rows.push([line]);else return null;}
+  return groups.length===3?groups:null;
+ }
+ return null;
 }
 // Resource dashboard uses measured samples only; gaps never become synthetic zeroes.
 function resourceSample(x,previous){
@@ -393,7 +465,7 @@ async function resourceMonitor(){
  const glyphs={cpu:'M8 4v4m8-4v4M8 16v4m8-4v4M4 8h4m-4 8h4m8-8h4m-4 8h4M8 8h8v8H8z',memory:'M3 7h18v10H3zM7 10v4m4-4v4m4-4v4m4-4v4',disk:'M4 5h16l2 10H2zM2 15v4h20v-4M17 17h1',network:'M4 9l4-4 4 4M8 5v14M12 15l4 4 4-4M16 19V5',load:'M3 17l5-7 4 4 5-9 4 4',uptime:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v5l3 2'};
  function icon(kind){const x=svg('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.65,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});x.append(svg('path',{d:glyphs[kind]}));return x;}
  const dash=el('div',undefined,'rmDashboard'),top=el('div',undefined,'rmTop'),identity=el('div'),status=el('span','正在连接采集…','rmStatus');
- status.setAttribute('role','status');identity.append(el('div','SYSTEM / LIVE MONITOR','rmEyebrow'),el('strong',s.host.label,'rmHost'));top.append(identity,status);
+ status.setAttribute('role','status');identity.append(el('strong',s.host.label,'rmHost'));top.append(identity);
  const kpis=el('div',undefined,'rmKpis'),cards={};
  for(const [kind,name,ring] of [['cpu','CPU 使用率',true],['memory','内存使用率',true],['disk','磁盘容量',true],['network','网络实时速度',false],['load','系统负载',false],['uptime','运行时间',false]]){
   const card=el('section',undefined,'rmCard rmKpi');card.dataset.kind=kind;const copy=el('div'),title=el('div',undefined,'rmKpiName'),value=el('strong','—','rmKpiValue'),detail=el('div','等待采样','rmKpiDetail');title.append(icon(kind),el('span',name));copy.append(title,value,detail);card.append(copy);let arc;

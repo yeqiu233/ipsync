@@ -16,7 +16,7 @@ function editorModal(title,subtitle,keep,extra){
  head.append(el('h2',title),el('p',subtitle));d.append(head,body,footer);document.body.append(d);d.showModal();return {d,body,footer};
 }
 let samples=0,inspections=[],inspectFail=false;
-async function call(action,extra){if(action==='overview_inspect'){inspections.push(extra);return {kind:extra.kind,exit_code:inspectFail?127:0,stdout:inspectFail?'':'actual '+extra.kind,stderr:inspectFail?'command not found':'',truncated:false};}if(action!=='metrics')throw Error('unexpected request');samples++;return {time:samples*5,cpu_total:samples*100,cpu_idle:samples*70,memory_total:1073741824,memory_available:536870912,swap_total:0,swap_free:0,network:{eth0:[samples*5000,samples*10000]},disks:[{mount:'/',filesystem:'/dev/test',used:536870912,total:1073741824,available:536870912}],system:'Linux test',cpu_model:'Test CPU',load:[.1,.2,.3],uptime:86400,processes:[{name:'python',pid:42,cpu:3.0,memory:1.0}]};}
+async function call(action,extra){if(action==='overview_inspect'){inspections.push(extra);return {kind:extra.kind,exit_code:inspectFail?127:0,stdout:inspectFail?'':extra.kind==='docker'?JSON.stringify({ID:'abc',Names:'nginx',Image:'nginx:latest',Status:'Up 3 days',Ports:'80/tcp',CreatedAt:'2026-12-01'}):extra.kind==='processes'?'PID PPID USER %CPU %MEM STAT COMMAND\n42 1 root 3.0 1.0 S python':extra.kind==='logs'?'Dec 05 host test log\nDec 05 host other line':'actual '+extra.kind,stderr:inspectFail?'command not found':'',truncated:false};}if(action!=='metrics')throw Error('unexpected request');samples++;return {time:samples*5,cpu_total:samples*100,cpu_idle:samples*70,memory_total:1073741824,memory_available:536870912,swap_total:0,swap_free:0,network:{eth0:[samples*5000,samples*10000]},disks:[{mount:'/',filesystem:'/dev/test',used:536870912,total:1073741824,available:536870912}],system:'Linux test',cpu_model:'Test CPU',load:[.1,.2,.3],uptime:86400,processes:[{name:'python',pid:42,cpu:3.0,memory:1.0}]};}
 function batchDialog(){throw Error('dashboard must not open batch jobs');}
 """
 with sync_playwright() as p:
@@ -30,6 +30,10 @@ with sync_playwright() as p:
     assert page.locator('.rmChart').count()==3
     assert page.locator('.rmMain > .rmCard').count()==7
     assert page.locator('.rmQuickTile').count()==6
+    assert page.locator('.rmEyebrow').count()==0
+    for selector in ('.rmDashboard','.rmKpis','.rmMain','.rmTop','.rmActions'):
+        assert page.locator(selector).evaluate("e=>getComputedStyle(e).gap")=='4px'
+    assert page.locator('.resourceMonitorDialog .externalEditorBody').evaluate("e=>getComputedStyle(e).padding")=='4px'
     assert page.locator('.rmMain [data-area=cpu]').bounding_box()['y']==page.locator('.rmMain [data-area=network]').bounding_box()['y']
     assert page.locator('.rmKpi[data-kind=cpu] .rmKpiValue').inner_text()=='—'
     assert page.locator('.rmKpi[data-kind=memory] .rmKpiValue').inner_text()=='50.0%'
@@ -41,7 +45,21 @@ with sync_playwright() as p:
     for label,kind in [('Docker 容器','docker'),('监听端口','ports'),('系统日志','logs'),('系统服务','services'),('进程查询','processes'),('网络连接','network')]:
         page.locator('.rmQuickTile').filter(has_text=label).click()
         detail=page.locator('.overviewInspectDialog[open]')
-        assert detail.locator('.overviewInspectOutput').inner_text()=='actual '+kind
+        assert detail.locator('.oiIdentity h3').inner_text()==label
+        if kind in ('docker','processes','logs'):
+            assert detail.locator('.oiTable').count()==1
+            assert detail.locator('.oiTable tbody tr').count()==(2 if kind=='logs' else 1)
+            if kind=='docker':
+                assert detail.locator('.oiBadge').inner_text()=='Up 3 days'
+                detail.get_by_role('searchbox').fill('not-found')
+                assert detail.locator('.oiTable tbody tr').count()==0
+                detail.get_by_role('searchbox').fill('')
+                detail.get_by_role('button',name='原始输出',exact=True).click()
+                assert 'nginx' in detail.locator('.overviewInspectOutput').inner_text()
+                detail.get_by_role('button',name='表格视图',exact=True).click()
+        else:
+            assert detail.locator('.overviewInspectOutput').inner_text()=='actual '+kind
+        assert detail.locator('.oiView').evaluate('e=>e.clientHeight')>100
         assert page.evaluate('inspections.at(-1)')=={'id':'ssh','kind':kind}
         detail.get_by_role('button',name='刷新',exact=True).click()
         assert page.evaluate('inspections.at(-1).kind')==kind

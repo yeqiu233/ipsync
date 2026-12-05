@@ -3355,20 +3355,20 @@ dialog.resourceMonitorDialog[open]:not(.dialogSized){--system-window-width:var(-
 dialog.resourceMonitorDialog[open].rmExpanded{width:calc(100vw - 12px)!important;height:calc(100dvh - 12px)!important;max-width:calc(100vw - 12px)!important;max-height:calc(100dvh - 12px)!important;left:6px!important;top:6px!important;margin:0!important}
 dialog.resourceMonitorDialog .externalEditorHead{padding:14px 20px;flex:none;background:var(--surface);border-bottom:1px solid var(--line)}
 dialog.resourceMonitorDialog .externalEditorHead h2{font-size:1.35rem;letter-spacing:.01em}
-dialog.resourceMonitorDialog .externalEditorBody{display:block;flex:1 1 0;min-height:0;min-width:0;overflow:auto;padding:16px;container-type:inline-size;overscroll-behavior:contain}
+dialog.resourceMonitorDialog .externalEditorBody{display:block;flex:1 1 0;min-height:0;min-width:0;overflow:auto;padding:4px;container-type:inline-size;overscroll-behavior:contain}
 dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surface);border-top:1px solid var(--line);padding:9px 16px}
-.rmDashboard{display:grid;gap:14px;min-width:0;font-variant-numeric:tabular-nums}
-.rmTop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
-.rmTop>div{min-width:0}.rmEyebrow{color:var(--accent);font-weight:650;font-size:.76rem;letter-spacing:.1em}
-.rmHost{display:block;font-size:1.4rem;font-weight:700;overflow-wrap:anywhere}
+.rmDashboard{display:grid;gap:4px;min-width:0;font-variant-numeric:tabular-nums}
+.rmTop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}
+.rmTop>div{min-width:0}
+.rmHost{display:block;font-size:1.12rem;font-weight:700;overflow-wrap:anywhere}
 .rmStatus{display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--surface);border-radius:100px;padding:5px 11px;font-size:.8rem;color:var(--muted)}
 .rmStatus::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted)}
 .rmStatus[data-state=live]::before{background:var(--good);box-shadow:0 0 9px var(--good)}
 .rmStatus[data-state=error]::before{background:var(--bad)}
 .rmStatus[data-state=paused]::before{background:var(--warn)}
-.rmKpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
-.rmCard{min-width:0;border:1px solid var(--line);background-color:var(--surface);background-image:var(--theme-card,none);border-radius:13px;box-shadow:var(--shadow);padding:14px}
-.rmKpi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;min-height:106px;--rm-tone:var(--accent)}
+.rmKpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.rmCard{min-width:0;border:1px solid var(--line);background-color:var(--surface);background-image:var(--theme-card,none);border-radius:13px;box-shadow:var(--shadow);padding:10px}
+.rmKpi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center;min-height:88px;--rm-tone:var(--accent)}
 .rmKpi[data-kind=cpu]{--rm-tone:var(--rm-cpu)}.rmKpi[data-kind=memory]{--rm-tone:var(--rm-memory)}.rmKpi[data-kind=network]{--rm-tone:var(--rm-rx)}
 .rmKpiName{color:var(--muted);font-weight:600;font-size:.83rem;display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
 .rmKpiName svg{width:17px;height:17px;flex:none;color:var(--rm-tone)}
@@ -3376,10 +3376,10 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 .rmKpi[data-kind=network] .rmKpiValue{font-size:1.1rem;letter-spacing:-.02em}
 .rmKpiDetail{font-size:.74rem;color:var(--muted);overflow-wrap:anywhere}
 .rmRing{width:48px;height:48px;flex:none}.rmRing circle{fill:none;stroke-width:6}.rmRingTrack{stroke:var(--line)}.rmRingValue{stroke:var(--rm-tone);stroke-linecap:round;transform:rotate(-90deg);transform-origin:30px 30px;transition:stroke-dasharray .25s}
-.rmMain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,.95fr);grid-template-areas:"cpu memory network system" "disk process process quick";gap:12px;align-items:stretch}
+.rmMain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,.95fr);grid-template-areas:"cpu memory network system" "disk process process quick";gap:4px;align-items:stretch}
 .rmMain>[data-area=cpu]{grid-area:cpu}.rmMain>[data-area=memory]{grid-area:memory}.rmMain>[data-area=network]{grid-area:network}.rmMain>[data-area=system]{grid-area:system}.rmMain>[data-area=disk]{grid-area:disk}.rmMain>[data-area=process]{grid-area:process}.rmMain>[data-area=quick]{grid-area:quick}
 .rmMain>.rmCard{display:flex;flex-direction:column;min-width:0}
-.rmActions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap;min-width:0}.rmActions button{min-height:32px;padding:5px 10px;white-space:nowrap}
+.rmActions{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:wrap;min-width:0}.rmActions button{min-height:28px;padding:3px 8px;white-space:nowrap}
 .rmActions .rmStatus{flex:0 1 auto}
 .rmKpi[data-kind=disk]{--rm-tone:var(--rm-rx)}
 .rmKpi[data-kind=uptime] .rmKpiValue,.rmKpi[data-kind=network] .rmKpiValue{font-size:clamp(1rem,1.4vw,1.3rem)}
@@ -3388,7 +3388,7 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 .rmCard[data-area=system] .rmSystem>div{display:grid;grid-template-columns:minmax(70px,.8fr) minmax(0,1.2fr);align-items:baseline;gap:8px;padding-bottom:7px}
 .rmCard[data-area=system] .rmSystem dt{margin:0}
 .rmCard[data-area=system] .rmSystem dd{font-size:.8rem}
-.rmCard[data-area=quick] .rmQuick{grid-template-columns:minmax(0,1fr);gap:6px}
+.rmCard[data-area=quick] .rmQuick{grid-template-columns:minmax(0,1fr);gap:4px}
 .rmQuickTile{display:flex;justify-content:space-between;align-items:center;text-align:left;padding:7px 10px;gap:8px}
 .rmQuickCopy{display:grid;gap:2px;min-width:0}.rmQuickCopy strong{font-size:.83rem}.rmQuickCopy small{font-size:.72rem;color:var(--muted)}.rmQuickArrow{font-size:1.25rem;color:var(--accent)}
 :root[data-theme=dark][data-palette="deep-space"] .rmCard{border-color:#41486a;background-image:linear-gradient(145deg,#252a48,#171e34 65%,#211d38);box-shadow:0 5px 16px #080b1730}
@@ -3396,13 +3396,13 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 :root[data-theme=dark][data-palette="deep-space"] .rmGridLine{stroke:#38415e}
 :root[data-theme=dark][data-palette="deep-space"] .rmFill[data-level=normal]{background:linear-gradient(90deg,#1ebd8c,#4ce4c8)}
 
-.rmCardHead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}
+.rmCardHead{display:flex;justify-content:space-between;align-items:flex-start;gap:4px;margin-bottom:4px}
 .rmCardHead h3{font-size:1rem;font-weight:650;margin:0}.rmCardHead small{color:var(--muted);font-size:.74rem}
 .rmLegend{display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;font-size:.76rem;color:var(--muted)}
 .rmLegend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.rmLegend i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--rm-series)}
 .rmChart{display:block;width:100%;height:auto;aspect-ratio:320/190;min-height:145px;max-height:245px;overflow:visible;color:var(--muted);margin:auto 0}
 .rmChart text{fill:var(--muted);font-size:10px;font-family:inherit}.rmChart .rmGridLine{stroke:var(--line);stroke-dasharray:3 5;stroke-width:1}
-.rmDiskList{display:grid;gap:14px;max-height:330px;overflow:auto;padding-right:3px}
+.rmDiskList{display:grid;gap:8px;max-height:330px;overflow:auto;padding-right:3px}
 .rmDiskHead{display:flex;justify-content:space-between;gap:6px;align-items:center}.rmDiskHead strong{font-size:.88rem;overflow-wrap:anywhere}
 .rmDiskPercent{font-weight:650;white-space:nowrap;font-size:.88rem}
 .rmTrack{height:7px;background:var(--line);border-radius:20px;overflow:hidden;margin:6px 0}.rmFill{height:100%;background:linear-gradient(90deg,var(--rm-cpu),var(--rm-memory));border-radius:20px}
@@ -3413,16 +3413,68 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 .rmQuick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.rmQuick button{min-width:0;white-space:normal;min-height:36px}
 .rmNotice{font-size:.77rem;color:var(--muted);line-height:1.5;margin:0}
 @container(max-width:1150px){.rmKpis{grid-template-columns:repeat(3,minmax(0,1fr))}.rmMain{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"cpu memory" "network system" "disk quick" "process process"}}
-@container(max-width:750px){.rmMain{grid-template-columns:minmax(0,1fr);grid-template-areas:"cpu" "memory" "network" "system" "disk" "process" "quick"}.rmKpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rmCard{padding:12px}.rmChart{max-height:220px}.rmActions{justify-content:flex-start}.rmCard[data-area=quick] .rmQuick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container(max-width:750px){.rmMain{grid-template-columns:minmax(0,1fr);grid-template-areas:"cpu" "memory" "network" "system" "disk" "process" "quick"}.rmKpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rmCard{padding:8px}.rmChart{max-height:220px}.rmActions{justify-content:flex-start}.rmCard[data-area=quick] .rmQuick{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container(max-width:350px){.rmKpis{grid-template-columns:minmax(0,1fr)}.rmRing{width:42px;height:42px}}
-@media(max-width:680px){dialog.resourceMonitorDialog .externalEditorBody{padding:9px}.rmDashboard{gap:9px}.rmCardHead{flex-wrap:wrap}.rmLegend{justify-content:flex-start}}
+@media(max-width:680px){dialog.resourceMonitorDialog .externalEditorBody{padding:4px}.rmDashboard{gap:4px}.rmCardHead{flex-wrap:wrap}.rmLegend{justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){.rmRingValue{transition:none}}
 
 :root[data-palette]:not([data-palette=classic]) dialog.resourceMonitorDialog{background-color:var(--bg);background-image:var(--theme-wall)}
 .rmStatus{max-width:100%;overflow-wrap:anywhere}.rmStatus::before{flex:none}
 
-/* Current-host read-only inspection results: preserve terminal columns and theme. */
-dialog.overviewInspectDialog .externalEditorBody{min-width:0;overflow:auto;display:flex;flex-direction:column;gap:10px}
-.overviewInspectOutput,.overviewInspectError{margin:0;max-width:100%;min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font:calc(13px * var(--system-font-scale,1))/1.55 ui-monospace,Consolas,monospace;white-space:pre;overflow:auto;user-select:text;-webkit-user-select:text;flex-shrink:0;max-height:50dvh}
-.overviewInspectError{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);max-height:25dvh}
-.overviewInspectDialog .rmStatus[data-state=error]{color:var(--danger,#d45a69)}
+
+/* Compact resource monitor: page-level gaps are exactly 4 CSS pixels. */
+dialog.resourceMonitorDialog[open]>.externalEditorBody,
+dialog.windowedDialog.resourceMonitorDialog[open]>.externalEditorBody{padding:4px!important;gap:4px!important}
+dialog.resourceMonitorDialog .rmDashboard,dialog.resourceMonitorDialog .rmKpis,dialog.resourceMonitorDialog .rmMain,dialog.resourceMonitorDialog .rmTop,dialog.resourceMonitorDialog .rmActions{gap:4px}
+dialog.resourceMonitorDialog .rmTop{min-height:30px;padding:0 4px}
+dialog.resourceMonitorDialog .rmStatus{padding:3px 8px}
+dialog.resourceMonitorDialog .rmKpiValue{margin:4px 0 2px}
+dialog.resourceMonitorDialog .rmQuickTile{padding:5px 8px;min-height:32px}
+dialog.resourceMonitorDialog .rmChart{max-height:220px}
+dialog.resourceMonitorDialog .externalEditorFoot{padding:4px 8px}
+dialog.resourceMonitorDialog:not(.windowedDialog)>.externalEditorHead{display:none}
+
+/* Current-host inspection: one compact header, search, table and fixed footer.
+   The result pane flexes to fill the actual resizable window. */
+dialog.overviewInspectDialog{
+ --dialog-default-width:min(1100px,calc(100vw - 16px));--dialog-default-height:min(740px,calc(100dvh - 16px));
+ --dialog-default-max-width:calc(100vw - 16px);--dialog-default-max-height:calc(100dvh - 16px);
+ width:var(--dialog-default-width);height:var(--dialog-default-height);max-width:var(--dialog-default-max-width);max-height:var(--dialog-default-max-height);
+ background-color:var(--bg);background-image:var(--theme-wall,none)
+}
+dialog.windowedDialog.overviewInspectDialog[open]:not(.dialogSized){--system-window-width:var(--dialog-default-width);--system-window-height:var(--dialog-default-height)}
+dialog.overviewInspectDialog:not(.windowedDialog)>.externalEditorHead{display:none}
+dialog.overviewInspectDialog[open]>.externalEditorBody,dialog.windowedDialog.overviewInspectDialog[open]>.externalEditorBody{
+ flex:1 1 0;min-height:0;min-width:0;display:flex;flex-direction:column;gap:4px!important;padding:4px!important;overflow:hidden!important
+}
+.oiHeader,.oiToolbar{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;padding:6px 8px;background:var(--surface);border:1px solid var(--line);border-radius:9px;flex:none}
+.oiIdentity{flex:1 1 150px;min-width:0}
+.oiIdentity h3{margin:0;font-size:1.05rem;font-weight:700;overflow-wrap:anywhere}
+.oiIdentity small{font-size:.78rem;overflow-wrap:anywhere}
+.oiHeader .rmStatus{margin:0;max-width:100%;padding:3px 8px;overflow-wrap:anywhere}
+.oiHeader button,.oiToolbar button{min-height:30px;padding:4px 9px}
+.oiToolbar input{flex:1 1 150px;min-width:0;width:auto;min-height:30px}
+.oiCount{font-size:.8rem;white-space:nowrap;padding:0 4px}
+.oiView{flex:1 1 0;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.oiContent{min-width:0;min-height:100%;display:flex;flex-direction:column;gap:4px}
+.oiSection{min-width:0;flex:none}
+.oiSectionTitle{position:sticky;left:0;margin:0;padding:7px 10px;font-size:.85rem;color:var(--muted);background:var(--surface2);border-bottom:1px solid var(--line)}
+.oiTable{width:100%;border-collapse:separate;border-spacing:0;table-layout:auto;font-size:.83rem;font-variant-numeric:tabular-nums}
+.oiTable th,.oiTable td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle;overflow-wrap:anywhere}
+.oiTable th{position:sticky;top:0;z-index:1;background:var(--surface2);color:var(--muted);font-weight:650;white-space:nowrap}
+.oiTable td{min-width:54px;max-width:320px;line-height:1.45;user-select:text}
+.oiTable tbody tr:nth-child(even){background:color-mix(in srgb,var(--surface2) 40%,transparent)}
+.oiTable tbody tr:hover{background:var(--surface2)}
+.oiBadge{display:inline-block;padding:2px 6px;border-radius:6px;font-size:.77rem;font-weight:600;border:1px solid currentColor}
+.oiBadge[data-tone=good]{color:var(--good)}.oiBadge[data-tone=warn]{color:var(--warn)}.oiBadge[data-tone=bad]{color:var(--bad)}
+.oiEmpty{padding:20px 10px;text-align:center;color:var(--muted)}
+.overviewInspectOutput,.overviewInspectError{margin:0;max-width:100%;min-width:0;padding:8px 10px;font:calc(12px * var(--system-font-scale,1))/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.overviewInspectOutput{border:0;max-height:none;min-height:100%;background:transparent;overflow:visible}
+.overviewInspectError{flex:none;max-height:20dvh;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted)}
+.overviewInspectDialog .rmStatus[data-state=error]{color:var(--bad)}
+dialog.overviewInspectDialog .externalEditorFoot{flex:none;padding:4px 8px;gap:4px}
+dialog.overviewInspectDialog .externalEditorFoot>span{margin-right:auto;font-size:.78rem}
+dialog.overviewInspectDialog [hidden]{display:none!important}
+dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:last-child,dialog.overviewInspectDialog[data-inspect-kind=network] .oiTable td:last-child{font-family:ui-monospace,Consolas,monospace;white-space:pre-wrap;max-width:none}
+dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{width:45px;min-width:0;color:var(--muted);text-align:right}
+@media(max-width:680px){.oiHeader,.oiToolbar{padding:4px}.oiHeader .rmStatus{font-size:.73rem}.oiTable th,.oiTable td{padding:5px 6px}.oiTable td{max-width:220px}.oiToolbar input{flex-basis:100px}}
