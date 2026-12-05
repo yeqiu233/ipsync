@@ -29,8 +29,17 @@ with sync_playwright() as p:
         page.locator('#fmView').click()
         page.locator('.fmViewMenu').get_by_text(label,exact=True).click()
         assert page.locator('.fmTableWrap').get_attribute('data-view')==mode
-        assert page.locator('#fmRows tr').count()==2
-        if mode!='details':assert page.locator('#fmRows').evaluate('e=>getComputedStyle(e).display')=='grid'
+        if mode=='details':
+            assert page.locator('#fmRows tr').count()==2
+            assert not page.locator('.fmCards').is_visible()
+        else:
+            assert page.locator('.fmCard').count()==2
+            assert not page.locator('.fmTable').is_visible()
+            assert page.locator('.fmCards').evaluate('e=>getComputedStyle(e).display')=='grid'
+            boxes=[x.bounding_box() for x in page.locator('.fmCard').all()]
+            assert all(x and x['height']>20 for x in boxes)
+            if mode in ('xl','large','medium','tiles'):assert abs(boxes[0]['y']-boxes[1]['y'])<2, (mode,boxes)
+            if mode=='content':assert boxes[1]['y']>=boxes[0]['y']+boxes[0]['height']-1
     page.locator('#fmRows tr').first.locator('input').check()
     page.locator('#fmView').click()
     page.get_by_role('menuitemradio',name='详细信息窗格',exact=False).click()
