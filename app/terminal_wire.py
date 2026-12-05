@@ -111,7 +111,7 @@ def serve(handler,terminals,owner,valid):
                 if r['data'] or r['gap'] or r['closed']:
                     send({'type':'output',**r});pending=r['offset']
                     if r['closed']:break
-    except (OSError,ValueError,ProtocolError,TypeError):pass
+    except Exception:pass
     finally:
         terminals.release_wire(s)
         handler.close_connection=True

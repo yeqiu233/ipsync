@@ -243,7 +243,7 @@ def manage(console,obj):
 
 
 class Remote:
-    def __init__(self,cfg,data):self.cfg=cfg;self.data=data;self.conn=None;self.ssh=None
+    def __init__(self,cfg,data,shell_only=False):self.cfg=cfg;self.data=data;self.conn=None;self.ssh=None;self.shell_only=shell_only
     def __enter__(self):
         c=self.cfg
         try:
@@ -265,6 +265,7 @@ class Remote:
                         except Exception:continue
                     if pkey is None:raise core.SyncError('SSH 私钥或口令无效')
                 self.ssh.connect(c['host'],port=c['port'],username=c['username'],password=(c.get('password') or None) if mode=='password' else None,pkey=pkey,allow_agent=False,look_for_keys=False,timeout=c['timeout'],banner_timeout=c['timeout'],auth_timeout=c['timeout'])
+                if self.shell_only:return self
                 self.conn=self.ssh.open_sftp();self.conn.get_channel().settimeout(c['timeout'])
                 if self.conn.normalize(c['root'])!=c['root'] or not stat.S_ISDIR(self.conn.lstat(c['root']).st_mode):raise core.SyncError('根目录不存在或包含符号链接')
             else:

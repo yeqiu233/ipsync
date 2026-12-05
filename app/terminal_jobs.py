@@ -15,6 +15,8 @@ import main as core
 import server_storage as servers
 
 LIMIT=256*1024
+METRICS_COMMAND="LC_ALL=C; export LC_ALL; printf '\\n@@cpu\\n'; head -n 1 /proc/stat; printf '\\n@@mem\\n'; cat /proc/meminfo; printf '\\n@@load\\n'; cat /proc/loadavg; printf '\\n@@uptime\\n'; cat /proc/uptime; printf '\\n@@net\\n'; cat /proc/net/dev; printf '\\n@@disk\\n'; df -Pk; printf '\\n@@system\\n'; uname -srmo; printf '\\n@@model\\n'; grep -m 1 -E '^(model name|Hardware|Processor)[[:space:]]*:' /proc/cpuinfo"
+
 def fail(message):raise core.SyncError(message)
 def dump(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':'))
 def config_seal(cfg):return hashlib.sha256(json.dumps(cfg,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -38,6 +40,38 @@ BUILTINS=[
  {'name':'sing-box 状态','command':'systemctl status sing-box --no-pager','group':'网络'},
  {'name':'监听端口','command':'ss -lntup','group':'网络'}
 ]
+
+def parse_metrics(raw):
+    parts={};section=''
+    for line in raw.splitlines():
+        if line in ('@@cpu','@@mem','@@load','@@uptime','@@net','@@disk','@@system','@@model'):section=line[2:];parts[section]=[]
+        elif section:parts[section].append(line)
+    result={'time':time.monotonic(),'disks':[],'network':{},'system':' '.join(parts.get('system',[]))[:300],'cpu_model':' '.join(parts.get('model',[]))[:300]}
+    try:
+        values=[int(x) for x in parts['cpu'][0].split()[1:9]]
+        if len(values)>=5:result['cpu_total']=sum(values);result['cpu_idle']=values[3]+values[4]
+    except (KeyError,IndexError,ValueError):pass
+    try:
+        mem={x.split(':',1)[0]:int(x.split(':',1)[1].split()[0])*1024 for x in parts['mem'] if ':' in x and x.split(':',1)[1].strip()}
+        result['memory_total']=mem['MemTotal'];result['memory_available']=mem.get('MemAvailable')
+        result['swap_total']=mem.get('SwapTotal');result['swap_free']=mem.get('SwapFree')
+    except (KeyError,IndexError,ValueError):pass
+    try:result['load']=[float(x) for x in parts['load'][0].split()[:3]]
+    except (KeyError,IndexError,ValueError):pass
+    try:result['uptime']=float(parts['uptime'][0].split()[0])
+    except (KeyError,IndexError,ValueError):pass
+    for line in parts.get('net',[]):
+        if ':' not in line:continue
+        name,rest=line.split(':',1);values=rest.split()
+        try:
+            if len(values)>=16:result['network'][name.strip()]=[int(values[0]),int(values[8])]
+        except ValueError:pass
+    for line in parts.get('disk',[])[1:101]:
+        values=line.split(None,5)
+        if len(values)!=6:continue
+        try:result['disks'].append({'filesystem':values[0],'total':int(values[1])*1024,'used':int(values[2])*1024,'available':int(values[3])*1024,'mount':values[5]})
+        except ValueError:pass
+    return result
 
 class Jobs:
     def __init__(self,console):
@@ -77,10 +111,13 @@ class Jobs:
         if not isinstance(ids,list) or not 1<=len(ids)<=16 or any(not isinstance(x,str) for x in ids) or len(set(ids))!=len(ids):fail('请选择1至16个不同主机')
         if not isinstance(command,str) or not command.strip() or len(command.encode())>16384 or '\x00' in command:fail('命令为空或过长')
         if type(timeout) is not int or not 5<=timeout<=600 or type(workers) is not int or not 1<=workers<=4:fail('执行参数无效')
+        run_at=obj.get('run_at')
+        if run_at is None:run_at=time.time()
+        if type(run_at) not in (int,float) or not time.time()-60<=run_at<=time.time()+86400:fail('计划执行时间必须在未来24小时以内')
         targets=[]
         for ident in ids:
             cfg=self.config(ident);targets.append(dict(profile_id=ident,label=cfg.get('label',ident),seal=config_seal(cfg),state='queued'))
-        j=dict(id=secrets.token_hex(16),owner=owner,command=command,timeout=timeout,workers=workers,state='queued',created=time.time(),targets=targets)
+        j=dict(id=secrets.token_hex(16),owner=owner,command=command,timeout=timeout,workers=workers,state='queued',created=time.time(),run_at=run_at,targets=targets)
         with self.lock,self.db() as db:
             if db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]>=16:fail('批量任务队列已满')
             self.save(db,j);self.cancel[j['id']]=threading.Event();self.owners[j['id']]=owner;self.valid[j['id']]=valid
@@ -89,8 +126,10 @@ class Jobs:
         while not self.console.stop.is_set():
             try:
                 with self.lock,self.db() as db:
-                    row=db.execute("SELECT payload FROM jobs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
-                    j=json.loads(row[0]) if row else None
+                    j=None
+                    for (raw,) in db.execute("SELECT payload FROM jobs WHERE state='queued' ORDER BY rowid").fetchall():
+                        candidate=json.loads(raw);ident=candidate['id']
+                        if self.cancel[ident].is_set() or not self.valid[ident]() or candidate.get('run_at',0)<=time.time():j=candidate;break
                     if j:j['state']='running';self.save(db,j)
                 if not j:self.wake.wait(.5);self.wake.clear();continue
                 self.run(j)
@@ -108,7 +147,7 @@ class Jobs:
                 cfg=self.config(t['profile_id'])
                 if config_seal(cfg)!=t['seal']:fail('主机配置已变化，禁止执行')
                 cfg={**cfg,'timeout':min(cfg['timeout'],j['timeout'])}
-                with servers.Remote(cfg,self.console.data) as remote:
+                with servers.Remote(cfg,self.console.data,shell_only=True) as remote:
                     if stopped():update(t,state='cancelled',message='执行前取消');return
                     transport=remote.ssh.get_transport()
                     ch=transport.open_session(timeout=min(cfg['timeout'],10))

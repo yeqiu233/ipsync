@@ -5,6 +5,9 @@ import re
 import secrets
 import threading
 import time
+import socket
+import struct
+import sys
 import terminal_jobs
 import main as core
 import server_storage as servers
@@ -60,8 +63,10 @@ class Terminals:
             # request must not prevent other sessions from being created or read.
             try:
                 if s.get('channel'):s['channel'].close()
-            finally:
+            except Exception:pass
+            try:
                 if s.get('remote'):s['remote'].__exit__()
+            except Exception:pass
 
     def revoke(self,owner):
         with self.lock:tokens=[token for token,s in self.sessions.items() if s['owner']==owner]
@@ -103,7 +108,11 @@ class Terminals:
                 self.console.stop.wait(.035)
         except Exception:
             s['reason']='transport'
-        finally:s['ended']=True
+        finally:
+            try:
+                if not s['remote'].ssh.get_transport().is_active():s['reason']='transport'
+            except Exception:s['reason']='transport'
+            s['ended']=True
 
     def output(self,s,offset):
         if type(offset) is not int or offset<0:raise core.SyncError('终端输出位置无效')
@@ -112,7 +121,41 @@ class Terminals:
             if offset>end:raise core.SyncError('终端输出位置已失效')
             gap=offset<start;offset=max(offset,start)
             raw=bytes(s['buffer'][offset-start:offset-start+65536]);next_offset=offset+len(raw)
-        return {'data':base64.b64encode(raw).decode('ascii'),'offset':next_offset,'gap':gap,'closed':s['ended'] and next_offset==end,'reason':s.get('reason','ended'),'more':next_offset<end}
+        return {'data':base64.b64encode(raw).decode('ascii'),'offset':next_offset,'gap':gap,'closed':s['ended'] and next_offset==end,'reason':s.get('reason','ended'),'more':next_offset<end,'tcp_rtt':self.tcp_rtt(s)}
+
+    @staticmethod
+    def tcp_rtt(s):
+        # Linux TCP_INFO smoothed round-trip time to the actual SSH peer,
+        # not browser/API duration. Other platforms report unavailable.
+        if not sys.platform.startswith('linux') or not hasattr(socket,'TCP_INFO'):return None
+        try:
+            sock=s['remote'].ssh.get_transport().sock
+            info=sock.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,104)
+            value=struct.unpack_from('=I',info,68)[0]
+            return round(value/1000,2) if value else None
+        except Exception:return None
+
+    def metrics(self,s):
+        gate=s['metrics_lock']
+        if not gate.acquire(blocking=False):raise core.SyncError('上次资源采集尚未完成')
+        ch=None
+        try:
+            transport=s['remote'].ssh.get_transport()
+            ch=transport.open_session(timeout=5);ch.settimeout(5)
+            ch.exec_command(terminal_jobs.METRICS_COMMAND);ch.shutdown_write()
+            data=bytearray();deadline=time.monotonic()+8
+            while time.monotonic()<deadline:
+                if s['closed'] or self.console.stop.is_set():raise core.SyncError('会话已关闭')
+                if ch.recv_ready():
+                    data.extend(ch.recv(16384))
+                    if len(data)>131072:raise core.SyncError('采集结果过大')
+                if ch.recv_stderr_ready():ch.recv_stderr(16384)
+                if ch.exit_status_ready() and not ch.recv_ready() and not ch.recv_stderr_ready():return terminal_jobs.parse_metrics(data.decode('utf-8','replace'))
+                time.sleep(.05)
+            raise core.SyncError('资源采集超时')
+        finally:
+            if ch:ch.close()
+            gate.release()
 
     def handle(self,owner,obj,valid):
         if not owner or not valid():raise core.SyncError('请重新登录')
@@ -130,7 +173,7 @@ class Terminals:
             idle=obj.get('idle',600)
             if type(idle) is not int or not 90<=idle<=3600:raise core.SyncError('后台保留时间必须为90至3600秒')
             token=secrets.token_urlsafe(32)
-            s={'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
+            s={'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'metrics_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
             with self.lock:
                 if self.closed or len(self.sessions)>=16 or sum(x['owner']==owner for x in self.sessions.values())>=8:raise core.SyncError('终端会话已达上限')
                 self.sessions[token]=s
@@ -160,6 +203,9 @@ class Terminals:
             s['last']=time.monotonic()
         if action=='close':
             self.close(token);return {'ok':True}
+        if action=='metrics':
+            if s['ended']:raise core.SyncError('SSH 会话已结束')
+            return self.metrics(s)
         if action=='touch':return {'ok':True,'closed':s['ended']}
         if action=='ws_ticket':return self.wire_ticket(owner,token,s)
         if action=='attach':

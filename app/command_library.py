@@ -6,6 +6,10 @@ import threading
 import time
 from collections import OrderedDict
 import requests
+import json
+import os
+from pathlib import Path
+import tempfile
 import main as core
 
 BASE = 'https://raw.githubusercontent.com/tldr-pages/tldr/main/'
@@ -48,12 +52,21 @@ def parse_page(content, name):
             if len(examples)>=32:break
     return examples
 
-def get_page(name):
+def get_page(name,data_dir=None):
     now=time.monotonic()
     with _lock:
         entry=_cache.get(name)
         if entry and now-entry[0]<CACHE_TTL:
             _cache.move_to_end(name);return entry[1]
+    cached=None
+    if data_dir is not None:
+        cached=Path(data_dir)/'terminal-command-cache.json'
+        try:
+            if cached.stat().st_size<=4*1024*1024:
+                with cached.open(encoding='utf-8') as f:disk=json.load(f)
+                item=disk.get(name)
+                if isinstance(item,dict) and time.time()-CACHE_TTL<item.get('time',0)<=time.time() and isinstance(item.get('result'),dict):return item['result']
+        except (OSError,ValueError,TypeError,AttributeError):pass
     # Fixed host and constrained slug. Never accept a URL from the client.
     if not _slots.acquire(blocking=False):
         raise core.SyncError('命令库查询繁忙，请稍后再试')
@@ -80,12 +93,28 @@ def get_page(name):
         with _lock:
             _cache[name]=(time.monotonic(),result);_cache.move_to_end(name)
             while len(_cache)>128:_cache.popitem(last=False)
+            if cached is not None:
+                temp=None
+                try:
+                    disk={}
+                    if cached.exists() and cached.stat().st_size<=4*1024*1024:
+                        with cached.open(encoding='utf-8') as f:disk=json.load(f)
+                    if not isinstance(disk,dict):disk={}
+                    disk[name]={'time':time.time(),'result':result}
+                    while len(disk)>128:disk.pop(next(iter(disk)))
+                    raw=json.dumps(disk,ensure_ascii=False).encode()
+                    if len(raw)<=4*1024*1024:
+                        with tempfile.NamedTemporaryFile(dir=cached.parent,delete=False) as f:temp=Path(f.name);f.write(raw)
+                        os.replace(temp,cached)
+                except (OSError,ValueError,TypeError):pass
+                finally:
+                    if temp:temp.unlink(missing_ok=True)
         return result
     finally:_slots.release()
 
-def lookup(obj):
+def lookup(obj,data_dir=None):
     if set(obj)!={'query'}:raise core.SyncError('命令查询参数无效')
     name=slug(obj['query'])
-    result=get_page(name)
+    result=get_page(name,data_dir)
     related=RELATED.get(name,RELATED.get(name.split('-')[0],[]))
     return {**result,'query':name,'related':[x for x in related if x!=name],'license':'CC BY 4.0'}

@@ -51,3 +51,12 @@ class WireTests(unittest.TestCase):
         self.assertEqual(service.consume_ticket('owner',ticket),('abc',s))
         with self.assertRaises(Exception):service.consume_ticket('owner',ticket)
         service.release_wire(s);self.assertFalse(s['wire'])
+
+class MetricsTests(unittest.TestCase):
+    def test_parse_linux_metrics(self):
+        from terminal_jobs import parse_metrics
+        m=parse_metrics('@@cpu\ncpu 10 0 20 70 0 0 0 0\n@@mem\nMemTotal: 1000 kB\nMemAvailable: 400 kB\n@@load\n0.1 0.2 0.3 1/10 123\n@@uptime\n100.0 20.0\n@@net\neth0: 10 0 0 0 0 0 0 0 20 0 0 0 0 0 0 0\n@@disk\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 1000 400 600 40% /mnt/data\n@@system\nLinux test')
+        self.assertEqual(m['cpu_total'],100)
+        self.assertEqual(m['memory_available'],409600)
+        self.assertEqual(m['network']['eth0'],[10,20])
+        self.assertEqual(m['disks'][0]['mount'],'/mnt/data')

@@ -1955,7 +1955,7 @@ def make_handler(console, username, password):
                 elif path == '/api/editors': self.send(200,bridge.handle(obj))
                 elif path == '/api/server-connections': self.send(200,server_storage.manage(console,obj))
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
-                elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj))
+                elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj,console.data))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
                 elif path == '/api/storage/compatible': self.send(200,compatible_media.manage(obj,self.session_id() or 'basic-auth'))
                 elif path == '/api/unified-sync': self.send(200,console.unified.handle(obj))
