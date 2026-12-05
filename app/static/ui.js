@@ -2864,7 +2864,7 @@ function fmImagePreview(item,scope,items=[item]){
  fsPrev.setAttribute('aria-label','全屏上一张');fsNext.setAttribute('aria-label','全屏下一张');fsBar.append(fsPrev,fsLabel,fsNext,fsExit);
  let pseudoFull=false,fullClosed=false;
  function fullActive(){return document.fullscreenElement===stage||pseudoFull;}
- function syncFull(){const active=fullActive();stage.classList.toggle('fmImageFull',active);fullscreen.textContent=active?'退出全屏':'全屏观看';fullscreen.setAttribute('aria-pressed',String(active));if(fit)redraw();}
+ function syncFull(){const active=fullActive();stage.classList.toggle('fmImageFull',active);d.classList.toggle('fmImagePseudoFull',pseudoFull);fullscreen.textContent=active?'退出全屏':'全屏观看';fullscreen.setAttribute('aria-pressed',String(active));if(fit)redraw();}
  function exitFull(){pseudoFull=false;if(document.fullscreenElement===stage)document.exitFullscreen().catch(()=>{});syncFull();}
  async function toggleFull(){if(fullActive()){exitFull();return;}if(stage.requestFullscreen){try{await stage.requestFullscreen();if(fullClosed){if(document.fullscreenElement===stage)document.exitFullscreen().catch(()=>{});return;}syncFull();return;}catch(_){}}if(fullClosed)return;pseudoFull=true;syncFull();}
  const fullscreen=button('全屏观看',toggleFull);fullscreen.setAttribute('aria-pressed','false');
@@ -2920,8 +2920,8 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{}){
  const back=button('↶ 15',()=>seek(-15)),forward=button('15 ↷',()=>seek(15)),play=button('▶',togglePlay),full=button('⛶',toggleFull);
  back.setAttribute('aria-label','快退15秒');forward.setAttribute('aria-label','快进15秒');play.setAttribute('aria-label','播放或暂停');full.setAttribute('aria-label','视频全屏');
  overlay.append(back,play,forward,full);panel.append(touch,overlay,hint);
- let timer=0,holdTimer=0,press=null,boost=false,originalRate=1,visible=false,disposed=false,accumulated=0,feedbackAt=0,feedbackTimer=0;
- function reveal(){if(disposed)return;visible=true;panel.classList.add('fmVideoControlsVisible');clearTimeout(timer);timer=setTimeout(()=>{if(!press&&!boost){visible=false;panel.classList.remove('fmVideoControlsVisible');}},3500);}
+ let timer=0,holdTimer=0,press=null,boost=false,originalRate=1,disposed=false,accumulated=0,feedbackAt=0,feedbackTimer=0;
+ function reveal(){if(disposed)return;panel.classList.add('fmVideoControlsVisible');clearTimeout(timer);timer=setTimeout(()=>{if(!press&&!boost){panel.classList.remove('fmVideoControlsVisible');}},3500);}
  function feedback(message){hint.textContent=message;hint.classList.add('visible');clearTimeout(feedbackTimer);feedbackTimer=setTimeout(()=>{if(!boost)hint.classList.remove('visible');},1000);}
  function seek(delta){
   reveal();if(!Number.isFinite(player.duration)||player.duration<=0||player.readyState<1){feedback('视频尚未就绪');return;}
@@ -2944,7 +2944,7 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{}){
  touch.addEventListener('pointerdown',down);touch.addEventListener('pointermove',move);touch.addEventListener('pointerup',up);touch.addEventListener('pointercancel',cancel);touch.addEventListener('lostpointercapture',cancel);
  touch.addEventListener('click',reveal);panel.addEventListener('keydown',key);window.addEventListener('blur',cancel);document.addEventListener('visibilitychange',cancel);
  player.addEventListener('pause',onState);player.addEventListener('play',onState);player.addEventListener('emptied',cancel);
- return {seek,reveal,dispose(){disposed=true;stopBoost();clearTimeout(timer);clearTimeout(feedbackTimer);window.removeEventListener('blur',cancel);document.removeEventListener('visibilitychange',cancel);player.removeEventListener('pause',onState);player.removeEventListener('play',onState);player.removeEventListener('emptied',cancel);}};
+ return {seek,reveal,cancelBoost:stopBoost,dispose(){disposed=true;stopBoost();clearTimeout(timer);clearTimeout(feedbackTimer);window.removeEventListener('blur',cancel);document.removeEventListener('visibilitychange',cancel);player.removeEventListener('pause',onState);player.removeEventListener('play',onState);player.removeEventListener('emptied',cancel);}};
 }
 function fmMediaPreview(item,scope){
  const kind=fmMediaKind(item.name);if(!kind||item.directory)return;if(kind==='audio')return fmQueueAudio([item],scope,true);
@@ -2957,7 +2957,7 @@ function fmMediaPreview(item,scope){
  async function loadNative(){const seq=++generation;clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;directActive=false;setStatus('正在获取网盘直链…');const direct=await fmDirectMedia(scope,item.path);if(closed||seq!==generation||mode!=='native')return;directActive=!!direct;route=direct?'网盘直连':'服务端中转';player.src=direct||url;player.load();if(direct)directTimer=setTimeout(()=>{if(directActive&&player.readyState<1)fallbackDirect();},15000);}
  function fallbackDirect(target=player.currentTime){
   if(!directActive)return;
-  const resume=!player.paused,rate=player.playbackRate,seq=++generation;
+  gestures.cancelBoost();const resume=!player.paused,rate=player.playbackRate,seq=++generation;
   directActive=false;clearTimeout(directTimer);clearTimeout(seekTimer);route='服务端中转';
   restoreTarget={time:Number.isFinite(target)?target:0,resume,rate,seq};
   setStatus('直链无法读取或跳转，切换服务端中转…');player.src=url;player.load();
@@ -3007,7 +3007,7 @@ function fmMediaPreview(item,scope){
  player.addEventListener('seeking',()=>{clearTimeout(seekTimer);if(directActive){const target=player.currentTime;seekTimer=setTimeout(()=>{if(!closed&&directActive&&player.seeking)fallbackDirect(target);},8000);}});
  player.addEventListener('seeked',()=>clearTimeout(seekTimer));
  player.addEventListener('error',()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='native'&&directActive){fallbackDirect();return;}if(mode==='native'&&!attempted){prepare();return;}setStatus('无法播放（媒体错误 '+(player.error?.code||'未知')+'），可切换播放模式或使用外部播放器。',true);});
- d.addEventListener('close',()=>{if(d.dataset.mediaMinimized==='true')return;closed=true;generation++;gestures.dispose();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;player.pause();player.removeAttribute('src');player.load();release();});
+ d.addEventListener('close',()=>{gestures.cancelBoost();if(d.dataset.mediaMinimized==='true')return;closed=true;generation++;gestures.dispose();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;player.pause();player.removeAttribute('src');player.load();release();});
  loadNative();
 }
 

@@ -3554,3 +3554,7 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 .fmVideoGestureHint.visible{opacity:1}
 .fmMediaStage.video:fullscreen{width:100%;height:100%;background:#000;border-radius:0}
 .fmMediaStage.video:fullscreen video{width:100%;height:100%;max-height:none;aspect-ratio:auto}
+
+/* Full-viewport fallback for browsers without element fullscreen. */
+dialog.fmImagePseudoFull[open]{position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;padding:0!important;border:0!important;border-radius:0!important;overflow:visible!important;background:#0b0d10!important}
+dialog.fmImagePseudoFull .externalEditorBody{overflow:visible!important}

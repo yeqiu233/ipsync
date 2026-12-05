@@ -46,5 +46,10 @@ with sync_playwright() as p:
     page.evaluate("window.dispatchEvent(new Event('blur'))")
     assert page.evaluate('rate')==1.25
     page.mouse.up()
+    page.mouse.down()
+    page.wait_for_function('rate===2')
+    page.evaluate('gestures.cancelBoost()')
+    assert page.evaluate('rate')==1.25
+    page.mouse.up()
     page.evaluate('gestures.dispose()')
     browser.close()
