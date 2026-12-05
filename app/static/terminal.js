@@ -197,7 +197,7 @@ async function startWire(s){
   const r=await boundedCall('ws_ticket',{id:s.id});if(!sessions.has(s.key)||!s.connected)return;
   const url=new URL('/api/terminal/ws',location.href);url.protocol=location.protocol==='https:'?'wss:':'ws:';
   ws=new WebSocket(url,'ipsync.'+r.ticket);
- }catch(_){wireBackoff(s);poll(s);return;}
+ }catch(_){wireBackoff(s);s.wireStarting=false;poll(s);return;}
  finally{s.wireStarting=false;}
  s.wire=ws;s.wireSeq=0;s.wirePending=new Map();let chain=Promise.resolve();
  const timer=setTimeout(()=>ws.close(),4000);let openedAt=0;

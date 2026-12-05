@@ -1650,6 +1650,7 @@ def make_handler(console, username, password):
                 except Exception:pass
             with media_lock:
                 media_links.clear()
+            with download_lock:download_tickets.clear()
             self.send(200,{'ok':True,'username':user,'relogin':True},cookie=self.cookie('',0))
         def serve_media(self,query,head=False,frozen_cfg=None):
             started=False
@@ -1813,6 +1814,10 @@ def make_handler(console, username, password):
                 if self.headers.get('Sec-Fetch-Site')=='cross-site':
                     self.send(403,{'error':'请求来源校验失败'});return
                 token=path.rsplit('/',1)[-1];sid=self.session_id()
+                with session_lock:
+                    session_valid=bool(sid) and sessions.get(sid,0)>time.time()
+                if not session_valid:
+                    self.send(403,{'error':'登录已失效'});return
                 with download_lock:
                     entry=download_tickets.get(token)
                     if not entry or not sid or entry[0]!=sid or entry[1]<=time.monotonic():
@@ -1927,6 +1932,9 @@ def make_handler(console, username, password):
                     with session_lock:
                         sessions.pop(sid,None);persist_sessions()
                     terminals.revoke(sid)
+                    with download_lock:
+                        for key,value in list(download_tickets.items()):
+                            if value[0]==sid:download_tickets.pop(key,None)
                     with media_lock:
                         for key,entry in list(media_links.items()):
                             if entry[3]==sid: media_links.pop(key,None)

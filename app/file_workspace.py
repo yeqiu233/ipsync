@@ -478,7 +478,7 @@ class Workspace:
                 self.guard(ep,storage)
                 q=entry['path'];now=stream.entry(storage,q)
                 if not now or now['directory']!=entry['directory']:fail('回收文件已变化，清理中断')
-                if not entry['directory'] and any(now.get(k)!=entry.get(k) for k in ('size','modified','mode')):fail('回收文件已变化，清理中断')
+                if not entry['directory'] and any(now.get(k)!=entry[k] for k in ('size','modified','mode') if k in entry):fail('回收文件已变化，清理中断')
                 if storage.kind=='local':
                     loc=storage.locate(q)
                     if entry['directory']:loc.rmdir()
