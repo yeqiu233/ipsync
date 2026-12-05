@@ -77,12 +77,14 @@ class Terminals:
         for token in tokens:self.close(token)
         self.jobs.revoke(owner)
 
-    def check_config(self,s):
+    def check_config(self,s,read_only=False):
         # Existing connection identity is frozen; display-only edits are harmless.
         if 'connection_seal' not in s:return
+        if read_only and time.monotonic()-s.get('config_checked',0)<2:return
         try:
             with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
-            if terminal_jobs.connection_seal(cfg)==s['connection_seal']:return
+            if terminal_jobs.connection_seal(cfg)==s['connection_seal']:
+                s['config_checked']=time.monotonic();return
         except Exception:pass
         raise core.SyncError('主机连接配置已变化，请关闭旧会话并重新连接')
 
@@ -298,7 +300,9 @@ class Terminals:
             s['last']=time.monotonic()
         if action=='close':
             self.close(token);return {'ok':True}
-        if action not in ('poll','touch'):self.check_config(s)
+        try:self.check_config(s,read_only=action in ('poll','touch'))
+        except Exception:
+            self.close(token);raise
         if action=='overview_inspect':return self.overview_inspect(s,obj.get('kind'),valid)
         if action=='metrics':
             if s['ended']:raise core.SyncError('SSH 会话已结束')

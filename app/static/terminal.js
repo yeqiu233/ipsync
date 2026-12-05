@@ -238,7 +238,7 @@ async function poll(s){
  }catch(e){
   if(!sessions.has(s.key))return;
   s.inputEpoch=(s.inputEpoch||0)+1;s.recovering=true;s.failures=(s.failures||0)+1;
-  if(/会话不存在|会话已关闭|登录已失效|重新登录/.test(e.message)){s.connected=false;s.recovering=false;draw();status(e.message);return;}
+  if(/会话不存在|会话已关闭|登录已失效|重新登录|主机连接配置已变化/.test(e.message)){s.connected=false;s.recovering=false;draw();status(e.message);return;}
   delay=Math.min(10000,500*2**Math.min(5,s.failures));status('通信中断，尝试恢复原会话；输入已暂停');draw();
  }
  s.timer=setTimeout(()=>poll(s),delay);

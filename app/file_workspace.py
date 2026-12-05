@@ -57,6 +57,9 @@ def configuration(console,ep):
     return sm.saved(console,ep,ep['service'])
 
 def seal(console,ep):return fingerprint(configuration(console,ep))
+def marker_identity(console,ep):
+    cfg=configuration(console,ep)
+    return fingerprint({k:v for k,v in cfg.items() if k not in ('label','group','description')})
 
 @contextlib.contextmanager
 def scope_lock(console,*endpoints):
@@ -151,7 +154,7 @@ class Workspace:
         if not row:fail('传输任务不存在')
         return json.loads(row[0])
     def save(self,job,db):
-        db.execute('INSERT OR REPLACE INTO tasks VALUES(?,?,?)',(job['id'],job['state'],canonical(job)))
+        db.execute('INSERT INTO tasks VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,payload=excluded.payload',(job['id'],job['state'],canonical(job)))
     def event(self,job,db):
         db.execute('INSERT INTO events(id,time,state,detail) VALUES(?,?,?,?)',(job['id'],time.time(),job['state'],job.get('message','')[:500]))
         db.execute('DELETE FROM events WHERE seq < (SELECT coalesce(max(seq),0)-20000 FROM events)')
@@ -305,9 +308,13 @@ class Workspace:
         with self.db() as db:row=db.execute('SELECT payload FROM markers WHERE scope=?',(fingerprint(ep),)).fetchone()
         if row:
             marker=json.loads(row[0])
-            if marker['seal']!=seal(self.console,ep):fail('存储配置已改变，请核对原存储哨兵')
+            current=marker_identity(self.console,ep)
+            if (marker['identity']!=current if marker.get('identity') else marker['seal']!=seal(self.console,ep)):fail('存储配置已改变，请核对原存储哨兵')
             e=stream.entry(storage,marker['path'])
             if not e or e['directory'] or e.get('size')!=64 or hash_file(storage,marker['path'])!=marker['digest']:fail('存储哨兵缺失或变化，禁止操作')
+            if not marker.get('identity'):
+                marker.update(identity=current,scope=ep)
+                with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(marker),fingerprint(ep)))
     def open(self,ep,expected=None):
         if expected is not None and seal(self.console,ep)!=expected:fail('存储配置已变化，请重新提交')
         storage=adapter(self.console,ep)
@@ -362,6 +369,7 @@ class Workspace:
                 self.save(live,db)
         def write_checked(storage,p):
             if stop():fail('操作已暂停')
+            if seal(self.console,job['scope'])!=job['seal'] or job.get('source') and seal(self.console,job['source'])!=job['source_seal']:fail('传输期间连接配置已变化，禁止继续发布')
             self.guard(job['scope'],storage);guarded_path(storage,p);verify_namespace(storage,p)
         try:
             endpoints=[job['scope']]+([job['source']] if job.get('source') else [])
@@ -523,16 +531,17 @@ class Workspace:
                 healthy=True;message='校验通过'
                 try:self.guard(ep,storage)
                 except Exception as exc:healthy=False;message=core.safe_error(exc)
+                if healthy:record['identity']=marker_identity(self.console,ep)
                 record.update(scope=ep,last_check=time.time(),healthy=healthy,message=message)
                 with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
                 return {'enrolled':True,'healthy':healthy,'pending':bool(record.get('pending')),'message':message}
             return {'enrolled':False,'healthy':False}
         if obj.get('confirm') is not True:fail('请确认挂载正确')
-        current=seal(self.console,ep)
+        current=seal(self.console,ep);identity=marker_identity(self.console,ep)
         existing=stream.entry(storage,p)
-        if record and record['seal']!=current:
+        if record and (record['identity']!=identity if record.get('identity') else record['seal']!=current):
             if obj.get('rebind') is not True or not existing or existing['directory'] or existing.get('size')!=64 or hash_file(storage,p)!=record['digest']:fail('存储配置已变化，须核对原哨兵后确认重新绑定')
-            record['seal']=current
+            record.update(seal=current,identity=identity)
             with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
         if record and existing:
             self.guard(ep,storage)
@@ -546,12 +555,12 @@ class Workspace:
                 raw=record['pending'].encode()
             else:
                 raw=secrets.token_hex(32).encode()
-                record={'path':p,'digest':hashlib.sha256(raw).hexdigest(),'seal':current,'pending':raw.decode()}
+                record={'path':p,'digest':hashlib.sha256(raw).hexdigest(),'seal':current,'identity':identity,'scope':ep,'pending':raw.decode()}
                 with self.db() as db:db.execute('INSERT OR REPLACE INTO markers VALUES(?,?)',(key,canonical(record)))
             storage.apply(p,raw,None,create=True)
             self.guard(ep,storage)
         if record:
-            record.pop('pending',None);record.update(scope=ep,last_check=time.time(),healthy=True,message='校验通过')
+            record.pop('pending',None);record.update(scope=ep,identity=identity,seal=current,last_check=time.time(),healthy=True,message='校验通过')
             with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
         return {'enrolled':True,'healthy':True}
     def recycle_action(self,obj,ep,storage):
@@ -711,6 +720,16 @@ class Workspace:
         if action=='workspace_sentinel_list':return self.sentinel_list()
 
         ep=scope(obj)
+        if action=='workspace_sentinel' and obj.get('enroll') is not True:
+            try:
+                with scope_lock(self.console,ep),self.open(ep) as storage:return self.marker(obj,ep,storage)
+            except Exception as exc:
+                with self.db() as db:
+                    row=db.execute('SELECT payload FROM markers WHERE scope=?',(fingerprint(ep),)).fetchone()
+                    if not row:raise
+                    record=json.loads(row[0]);record.update(scope=ep,last_check=time.time(),healthy=False,message=core.safe_error(exc))
+                    db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),fingerprint(ep)))
+                return {'enrolled':True,'healthy':False,'pending':bool(record.get('pending')),'message':record['message']}
         endpoints=[ep]+([scope(obj.get('other',{}))] if action=='workspace_compare' else [])
         with scope_lock(self.console,*endpoints),self.open(ep) as storage:
             if action=='workspace_sentinel':return self.marker(obj,ep,storage)

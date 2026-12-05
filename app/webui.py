@@ -2043,7 +2043,10 @@ def make_handler(console, username, password):
                             now=time.monotonic()
                             for key,value in list(download_tickets.items()):
                                 if value[1]<=now:download_tickets.pop(key,None)
-                            if len(download_tickets)>=128:raise core.SyncError('下载请求过多')
+                            if len(download_tickets)>=128:
+                                old=next((key for key,value in download_tickets.items() if len(value)==5 and value[0]==sid),None)
+                                if old is None:raise core.SyncError('下载请求过多')
+                                download_tickets.pop(old,None)
                             resumable=ep['service']=='local' and kind=='download' and not request['directory']
                             download_tickets[token]=(sid,now+86400,request,config,None) if resumable else (sid,now+60,request,config)
                         self.send(200,{'url':'/api/storage/download/'+token});return

@@ -108,6 +108,9 @@ def serve(handler,terminals,owner,valid):
                         offset=None;pending=None
                     else:raise ProtocolError('unknown action')
             if not valid():break
+            try:terminals.check_config(s,read_only=True)
+            except Exception:
+                terminals.close(token);break
             s['last']=time.monotonic()
             if offset is not None and pending is None:
                 r=terminals.output(s,offset)
