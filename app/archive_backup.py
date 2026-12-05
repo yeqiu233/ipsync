@@ -164,6 +164,8 @@ def make_archive(storage,items,out,report,options=None):
     options=options or {}
     patterns=options.get('exclude',[])
     level=options.get('compression_level',6)
+    if options.get('smart_level') and all(not x['directory'] and x['path'].lower().endswith(ARCHIVE_EXTENSIONS+('.mp4','.mkv','.jpg','.jpeg','.png','.webp','.pdf','.mp3')) for x in items):
+        level=1;options={**options,'compression_level':1}
     if storage.kind=='server' and storage.remote.sftp:
         native_tar(storage,items,out,report,options)
         return
@@ -328,7 +330,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None):
                 if target_digest(dest,path,native=True)!=digest:fail('目标备份校验失败')
                 with lock:
                     if result=='uploaded':storage.mark_uploaded(i,p,digest)
-                    storage.target_state(i,p,digest,dict(state='success',path=path,failures=0,retry_at=0,size=size_of(body),elapsed=round(time.monotonic()-start,2),uploaded=result=='uploaded'))
+                    storage.target_state(i,p,digest,dict(state='success',path=path,error='',failures=0,retry_at=0,size=size_of(body),elapsed=round(time.monotonic()-start,2),uploaded=result=='uploaded'))
                 return result,None
             except Exception as exc:
                 failures=min(6,prior.get('failures',0)+1)
@@ -637,7 +639,7 @@ def execute(manager,j,a,b):
             items=[dict(path=p,digest=d) for p,d,_ in candidates]
             token=hashlib.sha256(json.dumps([record['digest'],items],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
             approval=record.get('cleanup_approval')
-            if (limit and count>limit or approval and approval!=token) and approval!=token:
+            if (limit and count>limit or record.get('cleanup_plan') or approval and approval!=token) and approval!=token:
                 record['cleanup_plan']=dict(token=token,count=count,items=items);checkpoint();fail('源端清理计划需要确认，共 '+str(count)+' 个文件')
             record.pop('cleanup_plan',None);event('源端清理','running',str(count))
         guard=j.get('_archive_guard',lambda:None)
@@ -659,6 +661,7 @@ def execute(manager,j,a,b):
         b.target_state=target_state
     reserve=options.get('reserve_mib',256)*CHUNK;started=time.monotonic()
     try:
+        j.get('_archive_guard',lambda:None)()
         hook('before_command')
         pending_cleanup=False
         for index,(sources,target) in enumerate(tasks,1):
@@ -815,7 +818,7 @@ def execute(manager,j,a,b):
     except Exception as exc:
         if spool_path and str(index) not in run.get('spools',{}):
             with contextlib.suppress(OSError):remove_spool(spool_path)
-        if not run['files'] and run in history and not run.get('spools') and not run.get('deliveries'):
+        if not run['files'] and run in history and not run.get('spools') and not run.get('deliveries') and not run.get('hooks') and not run.get('target_states'):
             history.remove(run)
         checkpoint()
         try:

@@ -232,6 +232,18 @@ class ResumeMultiTargetTests(unittest.TestCase):
             with self.assertRaises(Exception):
                 backup.upload(storage,'backup/a.zip',stream,digest,'skip',report)
 
+    def test_multi_target_continues_after_first_failure(self):
+        import io
+        import hashlib
+        with tempfile.TemporaryDirectory() as root:
+            a=unified.Local(Path(root),'local-tables')
+            b=unified.Local(Path(root),'unified-files')
+            a._archive_offline=True
+            storage=backup.MultiTarget([(a,'backup'),(b,'backup')],True,'.zip')
+            body=io.BytesIO(b'archive');digest=hashlib.sha256(body.getvalue()).hexdigest()
+            with self.assertRaises(Exception):backup.upload(storage,'backup/a.zip',body,digest,'timestamp',lambda *a:None)
+            self.assertEqual(b.locate('backup/a.zip').read_bytes(),b'archive')
+
     def test_retention_preserves_unowned_target(self):
         import hashlib
         with tempfile.TemporaryDirectory() as root:
@@ -287,6 +299,7 @@ class ParallelArchiveTests(unittest.TestCase):
             if storage is targets.targets[1][0]:raise OSError('simulated disconnect')
             return 'uploaded'
         with patch.object(backup,'upload',side_effect=transport):
-            with self.assertRaises(OSError):backup.upload(targets,'one/backup.tar.gz',stream,digest,'timestamp',lambda *a:None)
+            with patch.object(backup,'target_digest',return_value=digest):
+                with self.assertRaises(OSError):backup.upload(targets,'one/backup.tar.gz',stream,digest,'timestamp',lambda *a:None)
 
 if __name__=='__main__':unittest.main()

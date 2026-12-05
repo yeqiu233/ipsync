@@ -648,7 +648,7 @@ class Manager:
                 value=options.get(key,default)
                 if type(value) is not int or not (1 if key=='target_workers' else 0)<=value<=upper:err('备份清理或并行参数无效')
                 extra[key]=value
-            for key,default in (('verify_archive',True),('parallel_compress',False)):
+            for key,default in (('verify_archive',True),('parallel_compress',False),('smart_level',False)):
                 value=options.get(key,default)
                 if type(value) is not bool:err('备份选项无效')
                 extra[key]=value
@@ -741,8 +741,11 @@ class Manager:
         target=self.endpoint(obj.get('target'))
         strip_root=obj.get('strip_root',False)
         if type(strip_root) is not bool:err('恢复目录选项无效')
-        if target['service']!='server' or not target['path']:err('请选择 VPS 上尚不存在的恢复目录')
-        if sm.saved(self.console,target,'server').get('protocol')!='sftp':err('一键恢复仅支持 SFTP/SSH VPS')
+        if target['service'] not in ('server','local') or not target['path']:err('请选择本地或 VPS 上尚不存在的恢复目录')
+        if target['service']=='server' and sm.saved(self.console,target,'server').get('protocol')!='sftp':err('服务器恢复仅支持 SFTP/SSH VPS')
+        selection=obj.get('selection',[]);auto=obj.get('auto_copy',True)
+        if not isinstance(selection,list) or len(selection)>1000 or any(not isinstance(x,str) or len(x)>4096 for x in selection) or type(auto) is not bool:err('恢复范围或副本选项无效')
+        if selection and strip_root:err('指定对象恢复不能去掉顶层目录')
         with self.lock:
             job=self.jobs.get(obj.get('id'))
             if not job or job.get('mode')!='archive':err('找不到压缩任务')
@@ -762,12 +765,12 @@ class Manager:
             for key in list(self.restores)[:-50]:
                 if self.restores[key].get('state') not in ('waiting','running'):self.restores.pop(key)
             self.persist_restores()
-            self.restore_queue.append((ident,copy.deepcopy(job),copy.deepcopy(run),copy.deepcopy(record),copy_index,target,strip_root))
+            self.restore_queue.append((ident,copy.deepcopy(job),copy.deepcopy(run),copy.deepcopy(record),copy_index,target,strip_root,selection,auto))
             self.wake.set()
             return {'restore':copy.deepcopy(self.restores[ident])}
 
     def run_restore(self,item):
-        ident,job,run,record,copy_index,target,strip_root=item
+        ident,job,run,record,copy_index,target,strip_root,selection,auto=item
         last=0
         def report(message,done=0,total=0):
             nonlocal last
@@ -785,7 +788,7 @@ class Manager:
                 with self.lock:
                     if any(other.get('enabled') and any(self.endpoint_conflict(target,ep) for ep in self.job_endpoints(other)) for other in self.jobs.values()):
                         err('恢复目录与已启用任务重叠，请先暂停相关任务')
-                result=archive_restore.execute(self,job,run,record,copy_index,target,report,strip_root)
+                result=archive_restore.execute(self,job,run,record,copy_index,target,report,strip_root,selection,auto)
             final=dict(state='success',message='恢复完成，已校验文件内容',result=result)
         except Exception as exc:
             final=dict(state='error',message=core.safe_error(exc))
@@ -895,6 +898,7 @@ class Manager:
                 if not record or not record.get('cleanup_plan') or record['cleanup_plan']['token']!=obj.get('token'):err('清理计划已变化')
                 record['cleanup_approval']=obj['token'];self.persist()
                 return {'ok':True}
+        if action in ('archive_catalog','archive_compare','archive_repair'):return archive_restore.history_action(self,obj)
         if action=='restore_start':return self.queue_restore(obj)
         if action=='restore_status':
             with self.lock:

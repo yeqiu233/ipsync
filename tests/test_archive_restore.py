@@ -79,6 +79,24 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaises(Exception):self.restore(tar_bytes(link='../../escape'))
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_selected_directory_and_local_restore(self):
+        import unified_sync as u
+        storage=u.Local(self.root,'unified-files')
+        f=io.BytesIO()
+        with zipfile.ZipFile(f,'w') as z:
+            z.writestr('app/config.txt',b'config')
+            z.writestr('other.txt',b'other')
+        result=restore.restore_archive(restore.LocalRestore(storage),f,{'path':'backup.zip','size':len(f.getvalue())},'new',lambda *a:None,lambda:False,selection=['app'])
+        self.assertEqual(result['files'],1)
+        self.assertEqual(storage.locate('new/app/config.txt').read_bytes(),b'config')
+        self.assertFalse(storage.locate('new/other.txt').exists())
+
+    def test_catalog_detects_content_difference(self):
+        f=tar_bytes(data=b'old')
+        g=tar_bytes(data=b'new')
+        record={'path':'backup.tar.gz'}
+        self.assertNotEqual(restore.catalog(f,record,True)['app/data.txt']['digest'],restore.catalog(g,record,True)['app/data.txt']['digest'])
+
     def test_zip_restore(self):
         f=io.BytesIO()
         with zipfile.ZipFile(f,'w') as z:z.writestr('app/config.txt',b'config')
