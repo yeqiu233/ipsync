@@ -122,3 +122,58 @@ def discover_direct(session,url,timeout,verify):
             public_addresses(dest[1],dest[2])
             return requests.utils.requote_uri(urlunsplit((u.scheme,u.netloc,u.path or '/',u.query,'')))
     return None
+
+
+def openlist_proxy_url(cfg,path):
+    """Use the configured account's OpenList API, not an invented proxy URL.
+    Only an HTTPS /dav mount and an API-issued same-origin /p link qualify.
+    API credentials and JWT never leave the server.
+    """
+    from urllib.parse import unquote,parse_qsl
+    u,origin=parsed(cfg['url'])
+    if origin[0]!='https' or not cfg['verify_ssl']:return None
+    parts=u.path.strip('/').split('/')
+    if 'dav' not in parts:return None
+    i=parts.index('dav')
+    prefix='/'+'/'.join(parts[:i]) if i else ''
+    root=urlunsplit((u.scheme,u.netloc,prefix,'',''))
+    components=[unquote(x) for x in parts[i+1:]]+path.split('/')
+    if any(not x or x in ('.','..') or '/' in x or '\\' in x or any(ord(c)<32 for c in x) for x in components):return None
+    requested='/'+ '/'.join(components)
+    username=core.configured_secret(cfg,'username','WEBDAV_USERNAME',required=False)
+    password=core.configured_secret(cfg,'password','WEBDAV_PASSWORD',required=False)
+    timeout=min(cfg['timeout'],10)
+    def api(session,endpoint,payload,headers=None):
+        with session.post(root+endpoint,json=payload,headers=headers or {},timeout=timeout,verify=True,allow_redirects=False,stream=True) as r:
+            if r.status_code!=200:return None
+            raw=bytearray()
+            for chunk in r.iter_content(65536):
+                raw.extend(chunk)
+                if len(raw)>2*1024*1024:return None
+            data=requests.models.complexjson.loads(raw)
+            return data.get('data') if isinstance(data,dict) and data.get('code')==200 else None
+    with requests.Session() as session:
+        headers={}
+        if username or password:
+            if not username or not password:return None
+            auth=api(session,'/api/auth/login',{'username':username,'password':password})
+            token=auth.get('token') if isinstance(auth,dict) else None
+            if not isinstance(token,str) or not token or any(ord(c)<33 for c in token):return None
+            headers={'Authorization':token}
+        info=api(session,'/api/fs/get',{'path':requested,'password':''},headers)
+    if not isinstance(info,dict) or info.get('is_dir') is not False or info.get('name')!=components[-1]:return None
+    raw=info.get('raw_url')
+    if not isinstance(raw,str):return None
+    target,where=parsed(raw)
+    if where!=origin or not target.path.startswith(prefix+'/p/'):return None
+    proxy_path=unquote(target.path[len(prefix+'/p'):])
+    if not proxy_path.endswith(requested) or any(x in ('.','..') for x in proxy_path.split('/')):return None
+    # Only the file-scoped signature is allowed; never expose an API token.
+    query=parse_qsl(target.query,keep_blank_values=True)
+    if any(k!='sign' or not v for k,v in query) or len(query)>1:return None
+    # Prove that the returned URL works without authentication and actually
+    # proxies bytes instead of redirecting. Do not read the response body.
+    with requests.Session() as anonymous:
+        with anonymous.get(raw,headers={'Range':'bytes=0-0','Accept-Encoding':'identity'},timeout=timeout,verify=True,allow_redirects=False,stream=True) as r:
+            if r.status_code not in (200,206) or r.headers.get('Content-Type','').split(';')[0].strip().lower() in ('text/html','application/json','application/xhtml+xml'):return None
+    return requests.utils.requote_uri(urlunsplit((target.scheme,target.netloc,target.path,target.query,'')))

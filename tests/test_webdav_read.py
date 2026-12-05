@@ -76,3 +76,29 @@ class RedirectTests(unittest.TestCase):
         session.get.return_value=Response(302,{'Location':'https://127.0.0.1/file'})
         with patch.object(rd,'public_addresses',side_effect=core.SyncError('private')):
             with self.assertRaises(core.SyncError):rd.discover_direct(session,'https://dav.test/file',5,True)
+
+
+    def test_openlist_proxy_uses_api_and_anonymous_range(self):
+        import json
+        cfg={'url':'https://dav.test/openlist/dav/folder','verify_ssl':True,'timeout':5,'username':'user','password':'secret'}
+        auth=Mock();anon=Mock();auth.__enter__=Mock(return_value=auth);auth.__exit__=Mock(return_value=False)
+        anon.__enter__=Mock(return_value=anon);anon.__exit__=Mock(return_value=False)
+        link='https://dav.test/openlist/p/root/folder/video.mp4?sign=file-only'
+        auth.post.side_effect=[Response(200,data=json.dumps({'code':200,'data':{'token':'jwt-secret'}}).encode()),Response(200,data=json.dumps({'code':200,'data':{'name':'video.mp4','is_dir':False,'raw_url':link}}).encode())]
+        anon.get.return_value=Response(206,{'Content-Type':'video/mp4'})
+        with patch.object(rd.requests,'Session',side_effect=[auth,anon]):
+            self.assertEqual(rd.openlist_proxy_url(cfg,'video.mp4'),link)
+        self.assertEqual(auth.post.call_args.args[0],'https://dav.test/openlist/api/fs/get')
+        self.assertEqual(auth.post.call_args.kwargs['json']['path'],'/folder/video.mp4')
+        self.assertEqual(auth.post.call_args.kwargs['headers'],{'Authorization':'jwt-secret'})
+        self.assertEqual(anon.get.call_args.kwargs['headers'],{'Range':'bytes=0-0','Accept-Encoding':'identity'})
+        self.assertFalse(anon.get.call_args.kwargs['allow_redirects'])
+    def test_openlist_does_not_accept_external_or_non_proxy_link(self):
+        import json
+        cfg={'url':'https://dav.test/dav','verify_ssl':True,'timeout':5,'username':'','password':''}
+        for link in ('https://cdn.test/video.mp4','https://dav.test/d/video.mp4','https://dav.test/p/video.mp4?token=jwt','https://dav.test/p/other.mp4'):
+            s=Mock();s.__enter__=Mock(return_value=s);s.__exit__=Mock(return_value=False)
+            s.post.return_value=Response(200,data=json.dumps({'code':200,'data':{'name':'video.mp4','is_dir':False,'raw_url':link}}).encode())
+            with patch.object(rd.requests,'Session',return_value=s):
+                self.assertIsNone(rd.openlist_proxy_url(cfg,'video.mp4'))
+            s.get.assert_not_called()

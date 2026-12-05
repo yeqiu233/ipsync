@@ -531,9 +531,14 @@ def direct_media_url(console,obj):
     if ep['service']!='webdav' or obj.get('directory') is True:return {'url':None}
     if ext not in IMAGE_PREVIEW_TYPES and ext.lstrip('.') not in media_preview.TYPES:raise core.SyncError('不支持此媒体格式')
     cfg=ws.configuration(console,ep)
-    with ManagedStorage('webdav',cfg,console.data,max_bytes=IMAGE_PREVIEW_LIMIT) as storage:
-        try:direct=webdav_read.discover_direct(storage.client.session,core.source_url(cfg['url'],p),min(cfg['timeout'],10),cfg['verify_ssl'])
-        except Exception:return {'url':None}
+    mode=obj.get('mode','direct')
+    if mode not in ('direct','openlist'):raise core.SyncError('无效媒体线路')
+    try:
+        if mode=='openlist':direct=webdav_read.openlist_proxy_url(cfg,p)
+        else:
+            with ManagedStorage('webdav',cfg,console.data,max_bytes=IMAGE_PREVIEW_LIMIT) as storage:
+                direct=webdav_read.discover_direct(storage.client.session,core.source_url(cfg['url'],p),min(cfg['timeout'],10),cfg['verify_ssl'])
+    except Exception:return {'url':None}
     if ws.configuration(console,ep)!=cfg:return {'url':None}
     return {'url':direct}
 
