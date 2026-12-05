@@ -314,14 +314,15 @@ function fillTemplate(c){
 }
 $('termQuick').addEventListener('change',()=>{const v=$('termQuick').value;if(v!==''&&commands[Number(v)])fillTemplate(commands[Number(v)]);});
 async function execute(){const command=$('termCommand').value;if(!command.trim())return;if(/\{\{[a-zA-Z_][a-zA-Z0-9_]*\}\}/.test(command))throw Error('请先填写命令模板参数');const targets=$('termBatch').checked?[...sessions.values()].filter(s=>s.connected):[sessions.get(active)].filter(s=>s?.connected);if(!targets.length)return;if(targets.length>1&&!(await uiConfirm('向 '+targets.length+' 个终端发送命令？',{title:'批量输入',confirmText:'发送',tone:'warning'})))return;await Promise.all(targets.map(s=>send(s,command+'\r')));}
-async function batchDialog(){
+async function batchDialog(initialKind=null,initialHost=null){
  await loadHosts();const {d,body,footer}=editorModal('批量运维','独立 SSH 命令通道；每台主机记录退出码。取消或超时不保证远程进程停止。',false,'archiveHistoryDialog');
- const selected=new Set(),command=el('textarea'),group=el('select'),list=el('div'),mode=el('select'),timeout=el('input'),history=el('div'),schedule=el('input');schedule.type='datetime-local';
+ const selected=new Set(initialHost?[initialHost]:[]),command=el('textarea'),group=el('select'),list=el('div'),mode=el('select'),timeout=el('input'),history=el('div'),schedule=el('input');schedule.type='datetime-local';
  for(const [v,n] of [['1','串行'],['2','并行2台'],['4','并行4台']]){const o=el('option',n);o.value=v;mode.append(o);}timeout.type='number';timeout.min=5;timeout.max=600;timeout.value=60;command.placeholder='输入完整命令或脚本';
  const groups=['',...new Set(hosts.map(x=>x.group||'').filter(Boolean))];for(const g of groups){const o=el('option',g||'所有分组');o.value=g;group.append(o);}
  function drawHosts(){list.replaceChildren();for(const x of hosts.filter(x=>x.host_trusted&&(!group.value||x.group===group.value))){const c=el('input');c.type='checkbox';c.checked=selected.has(x.id);c.onchange=()=>c.checked?selected.add(x.id):selected.delete(x.id);const l=el('label',undefined,'check');l.append(c,el('span',x.label));list.append(l);}}
  group.onchange=drawHosts;drawHosts();
  const inspect=el('select');for(const [k,v] of [['system','系统资源快照'],['processes','进程'],['services','系统服务'],['docker','Docker 容器'],['ports','监听端口'],['logs','系统日志'],['network','网络连接']]){const o=el('option',v);o.value=k;inspect.append(o);}
+ if(initialKind)inspect.value=initialKind;
  async function submit(kind=null){const ids=[...selected];if(!ids.length)throw Error('请选择主机');const description=kind?inspect.selectedOptions[0].textContent:command.value;if(!description.trim())return;if(!await uiConfirm('向以下主机执行：'+hosts.filter(x=>selected.has(x.id)).map(x=>x.label).join('、')+'\n'+description.slice(0,2000)+(schedule.value?'\n计划执行时间：'+schedule.value:''),{title:'确认批量执行',confirmText:'执行',tone:'warning'}))return;await call(kind?'inspect_create':'batch_create',{hosts:ids,command:command.value,kind,workers:Number(mode.value),timeout:Number(timeout.value),...(schedule.value?{run_at:new Date(schedule.value).getTime()/1000}:{}),confirm:true});await refresh();}
  async function refresh(){const r=await call('batch_list');history.replaceChildren();for(const j of r.jobs){const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',j.command.slice(0,100)),el('p','成功 '+j.targets.filter(t=>t.state==='success').length+' / '+j.targets.length+' 台','muted'),el('p',j.state+' · '+(j.run_at?new Date(j.run_at*1000).toLocaleString()+' · ':'')+j.targets.map(t=>t.label+': '+t.state).join(' / '),'muted'));row.append(info,button('详情',async()=>{const job=await call('batch_detail',{id:j.id}),{d:dd,body:bb,footer:ff}=editorModal('批量执行结果',j.command,false,'terminalTextDialog');for(const t of job.targets){bb.append(el('strong',t.label+' · '+t.state+' · 退出码 '+(t.exit_code??'未知')),el('pre',(t.stdout||'')+'\n'+(t.stderr||''),'taskErrorDetail'),el('p',t.message||''));if(['finished','interrupted'].includes(j.state)&&t.state!=='success')bb.append(button('单独重试',async()=>{if(!await uiConfirm('上次命令可能已经执行，确认重新执行 '+t.label+'？',{title:'重试',confirmText:'执行',tone:'warning'}))return;await call('batch_retry',{id:j.id,host:t.profile_id,confirm:true});dd.close();await refresh();}));}ff.append(button('关闭',()=>dd.close()));}));if(['queued','running'].includes(j.state))row.append(button('取消',async()=>{await call('batch_cancel',{id:j.id});await refresh();}));history.append(row);}}
  body.append(group,button('选择当前分组',()=>{for(const x of hosts.filter(x=>x.host_trusted&&(!group.value||x.group===group.value)))selected.add(x.id);drawHosts();}),list,command,mode,el('p','超时秒数'),timeout,el('p','一次性计划执行（选填，24小时内且登录有效；服务重启不自动重放）'),schedule,button('提交执行',()=>submit(),'primary'),inspect,button('执行只读巡检',()=>submit(inspect.value)),el('h3','执行记录'),history);footer.append(button('刷新',refresh),button('关闭',()=>d.close()));await refresh();
@@ -335,19 +336,119 @@ async function sharedCommands(){
  const versions=await call('commands_versions');for(const x of versions.versions)body.append(button(new Date(x.time*1000).toLocaleString()+' · 载入历史到本地',async()=>{if(!await uiConfirm('替换本地命令库为所选历史版本？'))return;commands=(await call('commands_version',{revision:x.revision})).commands;commandSelected.clear();storeCommands();d.close();if(page==='commands')drawCommands();}));
  footer.append(download,upload,built,button('关闭',()=>d.close()));
 }
+// Resource dashboard uses measured samples only; gaps never become synthetic zeroes.
+function resourceSample(x,previous){
+ const finite=Number.isFinite,percent=(a,b)=>finite(a)&&finite(b)&&b>0&&a>=0&&a<=b?100*a/b:null;
+ let cpu=null,rx=null,tx=null;
+ if(previous&&finite(x.time)&&x.time>previous.time&&x.time-previous.time<=20){
+  const dt=x.time-previous.time,total=x.cpu_total-previous.cpu_total,idle=x.cpu_idle-previous.cpu_idle;
+  if(finite(total)&&finite(idle)&&total>0&&idle>=0&&idle<=total)cpu=100*(1-idle/total);
+  let down=0,up=0,matched=0;
+  for(const [name,v] of Object.entries(x.network||{})){
+   if(name==='lo'||!previous.network?.[name])continue;
+   const a=v[0]-previous.network[name][0],b=v[1]-previous.network[name][1];
+   if(finite(a)&&finite(b)&&a>=0&&b>=0){down+=a;up+=b;matched++;}
+  }
+  if(matched){rx=down/dt;tx=up/dt;}
+ }
+ return {time:x.time,cpu,rx,tx,mem:percent(x.memory_total-x.memory_available,x.memory_total)===null||!finite(x.memory_available)?null:percent(x.memory_total-x.memory_available,x.memory_total),swap:finite(x.swap_free)?percent(x.swap_total-x.swap_free,x.swap_total):null};
+}
 async function resourceMonitor(){
  const s=sessions.get(active);if(!s?.connected)throw Error('请先连接 SSH 主机');
- const {d,body,footer}=editorModal('实时资源监控',s.host.label+' · 独立只读 SSH 通道，每5秒采集一次。',false,'archiveHistoryDialog');let previous=null,busy=false,timer;
- const size=n=>Number.isFinite(n)?(n/1048576).toFixed(1)+' MiB':'不可用';
- const rate=n=>Number.isFinite(n)?(n/1024).toFixed(1)+' KiB/s':'等待采样';
- async function draw(){if(busy||!d.open||!s.connected)return;busy=true;try{
-  const x=await call('metrics',{id:s.id});if(!d.open)return;let cpu=null,rx=null,tx=null;
-  if(previous&&x.time>previous.time){const dt=x.time-previous.time,total=x.cpu_total-previous.cpu_total,idle=x.cpu_idle-previous.cpu_idle;if(total>0&&idle>=0&&idle<=total)cpu=(1-idle/total)*100;let down=0,up=0,matched=0;for(const [name,v] of Object.entries(x.network||{})){if(name==='lo'||!previous.network?.[name])continue;const a=v[0]-previous.network[name][0],b=v[1]-previous.network[name][1];if(a>=0&&b>=0){down+=a;up+=b;matched++;}}if(matched){rx=down/dt;tx=up/dt;}}
-  const mem=Number.isFinite(x.memory_available)&&x.memory_total>0?100*(1-x.memory_available/x.memory_total):null;
-  body.replaceChildren(el('p',x.system||'系统信息不可用'),el('p',x.cpu_model||'CPU型号不可用','muted'),el('p','CPU '+(cpu===null?'等待采样':cpu.toFixed(1)+'%')+' · 内存 '+(mem===null?'不可用':mem.toFixed(1)+'%')+' / '+size(x.memory_total)),el('p','非 lo 接口合计：下载 '+rate(rx)+' · 上传 '+rate(tx)+'（桥接/虚拟接口可能重复统计）'),el('p','负载 '+(x.load?.join(' / ')||'—')+' · 运行 '+(Number.isFinite(x.uptime)?(x.uptime/3600).toFixed(1)+' 小时':'—')));
-  for(const disk of x.disks||[])body.append(el('p',disk.mount+' · 已用 '+size(disk.used)+' / '+size(disk.total)+' · 可用 '+size(disk.available),'muted'));previous=x;
- }catch(e){if(d.open)body.replaceChildren(el('p',e.message,'errorText'));}finally{busy=false;}}
- timer=setInterval(draw,5000);d.addEventListener('close',()=>clearInterval(timer),{once:true});footer.append(button('刷新',draw),button('关闭',()=>d.close()));await draw();
+ const {d,body,footer}=editorModal('资源监控','实时性能仪表盘 · 独立只读 SSH 通道',false,'resourceMonitorDialog');
+ let previous=null,busy=false,timer,paused=false,history=[],serial=0,latest=null;
+ const finite=Number.isFinite,fmt=(n,digits=1)=>finite(n)?n.toFixed(digits):'—',pct=n=>finite(n)?fmt(n)+'%':'—';
+ const size=n=>{if(!finite(n)||n<0)return '—';const units=['B','KiB','MiB','GiB','TiB'];let k=0;while(n>=1024&&k<4){n/=1024;k++;}return n.toFixed(k?1:0)+' '+units[k];};
+ const rate=n=>finite(n)?size(n)+'/s':'—';
+ const uptime=n=>finite(n)?Math.floor(n/86400)+'天 '+Math.floor(n%86400/3600)+'小时 '+Math.floor(n%3600/60)+'分':'—';
+ const svg=(tag,attrs={})=>{const x=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))x.setAttribute(k,String(v));return x;};
+ const glyphs={cpu:'M8 4v4m8-4v4M8 16v4m8-4v4M4 8h4m-4 8h4m8-8h4m-4 8h4M8 8h8v8H8z',memory:'M3 7h18v10H3zM7 10v4m4-4v4m4-4v4m4-4v4',disk:'M4 5h16l2 10H2zM2 15v4h20v-4M17 17h1',network:'M4 9l4-4 4 4M8 5v14M12 15l4 4 4-4M16 19V5',load:'M3 17l5-7 4 4 5-9 4 4',uptime:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v5l3 2'};
+ function icon(kind){const x=svg('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.65,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});x.append(svg('path',{d:glyphs[kind]}));return x;}
+ const dash=el('div',undefined,'rmDashboard'),top=el('div',undefined,'rmTop'),identity=el('div'),status=el('span','正在连接采集…','rmStatus');
+ status.setAttribute('role','status');identity.append(el('div','SYSTEM / LIVE MONITOR','rmEyebrow'),el('strong',s.host.label,'rmHost'));top.append(identity,status);
+ const kpis=el('div',undefined,'rmKpis'),cards={};
+ for(const [kind,name,ring] of [['cpu','CPU 使用率',true],['memory','内存使用率',true],['disk','磁盘容量',true],['network','网络实时速度',false],['load','系统负载',false],['uptime','运行时间',false]]){
+  const card=el('section',undefined,'rmCard rmKpi');card.dataset.kind=kind;const copy=el('div'),title=el('div',undefined,'rmKpiName'),value=el('strong','—','rmKpiValue'),detail=el('div','等待采样','rmKpiDetail');title.append(icon(kind),el('span',name));copy.append(title,value,detail);card.append(copy);let arc;
+  if(ring){const g=svg('svg',{viewBox:'0 0 60 60',class:'rmRing','aria-hidden':'true'});g.append(svg('circle',{cx:30,cy:30,r:24,class:'rmRingTrack'}));arc=svg('circle',{cx:30,cy:30,r:24,class:'rmRingValue','stroke-dasharray':'0 151'});g.append(arc);card.append(g);}
+  cards[kind]={value,detail,arc};kpis.append(card);
+ }
+ function cardValue(key,value,detail,percent){const x=cards[key];x.value.textContent=value;x.detail.textContent=detail;if(x.arc)x.arc.setAttribute('stroke-dasharray',(finite(percent)?Math.max(0,Math.min(100,percent))*1.508:0)+' 151');}
+ function section(title,subtitle){const card=el('section',undefined,'rmCard'),head=el('div',undefined,'rmCardHead'),label=el('div');label.append(el('h3',title),el('small',subtitle));head.append(label);card.append(head);return {card,head};}
+ function chart(title,series,network=false){
+  const {card,head}=section(title,'最近 5 分钟 · 实时采样'),legend=el('div',undefined,'rmLegend');
+  for(const item of series){const l=el('span'),dot=el('i');dot.style.setProperty('--rm-series',item.color);l.append(dot,el('span',item.name));legend.append(l);}head.append(legend);
+  const graph=svg('svg',{viewBox:'0 0 640 190',class:'rmChart',role:'img','aria-label':title});card.append(graph);
+  const id='rm-'+Date.now()+'-'+(++serial);
+  function draw(){
+   graph.replaceChildren();const x0=62,x1=625,y0=8,y1=161;
+   const values=history.flatMap(p=>series.map(a=>p[a.key]).filter(finite));
+   const peak=values.length?Math.max(...values):0;
+   const max=network?Math.max(1024,2**Math.ceil(Math.log2(Math.max(1,peak)))):100;
+   for(let tick=0;tick<=4;tick++){
+    const y=y1-(y1-y0)*tick/4,val=max*tick/4;graph.append(svg('line',{x1:x0,y1:y,x2:x1,y2:y,class:'rmGridLine'}));const txt=svg('text',{x:x0-8,y:y+3,'text-anchor':'end'});txt.textContent=network?size(val)+'/s':Math.round(val)+'%';graph.append(txt);
+   }
+   for(let k=0;k<=5;k++){const tx=x0+(x1-x0)*k/5,txt=svg('text',{x:tx,y:180,'text-anchor':k===0?'start':k===5?'end':'middle'});txt.textContent=k===5?'现在':(k-5)+' 分';graph.append(txt);}
+   const last=history.at(-1)?.time;
+   if(!values.length){const text=svg('text',{x:(x0+x1)/2,y:85,'text-anchor':'middle'});text.textContent='等待有效采样';graph.append(text);return;}
+   const defs=svg('defs');graph.append(defs);
+   for(const [index,item] of series.entries()){
+    const gid=id+'-'+index,gradient=svg('linearGradient',{id:gid,x1:0,y1:0,x2:0,y2:1});gradient.append(svg('stop',{offset:'0%','stop-color':item.color,'stop-opacity':.24}),svg('stop',{offset:'100%','stop-color':item.color,'stop-opacity':.015}));defs.append(gradient);
+    let segment=[],groups=[];
+    for(const point of history){const value=point[item.key];if(!finite(value)||!finite(point.time)){if(segment.length)groups.push(segment);segment=[];continue;}if(segment.length&&point.time-segment.at(-1).time>20){groups.push(segment);segment=[];}
+     segment.push({x:x0+(x1-x0)*Math.max(0,Math.min(1,1-(last-point.time)/300)),y:y1-(y1-y0)*Math.max(0,Math.min(1,value/max)),time:point.time});}
+    if(segment.length)groups.push(segment);
+    for(const points of groups){const line=points.map((p,i)=>(i?'L':'M')+p.x.toFixed(2)+' '+p.y.toFixed(2)).join(' ');if(points.length>1)graph.append(svg('path',{d:line+' L'+points.at(-1).x+' '+y1+' L'+points[0].x+' '+y1+' Z',fill:'url(#'+gid+')'}),svg('path',{d:line,fill:'none',stroke:item.color,'stroke-width':2.1,'stroke-linejoin':'round','stroke-linecap':'round','vector-effect':'non-scaling-stroke'}));const p=points.at(-1);graph.append(svg('circle',{cx:p.x,cy:p.y,r:3,fill:item.color}));}
+   }
+  }
+  draw();return {card,draw};
+ }
+ const cpuChart=chart('CPU 使用率趋势',[{key:'cpu',name:'CPU',color:'var(--rm-cpu)'}]);
+ const memChart=chart('内存与交换空间',[{key:'mem',name:'内存',color:'var(--rm-memory)'},{key:'swap',name:'Swap',color:'var(--rm-swap)'}]);
+ const networkChart=chart('网络实时流量',[{key:'rx',name:'下载',color:'var(--rm-rx)'},{key:'tx',name:'上传',color:'var(--rm-tx)'}],true);
+ const disks=section('磁盘使用情况','按挂载点展示'),diskList=el('div',undefined,'rmDiskList');diskList.append(el('p','等待采样','rmNotice'));disks.card.append(diskList);
+ const system=section('系统信息','当前 SSH 主机'),sys=el('dl',undefined,'rmSystem'),sysValues={};
+ for(const [key,label] of [['host','主机'],['system','操作系统'],['cpu','CPU 型号'],['uptime','运行时长'],['load','1 / 5 / 15 分钟负载'],['swap','交换空间']]){const row=el('div'),value=el('dd','—');row.append(el('dt',label),value);sys.append(row);sysValues[key]=value;}sysValues.host.textContent=s.host.label;system.card.append(sys);
+ const process=section('活跃进程','CPU 使用率排序 · 最近一次快照'),tableWrap=el('div',undefined,'rmTableWrap'),table=el('table',undefined,'rmTable'),thead=el('thead'),tr=el('tr'),tbody=el('tbody');
+ for(const title of ['进程','PID','CPU %','内存 %'])tr.append(el('th',title));thead.append(tr);table.append(thead,tbody);tableWrap.append(table);process.card.append(tableWrap);
+ const quick=section('运维工具','进入批量运维查看详情'),tools=el('div',undefined,'rmQuick');
+ for(const [label,kind] of [['进程查询','processes'],['系统服务','services'],['Docker 容器','docker'],['监听端口','ports'],['系统日志','logs'],['网络连接','network']])tools.append(button(label,()=>batchDialog(kind,s.host.id),'secondary'));
+ quick.card.append(tools);
+ const left=el('div',undefined,'rmColumn'),right=el('div',undefined,'rmColumn'),main=el('div',undefined,'rmMain');
+ left.append(cpuChart.card,memChart.card,networkChart.card,process.card);right.append(disks.card,system.card,quick.card);main.append(left,right);
+ dash.append(top,kpis,main,el('p','图表仅记录本窗口打开后的真实采样，关闭后不保留历史。网络为非 lo 接口合计，桥接与虚拟接口可能重复统计。CPU 与网速至少需要两次采样。','rmNotice'));body.append(dash);
+ function state(kind,message){status.dataset.state=kind;status.textContent=message;}
+ function render(x,sample){
+  cardValue('cpu',pct(sample.cpu),sample.cpu===null?'等待有效差值':'实时利用率',sample.cpu);
+  cardValue('memory',pct(sample.mem),size(x.memory_total-x.memory_available)+' / '+size(x.memory_total),sample.mem);
+  const disk=(x.disks||[]).find(y=>y.mount==='/'),diskPct=disk&&disk.total>0?100*disk.used/disk.total:null;
+  cardValue('disk',pct(diskPct),disk?size(disk.used)+' / '+size(disk.total)+' · /':'根分区数据不可用',diskPct);
+  cardValue('network','↓ '+rate(sample.rx),'↑ '+rate(sample.tx),null);
+  cardValue('load',finite(x.load?.[0])?fmt(x.load[0],2):'—','5m '+fmt(x.load?.[1],2)+' · 15m '+fmt(x.load?.[2],2),null);
+  cardValue('uptime',finite(x.uptime)?Math.floor(x.uptime/86400)+'天 '+Math.floor(x.uptime%86400/3600)+'时':'—',uptime(x.uptime),null);
+  diskList.replaceChildren();for(const y of x.disks||[]){
+   const p=y.total>0&&finite(y.used)?100*y.used/y.total:null,block=el('div'),head=el('div',undefined,'rmDiskHead'),track=el('div',undefined,'rmTrack'),bar=el('div',undefined,'rmFill'),detail=el('div',undefined,'rmDiskDetail');
+   head.append(el('strong',y.mount),el('span',pct(p),'rmDiskPercent'));bar.style.width=(finite(p)?Math.max(0,Math.min(100,p)):0)+'%';bar.dataset.level=p>=90?'bad':p>=75?'warn':'normal';track.append(bar);
+   detail.append(el('span',size(y.used)+' / '+size(y.total)),el('span','可用 '+size(y.available)));block.title=y.filesystem||'';block.append(head,track,detail);diskList.append(block);
+  }if(!diskList.children.length)diskList.append(el('p','未获得磁盘信息','rmNotice'));
+  sysValues.system.textContent=x.system||'不可用';sysValues.cpu.textContent=x.cpu_model||'不可用';sysValues.uptime.textContent=uptime(x.uptime);sysValues.load.textContent=(x.load||[]).map(z=>fmt(z,2)).join(' / ')||'—';sysValues.swap.textContent=x.swap_total===0?'未配置 Swap':finite(x.swap_free)?size(x.swap_total-x.swap_free)+' / '+size(x.swap_total):'—';
+  tbody.replaceChildren();for(const p of x.processes||[]){const row=el('tr');for(const value of [p.name,p.pid,fmt(p.cpu),fmt(p.memory)])row.append(el('td',String(value)));tbody.append(row);}if(!tbody.children.length){const row=el('tr'),td=el('td','未获得进程快照');td.colSpan=4;row.append(td);tbody.append(row);}
+  for(const item of [cpuChart,memChart,networkChart])item.draw();
+ }
+ async function draw(force=false){
+  if(busy||!d.open||paused&&!force)return;
+  if(!s.connected){state('error','SSH 已断开 · 最后采样保留');return;}
+  busy=true;try{
+   const x=await call('metrics',{id:s.id});if(!d.open)return;
+   if(!finite(x.time))throw Error('采样时间不可用');
+   const sample=resourceSample(x,previous);previous=x;latest=new Date();
+   history.push(sample);history=history.filter(p=>p.time>=x.time-300&&p.time<=x.time).slice(-61);
+   render(x,sample);state(paused?'paused':'live',(paused?'已暂停 · ':'实时监控 · ')+latest.toLocaleTimeString());
+  }catch(e){previous=null;if(d.open)state('error','采集失败 · '+e.message+(latest?' · 保留 '+latest.toLocaleTimeString()+' 数据':''));}finally{busy=false;}
+ }
+ const pause=button('暂停刷新',()=>{paused=!paused;pause.textContent=paused?'继续刷新':'暂停刷新';previous=null;if(paused)state('paused','已暂停'+(latest?' · '+latest.toLocaleTimeString():''));else draw(true);},'secondary');
+ const expand=button('最大化',()=>{const expanded=d.classList.toggle('rmExpanded');expand.textContent=expanded?'还原窗口':'最大化';},'secondary');
+ footer.append(el('span','5 秒刷新 · 5 分钟趋势','muted'),pause,button('刷新',()=>draw(true)),expand,button('关闭',()=>d.close(),'primary'));
+ timer=setInterval(()=>draw(),5000);d.addEventListener('close',()=>clearInterval(timer),{once:true});await draw();
 }
 on('termResourceMonitor',resourceMonitor);on('termBatchJobs',batchDialog);on('termSharedCommands',sharedCommands);on('termTransferCenter',fmTransferCenter);on('termRecycleCenter',fmRecycleCenter);
 on('termSend',execute);$('termCommand').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();execute().catch(fail);}});

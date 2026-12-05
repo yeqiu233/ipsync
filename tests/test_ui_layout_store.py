@@ -100,6 +100,8 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             ip.update({"action": "save", "changes": {"palette": "mint"}})
             domain.update({"action": "save", "changes": {"largeHeight": 700}})
             self.assertEqual(ip.read()["settings"]["palette"], "mint")
+            ip.update({"action": "save", "changes": {"palette": "deep-space"}})
+            self.assertEqual(ip.read()["settings"]["palette"], "deep-space")
             self.assertEqual(ip.read()["settings"]["largeHeight"], 700)
             ip.update({"action": "clear_pages"})
             self.assertNotIn("pageSize.tasks", domain.read()["settings"])

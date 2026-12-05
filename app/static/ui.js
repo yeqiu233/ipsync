@@ -805,7 +805,7 @@ function renderSystemPreferences(){
  function select(label,desc,options,value,change){const w=el('label',undefined,'systemPrefField'),s=el('select');for(const [v,t] of options){const o=el('option',t);o.value=String(v);s.append(o);}s.value=String(value);if(label==='明暗模式')s.dataset.systemPref='theme';if(label==='主题配色')s.dataset.systemPref='palette';s.addEventListener('change',()=>{try{change(s.value);}catch(e){fail(e);renderSystemPreferences();}});w.append(el('strong',label),s,el('small',desc,'muted'));return w;}
  function toggle(label,desc,value,change){const w=el('label',undefined,'systemPrefToggle'),info=el('div'),x=el('input');x.type='checkbox';x.className='switchControl';x.setAttribute('role','switch');x.checked=value;info.append(el('strong',label),el('small',desc,'muted'));w.append(info,x);x.addEventListener('change',()=>{try{change(x.checked);}catch(e){fail(e);renderSystemPreferences();}});return w;}
  const appearance=card('外观与字体','调整系统页面的文字与配色，设置即时生效。','appearance');
- appearance.grid.append(select('系统字体','字体使用设备已有字体，不会额外下载。',[['default','默认字体'],['yahei','微软雅黑 / 苹方'],['system','系统原生字体'],['heiti','黑体'],['serif','宋体']],p.font,v=>saveSystemPreference('font',v)),select('字体大小','基准字号，其他文字按比例缩放。',Array.from({length:9},(_,i)=>[i+12,(i+12)+' px'+(i===2?'（默认）':'')]),p.fontSize,v=>saveSystemPreference('fontSize',Number(v))),select('明暗模式','与侧栏主题按钮同步。',[['light','浅色'],['dark','深色']],document.documentElement.dataset.theme,v=>theme(v==='dark')),select('主题配色','与全局主题按钮同步。',themePalettes.map(x=>[x.id,x.name]),document.documentElement.dataset.palette,v=>applyPalette(v)),select('界面间距','调整卡片与模块之间的间距。',[['default','默认'],['compact','紧凑'],['relaxed','宽松']],p.gap,v=>saveSystemPreference('gap',v)));
+ appearance.grid.append(select('系统字体','字体使用设备已有字体，不会额外下载。',[['default','默认字体'],['yahei','微软雅黑 / 苹方'],['system','系统原生字体'],['heiti','黑体'],['serif','宋体']],p.font,v=>saveSystemPreference('font',v)),select('字体大小','基准字号，其他文字按比例缩放。',Array.from({length:9},(_,i)=>[i+12,(i+12)+' px'+(i===2?'（默认）':'')]),p.fontSize,v=>saveSystemPreference('fontSize',Number(v))),select('明暗模式','与侧栏主题按钮同步。',[['light','浅色'],['dark','深色']],document.documentElement.dataset.theme,v=>theme(v==='dark')),select('主题配色','与全局主题按钮同步。',themePalettes.map(x=>[x.id,x.name]),document.documentElement.dataset.palette,v=>{if(v==='deep-space')theme(true);applyPalette(v);}),select('界面间距','调整卡片与模块之间的间距。',[['default','默认'],['compact','紧凑'],['relaxed','宽松']],p.gap,v=>saveSystemPreference('gap',v)));
  appearance.grid.append(select('卡片圆角','统一页面模块与卡片的边角风格。',[[0,'跟随主题'],[6,'小圆角 · 6 px'],[10,'标准 · 10 px'],[14,'柔和 · 14 px'],[18,'大圆角 · 18 px']],p.radius,v=>saveSystemPreference('radius',Number(v))),select('文件编辑器字号','文本文件编辑器的初始字号，独立于系统文字；仍可在编辑器内缩放。',Array.from({length:12},(_,i)=>[i+11,(i+11)+' px'+(i===3?'（默认）':'')]),p.editorFontSize,v=>saveSystemPreference('editorFontSize',Number(v))));
  const windows=card('弹窗与窗口','以下为各类弹窗默认尺寸（像素），受屏幕空间与专用弹窗限制；可手动缩放并记忆尺寸。','windows');
  windows.grid.append(toggle('记忆手动窗口尺寸','关闭后，下次打开弹窗使用默认尺寸。',p.rememberWindows,v=>saveSystemPreference('rememberWindows',v)),toggle('记忆文本输入框尺寸','记忆可手动调整的多行文本框高度。',p.rememberTextarea,v=>saveSystemPreference('rememberTextarea',v)));
@@ -1803,7 +1803,7 @@ async function clearLogs(){
 }
 async function copy(text){let copied=false;if(navigator.clipboard&&window.isSecureContext){try{await navigator.clipboard.writeText(text);copied=true;}catch(_){}}if(!copied){const t=el('textarea'),previous=document.activeElement;t.value=text;t.style.position='fixed';t.style.left='0';t.style.top='0';t.style.opacity='0';t.setAttribute('readonly','');(Array.from(document.querySelectorAll('dialog[open]')).at(-1)||document.fullscreenElement||document.body).append(t);try{t.focus({preventScroll:true});t.select();t.setSelectionRange(0,t.value.length);copied=document.execCommand('copy');}finally{t.remove();previous?.focus({preventScroll:true});}if(!copied)throw new Error('浏览器不支持自动复制，请使用系统复制快捷键。');}notice('已复制到剪贴板。');}
 
-const themePalettes=[{"id":"aurora","name":"极光蓝","desc":"蓝紫 · 冰川青"},{"id":"lavender","name":"暮光紫","desc":"薰衣草 · 淡粉"},{"id":"mint","name":"薄荷青","desc":"薄荷绿 · 海盐蓝"},{"id":"peach","name":"暖霞橙","desc":"蜜桃橙 · 玫瑰粉"},{"id":"classic","name":"经典简约","desc":"关闭渐变 · 原版纯色"}];
+const themePalettes=[{"id":"aurora","name":"极光蓝","desc":"蓝紫 · 冰川青"},{"id":"lavender","name":"暮光紫","desc":"薰衣草 · 淡粉"},{"id":"mint","name":"薄荷青","desc":"薄荷绿 · 海盐蓝"},{"id":"peach","name":"暖霞橙","desc":"蜜桃橙 · 玫瑰粉"},{"id":"deep-space","name":"深空霓虹","desc":"深空蓝 · 星云紫 · 电光青"},{"id":"classic","name":"经典简约","desc":"关闭渐变 · 原版纯色"}];
 const themePaletteKey='ipsync.themePalette';
 function normalizePalette(value){return themePalettes.some(p=>p.id===value)?value:'aurora';}
 function applyPalette(value,persist=true){
@@ -1815,16 +1815,16 @@ function applyPalette(value,persist=true){
 }
 function themePaletteDialog(){
  const {d,body,footer}=editorModal('外观主题','选择全局配色，明暗模式可独立切换。',false,'themePaletteDialog');
- const grid=el('div',undefined,'themeChoiceGrid'),buttons=[],before=document.documentElement.dataset.palette;let confirmed=false;
- d.addEventListener('close',()=>{if(!confirmed)applyPalette(before,false);});
+ const grid=el('div',undefined,'themeChoiceGrid'),buttons=[],before=document.documentElement.dataset.palette,beforeDark=document.documentElement.dataset.theme==='dark';let confirmed=false;
+ d.addEventListener('close',()=>{if(!confirmed){theme(beforeDark,false);applyPalette(before,false);}});
  function update(){for(const [id,b] of buttons){const active=id===document.documentElement.dataset.palette;b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));}}
  for(const p of themePalettes){
-  const b=button('',()=>{applyPalette(p.id,false);update();},'themeChoice');b.dataset.previewPalette=p.id;
+  const b=button('',()=>{theme(p.id==='deep-space'||beforeDark,false);applyPalette(p.id,false);update();},'themeChoice');b.dataset.previewPalette=p.id;
   const preview=el('div',undefined,'themeChoicePreview'),bar=el('div',undefined,'themePreviewBar'),card=el('div',undefined,'themePreviewCard');
   bar.append(el('i'),el('i'),el('i'));card.append(el('div',undefined,'themePreviewLine'),el('div',undefined,'themePreviewButton'),el('div',undefined,'themePreviewLine short'));preview.append(bar,card);preview.setAttribute('aria-hidden','true');
   const info=el('div',undefined,'themeChoiceInfo'),label=el('div');label.append(el('strong',p.name),el('small',p.desc,'muted'));info.append(label,el('span','✓','themeChoiceCheck'));b.append(preview,info);grid.append(b);buttons.push([p.id,b]);
  }
- body.append(grid);footer.append(button('取消',()=>d.close()),button('完成',()=>{applyPalette(document.documentElement.dataset.palette);confirmed=true;d.close();},'primary'));update();
+ body.append(grid);footer.append(button('取消',()=>d.close()),button('完成',()=>{theme(document.documentElement.dataset.theme==='dark');applyPalette(document.documentElement.dataset.palette);confirmed=true;d.close();},'primary'));update();
 }
 
 function theme(dark,persist=true){drawerIconPath('theme',dark?'M20.5 14.3A8.5 8.5 0 0 1 9.7 3.5 8.5 8.5 0 1 0 20.5 14.3Z':'M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z');document.documentElement.dataset.theme=dark?'dark':'light';$('theme').setAttribute('aria-pressed',String(dark));if(persist){try{localStorage.setItem('ip-sync-theme',dark?'dark':'light');}catch(_){}queueDisplayPreferences({theme:dark?'dark':'light'});}syncSystemPreferenceControls();}

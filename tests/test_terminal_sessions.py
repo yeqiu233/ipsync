@@ -60,6 +60,8 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(m['memory_available'],409600)
         self.assertEqual(m['network']['eth0'],[10,20])
         self.assertEqual(m['disks'][0]['mount'],'/mnt/data')
+        processes=parse_metrics('@@processes\n42 12.5 2.0 python\ninvalid\n99 0.1 0.0 sshd')['processes']
+        self.assertEqual(processes,[{'pid':42,'cpu':12.5,'memory':2.0,'name':'python'},{'pid':99,'cpu':0.1,'memory':0.0,'name':'sshd'}])
 
 class JobLibraryTests(unittest.TestCase):
     def setUp(self):

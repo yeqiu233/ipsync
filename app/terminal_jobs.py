@@ -15,7 +15,7 @@ import main as core
 import server_storage as servers
 
 LIMIT=256*1024
-METRICS_COMMAND="LC_ALL=C; export LC_ALL; printf '\\n@@cpu\\n'; head -n 1 /proc/stat; printf '\\n@@mem\\n'; cat /proc/meminfo; printf '\\n@@load\\n'; cat /proc/loadavg; printf '\\n@@uptime\\n'; cat /proc/uptime; printf '\\n@@net\\n'; cat /proc/net/dev; printf '\\n@@disk\\n'; df -Pk; printf '\\n@@system\\n'; uname -srmo; printf '\\n@@model\\n'; grep -m 1 -E '^(model name|Hardware|Processor)[[:space:]]*:' /proc/cpuinfo"
+METRICS_COMMAND="LC_ALL=C; export LC_ALL; printf '\\n@@cpu\\n'; head -n 1 /proc/stat; printf '\\n@@mem\\n'; cat /proc/meminfo; printf '\\n@@load\\n'; cat /proc/loadavg; printf '\\n@@uptime\\n'; cat /proc/uptime; printf '\\n@@net\\n'; cat /proc/net/dev; printf '\\n@@disk\\n'; df -Pk; printf '\\n@@system\\n'; uname -srmo; printf '\\n@@model\\n'; grep -m 1 -E '^(model name|Hardware|Processor)[[:space:]]*:' /proc/cpuinfo; printf '\\n@@processes\\n'; ps -eo pid=,pcpu=,pmem=,comm= --sort=-pcpu 2>/dev/null | head -n 8"
 
 def fail(message):raise core.SyncError(message)
 def dump(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':'))
@@ -44,7 +44,7 @@ BUILTINS=[
 def parse_metrics(raw):
     parts={};section=''
     for line in raw.splitlines():
-        if line in ('@@cpu','@@mem','@@load','@@uptime','@@net','@@disk','@@system','@@model'):section=line[2:];parts[section]=[]
+        if line in ('@@cpu','@@mem','@@load','@@uptime','@@net','@@disk','@@system','@@model','@@processes'):section=line[2:];parts[section]=[]
         elif section:parts[section].append(line)
     result={'time':time.monotonic(),'disks':[],'network':{},'system':' '.join(parts.get('system',[]))[:300],'cpu_model':' '.join(parts.get('model',[]))[:300]}
     try:
@@ -70,6 +70,14 @@ def parse_metrics(raw):
         values=line.split(None,5)
         if len(values)!=6:continue
         try:result['disks'].append({'filesystem':values[0],'total':int(values[1])*1024,'used':int(values[2])*1024,'available':int(values[3])*1024,'mount':values[5]})
+        except ValueError:pass
+    result['processes']=[]
+    for line in parts.get('processes',[])[:8]:
+        values=line.split(None,3)
+        if len(values)!=4:continue
+        try:
+            pid=int(values[0]);cpu=float(values[1]);memory=float(values[2])
+            if pid>0 and 0<=cpu<100000 and 0<=memory<=100:result['processes'].append({'pid':pid,'cpu':cpu,'memory':memory,'name':values[3][:160]})
         except ValueError:pass
     return result
 

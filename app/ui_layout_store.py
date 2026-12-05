@@ -255,7 +255,7 @@ _SYSTEM_CHOICES = {
     "startView": ("overview", "tasksView", "dnsView", "filesView", "terminalView",
                   "unifiedArchiveView", "unifiedOnewayView", "unifiedTwowayView", "settings", "logsView"),
     "theme": ("light", "dark"),
-    "palette": ("aurora", "lavender", "mint", "peach", "classic"),
+    "palette": ("aurora", "lavender", "mint", "peach", "deep-space", "classic"),
     "qualityRankSize": ("auto", "5", "10", "20", "50", "100"),
     "terminal.page": ("main", "hosts", "commands", "settings"),
     "audioQueue.mode": ("sequence", "shuffle"),
