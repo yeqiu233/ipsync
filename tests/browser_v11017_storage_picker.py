@@ -100,7 +100,7 @@ try:
         page.locator("#fmConnectionPickerToggle").click()
         assert page.locator("#fmConnectionPickerMenu").is_visible()
         assert page.locator("#fmConnectionTypes button").count() == 4
-        assert page.locator("#fmConnectionTypes button").nth(3).inner_text() == "本地"
+        assert page.locator("#fmConnectionTypes button").nth(3).locator("span").inner_text() == "本地"
 
         page.locator("#fmConnectionSearch").fill("备用")
         assert page.locator("#fmConnectionList .fmConnectionPick").count() == 1
