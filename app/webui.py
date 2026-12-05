@@ -424,7 +424,8 @@ class Console:
         self.managed = self.data / 'web-config.yaml'
         self.lock = threading.RLock()
         self.dns_write_lock = threading.RLock()
-        self.file_write_lock = threading.RLock()
+        from storage_locks import StorageLocks
+        self.file_write_lock = StorageLocks()
         self.quality_lock = threading.Lock()
         self.quality_path = self.data / "quality-summary.json"
         self.wake = threading.Event()

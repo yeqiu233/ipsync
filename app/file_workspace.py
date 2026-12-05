@@ -1,6 +1,7 @@
 """File workspace: bounded upload sessions, durable transfer queue and safe recycle plans."""
 import base64
 import contextlib
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 import main as core
+import storage_locks
 
 CHUNK=1024*1024
 RESERVE=128*CHUNK
@@ -55,6 +57,13 @@ def configuration(console,ep):
     return sm.saved(console,ep,ep['service'])
 
 def seal(console,ep):return fingerprint(configuration(console,ep))
+
+@contextlib.contextmanager
+def scope_lock(console,*endpoints):
+    configs=[configuration(console,ep) for ep in endpoints]
+    with storage_locks.acquire(console,*[(ep['service'],cfg) for ep,cfg in zip(endpoints,configs)]):
+        if any(configuration(console,ep)!=cfg for ep,cfg in zip(endpoints,configs)):fail('存储配置已变化，请重新操作')
+        yield
 
 def adapter(console,ep):
     import storage_manager as sm
@@ -252,7 +261,7 @@ class Workspace:
                 token=hashlib.sha256(json.dumps([ident,p,digest]).encode()).hexdigest()[:40]
                 name=('.ipsync-archive-' if j['kind']=='upload' else '.ipsync-sync-')+token+'.part'
                 q=(parent+'/' if parent else '')+name
-                with self.console.file_write_lock,self.open(j['scope'],j['seal']) as storage:
+                with scope_lock(self.console,j['scope']),self.open(j['scope'],j['seal']) as storage:
                     self.guard(j['scope'],storage)
                     if storage.remote.sftp and storage.remote.occupied(q):
                         storage.remote.verify(q)
@@ -305,17 +314,33 @@ class Workspace:
         storage._workspace_data=self.console.data
         return storage
     def loop(self):
-        while not self.console.stop.is_set():
-            job=None
-            try:
-                with self.lock,self.db() as db:
-                    row=db.execute("SELECT payload FROM tasks WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
-                    if row:
-                        job=json.loads(row[0]);job.update(state='running',started=time.time(),message='正在检查源和目标');self.save(job,db);self.event(job,db)
-                if job:self.run(job)
-                else:self.wake.wait(1);self.wake.clear()
-            except Exception as exc:
-                core.LOG.warning('文件队列异常：%s',core.safe_error(exc));self.console.stop.wait(1)
+        # Four workers; only one task per endpoint at a time. Physical host
+        # aliases are additionally serialized by StorageLocks.
+        running={}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4,thread_name_prefix='workspace-transfer') as pool:
+            while not self.console.stop.is_set():
+                try:
+                    for future in list(running):
+                        if future.done():
+                            ident,_=running.pop(future)
+                            try:future.result()
+                            except Exception as exc:
+                                with self.lock,self.db() as db:
+                                    job=self.get(ident,db);job.update(state='interrupted',message=core.safe_error(exc));self.save(job,db);self.event(job,db)
+                    occupied=set().union(*(v[1] for v in running.values())) if running else set()
+                    if len(running)<4:
+                        with self.lock,self.db() as db:
+                            for (raw,) in db.execute("SELECT payload FROM tasks WHERE state='queued' ORDER BY rowid").fetchall():
+                                if len(running)>=4:break
+                                job=json.loads(raw);endpoints={fingerprint(job['scope'])}
+                                if job.get('source'):endpoints.add(fingerprint(job['source']))
+                                if occupied & endpoints:continue
+                                job.update(state='running',started=time.time(),message='正在检查源和目标');self.save(job,db);self.event(job,db)
+                                # Workers wait for the database transaction to commit.
+                                running[pool.submit(self.run,job)]=(job['id'],endpoints);occupied.update(endpoints)
+                    self.wake.wait(.25);self.wake.clear()
+                except Exception as exc:
+                    core.LOG.warning('文件队列异常：%s',core.safe_error(exc));self.console.stop.wait(1)
     def run(self,job):
         import unified_stream as stream
         import archive_backup as backup
@@ -339,7 +364,8 @@ class Workspace:
             if stop():fail('操作已暂停')
             self.guard(job['scope'],storage);guarded_path(storage,p);verify_namespace(storage,p)
         try:
-            with self.console.file_write_lock,contextlib.ExitStack() as stack:
+            endpoints=[job['scope']]+([job['source']] if job.get('source') else [])
+            with scope_lock(self.console,*endpoints),contextlib.ExitStack() as stack:
                 dest=stack.enter_context(self.open(job['scope'],job['seal']))
                 p=job['path'];write_checked(dest,p)
                 if stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除')
@@ -594,7 +620,8 @@ class Workspace:
         if action=='workspace_recycle_list':
             with self.db() as db:return {'items':[{k:v for k,v in json.loads(x[0]).items() if k not in ('seal','snapshot')} for x in db.execute('SELECT payload FROM recycle ORDER BY rowid DESC LIMIT 200')]}
         ep=scope(obj)
-        with self.console.file_write_lock,self.open(ep) as storage:
+        endpoints=[ep]+([scope(obj.get('other',{}))] if action=='workspace_compare' else [])
+        with scope_lock(self.console,*endpoints),self.open(ep) as storage:
             if action=='workspace_sentinel':return self.marker(obj,ep,storage)
             if action in ('workspace_delete_plan','workspace_recycle','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
             self.guard(ep,storage)

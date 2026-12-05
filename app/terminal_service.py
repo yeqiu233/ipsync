@@ -10,6 +10,7 @@ import struct
 import sys
 import terminal_jobs
 import ssh_deadline
+import storage_locks
 import main as core
 import server_storage as servers
 
@@ -330,7 +331,9 @@ class Terminals:
         ep={'service':'server','profile_id':s['profile_id']}
         with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
         if terminal_jobs.config_seal(cfg)!=s['config_seal']:raise core.SyncError('主机配置已变化，请重新连接')
-        with self.console.file_write_lock,sm.ManagedStorage('server',cfg,self.console.data,max_bytes=float('inf')) as storage:
+        with storage_locks.acquire(self.console,('server',cfg)),sm.ManagedStorage('server',cfg,self.console.data,max_bytes=float('inf')) as storage:
+            with self.console.lock:
+                if terminal_jobs.config_seal(servers.saved(self.console.data,s['profile_id']))!=s['config_seal']:raise core.SyncError('主机配置已变化，请重新连接')
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             if action in ('chmod','permissions_batch'):
                 ws.instance(self.console).guard(ep,storage)
