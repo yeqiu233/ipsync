@@ -96,7 +96,8 @@ class Bridge:
         if cfg!=s['cfg']: raise core.SyncError('存储连接配置已变化，请重新打开文件')
         return sm.ManagedStorage(s['scope']['service'],cfg,self.console.data,max_bytes=s['cap'])
     def start(self,obj):
-        kind=obj.get('kind'); p=sm.path(obj.get('path','')); ext=Path(p).suffix.lower()
+        import file_workspace as ws
+        kind=obj.get('kind'); p=ws.path(obj.get('path','')); ext=Path(p).suffix.lower()
         settings=self.settings(); pub=self.public()
         if kind=='office' and (ext not in OFFICE or not pub['office_enabled']): raise core.SyncError('ONLYOFFICE 未配置或不支持此格式；请配置外部服务或下载原文件')
         if kind=='monaco' and (ext not in TEXT or not pub['monaco_ready']): raise core.SyncError('Monaco 资源未安装或文件类型不支持')
@@ -135,6 +136,9 @@ class Bridge:
     def save(self,s,raw):
         if len(raw)>s['cap']: raise core.SyncError('文件超过回传大小限制')
         with self.console.file_write_lock,self.storage(s) as storage:
+            import file_workspace as ws
+            ws.path(s['path'])
+            ws.instance(self.console).guard(ws.scope(s['scope']),storage)
             old,v=storage.read(s['path'])
             if core.digest(old)!=s['digest'] or v!=s['version']: raise core.SyncError('远程文件已变化，已拒绝覆盖，请保存本地副本')
             if old!=raw: storage.apply(s['path'],raw,v)

@@ -184,17 +184,24 @@ function terminalAction(s,action,extra={}){
   try{ws.send(JSON.stringify({action,seq,...extra}));}catch(e){clearTimeout(timer);s.wirePending.delete(seq);reject(e);}
  });
 }
+function wireBackoff(s){s.wireFailures=Math.min(6,(s.wireFailures||0)+1);s.nextWireTry=Date.now()+Math.min(60000,1000*2**s.wireFailures);}
+function mayRetryWire(s){return terminalSettings().transport!=='http'&&typeof WebSocket!=='undefined'&&!s.paused&&!s.recovering&&!s.wire&&!s.wireStarting&&!s.pendingInput&&Date.now()>=(s.nextWireTry||0);}
+window.addEventListener('online',()=>{for(const s of sessions.values())s.nextWireTry=0;});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)for(const s of sessions.values())s.nextWireTry=0;});
 async function startWire(s){
- if(terminalSettings().transport==='http'||typeof WebSocket==='undefined'){poll(s);return;}
+ if(terminalSettings().transport==='http'||typeof WebSocket==='undefined'||s.paused){poll(s);return;}
+ if(s.wireStarting||s.wire||!s.connected||!sessions.has(s.key))return;
+ s.wireStarting=true;
  let ws;
  try{
   const r=await boundedCall('ws_ticket',{id:s.id});if(!sessions.has(s.key)||!s.connected)return;
   const url=new URL('/api/terminal/ws',location.href);url.protocol=location.protocol==='https:'?'wss:':'ws:';
   ws=new WebSocket(url,'ipsync.'+r.ticket);
- }catch(_){poll(s);return;}
+ }catch(_){wireBackoff(s);poll(s);return;}
+ finally{s.wireStarting=false;}
  s.wire=ws;s.wireSeq=0;s.wirePending=new Map();let chain=Promise.resolve();
- const timer=setTimeout(()=>ws.close(),4000);
- ws.onopen=()=>{clearTimeout(timer);if(!sessions.has(s.key)||!s.connected){ws.close();return;}s.recovering=false;s.latency=undefined;draw();if(!s.paused)ws.send(JSON.stringify({action:'subscribe',offset:s.offset||0}));};
+ const timer=setTimeout(()=>ws.close(),4000);let openedAt=0;
+ ws.onopen=()=>{openedAt=Date.now();clearTimeout(timer);if(!sessions.has(s.key)||!s.connected){ws.close();return;}s.recovering=false;s.latency=undefined;draw();if(!s.paused)ws.send(JSON.stringify({action:'subscribe',offset:s.offset||0}));};
  ws.onmessage=e=>{
   let r;try{r=JSON.parse(e.data);}catch(_){ws.close();return;}
   if(r.type==='result'){const p=s.wirePending.get(r.seq);if(p){clearTimeout(p.timer);s.wirePending.delete(r.seq);r.ok?p.resolve(r):p.reject(Error(r.error));}return;}
@@ -208,7 +215,7 @@ async function startWire(s){
  ws.onerror=()=>ws.close();
  ws.onclose=()=>{
   clearTimeout(timer);for(const p of s.wirePending.values()){clearTimeout(p.timer);p.reject(Error('实时连接已断开，未重发输入'));}s.wirePending.clear();
-  chain.finally(()=>{if(s.wire!==ws)return;s.wire=null;s.inputEpoch=(s.inputEpoch||0)+1;if(s.connected&&sessions.has(s.key)){status('实时连接不可用，已切换兼容轮询；不重发输入');poll(s);}});
+  chain.finally(()=>{if(s.wire!==ws)return;s.wire=null;if(openedAt&&Date.now()-openedAt>=30000)s.wireFailures=0;wireBackoff(s);s.inputEpoch=(s.inputEpoch||0)+1;if(s.connected&&sessions.has(s.key)){status('实时连接不可用，已切换兼容轮询；不重发输入');poll(s);}});
  };
 }
 function pauseDisplay(s){
@@ -218,7 +225,7 @@ function pauseDisplay(s){
 }
 
 async function poll(s){
- if(!s.connected||!sessions.has(s.key)||s.wire)return;
+ if(!s.connected||!sessions.has(s.key)||s.wire||s.wireStarting)return;
  if(s.paused){try{const r=await boundedCall('touch',{id:s.id});if(r.closed){s.connected=false;draw();return;}}catch(_){}s.timer=setTimeout(()=>poll(s),3000);return;}
  let delay=180;
  try{
@@ -226,6 +233,7 @@ async function poll(s){
   const now=performance.now();s.latency=Math.round(now-started);if(s.latencyNode&&!Number.isFinite(s.tcpRtt))s.latencyNode.textContent=s.latency+' ms';
   if(s.recovering){s.recovering=false;s.failures=0;draw();status('已恢复原 SSH 会话，未重发输入');}
   await receiveOutput(s,r);if(!s.connected)return;
+  if(!r.more&&mayRetryWire(s)){startWire(s);return;}
   if(r.data){s.emptyPolls=0;delay=r.more?0:80;}else{s.emptyPolls=(s.emptyPolls||0)+1;delay=Math.min(1800,180+s.emptyPolls*100);}
  }catch(e){
   if(!sessions.has(s.key))return;

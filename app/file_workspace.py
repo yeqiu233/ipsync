@@ -348,16 +348,36 @@ class Workspace:
         import unified_stream as stream
         key=fingerprint(ep);p=PREFIX+'guard'
         with self.db() as db:row=db.execute('SELECT payload FROM markers WHERE scope=?',(key,)).fetchone()
+        record=json.loads(row[0]) if row else None
         if obj.get('enroll') is not True:
-            if row:self.guard(ep,storage)
-            return {'enrolled':bool(row)}
+            if record:
+                try:self.guard(ep,storage)
+                except core.SyncError as exc:return {'enrolled':True,'healthy':False,'pending':bool(record.get('pending')),'message':core.safe_error(exc)}
+            return {'enrolled':bool(record),'healthy':bool(record)}
         if obj.get('confirm') is not True:fail('请确认挂载正确')
-        if row:self.guard(ep,storage);return {'enrolled':True}
-        if stream.entry(storage,p):fail('哨兵已存在，禁止覆盖')
-        raw=secrets.token_hex(32).encode();record={'path':p,'digest':hashlib.sha256(raw).hexdigest(),'seal':seal(self.console,ep)}
-        with self.db() as db:db.execute('INSERT INTO markers VALUES(?,?)',(key,canonical(record)))
-        storage.apply(p,raw,None,create=True);self.guard(ep,storage)
-        return {'enrolled':True}
+        current=seal(self.console,ep)
+        existing=stream.entry(storage,p)
+        if record and record['seal']!=current:fail('存储配置已变化，禁止自动重新登记')
+        if record and existing:
+            self.guard(ep,storage)
+        elif record and not record.get('pending') and obj.get('repair') is not True:
+            fail('原哨兵缺失，须人工核对挂载后明确修复')
+        else:
+            if existing:fail('哨兵已存在，禁止覆盖')
+            # Persist pending identity first; an interrupted creation can be
+            # retried with the same bytes, and writes remain fail-closed.
+            if record and record.get('pending'):
+                raw=record['pending'].encode()
+            else:
+                raw=secrets.token_hex(32).encode()
+                record={'path':p,'digest':hashlib.sha256(raw).hexdigest(),'seal':current,'pending':raw.decode()}
+                with self.db() as db:db.execute('INSERT OR REPLACE INTO markers VALUES(?,?)',(key,canonical(record)))
+            storage.apply(p,raw,None,create=True)
+            self.guard(ep,storage)
+        if record and record.get('pending'):
+            record.pop('pending',None)
+            with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
+        return {'enrolled':True,'healthy':True}
     def recycle_action(self,obj,ep,storage):
         import unified_stream as stream
         action=obj['action']

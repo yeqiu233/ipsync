@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 import main as core
 import server_storage as servers
+import ssh_deadline
 
 LIMIT=256*1024
 METRICS_COMMAND="LC_ALL=C; export LC_ALL; printf '\\n@@cpu\\n'; head -n 1 /proc/stat; printf '\\n@@mem\\n'; cat /proc/meminfo; printf '\\n@@load\\n'; cat /proc/loadavg; printf '\\n@@uptime\\n'; cat /proc/uptime; printf '\\n@@net\\n'; cat /proc/net/dev; printf '\\n@@disk\\n'; df -Pk; printf '\\n@@system\\n'; uname -srmo; printf '\\n@@model\\n'; grep -m 1 -E '^(model name|Hardware|Processor)[[:space:]]*:' /proc/cpuinfo; printf '\\n@@processes\\n'; ps -eo pid=,pcpu=,pmem=,comm= --sort=-pcpu 2>/dev/null | head -n 8"
@@ -169,9 +170,12 @@ class Jobs:
                     if stopped():update(t,state='cancelled',message='执行前取消');return
                     transport=remote.ssh.get_transport()
                     ch=transport.open_session(timeout=min(cfg['timeout'],10))
+                    watch=ssh_deadline.Watch(ch,max(0,j['timeout']-(time.monotonic()-start)),stopped)
                     try:
                         ch.settimeout(min(10,j['timeout']));ch.exec_command(j['command']);ch.shutdown_write()
                         while True:
+                            if watch.expired.is_set() or stopped() or time.monotonic()-start>=j['timeout']:
+                                update(t,state='unknown',message='取消或超时，已关闭通道；远程进程可能仍在运行');break
                             for ready,recv,buf in ((ch.recv_ready,ch.recv,out),(ch.recv_stderr_ready,ch.recv_stderr,err)):
                                 if ready():
                                     data=recv(32768);left=max(0,LIMIT-len(buf));buf.extend(data[:left]);truncated=truncated or len(data)>left
@@ -182,8 +186,9 @@ class Jobs:
                             if stopped() or time.monotonic()-start>=j['timeout']:
                                 update(t,state='unknown',message='取消或超时，已关闭通道；远程进程可能仍在运行');break
                             time.sleep(.05)
-                    finally:ch.close()
-            except Exception as exc:update(t,state='unknown',message=core.safe_error(exc))
+                    finally:
+                        watch.finish();ch.close()
+            except Exception as exc:update(t,state='unknown',message='取消或超时，远程执行结果未确认' if stopped() or time.monotonic()-start>=j['timeout'] else core.safe_error(exc))
             finally:update(t,stdout=out.decode('utf-8','replace'),stderr=err.decode('utf-8','replace'),truncated=truncated,elapsed=round(time.monotonic()-start,3))
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=j['workers']) as pool:list(pool.map(run_one,j['targets']))
