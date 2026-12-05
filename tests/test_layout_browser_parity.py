@@ -647,7 +647,7 @@ def check_command_table_fit(page):
       window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
       window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.onclick=fn;return n;};
       window.uiSortHeader=(label)=>el('th',label);window.uiSortedRows=rows=>rows;
-      window.readSystemPreferences=()=>({rememberPage:false});window.allCommandGroups=()=>[];
+      window.readSystemPreferences=()=>({rememberPage:false});window.allCommandGroups=()=>[];window.sharedCommands=()=>{};
       window.commandPage={page:1,size:15};window.commandGroup='';window.commandSearch='';window.commandSelected=new Set();window.commandSort={};
       window.commands=Array.from({length:18},(_,i)=>({name:'命令 '+i,command:('echo long-command-'.repeat(40)+'\\n').repeat(4),group:''}));
       document.body.classList.add('navPinned');

@@ -28,6 +28,9 @@ with sync_playwright() as p:
     page.evaluate('resourceMonitor()')
     assert page.locator('.rmKpi').count()==6
     assert page.locator('.rmChart').count()==3
+    assert page.locator('.rmMain > .rmCard').count()==7
+    assert page.locator('.rmQuickTile').count()==6
+    assert page.locator('.rmMain [data-area=cpu]').bounding_box()['y']==page.locator('.rmMain [data-area=network]').bounding_box()['y']
     assert page.locator('.rmKpi[data-kind=cpu] .rmKpiValue').inner_text()=='—'
     assert page.locator('.rmKpi[data-kind=memory] .rmKpiValue').inner_text()=='50.0%'
     page.get_by_role('button',name='刷新',exact=True).click()
@@ -38,11 +41,15 @@ with sync_playwright() as p:
     for width in [1600,900,390]:
         page.set_viewport_size({'width':width,'height':900})
         page.wait_for_timeout(100)
-        result=page.evaluate("""() => {const d=document.querySelector('.resourceMonitorDialog'),b=d.querySelector('.externalEditorBody'),k=d.querySelector('.rmKpis');return {dialog:d.getBoundingClientRect().width,body:b.clientWidth,scroll:b.scrollWidth,columns:getComputedStyle(k).gridTemplateColumns.split(' ').length};}""")
+        result=page.evaluate("""() => {const d=document.querySelector('.resourceMonitorDialog'),b=d.querySelector('.externalEditorBody'),k=d.querySelector('.rmKpis');return {dialog:d.getBoundingClientRect().width,body:b.clientWidth,scroll:b.scrollWidth,columns:getComputedStyle(k).gridTemplateColumns.split(' ').length,mainColumns:getComputedStyle(d.querySelector('.rmMain')).gridTemplateColumns.split(' ').length};}""")
         assert result['dialog']<=width,result
         assert result['scroll']<=result['body']+2,result
         assert result['columns']<= (6 if width==1600 else 3 if width==900 else 2),result
+        assert result['mainColumns']==(4 if width==1600 else 2 if width==900 else 1),result
         print('resource dashboard',width,result)
+    page.get_by_role('button',name='最大化',exact=True).click()
+    assert page.locator('.resourceMonitorDialog').evaluate("d=>d.classList.contains('rmExpanded')")
+    page.get_by_role('button',name='还原窗口',exact=True).click()
     page.get_by_role('button',name='暂停刷新',exact=True).click()
     assert '已暂停' in page.locator('.rmStatus').inner_text()
     page.get_by_role('button',name='关闭',exact=True).click()

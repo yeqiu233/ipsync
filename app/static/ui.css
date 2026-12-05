@@ -3329,7 +3329,7 @@ dialog.accountManageDialog[open]{width:min(760px,calc(100vw - 24px));--dialog-de
 
 /* Resource monitor dashboard: responsive to the actual dialog width, not just the viewport. */
 dialog.resourceMonitorDialog{
- --dialog-default-width:min(1400px,calc(100vw - 32px));--dialog-default-height:min(920px,calc(100dvh - 32px));--dialog-default-max-width:calc(100vw - 12px);--dialog-default-max-height:calc(100dvh - 12px);
+ --dialog-default-width:min(1600px,calc(100vw - 32px));--dialog-default-height:min(980px,calc(100dvh - 32px));--dialog-default-max-width:calc(100vw - 12px);--dialog-default-max-height:calc(100dvh - 12px);
  --system-window-width:var(--dialog-default-width);--system-window-height:var(--dialog-default-height);
  width:var(--dialog-default-width);height:var(--dialog-default-height);max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);border-radius:16px;
  --rm-cpu:#7153dc;--rm-memory:#1684c0;--rm-swap:#bb6d21;--rm-rx:#078579;--rm-tx:#7153dc;
@@ -3355,19 +3355,37 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 .rmCard{min-width:0;border:1px solid var(--line);background-color:var(--surface);background-image:var(--theme-card,none);border-radius:13px;box-shadow:var(--shadow);padding:14px}
 .rmKpi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;min-height:106px;--rm-tone:var(--accent)}
 .rmKpi[data-kind=cpu]{--rm-tone:var(--rm-cpu)}.rmKpi[data-kind=memory]{--rm-tone:var(--rm-memory)}.rmKpi[data-kind=network]{--rm-tone:var(--rm-rx)}
-.rmKpiName{color:var(--muted);font-weight:600;font-size:.83rem;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.rmKpiName{color:var(--muted);font-weight:600;font-size:.83rem;display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
 .rmKpiName svg{width:17px;height:17px;flex:none;color:var(--rm-tone)}
 .rmKpiValue{display:block;font-size:clamp(1.2rem,2.1vw,1.75rem);font-weight:700;line-height:1.25;letter-spacing:-.035em;margin:7px 0 4px;overflow-wrap:anywhere}
 .rmKpi[data-kind=network] .rmKpiValue{font-size:1.1rem;letter-spacing:-.02em}
 .rmKpiDetail{font-size:.74rem;color:var(--muted);overflow-wrap:anywhere}
 .rmRing{width:48px;height:48px;flex:none}.rmRing circle{fill:none;stroke-width:6}.rmRingTrack{stroke:var(--line)}.rmRingValue{stroke:var(--rm-tone);stroke-linecap:round;transform:rotate(-90deg);transform-origin:30px 30px;transition:stroke-dasharray .25s}
-.rmMain{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:12px;align-items:start}
-.rmColumn{display:grid;gap:12px;min-width:0}
+.rmMain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,.95fr);grid-template-areas:"cpu memory network system" "disk process process quick";gap:12px;align-items:stretch}
+.rmMain>[data-area=cpu]{grid-area:cpu}.rmMain>[data-area=memory]{grid-area:memory}.rmMain>[data-area=network]{grid-area:network}.rmMain>[data-area=system]{grid-area:system}.rmMain>[data-area=disk]{grid-area:disk}.rmMain>[data-area=process]{grid-area:process}.rmMain>[data-area=quick]{grid-area:quick}
+.rmMain>.rmCard{display:flex;flex-direction:column;min-width:0}
+.rmActions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap;min-width:0}.rmActions button{min-height:32px;padding:5px 10px;white-space:nowrap}
+.rmActions .rmStatus{flex:0 1 auto}
+.rmKpi[data-kind=disk]{--rm-tone:var(--rm-rx)}
+.rmKpi[data-kind=uptime] .rmKpiValue,.rmKpi[data-kind=network] .rmKpiValue{font-size:clamp(1rem,1.4vw,1.3rem)}
+.rmCard[data-area=process] .rmTableWrap{flex:1;max-height:300px}
+.rmCard[data-area=system] .rmSystem{gap:7px}
+.rmCard[data-area=system] .rmSystem>div{display:grid;grid-template-columns:minmax(70px,.8fr) minmax(0,1.2fr);align-items:baseline;gap:8px;padding-bottom:7px}
+.rmCard[data-area=system] .rmSystem dt{margin:0}
+.rmCard[data-area=system] .rmSystem dd{font-size:.8rem}
+.rmCard[data-area=quick] .rmQuick{grid-template-columns:minmax(0,1fr);gap:6px}
+.rmQuickTile{display:flex;justify-content:space-between;align-items:center;text-align:left;padding:7px 10px;gap:8px}
+.rmQuickCopy{display:grid;gap:2px;min-width:0}.rmQuickCopy strong{font-size:.83rem}.rmQuickCopy small{font-size:.72rem;color:var(--muted)}.rmQuickArrow{font-size:1.25rem;color:var(--accent)}
+:root[data-theme=dark][data-palette="deep-space"] .rmCard{border-color:#41486a;background-image:linear-gradient(145deg,#252a48,#171e34 65%,#211d38);box-shadow:0 5px 16px #080b1730}
+:root[data-theme=dark][data-palette="deep-space"] .rmKpi{background-image:linear-gradient(135deg,#282b4a,#1c233d 65%,#25213f)}
+:root[data-theme=dark][data-palette="deep-space"] .rmGridLine{stroke:#38415e}
+:root[data-theme=dark][data-palette="deep-space"] .rmFill[data-level=normal]{background:linear-gradient(90deg,#1ebd8c,#4ce4c8)}
+
 .rmCardHead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}
 .rmCardHead h3{font-size:1rem;font-weight:650;margin:0}.rmCardHead small{color:var(--muted);font-size:.74rem}
 .rmLegend{display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;font-size:.76rem;color:var(--muted)}
 .rmLegend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.rmLegend i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--rm-series)}
-.rmChart{display:block;width:100%;height:clamp(145px,17vw,216px);overflow:visible;color:var(--muted)}
+.rmChart{display:block;width:100%;height:auto;aspect-ratio:320/190;min-height:145px;max-height:245px;overflow:visible;color:var(--muted);margin:auto 0}
 .rmChart text{fill:var(--muted);font-size:10px;font-family:inherit}.rmChart .rmGridLine{stroke:var(--line);stroke-dasharray:3 5;stroke-width:1}
 .rmDiskList{display:grid;gap:14px;max-height:330px;overflow:auto;padding-right:3px}
 .rmDiskHead{display:flex;justify-content:space-between;gap:6px;align-items:center}.rmDiskHead strong{font-size:.88rem;overflow-wrap:anywhere}
@@ -3379,8 +3397,8 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 .rmTableWrap{max-height:270px;overflow:auto}.rmTable{width:100%;border-collapse:collapse;font-size:.82rem}.rmTable th{text-align:left;color:var(--muted);font-weight:600;background:var(--surface2);position:sticky;top:0}.rmTable td,.rmTable th{padding:8px 6px;border-bottom:1px solid var(--line)}.rmTable td:first-child{overflow-wrap:anywhere}.rmTable td:not(:first-child),.rmTable th:not(:first-child){text-align:right;white-space:nowrap}
 .rmQuick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.rmQuick button{min-width:0;white-space:normal;min-height:36px}
 .rmNotice{font-size:.77rem;color:var(--muted);line-height:1.5;margin:0}
-@container(max-width:1150px){.rmKpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@container(max-width:750px){.rmMain{grid-template-columns:minmax(0,1fr)}.rmKpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rmCard{padding:12px}.rmChart{height:180px}}
+@container(max-width:1150px){.rmKpis{grid-template-columns:repeat(3,minmax(0,1fr))}.rmMain{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"cpu memory" "network system" "disk quick" "process process"}}
+@container(max-width:750px){.rmMain{grid-template-columns:minmax(0,1fr);grid-template-areas:"cpu" "memory" "network" "system" "disk" "process" "quick"}.rmKpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rmCard{padding:12px}.rmChart{max-height:220px}.rmActions{justify-content:flex-start}.rmCard[data-area=quick] .rmQuick{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container(max-width:350px){.rmKpis{grid-template-columns:minmax(0,1fr)}.rmRing{width:42px;height:42px}}
 @media(max-width:680px){dialog.resourceMonitorDialog .externalEditorBody{padding:9px}.rmDashboard{gap:9px}.rmCardHead{flex-wrap:wrap}.rmLegend{justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){.rmRingValue{transition:none}}

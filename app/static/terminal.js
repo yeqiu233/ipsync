@@ -356,7 +356,7 @@ function resourceSample(x,previous){
 async function resourceMonitor(){
  const s=sessions.get(active);if(!s?.connected)throw Error('请先连接 SSH 主机');
  const {d,body,footer}=editorModal('资源监控','实时性能仪表盘 · 独立只读 SSH 通道',false,'resourceMonitorDialog');
- let previous=null,busy=false,timer,paused=false,history=[],serial=0,latest=null;
+ let previous=null,busy=false,timer,paused=false,history=[],serial=0,latest=null,generation=0;
  const finite=Number.isFinite,fmt=(n,digits=1)=>finite(n)?n.toFixed(digits):'—',pct=n=>finite(n)?fmt(n)+'%':'—';
  const size=n=>{if(!finite(n)||n<0)return '—';const units=['B','KiB','MiB','GiB','TiB'];let k=0;while(n>=1024&&k<4){n/=1024;k++;}return n.toFixed(k?1:0)+' '+units[k];};
  const rate=n=>finite(n)?size(n)+'/s':'—';
@@ -377,10 +377,10 @@ async function resourceMonitor(){
  function chart(title,series,network=false){
   const {card,head}=section(title,'最近 5 分钟 · 实时采样'),legend=el('div',undefined,'rmLegend');
   for(const item of series){const l=el('span'),dot=el('i');dot.style.setProperty('--rm-series',item.color);l.append(dot,el('span',item.name));legend.append(l);}head.append(legend);
-  const graph=svg('svg',{viewBox:'0 0 640 190',class:'rmChart',role:'img','aria-label':title});card.append(graph);
+  const graph=svg('svg',{viewBox:'0 0 320 190',class:'rmChart',role:'img','aria-label':title});card.append(graph);
   const id='rm-'+Date.now()+'-'+(++serial);
   function draw(){
-   graph.replaceChildren();const x0=62,x1=625,y0=8,y1=161;
+   graph.replaceChildren();const x0=57,x1=310,y0=12,y1=160;
    const values=history.flatMap(p=>series.map(a=>p[a.key]).filter(finite));
    const peak=values.length?Math.max(...values):0;
    const max=network?Math.max(1024,2**Math.ceil(Math.log2(Math.max(1,peak)))):100;
@@ -410,23 +410,25 @@ async function resourceMonitor(){
  for(const [key,label] of [['host','主机'],['system','操作系统'],['cpu','CPU 型号'],['uptime','运行时长'],['load','1 / 5 / 15 分钟负载'],['swap','交换空间']]){const row=el('div'),value=el('dd','—');row.append(el('dt',label),value);sys.append(row);sysValues[key]=value;}sysValues.host.textContent=s.host.label;system.card.append(sys);
  const process=section('活跃进程','CPU 使用率排序 · 最近一次快照'),tableWrap=el('div',undefined,'rmTableWrap'),table=el('table',undefined,'rmTable'),thead=el('thead'),tr=el('tr'),tbody=el('tbody');
  for(const title of ['进程','PID','CPU %','内存 %'])tr.append(el('th',title));thead.append(tr);table.append(thead,tbody);tableWrap.append(table);process.card.append(tableWrap);
- const quick=section('运维工具','进入批量运维查看详情'),tools=el('div',undefined,'rmQuick');
- for(const [label,kind] of [['进程查询','processes'],['系统服务','services'],['Docker 容器','docker'],['监听端口','ports'],['系统日志','logs'],['网络连接','network']])tools.append(button(label,()=>batchDialog(kind,s.host.id),'secondary'));
+ const quick=section('运维概览','当前主机 · 只读巡检'),tools=el('div',undefined,'rmQuick');
+ for(const [label,kind,desc] of [['Docker 容器','docker','容器运行状态'],['监听端口','ports','TCP / UDP 监听'],['系统日志','logs','查看近期日志'],['系统服务','services','服务运行状态'],['进程查询','processes','完整进程列表'],['网络连接','network','连接状态']]){
+  const b=button('',()=>batchDialog(kind,s.host.id),'secondary rmQuickTile'),copy=el('span',undefined,'rmQuickCopy');copy.append(el('strong',label),el('small',desc));b.append(copy,el('span','›','rmQuickArrow'));tools.append(b);
+ }
  quick.card.append(tools);
- const left=el('div',undefined,'rmColumn'),right=el('div',undefined,'rmColumn'),main=el('div',undefined,'rmMain');
- left.append(cpuChart.card,memChart.card,networkChart.card,process.card);right.append(disks.card,system.card,quick.card);main.append(left,right);
+ const main=el('div',undefined,'rmMain');
+ for(const [area,item] of [['cpu',cpuChart],['memory',memChart],['network',networkChart],['system',system],['disk',disks],['process',process],['quick',quick]]){item.card.dataset.area=area;main.append(item.card);}
  dash.append(top,kpis,main,el('p','图表仅记录本窗口打开后的真实采样，关闭后不保留历史。网络为非 lo 接口合计，桥接与虚拟接口可能重复统计。CPU 与网速至少需要两次采样。','rmNotice'));body.append(dash);
  function state(kind,message){status.dataset.state=kind;status.textContent=message;}
  function render(x,sample){
   cardValue('cpu',pct(sample.cpu),sample.cpu===null?'等待有效差值':'实时利用率',sample.cpu);
   cardValue('memory',pct(sample.mem),sample.mem===null?'内存数据不可用':size(x.memory_total-x.memory_available)+' / '+size(x.memory_total),sample.mem);
-  const disk=(x.disks||[]).find(y=>y.mount==='/'),diskPct=disk&&disk.total>0?100*disk.used/disk.total:null;
+  const disk=(x.disks||[]).find(y=>y.mount==='/'),diskPct=disk&&finite(disk.total)&&finite(disk.used)&&disk.total>0&&disk.used>=0?100*disk.used/disk.total:null;
   cardValue('disk',pct(diskPct),disk?size(disk.used)+' / '+size(disk.total)+' · /':'根分区数据不可用',diskPct);
   cardValue('network','↓ '+rate(sample.rx),'↑ '+rate(sample.tx),null);
   cardValue('load',finite(x.load?.[0])?fmt(x.load[0],2):'—','5m '+fmt(x.load?.[1],2)+' · 15m '+fmt(x.load?.[2],2),null);
   cardValue('uptime',finite(x.uptime)?Math.floor(x.uptime/86400)+'天 '+Math.floor(x.uptime%86400/3600)+'时':'—',uptime(x.uptime),null);
   diskList.replaceChildren();for(const y of x.disks||[]){
-   const p=y.total>0&&finite(y.used)?100*y.used/y.total:null,block=el('div'),head=el('div',undefined,'rmDiskHead'),track=el('div',undefined,'rmTrack'),bar=el('div',undefined,'rmFill'),detail=el('div',undefined,'rmDiskDetail');
+   const p=finite(y.total)&&y.total>0&&finite(y.used)&&y.used>=0?100*y.used/y.total:null,block=el('div'),head=el('div',undefined,'rmDiskHead'),track=el('div',undefined,'rmTrack'),bar=el('div',undefined,'rmFill'),detail=el('div',undefined,'rmDiskDetail');
    head.append(el('strong',y.mount),el('span',pct(p),'rmDiskPercent'));bar.style.width=(finite(p)?Math.max(0,Math.min(100,p)):0)+'%';bar.dataset.level=p>=90?'bad':p>=75?'warn':'normal';track.append(bar);
    detail.append(el('span',size(y.used)+' / '+size(y.total)),el('span','可用 '+size(y.available)));block.title=y.filesystem||'';block.append(head,track,detail);diskList.append(block);
   }if(!diskList.children.length)diskList.append(el('p','未获得磁盘信息','rmNotice'));
@@ -437,17 +439,17 @@ async function resourceMonitor(){
  async function draw(force=false){
   if(busy||!d.open||paused&&!force)return;
   if(!s.connected){state('error','SSH 已断开 · 最后采样保留');return;}
-  busy=true;try{
-   const x=await call('metrics',{id:s.id});if(!d.open)return;
+  busy=true;const current=generation;try{
+   const x=await call('metrics',{id:s.id});if(!d.open||current!==generation)return;
    if(!finite(x.time))throw Error('采样时间不可用');
    const sample=resourceSample(x,previous);previous=x;latest=new Date();
    history.push(sample);history=history.filter(p=>p.time>=x.time-300&&p.time<=x.time).slice(-61);
    render(x,sample);state(paused?'paused':'live',(paused?'已暂停 · ':'实时监控 · ')+latest.toLocaleTimeString());
-  }catch(e){previous=null;if(d.open)state('error','采集失败 · '+e.message+(latest?' · 保留 '+latest.toLocaleTimeString()+' 数据':''));}finally{busy=false;}
+  }catch(e){if(current===generation){previous=null;if(d.open)state('error','采集失败 · '+e.message+(latest?' · 保留 '+latest.toLocaleTimeString()+' 数据':''));}}finally{busy=false;}
  }
- const pause=button('暂停刷新',()=>{paused=!paused;pause.textContent=paused?'继续刷新':'暂停刷新';previous=null;if(paused)state('paused','已暂停'+(latest?' · '+latest.toLocaleTimeString():''));else draw(true);},'secondary');
+ const pause=button('暂停刷新',()=>{paused=!paused;generation++;pause.textContent=paused?'继续刷新':'暂停刷新';pause.setAttribute('aria-pressed',String(paused));previous=null;if(paused)state('paused','已暂停'+(latest?' · '+latest.toLocaleTimeString():''));else draw(true);},'secondary');pause.setAttribute('aria-pressed','false');
  const expand=button('最大化',()=>{const expanded=d.classList.toggle('rmExpanded');expand.textContent=expanded?'还原窗口':'最大化';},'secondary');
- footer.append(el('span','5 秒刷新 · 5 分钟趋势','muted'),pause,button('刷新',()=>draw(true)),expand,button('关闭',()=>d.close(),'primary'));
+ const actions=el('div',undefined,'rmActions');actions.append(status,pause,button('刷新',()=>draw(true)),expand);top.append(actions);footer.append(el('span','5 秒刷新 · 5 分钟趋势','muted'),button('关闭',()=>d.close(),'primary'));
  timer=setInterval(()=>draw(),5000);d.addEventListener('close',()=>clearInterval(timer),{once:true});await draw();
 }
 on('termResourceMonitor',resourceMonitor);on('termBatchJobs',batchDialog);on('termSharedCommands',sharedCommands);on('termTransferCenter',fmTransferCenter);on('termRecycleCenter',fmRecycleCenter);
