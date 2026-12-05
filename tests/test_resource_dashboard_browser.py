@@ -48,6 +48,7 @@ with sync_playwright() as p:
         assert detail.locator('.oiIdentity h3').inner_text()==label
         if kind in ('docker','processes','logs'):
             assert detail.locator('.oiTable').count()==1
+            assert not detail.locator('.overviewInspectOutput').is_visible()
             assert detail.locator('.oiTable tbody tr').count()==(2 if kind=='logs' else 1)
             if kind=='docker':
                 assert detail.locator('.oiBadge').inner_text()=='Up 3 days'
@@ -58,6 +59,7 @@ with sync_playwright() as p:
                 assert 'nginx' in detail.locator('.overviewInspectOutput').inner_text()
                 detail.get_by_role('button',name='表格视图',exact=True).click()
         else:
+            assert detail.locator('.overviewInspectOutput').is_visible()
             assert detail.locator('.overviewInspectOutput').inner_text()=='actual '+kind
         assert detail.locator('.oiView').evaluate('e=>e.clientHeight')>100
         assert page.evaluate('inspections.at(-1)')=={'id':'ssh','kind':kind}

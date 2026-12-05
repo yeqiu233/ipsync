@@ -355,9 +355,9 @@ async function overviewInspect(s,kind,label){
  function draw(){
   if(!last)return;
   const q=search.value.trim().toLocaleLowerCase(),filter=x=>x.toLocaleLowerCase().includes(q);
-  content.replaceChildren();output.hidden=!raw&&!model;content.hidden=raw||!model;
+  content.replaceChildren();output.hidden=!raw&&!!model;content.hidden=raw||!model;
   output.textContent=(raw?last.stdout:!model?last.stdout.split(/\r?\n/).filter(filter).join('\n'):'')||(last.exit_code===0?'没有返回记录':'没有标准输出');
-  if(raw){count.textContent='原始输出';return;}
+  if(raw){count.textContent='原始输出'+(last.truncated?' · 已截断':'');return;}
   if(!model){count.textContent='文本视图';return;}
   let visible=0,total=0;
   for(const section of model){
