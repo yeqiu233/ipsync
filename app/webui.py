@@ -1955,7 +1955,7 @@ def make_handler(console, username, password):
                 elif path == '/api/unified-sync': self.send(200,console.unified.handle(obj))
                 elif path == '/api/storage/files':
                     result=storage_manager.handle(console,obj,stream_download=True)
-                    if obj.get('action') in ('download','preview_download'): self.send(200,result[0],'application/octet-stream',attachment=result[1])
+                    if obj.get('action') in ('download','preview_download','workspace_batch_download'): self.send(200,result[0],'application/octet-stream',attachment=result[1])
                     else: self.send(200,result)
                 elif path == '/api/task/test-file': self.send(200, console.test_file(obj))
                 elif path == '/api/task/format-sample': self.send(200, console.format_sample(obj))

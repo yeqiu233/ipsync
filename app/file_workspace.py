@@ -161,7 +161,7 @@ class Workspace:
             src=scope(obj.get('source',{}));sp=path(obj['source'].get('path',''))
             j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True)
             if src==ep and (sp==p or p.startswith(sp+'/')):fail('不能复制到自身或子目录')
-            if j['directory']:fail('当前后台队列仅支持单文件复制，请使用原目录传输')
+            if j['directory'] and ep['service'] not in ('local','server'):fail('后台目录复制目标暂支持本地及SFTP')
         elif action in ('compress','extract'):
             j['source_path']=path(obj.get('source_path',''))
             if p==j['source_path'] or p.startswith(j['source_path']+'/'):fail('目标与源路径重叠')
@@ -284,9 +284,34 @@ class Workspace:
                     if src.kind==dest.kind=='server' and all(src.cfg.get(k)==dest.cfg.get(k) for k in ('host','port','username')):
                         a,b=src.remote.absolute(sp),dest.remote.absolute(p)
                         if a==b or b.startswith(a.rstrip('/')+'/'):fail('源目标重叠')
-                    if job['directory']:fail('本轮队列暂只支持单文件复制')
-                    h=hash_file(src,sp,stop)
-                    stream.put(src,sp,dest,p,h,None,{'id':ident,'sync_options':{'resume':False},'_guard':lambda:write_checked(dest,p),'_report':lambda stage,path,done,total:report(stage,done,total)},stop)
+                    options={'id':ident,'sync_options':{'resume':False},'_guard':lambda:write_checked(dest,p),'_report':lambda stage,path,done,total:report(stage,done,total)}
+                    if not job['directory']:
+                        h=hash_file(src,sp,stop);stream.put(src,sp,dest,p,h,None,options,stop)
+                    else:
+                        if not native(dest):fail('目录后台复制目标暂支持本地及SFTP')
+                        snapshot=rows(src,sp,True,stop)
+                        import sync_safety
+                        sync_safety.validate_names([(set(x['path'] for x in snapshot if not x['directory']),set(x['path'] for x in snapshot if x['directory']))])
+                        total=sum(x.get('size') or 0 for x in snapshot if not x['directory'])
+                        stage=u.join(p.rpartition('/')[0],PREFIX+'copy-'+secrets.token_hex(16))
+                        write_checked(dest,p);u.ensure_directory(dest,stage)
+                        done=0;checks={}
+                        try:
+                            for e in sorted(snapshot,key=lambda x:(x['path'].count('/'),x['path'])):
+                                if stop():fail('任务已暂停')
+                                rel=e['path'][len(sp):].lstrip('/');q=u.join(stage,rel)
+                                if e['directory']:u.ensure_directory(dest,q);continue
+                                h=hash_file(src,e['path'],stop)
+                                base=done
+                                options['_report']=lambda phase,name,n,maximum:report(phase+' · '+rel,base+min(n or 0,e.get('size') or 0),total)
+                                stream.put(src,e['path'],dest,q,h,None,options,stop)
+                                checks[rel]=h;done+=e.get('size') or 0;report('已校验 · '+rel,done,total)
+                            if rows(src,sp,True,stop)!=snapshot:fail('源目录结构或元数据已变化')
+                            for rel,h in checks.items():
+                                if hash_file(src,u.join(sp,rel),stop)!=h or hash_file(dest,u.join(stage,rel),stop)!=h:fail('文件在发布前发生变化：'+rel)
+                            write_checked(dest,p);rename(dest,stage,p,True)
+                        except Exception as exc:
+                            fail(core.safe_error(exc)+'；源目录保留，暂存目录：'+stage)
                 elif job['kind'] in ('compress','extract'):
                     sp=guarded_path(dest,job['source_path']);write_checked(dest,p)
                     with tempfile.TemporaryFile(dir=self.root) as body:
@@ -376,8 +401,20 @@ class Workspace:
         root=guarded_path(storage,path(obj.get('path',''),True));term=obj.get('term','')
         if not isinstance(term,str) or len(term)>256:fail('搜索关键词无效')
         mode=obj.get('mode','name');minimum=obj.get('minimum',0)
-        if mode not in ('name','content','large','empty') or type(minimum) is not int or minimum<0:fail('搜索条件无效')
-        key=fingerprint([ep,seal(self.console,ep)]);todo=[root];seen=set();found=[];all_rows=[];partial=False
+        if mode not in ('name','content','large','empty','regex','duplicates') or type(minimum) is not int or minimum<0:fail('搜索条件无效')
+        regex=None
+        if mode=='regex':
+            import re
+            # Deliberately limited regex syntax: no grouping, alternation, backreferences,
+            # counted repetitions or multiple unbounded repetitions (ReDoS protection).
+            if len(term)>80 or any(c in term for c in '(){}|\\') or sum(term.count(c) for c in '*+?')>1:fail('正则仅支持基础字符、字符组、锚点和单个重复量词')
+            try:regex=re.compile(term,re.IGNORECASE)
+            except re.error:fail('正则表达式无效')
+        key=fingerprint([ep,seal(self.console,ep)]);todo=[root];seen=set();found=[];all_rows=[];partial=False;duplicates={}
+        if mode=='name' and obj.get('cached') is True:
+            with self.db() as db:cached=[json.loads(x[0]) for x in db.execute('SELECT payload FROM search_index WHERE scope=? AND root=?',(key,root))]
+            found=[x for x in cached if term.casefold() in x['name'].casefold()]
+            return {'entries':found[:1000],'partial':True,'scanned':len(cached),'cached':True}
         for folder in todo:
             if len(seen)>=MAX_ITEMS or len(todo)>2000:partial=True;break
             if self.console.stop.is_set():fail('服务正在停止')
@@ -389,6 +426,8 @@ class Workspace:
                 seen.add(p);all_rows.append(e)
                 if e['directory']:todo.append(p)
                 match=mode=='name' and term.casefold() in e['name'].casefold() or mode=='large' and not e['directory'] and (e.get('size') or 0)>=minimum
+                if mode=='regex':match=bool(regex.search(e['name'][:512]))
+                if mode=='duplicates' and not e['directory'] and type(e.get('size')) is int:duplicates.setdefault(e['size'],[]).append(e)
                 if mode=='content' and not e['directory'] and type(e.get('size')) is int and e['size']<=CHUNK:
                     try:
                         import unified_stream as stream
@@ -402,6 +441,14 @@ class Workspace:
                     except Exception:partial=True
                 if match:found.append(e)
                 if len(seen)>=MAX_ITEMS:partial=True;break
+        if mode=='duplicates':
+            hashes={};checked=0
+            for items in duplicates.values():
+                if len(items)<2:continue
+                for e in items:
+                    if checked>=500:partial=True;break
+                    checked+=1;digest=hash_file(storage,e['path'],self.console.stop.is_set);hashes.setdefault(digest,[]).append(e)
+            found=[{**e,'digest':digest} for digest,items in hashes.items() if len(items)>1 for e in items]
         with self.db() as db:
             db.execute('DELETE FROM search_index WHERE scope=? AND root=?',(key,root))
             db.executemany('INSERT INTO search_index VALUES(?,?,?,?)',((key,root,e['path'],canonical(e)) for e in all_rows))
@@ -437,6 +484,8 @@ class Workspace:
             if action=='workspace_capacity':
                 if storage.kind=='local':
                     d=shutil.disk_usage(storage.locate(p));return {'total':d.total,'used':d.used,'free':d.free}
+                if storage.kind=='server' and storage.remote.sftp and hasattr(storage.remote.conn,'statvfs'):
+                    d=storage.remote.conn.statvfs(storage.remote.absolute(p));return {'total':d.f_blocks*d.f_frsize,'used':(d.f_blocks-d.f_bfree)*d.f_frsize,'free':d.f_bavail*d.f_frsize}
                 fail('当前协议未提供可靠容量接口')
             if action=='workspace_rename_batch':
                 if not native(storage):fail('批量重命名暂支持本地及 SFTP')
@@ -457,8 +506,45 @@ class Workspace:
                 other=scope(obj.get('other',{}));q=path(obj['other'].get('path',''))
                 with self.open(other) as right:
                     self.guard(other,right);guarded_path(right,q)
+                    if obj.get('directory') is True:
+                        left_rows={x['path'][len(p):].lstrip('/'):x for x in rows(storage,path(p),True)};right_rows={x['path'][len(q):].lstrip('/'):x for x in rows(right,q,True)};changes=[]
+                        for rel in sorted(set(left_rows)|set(right_rows)):
+                            a,b=left_rows.get(rel),right_rows.get(rel)
+                            state='right-only' if a is None else 'left-only' if b is None else 'different' if a['directory']!=b['directory'] else 'same'
+                            if state=='same' and not a['directory'] and (a.get('size')!=b.get('size') or hash_file(storage,a['path'])!=hash_file(right,b['path'])):state='different'
+                            if state!='same':changes.append({'path':rel,'state':state})
+                        return {'equal':not changes,'items':changes[:1000],'total':len(changes)}
                     left=hash_file(storage,path(p));right_hash=hash_file(right,q)
                     return {'equal':left==right_hash,'left':left,'right':right_hash}
+            if action=='workspace_batch_download':
+                import zipfile
+                import storage_manager as sm
+                import sync_safety
+                items=obj.get('items');root=path(obj.get('path',''),True)
+                if not isinstance(items,list) or not 1<=len(items)<=500:fail('请选择1至500个项目')
+                result=sm.DownloadPayload();seen=set();files=[];dirs=[];total=0
+                try:
+                    for item in items:
+                        q=guarded_path(storage,path(item['path']))
+                        if root and not q.startswith(root+'/'):fail('所选路径超出当前目录')
+                        for e in rows(storage,q,item.get('directory') is True):
+                            name=e['path'][len(root):].lstrip('/') if root else e['path']
+                            if name in seen or len(seen)>=MAX_ITEMS:fail('重复项目或超过下载上限')
+                            seen.add(name);(dirs if e['directory'] else files).append((name,e))
+                    sync_safety.validate_names([(set(x[0] for x in files),set(x[0] for x in dirs))])
+                    with zipfile.ZipFile(result.file,'w',zipfile.ZIP_DEFLATED,allowZip64=True) as archive:
+                        for name,e in dirs:archive.writestr(name+'/',b'')
+                        for name,e in files:
+                            with archive.open(name,'w',force_zip64=True) as out:
+                                def add(chunk):
+                                    nonlocal total
+                                    total+=len(chunk)
+                                    if storage.kind=='webdav' and total>core.webdav_download_limit(storage.cfg):fail('超出WebDAV下载上限')
+                                    if shutil.disk_usage(tempfile.gettempdir()).free<RESERVE+len(chunk):fail('临时磁盘空间不足')
+                                    out.write(chunk)
+                                stream.stream(storage,e['path'],add,self.console.stop.is_set)
+                    return result.finish(),'selected-files.zip'
+                except BaseException:result.close();raise
             if action=='workspace_catalog':
                 with tempfile.TemporaryFile(dir=self.root) as spool:
                     checked=backup.CheckedSpool(spool,RESERVE,self.root);stream.stream(storage,path(p),checked.write,self.console.stop.is_set)

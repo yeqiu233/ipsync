@@ -40,6 +40,23 @@ class WorkspaceTests(unittest.TestCase):
         record=self.manager.handle({'action':'workspace_recycle_list'})['items'][0]
         self.manager.recycle_action({'action':'workspace_restore','id':record['id'],'confirm':True},self.ep,self.storage)
         self.assertEqual(self.storage.locate('x').read_bytes(),b'changed')
+    def test_directory_copy_and_search(self):
+        self.storage.mkdir('src')
+        self.storage.locate('src/a.txt').write_text('hello')
+        self.storage.locate('src/b.txt').write_text('hello')
+        job=self.manager.new({**self.ep,'path':'dst','source':{**self.ep,'path':'src'},'directory':True,'confirm':True},'copy')
+        self.console.stop.clear()
+        with self.manager.db() as db:internal=self.manager.get(job['id'],db)
+        self.manager.run(internal)
+        self.assertEqual(self.storage.locate('dst/a.txt').read_text(),'hello')
+        result=self.manager.search({'path':'src','mode':'duplicates'},self.ep,self.storage)
+        self.assertEqual(len(result['entries']),2)
+        result=self.manager.search({'path':'src','mode':'content','term':'hello'},self.ep,self.storage)
+        self.assertEqual(len(result['entries']),2)
+        result=self.manager.search({'path':'src','mode':'name','term':'a','cached':True},self.ep,self.storage)
+        self.assertTrue(result['cached']);self.assertEqual(len(result['entries']),1)
+        self.console.stop.set()
+
     def test_reject_internal_and_portable_names(self):
         with self.assertRaises(Exception):ws.path(ws.PREFIX+'trash-a')
         with self.assertRaises(Exception):ws.verify_namespace(self.storage,'CON.txt')

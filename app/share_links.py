@@ -110,7 +110,7 @@ class Shares:
             with self.lock:
                 self.prune()
                 return {'entries':[self.public(k,e) for k,e in self.items.items()]}
-        if action!='create' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','directory','minutes','permanent','password','permissions'}:
+        if action!='create' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','directory','minutes','permanent','password','permissions','max_downloads'}:
             raise core.SyncError('分享参数无效')
         service=obj.get('service')
         if service not in ('webdav','github','server') or type(obj.get('directory')) is not bool: raise core.SyncError('分享参数无效')
@@ -120,6 +120,8 @@ class Shares:
         if not isinstance(perms,list) or not perms or any(not isinstance(v,str) or v not in SHARE_PERMISSIONS for v in perms) or len(set(perms))!=len(perms):
             raise core.SyncError('请选择有效的分享权限')
         if obj['directory'] and 'view' not in perms: raise core.SyncError('分享文件夹必须允许查看目录')
+        max_downloads=obj.get('max_downloads',0)
+        if type(max_downloads) is not int or not 0<=max_downloads<=1000000:raise core.SyncError('下载次数限制无效')
         password=obj.get('password','')
         if not isinstance(password,str) or len(password)>128: raise core.SyncError('分享密码最多 128 个字符')
         scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
@@ -129,7 +131,7 @@ class Shares:
             entry=sm.find_entry(storage,p)
             if not entry or entry['directory']!=obj['directory']: raise core.SyncError('文件或文件夹不存在，请刷新')
         token=secrets.token_urlsafe(32);salt=secrets.token_hex(16) if password else ''
-        e={'scope':scope,'config_digest':config_digest(cfg),'path':p,'directory':obj['directory'],'expires':None if seconds is None else time.time()+seconds,'created':time.time(),'permissions':perms,'salt':salt,'password_hash':password_digest(password,salt) if password else ''}
+        e={'scope':scope,'config_digest':config_digest(cfg),'path':p,'directory':obj['directory'],'expires':None if seconds is None else time.time()+seconds,'created':time.time(),'permissions':perms,'salt':salt,'password_hash':password_digest(password,salt) if password else '', 'max_downloads':max_downloads,'downloads':0,'visits':0}
         with self.lock:
             self.prune()
             if len(self.items)>=128: raise core.SyncError('分享数量已达上限，请撤销旧分享')
@@ -138,7 +140,7 @@ class Shares:
 
     @staticmethod
     def public(token,e):
-        return {'token':token,'url':'/share/'+token,'name':PurePosixPath(e['path']).name,'path':e['path'],'service':e['scope']['service'],'directory':e['directory'],'expires':None if e['expires'] is None else int(e['expires']),'created':int(e.get('created',0)),'permissions':e['permissions'],'password_required':bool(e.get('password_hash'))}
+        return {'token':token,'url':'/share/'+token,'name':PurePosixPath(e['path']).name,'path':e['path'],'service':e['scope']['service'],'directory':e['directory'],'expires':None if e['expires'] is None else int(e['expires']),'created':int(e.get('created',0)),'permissions':e['permissions'],'password_required':bool(e.get('password_hash')),'max_downloads':e.get('max_downloads',0),'downloads':e.get('downloads',0),'visits':e.get('visits',0)}
 
     def get(self,token):
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token): return None
@@ -146,6 +148,15 @@ class Shares:
             self.prune()
             return self.items.get(token)
 
+    def count_access(self,token,download=False):
+        with self.lock:
+            self.prune();current=self.items.get(token)
+            if current is None:raise core.SyncError('分享已失效')
+            count=current.get('downloads',0);limit=current.get('max_downloads',0)
+            if download and limit and count>=limit:raise core.SyncError('分享下载次数已用尽')
+            entry=dict(current);entry['visits']=entry.get('visits',0)+1
+            if download:entry['downloads']=count+1
+            items=dict(self.items);items[token]=entry;self.persist(items)
     @staticmethod
     def session(token,e,expires):
         signature=hmac.new(bytes.fromhex(e['password_hash']),(token+':'+str(expires)).encode(),hashlib.sha256).hexdigest()
@@ -263,8 +274,13 @@ class Shares:
             with sm.ManagedStorage(service,cfg,self.console.data,max_bytes=MAX_BYTES) as storage:
                 p,item=self.target(storage,e,rel);name=PurePosixPath(p).name
                 if download:
+                    if e.get('max_downloads',0) and e.get('downloads',0)>=e['max_downloads']:raise core.SyncError('分享下载次数已用尽')
                     limit=core.webdav_download_limit(cfg) if service=='webdav' else float('inf')
-                    return 200,sm.download_payload(storage,p,item['directory'],limit),'application/zip' if item['directory'] else 'application/octet-stream',name+('.zip' if item['directory'] else '')
+                    payload=sm.download_payload(storage,p,item['directory'],limit)
+                    try:self.count_access(token,True)
+                    except BaseException:payload.close();raise
+                    return 200,payload,'application/zip' if item['directory'] else 'application/octet-stream',name+('.zip' if item['directory'] else '')
+                self.count_access(token)
                 def url(q='',op=''):
                     values={'path':q}
                     if op:values[op]='1'
