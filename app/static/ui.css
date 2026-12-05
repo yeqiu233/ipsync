@@ -3384,3 +3384,6 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 @container(max-width:350px){.rmKpis{grid-template-columns:minmax(0,1fr)}.rmRing{width:42px;height:42px}}
 @media(max-width:680px){dialog.resourceMonitorDialog .externalEditorBody{padding:9px}.rmDashboard{gap:9px}.rmCardHead{flex-wrap:wrap}.rmLegend{justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){.rmRingValue{transition:none}}
+
+:root[data-palette]:not([data-palette=classic]) dialog.resourceMonitorDialog{background-color:var(--bg);background-image:var(--theme-wall)}
+.rmStatus{max-width:100%;overflow-wrap:anywhere}.rmStatus::before{flex:none}

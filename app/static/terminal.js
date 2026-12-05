@@ -419,7 +419,7 @@ async function resourceMonitor(){
  function state(kind,message){status.dataset.state=kind;status.textContent=message;}
  function render(x,sample){
   cardValue('cpu',pct(sample.cpu),sample.cpu===null?'等待有效差值':'实时利用率',sample.cpu);
-  cardValue('memory',pct(sample.mem),size(x.memory_total-x.memory_available)+' / '+size(x.memory_total),sample.mem);
+  cardValue('memory',pct(sample.mem),sample.mem===null?'内存数据不可用':size(x.memory_total-x.memory_available)+' / '+size(x.memory_total),sample.mem);
   const disk=(x.disks||[]).find(y=>y.mount==='/'),diskPct=disk&&disk.total>0?100*disk.used/disk.total:null;
   cardValue('disk',pct(diskPct),disk?size(disk.used)+' / '+size(disk.total)+' · /':'根分区数据不可用',diskPct);
   cardValue('network','↓ '+rate(sample.rx),'↑ '+rate(sample.tx),null);

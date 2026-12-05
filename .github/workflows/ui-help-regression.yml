@@ -103,6 +103,7 @@ jobs:
       - run: python -m pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: npm install --prefix "$RUNNER_TEMP/ipsync-xterm-test" --no-save --no-package-lock --ignore-scripts @xterm/xterm@5.5.0 @xterm/addon-fit@0.10.0
+      - run: python tests/test_resource_dashboard_browser.py
       - run: python tests/test_terminal_viewport.py "$RUNNER_TEMP/ipsync-xterm-test/node_modules"
       - run: python tests/test_console_startup.py
       - run: python tests/browser_v11017_storage_picker.py

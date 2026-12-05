@@ -1,0 +1,49 @@
+"""Render the production resource dashboard with deterministic mocked SSH samples."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+STATIC=Path(__file__).resolve().parents[1]/'app'/'static'
+source=(STATIC/'terminal.js').read_text(encoding='utf-8')
+start=source.index('function resourceSample(')
+end=source.index("on('termResourceMonitor',resourceMonitor);",start)
+helpers=r"""
+const active='host';
+const sessions=new Map([[active,{id:'ssh',connected:true,host:{id:'p',label:'测试服务器'}}]]);
+function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
+function button(label,fn,cls='secondary'){const b=el('button',label,cls);b.onclick=fn;return b;}
+function editorModal(title,subtitle,keep,extra){
+ const d=el('dialog',undefined,'externalEditorDialog '+extra),head=el('header',undefined,'externalEditorHead'),body=el('div',undefined,'externalEditorBody'),footer=el('footer',undefined,'externalEditorFoot');
+ head.append(el('h2',title),el('p',subtitle));d.append(head,body,footer);document.body.append(d);d.showModal();return {d,body,footer};
+}
+let samples=0;
+async function call(action){if(action!=='metrics')throw Error('unexpected request');samples++;return {time:samples*5,cpu_total:samples*100,cpu_idle:samples*70,memory_total:1073741824,memory_available:536870912,swap_total:0,swap_free:0,network:{eth0:[samples*5000,samples*10000]},disks:[{mount:'/',filesystem:'/dev/test',used:536870912,total:1073741824,available:536870912}],system:'Linux test',cpu_model:'Test CPU',load:[.1,.2,.3],uptime:86400,processes:[{name:'python',pid:42,cpu:3.0,memory:1.0}]};}
+function batchDialog(){}
+"""
+with sync_playwright() as p:
+    browser=p.chromium.launch()
+    page=browser.new_page(viewport={'width':1600,'height':1000})
+    page.set_content('<html data-theme="dark" data-palette="deep-space"><body></body></html>')
+    page.add_style_tag(path=str(STATIC/'ui.css'))
+    page.add_script_tag(content=helpers+source[start:end])
+    page.evaluate('resourceMonitor()')
+    assert page.locator('.rmKpi').count()==6
+    assert page.locator('.rmChart').count()==3
+    assert page.locator('.rmKpi[data-kind=cpu] .rmKpiValue').inner_text()=='—'
+    assert page.locator('.rmKpi[data-kind=memory] .rmKpiValue').inner_text()=='50.0%'
+    page.get_by_role('button',name='刷新',exact=True).click()
+    page.wait_for_function("document.querySelector('.rmKpi[data-kind=cpu] .rmKpiValue').textContent==='30.0%'")
+    assert page.locator('.rmChart path').count()>0
+    assert page.locator('.rmDiskList').inner_text().find('50.0%')>=0
+    assert page.locator('.rmTable').inner_text().find('python')>=0
+    for width in [1600,900,390]:
+        page.set_viewport_size({'width':width,'height':900})
+        page.wait_for_timeout(100)
+        result=page.evaluate("""() => {const d=document.querySelector('.resourceMonitorDialog'),b=d.querySelector('.externalEditorBody'),k=d.querySelector('.rmKpis');return {dialog:d.getBoundingClientRect().width,body:b.clientWidth,scroll:b.scrollWidth,columns:getComputedStyle(k).gridTemplateColumns.split(' ').length};}""")
+        assert result['dialog']<=width,result
+        assert result['scroll']<=result['body']+2,result
+        assert result['columns']<= (6 if width==1600 else 3 if width==900 else 2),result
+        print('resource dashboard',width,result)
+    page.get_by_role('button',name='暂停刷新',exact=True).click()
+    assert '已暂停' in page.locator('.rmStatus').inner_text()
+    page.get_by_role('button',name='关闭',exact=True).click()
+    browser.close()
