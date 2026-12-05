@@ -3547,7 +3547,7 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 .fmVideoGestureSurface{position:absolute;inset:0 0 52px;z-index:1;touch-action:none;user-select:none;cursor:pointer;outline:none}
 .fmVideoGestureSurface:focus-visible{outline:2px solid #fff;outline-offset:-3px}
 .fmVideoGestureControls{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;display:flex;align-items:center;gap:clamp(8px,3vw,24px);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .15s}
-.fmVideoControlsVisible .fmVideoGestureControls,.fmVideoGestureControls:focus-within{opacity:1;visibility:visible}
+ .fmVideoControlsVisible:not(.fmVideoLocked)>.fmVideoGestureControls{opacity:1;visibility:visible}
 .fmVideoGestureControls button{pointer-events:auto;border:1px solid #ffffff50;border-radius:50%;width:clamp(42px,8vw,64px);height:clamp(42px,8vw,64px);padding:0;color:white;background:#0009;font-weight:650;font-size:clamp(14px,2vw,20px);box-shadow:0 2px 12px #0003}
 .fmVideoGestureControls button:hover{background:#000d}
 .fmVideoGestureHint{position:absolute;z-index:3;top:12%;left:50%;transform:translateX(-50%);padding:8px 14px;border-radius:20px;background:#000b;color:#fff;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s}
@@ -3578,9 +3578,16 @@ dialog.fmImagePseudoFull .externalEditorBody{overflow:visible!important}
 .fmMediaStage.video>.fmVideoLock.left{left:max(12px,env(safe-area-inset-left))}
 .fmMediaStage.video>.fmVideoLock.right{right:max(12px,env(safe-area-inset-right))}
 .fmMediaStage.video>.fmVideoLock svg{width:21px;height:21px;pointer-events:none}
-.fmMediaStage.video>.fmVideoLock:hover,.fmMediaStage.video>.fmVideoLock:focus-visible,.fmMediaStage.video.fmVideoLocked>.fmVideoLock{opacity:1;background:#000c}
+ .fmMediaStage.video.fmVideoControlsVisible>.fmVideoLock:hover,.fmMediaStage.video.fmVideoControlsVisible>.fmVideoLock:focus-visible,.fmMediaStage.video.fmVideoControlsVisible.fmVideoLocked>.fmVideoLock{opacity:1;background:#000c}
 .fmMediaStage.video.fmVideoLocked>.fmVideoGestureSurface{inset:0;cursor:default}
 .fmMediaStage.video.fmVideoLocked>video{pointer-events:none}
 .fmMediaStage.video.fmVideoLocked>.fmVideoGestureControls{visibility:hidden!important;opacity:0!important;pointer-events:none!important}
 .fmVideoDialogLocked>.fmVisualFooter{opacity:.45}
 @media(max-width:420px){.fmMediaStage.video>.fmVideoLock.left{left:max(5px,env(safe-area-inset-left))}.fmMediaStage.video>.fmVideoLock.right{right:max(5px,env(safe-area-inset-right))}.fmMediaStage.video>.fmVideoGestureControls{gap:4px}.fmMediaStage.video>.fmVideoGestureControls button{width:38px;height:38px;min-width:0}}
+
+/* One tap reveals controls; both lock buttons time out even while locked. */
+.fmMediaStage.video>.fmVideoLock{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .15s}
+.fmMediaStage.video.fmVideoControlsVisible>.fmVideoLock{opacity:.86;visibility:visible;pointer-events:auto}
+.fmMediaStage.video,.fmMediaStage.video>.fmVideoGestureSurface,.fmMediaStage.video>video{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
+.fmMediaStage.video>.fmVideoGestureSurface{touch-action:none;-webkit-tap-highlight-color:transparent}
+.fmMediaStage.video>.fmVideoGestureControls,.fmMediaStage.video>.fmVideoLock{touch-action:manipulation;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}

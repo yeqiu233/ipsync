@@ -2963,8 +2963,9 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  let timer=0,holdTimer=0,press=null,boost=false,originalRate=1,disposed=false,accumulated=0,feedbackAt=0,feedbackTimer=0,locked=false,priorControls=false,priorTabIndex=null;
  function syncLocks(){for(const control of locks){const label=control.dataset.side+(locked?'解锁视频':'锁定视频');control.setAttribute('aria-label',label);control.setAttribute('aria-pressed',String(locked));control.title=label;const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');path.setAttribute('d','M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z M12 15v2 '+(locked?'M7 11V7a5 5 0 0 1 10 0v4':'M7 11V7a5 5 0 0 1 9.5-2'));svg.append(path);control.replaceChildren(svg);}}
  function toggleLock(){if(disposed)return;setLocked(!locked);}
- function setLocked(value){if(locked===value)return;stopBoost();locked=value;clearTimeout(timer);panel.classList.remove('fmVideoControlsVisible');panel.classList.toggle('fmVideoLocked',locked);if(locked){priorControls=player.controls;priorTabIndex=player.getAttribute('tabindex');player.controls=false;player.setAttribute('tabindex','-1');touch.setAttribute('tabindex','-1');overlay.inert=true;touch.setAttribute('aria-label','视频已锁定，请使用两侧按钮解锁');}else{player.controls=priorControls;if(priorTabIndex===null)player.removeAttribute('tabindex');else player.setAttribute('tabindex',priorTabIndex);touch.setAttribute('tabindex','0');overlay.inert=false;touch.setAttribute('aria-label','视频画面，点击显示控制，播放时长按2倍速');}syncLocks();onLockChange(locked);if(!disposed){if(!locked)reveal();feedback(locked?'已锁定 · 点击两侧按钮解锁':'已解锁');}}
- function reveal(){if(disposed||locked)return;panel.classList.add('fmVideoControlsVisible');clearTimeout(timer);timer=setTimeout(()=>{if(!press&&!boost){panel.classList.remove('fmVideoControlsVisible');}},3500);}
+ function setLocked(value){if(locked===value)return;stopBoost();locked=value;hideControls();panel.classList.toggle('fmVideoLocked',locked);if(locked){priorControls=player.controls;priorTabIndex=player.getAttribute('tabindex');player.controls=false;player.setAttribute('tabindex','-1');touch.setAttribute('tabindex','0');overlay.inert=true;touch.setAttribute('aria-label','视频已锁定，轻点画面显示解锁按钮');}else{player.controls=priorControls;if(priorTabIndex===null)player.removeAttribute('tabindex');else player.setAttribute('tabindex',priorTabIndex);touch.setAttribute('tabindex','0');overlay.inert=false;touch.setAttribute('aria-label','视频画面，点击显示控制，播放时长按2倍速');}syncLocks();onLockChange(locked);if(!disposed){reveal();feedback(locked?'已锁定 · 轻点画面显示解锁按钮':'已解锁');}}
+ function hideControls(){clearTimeout(timer);timer=0;panel.classList.remove('fmVideoControlsVisible');}
+ function reveal(){if(disposed||boost)return;panel.classList.add('fmVideoControlsVisible');clearTimeout(timer);timer=setTimeout(hideControls,3500);}
  function feedback(message){hint.textContent=message;hint.classList.add('visible');clearTimeout(feedbackTimer);feedbackTimer=setTimeout(()=>{if(!boost)hint.classList.remove('visible');},1000);}
  function seek(delta){
   if(locked||disposed)return;reveal();if(!Number.isFinite(player.duration)||player.duration<=0||player.readyState<1){feedback('视频尚未就绪');return;}
@@ -2976,18 +2977,57 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  }
  function togglePlay(){if(locked||disposed)return;reveal();if(player.paused)player.play().catch(()=>{});else player.pause();}
  async function toggleFull(){if(locked||disposed)return;try{if(document.fullscreenElement===panel)await document.exitFullscreen();else if(panel.requestFullscreen)await panel.requestFullscreen();else if(player.webkitEnterFullscreen)player.webkitEnterFullscreen();}catch(_){feedback('当前浏览器不支持全屏');}}
- function stopBoost(){clearTimeout(holdTimer);if(boost){boost=false;try{player.playbackRate=originalRate;}catch(_){}hint.classList.remove('visible');}press=null;}
- function down(e){if(disposed||locked||e.button!==0||!e.isPrimary)return;press={id:e.pointerId,x:e.clientX,y:e.clientY,held:false};try{touch.setPointerCapture(e.pointerId);}catch(_){};if(!player.paused&&player.readyState>=2)holdTimer=setTimeout(()=>{if(!press)return;originalRate=player.playbackRate;try{player.playbackRate=2;boost=true;press.held=true;feedback('2× 倍速播放');clearTimeout(feedbackTimer);}catch(_){}},450);}
- function move(e){if(press&&press.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>14)stopBoost();}
- function up(e){if(!press||press.id!==e.pointerId)return;stopBoost();reveal();}
- function cancel(){stopBoost();}
- function key(e){if(locked){if(!e.target.closest('.fmVideoLock')&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' ','Enter','Home','End','k','j','l','f','m'].includes(e.key)){e.preventDefault();e.stopPropagation();}return;}if(e.target.closest('button,input,select,textarea')||e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();seek(e.key==='ArrowLeft'?-15:15);}else if(e.key===' '){e.preventDefault();togglePlay();}}
+ const HOLD_MS=450,MOVE_LIMIT=14;
+ function stopBoost(){
+  clearTimeout(holdTimer);holdTimer=0;const active=press;press=null;
+  if(boost){boost=false;try{player.playbackRate=originalRate;}catch(_){}clearTimeout(feedbackTimer);hint.classList.remove('visible');}
+  if(active){try{if(touch.hasPointerCapture(active.id))touch.releasePointerCapture(active.id);}catch(_){}}
+ }
+ function suppress(e){if(e.cancelable)e.preventDefault();}
+ function down(e){
+  if(disposed||e.button!==0)return;
+  suppress(e);
+  if(!e.isPrimary||press){stopBoost();return;}
+  press={id:e.pointerId,x:e.clientX,y:e.clientY,started:performance.now(),held:false};
+  try{touch.setPointerCapture(e.pointerId);}catch(_){}
+  const active=press;
+  holdTimer=setTimeout(()=>{
+   if(press!==active||disposed)return;
+   active.held=true;
+   if(locked||player.paused||player.readyState<2)return;
+   hideControls();originalRate=player.playbackRate;
+   try{player.playbackRate=2;boost=true;feedback('2× 倍速播放');clearTimeout(feedbackTimer);}catch(_){}
+  },HOLD_MS);
+ }
+ function moved(e){return Math.hypot(e.clientX-press.x,e.clientY-press.y)>MOVE_LIMIT;}
+ function move(e){if(press&&press.id===e.pointerId&&moved(e)){suppress(e);stopBoost();}}
+ function up(e){
+  if(!press||press.id!==e.pointerId)return;
+  suppress(e);
+  const tap=!press.held&&!moved(e)&&performance.now()-press.started<HOLD_MS;
+  stopBoost();if(tap)reveal();
+ }
+ function cancel(e){if(e?.pointerId!==undefined&&press&&e.pointerId!==press.id)return;stopBoost();}
+ function fullChange(){stopBoost();if(document.fullscreenElement===panel)reveal();}
+ function swallowClick(e){suppress(e);e.stopPropagation();}
+ function key(e){
+  if(e.target.closest('.fmVideoLock'))return;
+  if(e.target===touch&&e.key==='Enter'){e.preventDefault();reveal();return;}
+  if(locked){if(e.target===touch&&e.key===' '){e.preventDefault();reveal();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' ','Enter','Home','End','k','j','l','f','m'].includes(e.key)){e.preventDefault();e.stopPropagation();}return;}
+  if(e.target.closest('button,input,select,textarea')||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();seek(e.key==='ArrowLeft'?-15:15);}else if(e.key===' '){e.preventDefault();togglePlay();}
+ }
  const onState=()=>{play.textContent=player.paused?'▶':'Ⅱ';if(player.paused)stopBoost();};
  touch.setAttribute('tabindex','0');touch.setAttribute('aria-label','视频画面，点击显示控制，播放时长按2倍速');
+ touch.setAttribute('role','button');
  touch.addEventListener('pointerdown',down);touch.addEventListener('pointermove',move);touch.addEventListener('pointerup',up);touch.addEventListener('pointercancel',cancel);touch.addEventListener('lostpointercapture',cancel);
- touch.addEventListener('click',reveal);panel.addEventListener('keydown',key,true);syncLocks();window.addEventListener('blur',cancel);document.addEventListener('visibilitychange',cancel);
+ // Pointer-up is the only pointer tap path. Never treat the synthetic click after a hold as a tap.
+ touch.addEventListener('click',swallowClick);touch.addEventListener('dblclick',swallowClick);
+ for(const type of ['contextmenu','selectstart','dragstart'])panel.addEventListener(type,suppress);
+ for(const type of ['touchstart','touchmove'])touch.addEventListener(type,suppress,{passive:false});
+ panel.addEventListener('keydown',key,true);syncLocks();window.addEventListener('pointerup',up,true);window.addEventListener('pointercancel',cancel,true);window.addEventListener('blur',cancel);document.addEventListener('visibilitychange',cancel);document.addEventListener('fullscreenchange',fullChange);
  player.addEventListener('pause',onState);player.addEventListener('play',onState);player.addEventListener('emptied',cancel);
- return {seek,reveal,cancelBoost:stopBoost,dispose(){disposed=true;setLocked(false);stopBoost();panel.removeEventListener('keydown',key,true);clearTimeout(timer);clearTimeout(feedbackTimer);window.removeEventListener('blur',cancel);document.removeEventListener('visibilitychange',cancel);player.removeEventListener('pause',onState);player.removeEventListener('play',onState);player.removeEventListener('emptied',cancel);}};
+ return {seek,reveal,cancelBoost:stopBoost,dispose(){disposed=true;setLocked(false);stopBoost();hideControls();clearTimeout(feedbackTimer);hint.classList.remove('visible');panel.removeEventListener('keydown',key,true);window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',cancel,true);window.removeEventListener('blur',cancel);document.removeEventListener('visibilitychange',cancel);document.removeEventListener('fullscreenchange',fullChange);for(const type of ['contextmenu','selectstart','dragstart'])panel.removeEventListener(type,suppress);for(const type of ['touchstart','touchmove'])touch.removeEventListener(type,suppress);player.removeEventListener('pause',onState);player.removeEventListener('play',onState);player.removeEventListener('emptied',cancel);}};
 }
 function fmMediaPreview(item,scope){
  const kind=fmMediaKind(item.name);if(!kind||item.directory)return;if(kind==='audio')return fmQueueAudio([item],scope,true);
