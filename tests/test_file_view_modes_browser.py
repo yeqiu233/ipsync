@@ -24,6 +24,9 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={'width':1000,'height':700})
     page.set_content('<div class="fmWorkspace"><div class="fmMain"><button id="fmView">查看</button><div class="fmTableWrap"><table class="fmTable"><thead><tr><th><input id="fmSelectAll" type="checkbox"></th><th><button data-fm-sort="name">名称</button></th></tr></thead><tbody id="fmRows"></tbody></table><div id="fmEmpty"></div></div><div class="fmFooter"></div></div></div>')
     page.add_style_tag(path=str(STATIC/'ui.css'))
+    # Use the production file-window sizing context, not the standalone legacy 220px storage column.
+    page.locator('.fmWorkspace').evaluate("e=>{e.style.gridTemplateColumns='minmax(0,1fr)';e.style.width='980px'}")
+    page.locator('.fmMain').evaluate("e=>{e.style.width='100%';e.style.minWidth='0'}")
     page.add_script_tag(content=helpers+source[start:end]+';fmRenderRows();')
     for mode,label in [('xl','超大图标'),('large','大图标'),('medium','中图标'),('small','小图标'),('list','列表'),('tiles','平铺'),('content','内容'),('details','详细信息')]:
         page.locator('#fmView').click()
@@ -38,7 +41,9 @@ with sync_playwright() as p:
             assert page.locator('.fmCards').evaluate('e=>getComputedStyle(e).display')=='grid'
             boxes=[x.bounding_box() for x in page.locator('.fmCard').all()]
             assert all(x and x['height']>20 for x in boxes)
-            if mode in ('xl','large','medium','tiles'):assert abs(boxes[0]['y']-boxes[1]['y'])<2, (mode,boxes)
+            if mode in ('xl','large','medium','tiles'):
+                assert page.locator('.fmCards').bounding_box()['width']>700
+                assert abs(boxes[0]['y']-boxes[1]['y'])<2, (mode,boxes)
             if mode=='content':assert boxes[1]['y']>=boxes[0]['y']+boxes[0]['height']-1
     page.locator('#fmRows tr').first.locator('input').check()
     page.locator('#fmView').click()

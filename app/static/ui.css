@@ -3481,7 +3481,8 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 
 /* File workspace view modes: reuse the selectable rows and all file actions. */
 .fmViewArea{display:flex;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}
-.fmViewArea>.fmTableWrap,.fmViewArea>.sshFileSplit{flex:1 1 0;min-height:0;min-width:0}
+.fmViewArea>.fmTableWrap,.fmViewArea>.sshFileSplit{flex:1 1 0;min-height:0;min-width:0;width:100%}
+.fmViewArea{width:100%;box-sizing:border-box}
 .fmViewToggle{white-space:nowrap}
 .fmViewMenu{min-width:174px;max-height:calc(100dvh - 12px);overflow:auto}
 .fmViewChoice{display:grid!important;grid-template-columns:14px 23px 1fr;align-items:center;gap:6px;text-align:left}
@@ -3502,7 +3503,7 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 .fmCardTools label{display:flex;align-items:center;gap:5px;font-size:12px}
 .fmCardTools input,.fmCardCheck input{width:15px;height:15px;margin:0}
 .fmCardTools button{min-height:24px;padding:2px 6px;background:transparent;border:0;color:var(--muted);font-size:12px}
-.fmCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--fm-card-width)),1fr));gap:6px;padding:8px;align-content:start;align-items:start;--fm-card-width:190px;min-width:0}
+.fmCards{display:grid;width:100%;box-sizing:border-box;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--fm-card-width)),1fr));gap:6px;padding:8px;align-content:start;align-items:start;--fm-card-width:190px;min-width:0}
 .fmCard{position:relative;display:flex;align-items:center;gap:5px;min-width:0;padding:5px;border:1px solid transparent;border-radius:5px;color:var(--text);box-sizing:border-box}
 .fmCard:hover,.fmCard.fmSelected{background:var(--soft);border-color:var(--line)}
 .fmCard.fmDropActive{outline:2px solid var(--accent)}
@@ -3527,7 +3528,10 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 .fmCards:is([data-mode=tiles],[data-mode=content]) .fmCardMain{position:relative;min-height:var(--fm-icon)}
 .fmCards:is([data-mode=tiles],[data-mode=content]) .fmFileName{align-items:flex-start}
 .fmCards:is([data-mode=tiles],[data-mode=content]) .fmFileName>span:last-child{padding-top:2px}
-.fmCardMeta{display:flex;gap:7px;flex-wrap:wrap;margin-left:calc(var(--fm-icon) + 7px);margin-top:-28px;min-height:26px;color:var(--muted);font-size:11px;pointer-events:none}
+.fmCardMeta{display:flex;flex-direction:column;gap:2px;margin-top:3px;color:var(--muted);font-size:11px;font-weight:400;pointer-events:none}
+.fmCard .fmDocIcon.folder svg{fill:#f6ca62;stroke:#c49330;stroke-width:1.25}
+.fmCards:is([data-mode=tiles],[data-mode=content]) .fmFileName{align-items:center}
+.fmCard .fmCardMeta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fmCards[data-mode=content] .fmCard{border-bottom-color:var(--line);border-radius:0;min-height:63px}
 .fmCardDate{flex:0 0 auto;font-size:11px;padding-right:8px}
 @media(max-width:680px){.fmViewArea{flex-direction:column}.fmViewPane{flex:0 0 auto;max-height:135px;border-left:0;border-top:1px solid var(--line);padding:6px}.fmViewPane[data-mode=details] .fmPaneIcon{display:none}.fmViewPane[data-mode=preview] .fmPaneIcon{height:76px;max-width:120px}.fmCards[data-mode=xl]{--fm-card-width:143px;--fm-icon:106px}.fmCards[data-mode=large]{--fm-card-width:115px;--fm-icon:80px}.fmCardDate{display:none}}
