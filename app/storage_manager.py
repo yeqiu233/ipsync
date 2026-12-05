@@ -505,6 +505,39 @@ def stream_file(storage,p,write,limit=float('inf')):
     return total
 
 
+IMAGE_PREVIEW_LIMIT=64*1024*1024
+IMAGE_PREVIEW_TYPES={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.gif':'image/gif','.webp':'image/webp','.bmp':'image/bmp','.ico':'image/x-icon','.avif':'image/avif'}
+
+def image_preview_type(p,head):
+    ext=Path(p).suffix.lower()
+    valid={
+        '.jpg':head.startswith(b'\xff\xd8\xff'),
+        '.jpeg':head.startswith(b'\xff\xd8\xff'),
+        '.png':head.startswith(b'\x89PNG\r\n\x1a\n'),
+        '.gif':head[:6] in (b'GIF87a',b'GIF89a'),
+        '.webp':head[:4]==b'RIFF' and head[8:12]==b'WEBP',
+        '.bmp':head.startswith(b'BM'),
+        '.ico':head.startswith(b'\x00\x00\x01\x00'),
+        '.avif':head[4:8]==b'ftyp' and (head[8:12] in (b'avif',b'avis') or any(head[i:i+4] in (b'avif',b'avis') for i in range(16,min(len(head),int.from_bytes(head[:4],'big')),4))),
+    }
+    if ext not in IMAGE_PREVIEW_TYPES or not valid.get(ext):raise core.SyncError('文件不是有效的受支持图片格式')
+    return IMAGE_PREVIEW_TYPES[ext]
+
+def image_preview(console,obj):
+    import file_workspace as ws
+    ep=ws.scope(obj);p=ws.path(obj.get('path',''))
+    if obj.get('directory') is True or Path(p).suffix.lower() not in IMAGE_PREVIEW_TYPES:raise core.SyncError('不支持此图片格式')
+    cfg=ws.configuration(console,ep)
+    adapter=ws.adapter(console,ep) if ep['service']=='local' else ManagedStorage(ep['service'],cfg,console.data,max_bytes=IMAGE_PREVIEW_LIMIT)
+    with adapter as storage:
+        storage._workspace_data=console.data;ws.guarded_path(storage,p)
+        result=download_payload(storage,p,False,IMAGE_PREVIEW_LIMIT)
+        try:
+            kind=image_preview_type(p,result.file.read(256));result.file.seek(0)
+            return result,kind
+        except BaseException:
+            result.close();raise
+
 def download_payload(storage,p,directory=False,limit=float('inf')):
     result=DownloadPayload()
     try:

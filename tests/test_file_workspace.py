@@ -27,6 +27,21 @@ class WorkspaceTests(unittest.TestCase):
             live=self.manager.get(job['id'],db);live.update(state='error',digest=hashlib.sha256(b'x').hexdigest());self.manager.save(live,db)
         self.assertEqual(self.manager.reconcile({'id':job['id'],'confirm':True})['state'],'success')
         self.assertEqual(self.storage.locate('c').read_bytes(),b'x')
+    def test_image_preview_local_and_reject_fake_or_internal(self):
+        import base64
+        import storage_manager as sm
+        png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII=')
+        self.storage.locate('照片.PNG').write_bytes(png)
+        result,kind=sm.image_preview(self.console,{**self.ep,'path':'照片.PNG'})
+        try:
+            self.assertEqual(kind,'image/png');self.assertEqual(result.file.read(),png)
+        finally:result.close()
+        self.storage.locate('fake.jpg').write_bytes(b'<html>not an image</html>')
+        for name in ('fake.jpg','foo.svg',ws.PREFIX+'hidden.png','../照片.PNG'):
+            with self.assertRaises(Exception):sm.image_preview(self.console,{**self.ep,'path':name})
+        from unittest.mock import patch
+        with patch.object(sm,'IMAGE_PREVIEW_LIMIT',8):
+            with self.assertRaises(Exception):sm.image_preview(self.console,{**self.ep,'path':'照片.PNG'})
     def test_native_local_download(self):
         import storage_manager as sm
         self.storage.locate('native.bin').write_bytes(b'abc')

@@ -13,6 +13,7 @@ on:
       - 'tests/test_spacing_preferences.js'
       - 'tests/test_layout_browser_parity.py'
       - 'tests/test_resource_dashboard_browser.py'
+      - 'tests/test_image_preview_browser.py'
       - 'tests/test_quick_command_width.py'
       - 'app/static/ui.js'
       - 'app/static/terminal.js'
@@ -48,6 +49,7 @@ on:
       - 'tests/test_spacing_preferences.js'
       - 'tests/test_layout_browser_parity.py'
       - 'tests/test_resource_dashboard_browser.py'
+      - 'tests/test_image_preview_browser.py'
       - 'tests/test_quick_command_width.py'
       - 'app/static/ui.js'
       - 'app/static/index.html'
@@ -109,6 +111,7 @@ jobs:
       - run: npm install --prefix "$RUNNER_TEMP/ipsync-xterm-test" --no-save --no-package-lock --ignore-scripts @xterm/xterm@5.5.0 @xterm/addon-fit@0.10.0
       - run: python tests/test_quick_command_width.py
       - run: python tests/test_resource_dashboard_browser.py
+      - run: python tests/test_image_preview_browser.py
       - run: python tests/test_terminal_viewport.py "$RUNNER_TEMP/ipsync-xterm-test/node_modules"
       - run: python tests/test_console_startup.py
       - run: python tests/browser_v11017_storage_picker.py
