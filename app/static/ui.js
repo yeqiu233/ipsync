@@ -2874,7 +2874,7 @@ async function fmResolvePlayback(scope,path,relay,mode,after='',signal){
   if(signal?.aborted)return null;if(url)return {key,url};
  }return null;
 }
-function fmPlaybackUnavailable(key){return key==='openlist'?'OpenList 中转不可用：请确认 HTTPS /dav 地址、账号可登录 OpenList、网页代理已开启且 site_url 正确。':key==='direct'?'当前存储未提供浏览器可访问的网盘直链。':'当前播放线路不可用，请选择其他线路。';}
+function fmPlaybackUnavailable(key){return key==='openlist'?'OpenList 中转不可用：请确认 HTTPS /dav 地址、账号可登录 OpenList、site_url 正确；旧版本可能需要开启网页代理。':key==='direct'?'当前存储未提供浏览器可访问的网盘直链。':'当前播放线路不可用，请选择其他线路。';}
 async function fmDirectMedia(scope,path,signal,mode='direct'){
  if(scope.service!=='webdav')return null;
  try{const r=await fetch('/api/storage/files',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify({...scope,action:'media_direct',path,mode}),signal});if(!r.ok)return null;const data=await r.json();if(typeof data.url!=='string')return null;const u=new URL(data.url);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch(_){return null;}
@@ -2985,7 +2985,7 @@ function fmMediaPreview(item,scope){
  const params=new URLSearchParams();for(const k of ['service','profile_id','owner','repo','branch'])if(scope[k]!=null)params.set(k,scope[k]);params.set('path',item.path);
  const url='/api/storage/media?'+params.toString();let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directTimer=0,seekTimer=0,restoreTarget=null,route='',routeKey='',routeAbort=null;
  const routeSelect=fmPlaybackSelect(scope.service==='webdav',()=>{
-  const time=player.currentTime,resume=!player.paused;
+  gestures.cancelBoost();const time=player.currentTime,resume=!player.paused;
   release();mode='native';busy=false;attempted=false;compatible.textContent='兼容播放';loadNative({time,resume,rate:player.playbackRate});
  });
  async function loadNative({after='',time=0,resume=false,rate=1}={}){

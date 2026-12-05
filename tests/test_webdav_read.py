@@ -102,3 +102,20 @@ class RedirectTests(unittest.TestCase):
             with patch.object(rd.requests,'Session',return_value=s):
                 self.assertIsNone(rd.openlist_proxy_url(cfg,'video.mp4'))
             s.get.assert_not_called()
+
+
+    def test_openlist_force_uses_verified_account_root_when_web_proxy_off(self):
+        cfg={'url':'https://dav.test/dav','verify_ssl':True,'timeout':5,'username':'','password':''}
+        def result(data):return Response(200,data=json.dumps({'code':200,'data':data}).encode())
+        import json
+        api=Mock();anon=Mock()
+        for session in (api,anon):
+            session.__enter__=Mock(return_value=session);session.__exit__=Mock(return_value=False)
+        api.post.return_value=result({'name':'视频.mp4','is_dir':False,'raw_url':'https://cdn.test/video','sign':'file-sign'})
+        api.get.return_value=result({'base_path':'/private'})
+        anon.get.return_value=Response(206,{'Content-Type':'video/mp4'})
+        with patch.object(rd.requests,'Session',side_effect=[api,anon]):
+            link=rd.openlist_proxy_url(cfg,'视频.mp4')
+        self.assertEqual(link,'https://dav.test/p/private/%E8%A7%86%E9%A2%91.mp4?force=1&d=1&sign=file-sign')
+        self.assertEqual(api.get.call_args.args[0],'https://dav.test/api/me')
+        self.assertEqual(anon.get.call_args.args[0],link)
