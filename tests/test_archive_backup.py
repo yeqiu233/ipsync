@@ -35,6 +35,13 @@ class ArchiveTests(unittest.TestCase):
     def run_backup(self):
         return backup.execute(self.manager,copy.deepcopy(self.job),self.a,self.b)
 
+    def test_invalid_archive_rejected_before_upload(self):
+        def broken(storage,items,out,report,options):
+            out.write(b'not an archive')
+        with patch.object(backup,'make_archive',side_effect=broken):
+            with self.assertRaises(Exception):self.run_backup()
+        self.assertFalse(list(self.b.locate('backups').glob('*.zip')))
+
     def test_large_file_and_empty_directory(self):
         self.a.locate('source/empty').mkdir()
         with self.a.locate('source/large.bin').open('wb') as f:f.truncate(129*1024*1024)

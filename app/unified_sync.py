@@ -644,6 +644,15 @@ class Manager:
             patterns=options.get('exclude',[])
             if not isinstance(patterns,list) or len(patterns)>100 or any(not isinstance(x,str) or not x.strip() or len(x)>256 or any(ord(c)<32 for c in x) for x in patterns):err('排除规则无效，最多100项')
             extra['exclude']=patterns
+            for key,default,upper in (('cleanup_limit',100,100000),('cleanup_delay_hours',0,8760),('target_workers',1,5)):
+                value=options.get(key,default)
+                if type(value) is not int or not (1 if key=='target_workers' else 0)<=value<=upper:err('备份清理或并行参数无效')
+                extra[key]=value
+            for key,default in (('verify_archive',True),('parallel_compress',False)):
+                value=options.get(key,default)
+                if type(value) is not bool:err('备份选项无效')
+                extra[key]=value
+            if extra['cleanup_source']:extra['verify_archive']=True
             for key in ('before_command','after_compress_command','after_command','failure_command'):
                 command=options.get(key,'')
                 if not isinstance(command,str) or len(command)>8192 or chr(0) in command:err('VPS 执行命令无效')
@@ -714,7 +723,7 @@ class Manager:
         return self.plan_config
 
     def public(self,j):
-        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes','root_identities','sentinels','index_generation','fanout_states')}
+        result={k:v for k,v in j.items() if k not in ('baseline','index_a','index_b','dir_baseline','archive_history','group_indexes','root_identities','sentinels','index_generation','fanout_states','archive_sentinels')}
         if j['mode']=='oneway':result['target_stats']=sync_fanout.summary(j)
         result['sentinel_sides']=[sync_group.SIDES[int(i)] for i in j.get('sentinels',{}) if i.isdigit() and int(i)<6]
         if result.get('delete_guard'):result['delete_guard']={k:v for k,v in result['delete_guard'].items() if k!='items'}
@@ -875,6 +884,17 @@ class Manager:
                     core.atomic_write(self.parallel_path,json.dumps({'limit':limit}).encode())
                     self.parallel_limit=limit;self.wake.set()
                 return {'limit':self.parallel_limit}
+        if action=='archive_sentinels':
+            return archive_backup.sentinel_action(self,obj)
+        if action=='archive_cleanup_approve':
+            with self.lock:
+                job=self.jobs.get(obj.get('id'))
+                if not job or job['mode']!='archive' or job['id'] in self.busy or job['enabled'] or obj.get('confirm') is not True:err('请先暂停备份任务并确认清理')
+                run=next((r for r in job.get('archive_history',[]) if r.get('stamp')==obj.get('stamp') and not r.get('complete')),None)
+                record=next((r for r in (run or {}).get('files',[]) if r.get('slot')==obj.get('slot')),None)
+                if not record or not record.get('cleanup_plan') or record['cleanup_plan']['token']!=obj.get('token'):err('清理计划已变化')
+                record['cleanup_approval']=obj['token'];self.persist()
+                return {'ok':True}
         if action=='restore_start':return self.queue_restore(obj)
         if action=='restore_status':
             with self.lock:
@@ -1027,6 +1047,7 @@ class Manager:
                     if j.get('extra_peers'):j['group_indexes']=old.get('group_indexes',[])
                 if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
+                    j['archive_sentinels']=old.get('archive_sentinels',{})
                 if j['mode']=='oneway':sync_fanout.reconfigure(j,old)
                 self.jobs[ident]=j
                 self.delete_approvals.pop(ident,None)
@@ -1148,7 +1169,14 @@ class Manager:
                 j['root_identities']=sync_safety.identities(stores,peers,j['directory'])
                 return result
             if j['mode']=='oneway' and j.get('extra_targets'):return sync_fanout.execute(self,j,connect,resolution)
-            a=connect(j['a']);b=connect(j['b'])
+            a=connect(j['a'])
+            def archive_target(ep):
+                try:return connect(ep)
+                except Exception:
+                    dest=self.open(ep,True);dest._archive_offline=True
+                    if getattr(dest,'client',None):stack.callback(dest.client.session.close)
+                    return dest
+            b=archive_target(j['b']) if j['mode']=='archive' and j.get('extra_targets') else connect(j['b'])
             if j['mode']!='archive':
                 for storage,ep in ((a,j['a']),(b,j['b'])):
                     if unified_stream.excluded(ep['path'],[]) or storage.kind=='local' and storage.locate(ep['path']).is_relative_to(Path(self.console.data).resolve()/protection.PREFIX):err('禁止同步保护历史目录')
@@ -1162,11 +1190,13 @@ class Manager:
                 if j.get('extra_targets'):
                     targets=[(b,bp)]
                     for ep in j['extra_targets']:
-                        dest=connect(ep)
+                        dest=archive_target(ep)
                         for item in j.get('selections') or [{'path':ap}]:
                             if self.same(a,dest,{**j['a'],'path':item['path']},ep):err('源与附加目标重叠')
                         targets.append((dest,ep['path']))
                     b=archive_backup.MultiTarget(targets,j.get('archive_mode')=='separate','.tar.gz' if a.kind=='server' else '.zip')
+                j['_archive_guard']=lambda:archive_backup.guard_sentinels(j,a,b)
+                j['_archive_guard']()
                 return archive_backup.execute(self,j,a,b)
             if j.get('extra_peers'):
                 peers=sync_group.endpoints(j);stores=[a,b]
