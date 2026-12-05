@@ -128,7 +128,7 @@ try:
         page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="本地同步文件").click()
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.service === 'local'")
         page.locator("#fmConnectionTypes button").nth(2).click()
-        page.locator("#fmConnectionList .fmConnectionPick").filter(has_text="家中服务器").click()
+        page.locator("#fmConnectionRecent .fmConnectionPick").filter(has_text="家中服务器").click()
         page.wait_for_function("fmWindows.get(fmActive).controller.state.scope?.profile_id === 'home'")
         assert page.locator("#fmManageConnections").is_enabled()
         page.locator("#fmConnectionPickerToggle").click()
