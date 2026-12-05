@@ -36,7 +36,7 @@ def public_addresses(host,port):
     addresses=[]
     for info in infos:
         ip=ipaddress.ip_address(info[4][0])
-        if not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local or ip.is_unspecified or getattr(ip,'ipv4_mapped',None) is not None:
+        if not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local or ip.is_unspecified or getattr(ip,'ipv4_mapped',None) is not None or getattr(ip,'sixtofour',None) is not None or getattr(ip,'teredo',None) is not None or (ip.version==6 and ip in ipaddress.ip_network('64:ff9b::/96')):
             raise core.SyncError('WebDAV 外链指向非公网地址，已拒绝；请使用原存储地址或配置可信公网 HTTPS 下载地址')
         if str(ip) not in addresses:addresses.append(str(ip))
     if not addresses:raise core.SyncError('WebDAV 外链域名无可用地址')

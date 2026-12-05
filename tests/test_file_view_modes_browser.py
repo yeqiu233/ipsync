@@ -27,7 +27,7 @@ with sync_playwright() as p:
     page.add_script_tag(content=helpers+source[start:end]+';fmRenderRows();')
     for mode,label in [('xl','超大图标'),('large','大图标'),('medium','中图标'),('small','小图标'),('list','列表'),('tiles','平铺'),('content','内容'),('details','详细信息')]:
         page.locator('#fmView').click()
-        page.get_by_role('menuitemradio',name=label,exact=False).filter(has_text=label).first.click()
+        page.locator('.fmViewMenu').get_by_text(label,exact=True).click()
         assert page.locator('.fmTableWrap').get_attribute('data-view')==mode
         assert page.locator('#fmRows tr').count()==2
         if mode!='details':assert page.locator('#fmRows').evaluate('e=>getComputedStyle(e).display')=='grid'

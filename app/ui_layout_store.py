@@ -655,7 +655,7 @@ class DisplayPreferencesStore(HelpSettingsStore):
             elif action == "initialize_extras":
                 changes = validate_display_preferences(obj.get("changes"))
                 if any(not (k in ("qualityRankSize", "collapseSync", "collapseDns", "quality.detailPageSize", "audioQueue.mode", "fm.actions")
-                            or k.startswith(("panel.", "terminal.")) or k.endswith((".sort", ".expanded"))) for k in changes):
+                            or k.startswith(("panel.", "terminal.")) or k.endswith((".sort", ".expanded")) or re.fullmatch(r"(?:fm\.files\.\d+|ssh\.files)\.(?:view|pane)",k)) for k in changes):
                     raise ValueError("扩展界面偏好无效")
                 settings = dict(current or {})
                 if settings.get("extrasInitialized") or not changes:
