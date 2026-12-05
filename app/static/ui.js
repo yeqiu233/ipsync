@@ -2936,7 +2936,7 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{}){
  function stopBoost(){clearTimeout(holdTimer);if(boost){boost=false;try{player.playbackRate=originalRate;}catch(_){}hint.classList.remove('visible');}press=null;}
  function down(e){if(disposed||e.button!==0||!e.isPrimary)return;press={id:e.pointerId,x:e.clientX,y:e.clientY,held:false};try{touch.setPointerCapture(e.pointerId);}catch(_){};if(!player.paused&&player.readyState>=2)holdTimer=setTimeout(()=>{if(!press)return;originalRate=player.playbackRate;try{player.playbackRate=2;boost=true;press.held=true;feedback('2× 倍速播放');clearTimeout(feedbackTimer);}catch(_){}},450);}
  function move(e){if(press&&press.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>14)stopBoost();}
- function up(e){if(!press||press.id!==e.pointerId)return;const held=press.held;stopBoost();if(!held)reveal();else reveal();}
+ function up(e){if(!press||press.id!==e.pointerId)return;stopBoost();reveal();}
  function cancel(){stopBoost();}
  function key(e){if(e.target.closest('button,input,select,textarea')||e.altKey||e.ctrlKey||e.metaKey)return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();seek(e.key==='ArrowLeft'?-15:15);}else if(e.key===' '){e.preventDefault();togglePlay();}}
  const onState=()=>{play.textContent=player.paused?'▶':'Ⅱ';if(player.paused)stopBoost();};
@@ -2953,12 +2953,21 @@ function fmMediaPreview(item,scope){
  const panel=el('div',undefined,'fmMediaStage video'),status=el('p','正在读取媒体信息…','fmMediaStatus muted');panel.append(player);
  body.append(panel,status,el('p','优先原画直放。编码不兼容时自动准备 WebM 兼容视频，也可手动切换；原文件不会修改。','muted'));
  const params=new URLSearchParams();for(const k of ['service','profile_id','owner','repo','branch'])if(scope[k]!=null)params.set(k,scope[k]);params.set('path',item.path);
- const url='/api/storage/media?'+params.toString();let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directActive=false,directTimer=0,route='服务端中转';
- async function loadNative(){const seq=++generation;clearTimeout(directTimer);directActive=false;setStatus('正在获取网盘直链…');const direct=await fmDirectMedia(scope,item.path);if(closed||seq!==generation||mode!=='native')return;directActive=!!direct;route=direct?'网盘直连':'服务端中转';player.src=direct||url;player.load();if(direct)directTimer=setTimeout(()=>{if(directActive&&player.readyState<1)fallbackDirect();},15000);}
- function fallbackDirect(){if(!directActive)return;directActive=false;clearTimeout(directTimer);route='服务端中转';setStatus('直链不可用，正在尝试中转…');player.src=url;player.load();}
+ const url='/api/storage/media?'+params.toString();let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directActive=false,directTimer=0,seekTimer=0,restoreTarget=null,route='服务端中转';
+ async function loadNative(){const seq=++generation;clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;directActive=false;setStatus('正在获取网盘直链…');const direct=await fmDirectMedia(scope,item.path);if(closed||seq!==generation||mode!=='native')return;directActive=!!direct;route=direct?'网盘直连':'服务端中转';player.src=direct||url;player.load();if(direct)directTimer=setTimeout(()=>{if(directActive&&player.readyState<1)fallbackDirect();},15000);}
+ function fallbackDirect(target=player.currentTime){
+  if(!directActive)return;
+  const resume=!player.paused,rate=player.playbackRate,seq=++generation;
+  directActive=false;clearTimeout(directTimer);clearTimeout(seekTimer);route='服务端中转';
+  restoreTarget={time:Number.isFinite(target)?target:0,resume,rate,seq};
+  setStatus('直链无法读取或跳转，切换服务端中转…');player.src=url;player.load();
+ }
  const gestures=fmVideoGestures(panel,player,target=>{
-  // A direct URL may ignore byte ranges. Offer the existing authenticated route.
-  if(directActive){setStatus('网盘直链不支持该位置跳转，可切换服务端中转。');}
+  // Try the requested position on the authenticated range-capable relay only
+  // when direct playback cannot seek. Normal playback stays direct.
+  if(directActive)fallbackDirect(target);
+  else if(restoreTarget&&restoreTarget.seq===generation)restoreTarget.time=target;
+  else setStatus('当前媒体源不支持该位置跳转，可尝试兼容播放。');
  });
  const request=(action,extra={})=>api('/api/storage/compatible',{action,...extra});
  function release(){clearTimeout(timer);const old=id;id='';if(old)request('cancel',{id:old}).catch(()=>{});}
@@ -2966,7 +2975,7 @@ function fmMediaPreview(item,scope){
  const compatible=button('兼容播放',()=>mode==='native'?prepare():original(),'secondary');
  function original(){release();busy=false;mode='native';attempted=true;compatible.disabled=false;compatible.textContent='兼容播放';player.pause();loadNative();}
  async function prepare(){
-  if(closed||busy||mode!=='native')return;attempted=true;busy=true;mode='preparing';directActive=false;clearTimeout(directTimer);const seq=++generation;compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();setStatus('正在准备兼容播放，首次可能自动安装解码组件…');
+  if(closed||busy||mode!=='native')return;attempted=true;busy=true;mode='preparing';directActive=false;clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;const seq=++generation;compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();setStatus('正在准备兼容播放，首次可能自动安装解码组件…');
   try{
    const r=await request('prepare',Object.fromEntries(params));
    if(closed||seq!==generation){if(r.id)request('cancel',{id:r.id}).catch(()=>{});return;}
@@ -2981,15 +2990,24 @@ function fmMediaPreview(item,scope){
    await poll(r);
   }catch(e){if(!closed&&seq===generation){busy=false;setStatus(e.message||'兼容播放准备失败',true);}}
  }
- const relay=button('中转播放',()=>{if(mode==='native'&&directActive){const time=player.currentTime,playing=!player.paused;player.addEventListener('loadedmetadata',()=>{try{if(Number.isFinite(time))player.currentTime=Math.min(time,player.duration);}catch(_){}if(playing)player.play().catch(()=>{});},{once:true});fallbackDirect();}else setStatus('当前已经使用服务端播放。');});
+ const relay=button('中转播放',()=>{if(mode==='native'&&directActive)fallbackDirect();else setStatus('当前已经使用服务端播放。');});
  const download=button('下载原文件',()=>{const a=el('a');a.href=url+'&download=1';a.download=item.name;document.body.append(a);a.click();a.remove();},'secondary');
  footer.append(button('最小化',()=>fmMinimizeMedia(d,player,item.name,'video'),'secondary'),compatible,relay,button('外部播放器',()=>fmExternalMedia(params,item.name),'secondary'),download,button('关闭',()=>d.close(),'primary'));
  const chrome=d.querySelector('.dialogWindowBar');if(chrome){const min=button('−',()=>fmMinimizeMedia(d,player,item.name,'video'),'dialogWindowMax');min.title='最小化并继续播放';min.setAttribute('aria-label',min.title);dialogWindowIcon(min,'minimize');chrome.insertBefore(min,chrome.querySelector('.dialogWindowMax'));}
  player.addEventListener('waiting',()=>{if(mode!=='preparing')setStatus('正在缓冲媒体…');});
  player.addEventListener('playing',()=>setStatus((mode==='compatible'?'兼容播放 · 服务端转码':'原画播放 · '+route)+' · '+fmFormatMediaDuration(player.duration)));
- player.addEventListener('loadedmetadata',()=>{clearTimeout(directTimer);setStatus((mode==='compatible'?'兼容播放 · 服务端转码':'可播放 · '+route)+' · '+fmFormatMediaDuration(player.duration));});
+ player.addEventListener('loadedmetadata',()=>{
+  clearTimeout(directTimer);setStatus((mode==='compatible'?'兼容播放 · 服务端转码':'可播放 · '+route)+' · '+fmFormatMediaDuration(player.duration));
+  const pending=restoreTarget;restoreTarget=null;
+  if(pending&&pending.seq===generation&&mode==='native'){
+   try{if(Number.isFinite(player.duration))player.currentTime=Math.max(0,Math.min(pending.time,player.duration));player.playbackRate=pending.rate;}catch(_){}
+   if(pending.resume)player.play().catch(()=>{});
+  }
+ });
+ player.addEventListener('seeking',()=>{clearTimeout(seekTimer);if(directActive){const target=player.currentTime;seekTimer=setTimeout(()=>{if(!closed&&directActive&&player.seeking)fallbackDirect(target);},8000);}});
+ player.addEventListener('seeked',()=>clearTimeout(seekTimer));
  player.addEventListener('error',()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='native'&&directActive){fallbackDirect();return;}if(mode==='native'&&!attempted){prepare();return;}setStatus('无法播放（媒体错误 '+(player.error?.code||'未知')+'），可切换播放模式或使用外部播放器。',true);});
- d.addEventListener('close',()=>{if(d.dataset.mediaMinimized==='true')return;closed=true;generation++;gestures.dispose();clearTimeout(directTimer);player.pause();player.removeAttribute('src');player.load();release();});
+ d.addEventListener('close',()=>{if(d.dataset.mediaMinimized==='true')return;closed=true;generation++;gestures.dispose();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;player.pause();player.removeAttribute('src');player.load();release();});
  loadNative();
 }
 
