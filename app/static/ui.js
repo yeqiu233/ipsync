@@ -3247,6 +3247,14 @@ function loadThumbs(){
  const gen=thumbGeneration,signal=thumbsAbort?.signal;
  while(thumbActive<3&&thumbQueue.length&&signal&&!signal.aborted){const {node,item,scope}=thumbQueue.shift();if(!node.isConnected||!root.isConnected)continue;thumbActive++;
   (async()=>{let url=null;try{
+   const direct=await fmDirectMedia(scope,item.path,signal);
+   if(gen!==thumbGeneration||signal.aborted||!node.isConnected)return;
+   if(direct){
+    const preview=el('img');preview.alt='';preview.draggable=false;preview.referrerPolicy='no-referrer';
+    const ok=await new Promise(resolve=>{let timer;const done=v=>{clearTimeout(timer);signal.removeEventListener('abort',cancel);preview.onload=preview.onerror=null;resolve(v);};const cancel=()=>{preview.removeAttribute('src');done(false);};signal.addEventListener('abort',cancel,{once:true});preview.onload=()=>done(!!preview.naturalWidth);preview.onerror=()=>done(false);timer=setTimeout(cancel,12000);preview.src=direct;});
+    if(gen!==thumbGeneration||signal.aborted||!node.isConnected)return;
+    if(ok){node.replaceChildren(preview);node.classList.add('fmThumbnail');return;}
+   }
    const r=await fetch('/api/storage/files',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify({...scope,action:'image_preview',path:item.path,thumbnail:true}),signal});
    if(!r.ok||!/^image\//i.test(r.headers.get('Content-Type')||''))return;
    const blob=await r.blob();if(gen!==thumbGeneration||signal.aborted||!node.isConnected)return;

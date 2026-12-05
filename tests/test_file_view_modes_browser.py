@@ -16,7 +16,7 @@ const fmState={scope:{service:'local',profile_id:'unified-files'},selected:new S
 const fmVisible=()=>fmState.entries,fmChosen=()=>fmVisible().filter(x=>fmState.selected.has(x.path));
 const pageSlice=x=>x,listPager=()=>el('div'),fmMediaKind=()=>'',fmImageSupported=n=>n.endsWith('.png'),fmEditSupported=()=>true,fmOpenEditor=()=>{},fmImagePreview=()=>{},fmMediaPreview=()=>{},fmNavigate=()=>{},fmDownload=()=>{},fmFormatSize=n=>n+' B',fmType=e=>e.name.split('.').pop(),fmTopItems=x=>x,fmSameScope=()=>true,fmBindMoveTarget=()=>{},fmMessage=()=>{},fmButtons=()=>{},bindTableFit=()=>{},uiSortLabel=x=>x;
 function fmColoredIcon(){return el('span','▣','fmDocIcon');}
-let localDrag=null;
+let localDrag=null;const fmDirectMedia=async()=>null;
 window.fetch=async()=>new Response(new Uint8Array(),{status:400});
 """
 with sync_playwright() as p:
