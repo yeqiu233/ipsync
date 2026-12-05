@@ -968,10 +968,25 @@ button.danger:disabled{border-color:var(--line)}
 #terminalView :is(#serverContent,.terminalCommandsPage) .termHostTable :is(th,td):first-child{text-align:center}
 #terminalView #serverContent .managementEmptyCell,#terminalView .terminalCommandsPage .commandEmptyCell{text-align:center!important;height:58px;color:var(--muted);font-size:calc(13px * var(--system-font-scale,1));font-weight:400}
 /* Command text is a one-line preview; the editor retains the complete command. */
-#terminalView .commandManagementTable{table-layout:fixed;min-width:560px}
-#terminalView .commandManagementTable th:nth-child(2){width:22%}
-#terminalView .commandManagementTable th:nth-child(4){width:18%}
-#terminalView .terminalCommandsPage .commandManagementTable :is(th,td):last-child{width:76px}
+/* Size columns independently of cell padding and the empty row's colspan.
+   Reserve enough room for both Edit and Favorite; the command column absorbs
+   the remaining width. Only the quick-command table uses these rules. */
+#terminalView .terminalCommandsPage>.termHostTableWrap{width:100%;max-width:100%;min-width:0;container-type:inline-size}
+#terminalView .terminalCommandsPage .commandManagementTable{width:100%;max-width:100%;min-width:0;table-layout:fixed}
+#terminalView .terminalCommandsPage .commandManagementTable :is(th,td):is(:first-child,:last-child){width:auto}
+#terminalView .commandManagementTable .commandSelectCol{width:34px}
+#terminalView .commandManagementTable .commandNameCol{width:22%}
+#terminalView .commandManagementTable .commandGroupCol{width:18%}
+#terminalView .commandManagementTable .commandActionCol{width:12rem}
+#terminalView .commandManagementTable th .uiTableSortButton{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#terminalView .commandManagementTable td:last-child .actions{min-width:0;flex-wrap:wrap}
+#terminalView .commandManagementTable td:last-child .actions button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@container (max-width:560px){
+ #terminalView .commandManagementTable .commandSelectCol{width:30px}
+ #terminalView .commandManagementTable .commandNameCol{width:20%}
+ #terminalView .commandManagementTable .commandGroupCol{width:16%}
+ #terminalView .commandManagementTable .commandActionCol{width:8rem}
+}
 #terminalView .commandManagementTable td:nth-child(3){font-family:ui-monospace,Consolas,monospace}
 #terminalView .commandManagementTable td:is(:nth-child(2),:nth-child(3),:nth-child(4)){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
 #terminalView #termAux.terminalCommandsPage{padding:12px;overflow:hidden}
