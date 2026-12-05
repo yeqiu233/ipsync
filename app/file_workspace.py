@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -21,10 +22,12 @@ MAX_ITEMS=20000
 def fail(message):raise core.SyncError(message)
 def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),default=str)
 def fingerprint(value):return hashlib.sha256(canonical(value).encode()).hexdigest()
+def internal_name(name):
+    return name.startswith(PREFIX) or bool(re.fullmatch(r'\.ipsync-(?:archive|sync)-[0-9a-f]{40}\.part',name))
 def path(value,root=False):
     import storage_manager as sm
     p=sm.path(value,root)
-    if any(part.startswith(PREFIX) for part in p.split('/')):fail('禁止直接访问文件管理内部目录')
+    if any(internal_name(part) for part in p.split('/')):fail('禁止直接访问文件管理内部目录')
     return p
 
 def scope(obj):
@@ -86,7 +89,7 @@ def rows(storage,p,directory,stop=lambda:False,internal_root=None):
         if stop():fail('操作已暂停')
         if q in seen or len(seen)>=MAX_ITEMS:fail('目录过大或路径重复')
         relative=q[len(internal_root):].lstrip('/') if internal_root and (q==internal_root or q.startswith(internal_root+'/')) else q
-        if any(part.startswith(PREFIX) for part in relative.split('/')):fail('目录包含回收站或内部数据，请先处理')
+        if any(internal_name(part) for part in relative.split('/')):fail('目录包含回收站或内部数据，请先处理')
         seen.add(q);result.append(dict(entry,path=q,name=q.rsplit('/',1)[-1]))
         if entry['directory']:
             for child in sorted(u.children(storage,q),key=lambda x:x['path']):
@@ -236,7 +239,32 @@ class Workspace:
                 info=p.stat()
                 if (row and row[0] in ('success','cancelled')) or (not row and time.time()-info.st_mtime>86400):
                     p.unlink();removed+=1;released+=info.st_size
-        return {'removed':removed,'bytes':released}
+        # Only the exact partial name of a cancelled task is eligible.
+        remote_removed=0;remote_bytes=0;errors=[]
+        with self.db() as db:
+            candidates=[json.loads(row[0]) for row in db.execute("SELECT payload FROM tasks WHERE state='cancelled'")]
+        candidates=[j for j in candidates if j.get('digest') and not j.get('remote_cleanup') and j.get('scope',{}).get('service')=='server' and j['kind'] in ('upload','copy') and not j.get('directory')][:100]
+        for j in candidates:
+            try:
+                digest=j['digest'];ident=j['id']
+                if not re.fullmatch(r'[0-9a-f]{64}',digest) or not re.fullmatch(r'[0-9a-f]{32}',ident):fail('暂存标识无效')
+                p=path(j['path']);parent=p.rpartition('/')[0]
+                token=hashlib.sha256(json.dumps([ident,p,digest]).encode()).hexdigest()[:40]
+                name=('.ipsync-archive-' if j['kind']=='upload' else '.ipsync-sync-')+token+'.part'
+                q=(parent+'/' if parent else '')+name
+                with self.console.file_write_lock,self.open(j['scope'],j['seal']) as storage:
+                    self.guard(j['scope'],storage)
+                    if storage.remote.sftp and storage.remote.occupied(q):
+                        storage.remote.verify(q)
+                        info=storage.remote.conn.lstat(storage.remote.absolute(q))
+                        if not stat.S_ISREG(info.st_mode):fail('暂存文件类型异常')
+                        storage.remote.remove_entry(q)
+                        remote_removed+=1;remote_bytes+=info.st_size
+                with self.lock,self.db() as db:
+                    live=self.get(ident,db);live['remote_cleanup']=True;self.save(live,db)
+            except Exception as exc:
+                errors.append(j['path']+'：'+core.safe_error(exc))
+        return {'removed':removed,'bytes':released,'remote_removed':remote_removed,'remote_bytes':remote_bytes,'errors':errors}
     def command(self,obj):
         import archive_backup as backup
         action=obj['action'];ident=obj.get('id')
@@ -486,7 +514,7 @@ class Workspace:
                 else:storage.remote.remove_entry(q,entry['directory'])
             with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
             return {'ok':True,'count':len(snapshot)}
-        if record['state']!='recycled':fail('回收状态异常，请手工核对')
+        if record['state'] not in ('recycled','moving'):fail('回收状态异常，请手工核对')
         if stream.entry(storage,record['path']) or not stream.entry(storage,record['trash']):fail('原路径已存在或回收文件不存在，请手动核对')
         verify_namespace(storage,record['path']);rename(storage,record['trash'],record['path'],record['directory'])
         with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
@@ -513,7 +541,7 @@ class Workspace:
         for folder in todo:
             if len(seen)>=MAX_ITEMS or len(todo)>2000:partial=True;break
             if self.console.stop.is_set():fail('服务正在停止')
-            entries=[x for x in u.children(storage,folder) if not any(part.startswith(PREFIX) for part in x['path'].split('/'))]
+            entries=[x for x in u.children(storage,folder) if not any(internal_name(part) for part in x['path'].split('/'))]
             if not entries and mode=='empty' and folder:found.append({'path':folder,'name':folder.rsplit('/',1)[-1],'directory':True,'size':None})
             for e in entries:
                 p=guarded_path(storage,path(e['path']))

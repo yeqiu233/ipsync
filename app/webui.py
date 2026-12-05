@@ -1553,8 +1553,13 @@ def make_handler(console, username, password):
             self.end_headers()
             if self.command!='HEAD':
                 try:
-                    while chunk:=content.file.read(1024*1024):self.wfile.write(chunk)
-                except (BrokenPipeError,ConnectionResetError):pass
+                    remaining=content.size
+                    while remaining:
+                        chunk=content.file.read(min(1024*1024,remaining))
+                        if not chunk:raise OSError('下载源提前结束')
+                        self.wfile.write(chunk);remaining-=len(chunk)
+                except Exception:
+                    self.close_connection=True
         def session_id(self):
             try:
                 jar=SimpleCookie();jar.load(self.headers.get('Cookie',''))
@@ -1828,6 +1833,9 @@ def make_handler(console, username, password):
                 try:
                     import file_workspace as ws
                     if ws.seal(console,ws.scope(entry[2]))!=entry[3]:raise core.SyncError('存储配置已变化，请重新发起下载')
+                    with storage_manager.direct_file_download(console,entry[2],entry[3]) as direct:
+                        if direct is not None:
+                            self.send_download(200,direct[0],'application/octet-stream',attachment=direct[1]);return
                     result=storage_manager.handle(console,entry[2],stream_download=True)
                 except Exception as exc:
                     self.send(400,{'error':core.safe_error(exc)});return

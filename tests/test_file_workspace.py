@@ -16,6 +16,16 @@ class WorkspaceTests(unittest.TestCase):
         self.console.stop.set();self.manager.worker.join(3)
         self.ep={'service':'local','profile_id':'unified-files'}
         self.storage=ws.adapter(self.console,self.ep)
+    def test_native_local_download(self):
+        import storage_manager as sm
+        self.storage.locate('native.bin').write_bytes(b'abc')
+        request={**self.ep,'path':'native.bin','action':'download'}
+        with sm.direct_file_download(self.console,request,ws.seal(self.console,self.ep)) as direct:
+            self.assertEqual(direct[1],'native.bin')
+            self.assertEqual(direct[0].size,3)
+            self.assertEqual(direct[0].file.read(),b'abc')
+        with self.assertRaises(Exception):
+            with sm.direct_file_download(self.console,request,'bad'):pass
     def test_chunk_upload(self):
         import base64
         job=self.manager.new({**self.ep,'path':'x','size':3,'confirm':True},'upload')
@@ -98,6 +108,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_reject_internal_and_portable_names(self):
         with self.assertRaises(Exception):ws.path(ws.PREFIX+'trash-a')
+        with self.assertRaises(Exception):ws.path('.ipsync-sync-'+'a'*40+'.part')
         with self.assertRaises(Exception):ws.verify_namespace(self.storage,'CON.txt')
         self.storage.locate('File.txt').write_bytes(b'x')
         with self.assertRaises(Exception):ws.verify_namespace(self.storage,'file.txt')
