@@ -20,7 +20,11 @@ METRICS_COMMAND="LC_ALL=C; export LC_ALL; printf '\\n@@cpu\\n'; head -n 1 /proc/
 
 def fail(message):raise core.SyncError(message)
 def dump(obj):return json.dumps(obj,ensure_ascii=False,separators=(',',':'))
-def config_seal(cfg):return hashlib.sha256(json.dumps(cfg,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+def config_seal(cfg):
+    return hashlib.sha256(json.dumps(cfg,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+def connection_seal(cfg):
+    return config_seal({k:v for k,v in cfg.items() if k not in ('label','group','description')})
 
 INSPECT={
  'system':"uname -a; uptime; cat /proc/loadavg; cat /proc/uptime; cat /proc/meminfo; df -Pk; cat /proc/stat; cat /proc/net/dev; lscpu",
@@ -93,15 +97,20 @@ def parse_metrics(raw):
     return result
 
 class Jobs:
-    def __init__(self,console):
-        self.console=console;self.lock=threading.RLock();self.cancel={};self.owners={};self.valid={};self.wake=threading.Event()
+    def __init__(self,console,principal=lambda:None):
+        self.console=console;self.principal=principal;self.lock=threading.RLock();self.cancel={};self.owners={};self.valid={};self.detached=set();self.wake=threading.Event()
         self.path=Path(console.data)/'terminal-jobs.sqlite3'
         with self.db() as db:
             db.executescript('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,owner TEXT,state TEXT,payload TEXT); CREATE TABLE IF NOT EXISTS library(id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT,payload TEXT); CREATE TABLE IF NOT EXISTS versions(revision TEXT PRIMARY KEY,time REAL,payload TEXT);')
             for row in db.execute("SELECT id,payload FROM jobs WHERE state IN ('queued','running')").fetchall():
-                j=json.loads(row[1]);j['state']='interrupted'
+                j=json.loads(row[1]);ident=j['id']
+                if j['state']=='queued' and j.get('persistent') is True and j.get('principal') and j['principal']==self.principal() and j.get('run_at',0)>=time.time()-300 and all(t['state']=='queued' for t in j['targets']):
+                    self.cancel[ident]=threading.Event();self.owners[ident]=j['owner'];self.detached.add(ident)
+                    self.valid[ident]=self.persistent_valid(j);continue
+                j['state']='interrupted'
                 for item in j['targets']:
-                    if item['state'] in ('queued','running'):item.update(state='interrupted',message='服务重启，执行结果未确认')
+                    if item['state']=='queued':item.update(state='cancelled',message='服务重启，尚未执行；不会自动重放')
+                    elif item['state']=='running':item.update(state='unknown',message='服务重启，执行结果未确认')
                 self.save(db,j)
         try:os.chmod(self.path,0o600)
         except OSError:pass
@@ -114,11 +123,15 @@ class Jobs:
         finally:db.close()
     def save(self,db,j):db.execute('INSERT OR REPLACE INTO jobs VALUES(?,?,?,?)',(j['id'],j['owner'],j['state'],dump(j)))
     def public(self,j):
-        return {**{k:v for k,v in j.items() if k not in ('owner','targets')},'targets':[{k:v for k,v in t.items() if k!='seal'} for t in j['targets']]}
+        return {**{k:v for k,v in j.items() if k not in ('owner','principal','targets')},'targets':[{k:v for k,v in t.items() if k not in ('seal','connection_seal')} for t in j['targets']]}
+    def persistent_valid(self,j):
+        return lambda:bool(j.get('principal')) and j['principal']==self.principal()
+    def accessible(self,j,owner):
+        return j['owner']==owner or bool(j.get('principal')) and j['principal']==self.principal()
     def revoke(self,owner):
         with self.lock:
             for ident,value in list(self.owners.items()):
-                if value==owner:self.cancel[ident].set()
+                if value==owner and ident not in self.detached:self.cancel[ident].set()
     def config(self,ident):
         if not isinstance(ident,str) or not re.fullmatch('[a-f0-9]{20}',ident):fail('主机标识无效')
         with self.console.lock:cfg=servers.saved(self.console.data,ident)
@@ -133,13 +146,18 @@ class Jobs:
         run_at=obj.get('run_at')
         if run_at is None:run_at=time.time()
         if type(run_at) not in (int,float) or not time.time()-60<=run_at<=time.time()+86400:fail('计划执行时间必须在未来24小时以内')
+        persistent=obj.get('persistent') is True
+        principal=self.principal()
+        if persistent and (not principal or obj.get('persistent_confirm') is not True):fail('请明确确认退出登录后仍执行计划任务')
         targets=[]
         for ident in ids:
-            cfg=self.config(ident);targets.append(dict(profile_id=ident,label=cfg.get('label',ident),seal=config_seal(cfg),state='queued'))
-        j=dict(id=secrets.token_hex(16),owner=owner,command=command,timeout=timeout,workers=workers,state='queued',created=time.time(),run_at=run_at,targets=targets)
+            cfg=self.config(ident);targets.append(dict(profile_id=ident,label=cfg.get('label',ident),seal=config_seal(cfg),connection_seal=connection_seal(cfg),state='queued'))
+        j=dict(id=secrets.token_hex(16),owner=owner,principal=principal,persistent=persistent,command=command,timeout=timeout,workers=workers,state='queued',created=time.time(),run_at=run_at,targets=targets)
         with self.lock,self.db() as db:
             if db.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]>=16:fail('批量任务队列已满')
-            self.save(db,j);self.cancel[j['id']]=threading.Event();self.owners[j['id']]=owner;self.valid[j['id']]=valid
+            self.save(db,j);self.cancel[j['id']]=threading.Event();self.owners[j['id']]=owner
+            self.valid[j['id']]=self.persistent_valid(j) if persistent else valid
+            if persistent:self.detached.add(j['id'])
         self.wake.set();return self.public(j)
     def loop(self):
         while not self.console.stop.is_set():
@@ -148,6 +166,7 @@ class Jobs:
                     j=None
                     for (raw,) in db.execute("SELECT payload FROM jobs WHERE state='queued' ORDER BY rowid").fetchall():
                         candidate=json.loads(raw);ident=candidate['id']
+                        if candidate.get('persistent') and candidate.get('run_at',0)<time.time()-300:self.cancel[ident].set()
                         if self.cancel[ident].is_set() or not self.valid[ident]() or candidate.get('run_at',0)<=time.time():j=candidate;break
                     if j:j['state']='running';self.save(db,j)
                 if not j:self.wake.wait(.5);self.wake.clear();continue
@@ -164,7 +183,7 @@ class Jobs:
             out=bytearray();err=bytearray();truncated=False
             try:
                 cfg=self.config(t['profile_id'])
-                if config_seal(cfg)!=t['seal']:fail('主机配置已变化，禁止执行')
+                if (connection_seal(cfg)!=t['connection_seal'] if t.get('connection_seal') else config_seal(cfg)!=t['seal']):fail('主机配置已变化，禁止执行')
                 cfg={**cfg,'timeout':min(cfg['timeout'],j['timeout'])}
                 with servers.Remote(cfg,self.console.data,shell_only=True) as remote:
                     if stopped():update(t,state='cancelled',message='执行前取消');return
@@ -195,7 +214,7 @@ class Jobs:
         finally:
             with self.lock,self.db() as db:
                 j['state']='success' if all(x['state']=='success' for x in j['targets']) else 'finished'
-                j['ended']=time.time();self.save(db,j);self.cancel.pop(ident,None);self.owners.pop(ident,None);self.valid.pop(ident,None)
+                j['ended']=time.time();self.save(db,j);self.cancel.pop(ident,None);self.owners.pop(ident,None);self.valid.pop(ident,None);self.detached.discard(ident)
                 db.execute("DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE state NOT IN ('queued','running') ORDER BY rowid DESC LIMIT -1 OFFSET 100)")
     def library(self,obj):
         action=obj['action']
@@ -242,13 +261,17 @@ class Jobs:
             with self.lock,self.db() as db:
                 # Full output is read separately, avoiding enormous list responses.
                 rows=[]
-                for (raw,) in db.execute('SELECT payload FROM jobs WHERE owner=? ORDER BY rowid DESC LIMIT 50',(owner,)):
-                    j=self.public(json.loads(raw));j['targets']=[{k:v for k,v in t.items() if k not in ('stdout','stderr')} for t in j['targets']];rows.append(j)
+                for (raw,) in db.execute('SELECT payload FROM jobs ORDER BY rowid DESC LIMIT 116'):
+                    internal=json.loads(raw)
+                    if not self.accessible(internal,owner):continue
+                    if len(rows)>=50:break
+                    j=self.public(internal);j['targets']=[{k:v for k,v in t.items() if k not in ('stdout','stderr')} for t in j['targets']];rows.append(j)
                 return {'jobs':rows}
         with self.lock,self.db() as db:
-            row=db.execute('SELECT payload FROM jobs WHERE id=? AND owner=?',(obj.get('id'),owner)).fetchone()
+            row=db.execute('SELECT payload FROM jobs WHERE id=?',(obj.get('id'),)).fetchone()
             if not row:fail('批量任务不存在')
             j=json.loads(row[0])
+            if not self.accessible(j,owner):fail('批量任务不存在')
             if action=='batch_detail':return self.public(j)
             if action=='batch_cancel':
                 if j['id'] not in self.cancel:fail('任务已结束')

@@ -16,6 +16,17 @@ class WorkspaceTests(unittest.TestCase):
         self.console.stop.set();self.manager.worker.join(3)
         self.ep={'service':'local','profile_id':'unified-files'}
         self.storage=ws.adapter(self.console,self.ep)
+    def test_paging_and_result_reconcile(self):
+        import hashlib
+        for name in ('a','b','c'):
+            job=self.manager.new({**self.ep,'path':name,'size':1,'confirm':True},'upload')
+        r=self.manager.handle({'action':'workspace_tasks','page_size':2,'page':2})
+        self.assertEqual(r['total'],3);self.assertEqual(len(r['tasks']),1)
+        self.storage.locate('c').write_bytes(b'x')
+        with self.manager.db() as db:
+            live=self.manager.get(job['id'],db);live.update(state='error',digest=hashlib.sha256(b'x').hexdigest());self.manager.save(live,db)
+        self.assertEqual(self.manager.reconcile({'id':job['id'],'confirm':True})['state'],'success')
+        self.assertEqual(self.storage.locate('c').read_bytes(),b'x')
     def test_native_local_download(self):
         import storage_manager as sm
         self.storage.locate('native.bin').write_bytes(b'abc')
@@ -89,6 +100,50 @@ class WorkspaceTests(unittest.TestCase):
         record=self.manager.handle({'action':'workspace_recycle_list'})['items'][0]
         self.manager.recycle_action({'action':'workspace_restore','id':record['id'],'confirm':True},self.ep,self.storage)
         self.assertEqual(self.storage.locate('x').read_bytes(),b'changed')
+    def test_directory_resume_skips_verified_files(self):
+        from unittest.mock import patch
+        import unified_stream as stream
+        from main import SyncError
+        self.storage.mkdir('source')
+        for name in ('a','b'):self.storage.locate('source/'+name).write_text(name)
+        job=self.manager.new({**self.ep,'path':'dest','source':{**self.ep,'path':'source'},'directory':True,'confirm':True},'copy')
+        self.console.stop.clear()
+        original=stream.put
+        def interrupted(src,p,*args,**kwargs):
+            if p.endswith('/b'):raise SyncError('断开')
+            return original(src,p,*args,**kwargs)
+        with self.manager.db() as db:live=self.manager.get(job['id'],db)
+        with patch.object(stream,'put',side_effect=interrupted):self.manager.run(live)
+        with self.manager.db() as db:live=self.manager.get(job['id'],db)
+        self.assertEqual(live['state'],'error')
+        self.assertEqual(self.storage.locate(live['stage']+'/a').read_text(),'a')
+        self.manager.command({'action':'workspace_retry','id':job['id'],'confirm':True})
+        with self.manager.db() as db:live=self.manager.get(job['id'],db)
+        def remaining(src,p,*args,**kwargs):
+            self.assertTrue(p.endswith('/b'))
+            return original(src,p,*args,**kwargs)
+        with patch.object(stream,'put',side_effect=remaining):self.manager.run(live)
+        self.assertEqual(self.storage.locate('dest/b').read_text(),'b')
+        self.assertFalse(self.storage.locate(live['stage']).exists())
+        self.console.stop.set()
+    def test_purge_interruption_can_continue(self):
+        from unittest.mock import patch
+        self.storage.mkdir('folder')
+        for name in ('a','b'):self.storage.locate('folder/'+name).write_text(name)
+        items=[{'path':'folder','directory':True}]
+        plan=self.manager.recycle_action({'action':'workspace_delete_plan','items':items},self.ep,self.storage)
+        self.manager.recycle_action({'action':'workspace_recycle','items':items,'token':plan['token'],'confirm':True},self.ep,self.storage)
+        record=self.manager.handle({'action':'workspace_recycle_list'})['items'][0]
+        request={'action':'workspace_purge','id':record['id'],'confirm':True}
+        original=Path.unlink
+        def interrupted(path,*a,**kw):
+            if path.name=='a':raise OSError('interrupted')
+            return original(path,*a,**kw)
+        with patch.object(type(self.storage.locate(record['trash'])),'unlink',interrupted):
+            with self.assertRaises(OSError):self.manager.recycle_action(request,self.ep,self.storage)
+        self.assertEqual(self.manager.handle({'action':'workspace_recycle_list'})['items'][0]['state'],'purging')
+        self.manager.recycle_action(request,self.ep,self.storage)
+        self.assertFalse(self.manager.handle({'action':'workspace_recycle_list'})['items'])
     def test_directory_copy_and_search(self):
         self.storage.mkdir('src')
         self.storage.locate('src/a.txt').write_text('hello')

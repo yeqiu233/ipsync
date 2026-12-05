@@ -424,7 +424,8 @@ class Console:
         self.managed = self.data / 'web-config.yaml'
         self.lock = threading.RLock()
         self.dns_write_lock = threading.RLock()
-        self.file_write_lock = threading.RLock()
+        from storage_locks import StorageLocks
+        self.file_write_lock = StorageLocks()
         self.quality_lock = threading.Lock()
         self.quality_path = self.data / "quality-summary.json"
         self.wake = threading.Event()
@@ -1508,7 +1509,11 @@ def make_handler(console, username, password):
     bridge = editor_bridge.Bridge(console)
     if getattr(console,'auto_editor_assets',False): threading.Thread(target=bridge.assets.loop,args=(console.stop,),daemon=True).start()
     shares = share_links.Shares(console)
-    terminals = terminal_service.Terminals(console)
+    # Single administrator identity, stable across logins/restarts but rotated
+    # when account credentials change. Never persist the underlying secret.
+    def terminal_principal():
+        return session_key('ipsync-terminal-persistent-owner')
+    terminals = terminal_service.Terminals(console,terminal_principal)
     compatible_media = media_compat.Previews(console)
     media_links = {}
     media_lock = threading.Lock()
@@ -1539,10 +1544,16 @@ def make_handler(console, username, password):
             if cookie is not None: self.send_header('Set-Cookie', cookie)
             self.end_headers();
             if self.command != 'HEAD': self.wfile.write(content)
-        def send_download(self,status,content,kind,attachment=None,cookie=None,csp=None):
+        def send_download(self,status,content,kind,attachment=None,cookie=None,csp=None,byte_range=None,etag=None):
+            length=content.size
+            if byte_range is not None:
+                start,end=byte_range;content.file.seek(start);length=end-start+1;status=206
             self.send_response(status)
             self.send_header('Content-Type',kind)
-            self.send_header('Content-Length',str(content.size))
+            self.send_header('Content-Length',str(length))
+            if etag:
+                self.send_header('ETag',etag);self.send_header('Accept-Ranges','bytes')
+            if byte_range is not None:self.send_header('Content-Range',f'bytes {start}-{end}/{content.size}')
             if attachment is not None:self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(attachment,safe=''))
             self.send_header('Cache-Control','no-store')
             self.send_header('X-Content-Type-Options','nosniff')
@@ -1553,7 +1564,7 @@ def make_handler(console, username, password):
             self.end_headers()
             if self.command!='HEAD':
                 try:
-                    remaining=content.size
+                    remaining=length
                     while remaining:
                         chunk=content.file.read(min(1024*1024,remaining))
                         if not chunk:raise OSError('下载源提前结束')
@@ -1815,7 +1826,8 @@ def make_handler(console, username, password):
                 return
             if not self.authorized(): return
             if path.startswith('/api/storage/download/'):
-                # Browser-native download: a short-lived, single-use same-session ticket.
+                # Browser-native download: same-session capability, reusable only
+                # for local files with a pinned file identity.
                 if self.headers.get('Sec-Fetch-Site')=='cross-site':
                     self.send(403,{'error':'请求来源校验失败'});return
                 token=path.rsplit('/',1)[-1];sid=self.session_id()
@@ -1827,7 +1839,7 @@ def make_handler(console, username, password):
                     entry=download_tickets.get(token)
                     if not entry or not sid or entry[0]!=sid or entry[1]<=time.monotonic():
                         entry=None
-                    else:download_tickets.pop(token,None)
+                    elif len(entry)==4:download_tickets.pop(token,None)
                 if not entry:
                     self.send(403,{'error':'下载授权已失效，请重新发起下载'});return
                 try:
@@ -1835,7 +1847,23 @@ def make_handler(console, username, password):
                     if ws.seal(console,ws.scope(entry[2]))!=entry[3]:raise core.SyncError('存储配置已变化，请重新发起下载')
                     with storage_manager.direct_file_download(console,entry[2],entry[3]) as direct:
                         if direct is not None:
-                            self.send_download(200,direct[0],'application/octet-stream',attachment=direct[1]);return
+                            content,name=direct
+                            if len(entry)==5:
+                                import download_range
+                                if not content.identity:raise core.SyncError('当前存储不支持安全下载续传')
+                                etag='"'+content.identity+'"'
+                                with download_lock:
+                                    current=download_tickets.get(token)
+                                    if current is None or current[:4]!=entry[:4]:raise core.SyncError('下载授权已失效')
+                                    if current[4] is not None and current[4]!=content.identity:raise core.SyncError('源文件已变化，请重新下载')
+                                    download_tickets[token]=(*current[:4],content.identity)
+                                requested=self.headers.get('Range')
+                                if requested and self.headers.get('If-Range') not in (None,etag):requested=None
+                                try:byte_range=download_range.select_range(content.size,requested)
+                                except ValueError:
+                                    self.send_response(416);self.send_header('Content-Range',f'bytes */{content.size}');self.send_header('Content-Length','0');self.end_headers();return
+                                self.send_download(200,content,'application/octet-stream',attachment=name,byte_range=byte_range,etag=etag);return
+                            self.send_download(200,content,'application/octet-stream',attachment=name);return
                     result=storage_manager.handle(console,entry[2],stream_download=True)
                 except Exception as exc:
                     self.send(400,{'error':core.safe_error(exc)});return
@@ -2015,8 +2043,12 @@ def make_handler(console, username, password):
                             now=time.monotonic()
                             for key,value in list(download_tickets.items()):
                                 if value[1]<=now:download_tickets.pop(key,None)
-                            if len(download_tickets)>=128:raise core.SyncError('下载请求过多')
-                            download_tickets[token]=(sid,now+60,request,config)
+                            if len(download_tickets)>=128:
+                                old=next((key for key,value in download_tickets.items() if len(value)==5 and value[0]==sid),None)
+                                if old is None:raise core.SyncError('下载请求过多')
+                                download_tickets.pop(old,None)
+                            resumable=ep['service']=='local' and kind=='download' and not request['directory']
+                            download_tickets[token]=(sid,now+86400,request,config,None) if resumable else (sid,now+60,request,config)
                         self.send(200,{'url':'/api/storage/download/'+token});return
                     result=storage_manager.handle(console,obj,stream_download=True)
                     if obj.get('action') in ('download','preview_download','workspace_batch_download'): self.send(200,result[0],'application/octet-stream',attachment=result[1])

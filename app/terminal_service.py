@@ -10,6 +10,7 @@ import struct
 import sys
 import terminal_jobs
 import ssh_deadline
+import storage_locks
 import main as core
 import server_storage as servers
 
@@ -39,12 +40,12 @@ def permission_targets(remote,p):
 
 
 class Terminals:
-    def __init__(self, console):
+    def __init__(self, console,principal=lambda:None):
         self.console=console
         self.lock=threading.RLock()
         self.sessions={};self.tickets={}
         self.closed=False
-        self.jobs=terminal_jobs.Jobs(console)
+        self.jobs=terminal_jobs.Jobs(console,principal)
         threading.Thread(target=self.reap,daemon=True).start()
 
     def reap(self):
@@ -75,6 +76,17 @@ class Terminals:
         with self.lock:tokens=[token for token,s in self.sessions.items() if s['owner']==owner]
         for token in tokens:self.close(token)
         self.jobs.revoke(owner)
+
+    def check_config(self,s,read_only=False):
+        # Existing connection identity is frozen; display-only edits are harmless.
+        if 'connection_seal' not in s:return
+        if read_only and time.monotonic()-s.get('config_checked',0)<2:return
+        try:
+            with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
+            if terminal_jobs.connection_seal(cfg)==s['connection_seal']:
+                s['config_checked']=time.monotonic();return
+        except Exception:pass
+        raise core.SyncError('主机连接配置已变化，请关闭旧会话并重新连接')
 
     def wire_ticket(self,owner,token,s):
         ticket=secrets.token_urlsafe(32)
@@ -275,7 +287,7 @@ class Terminals:
                     remote.ssh.get_transport().set_keepalive(15)
                     s['last']=time.monotonic()
                     if s['closed'] or not valid():remote.__exit__();raise core.SyncError('登录已失效或会话已关闭')
-                    s.update(root=cfg['root'],home=home,config_seal=terminal_jobs.config_seal(cfg))
+                    s.update(root=cfg['root'],home=home,config_seal=terminal_jobs.config_seal(cfg),connection_seal=terminal_jobs.connection_seal(cfg))
                     threading.Thread(target=self.reader,args=(token,s),daemon=True).start()
                 return {'id':token,'root':cfg['root'],'home':home,'offset':0,'idle':idle}
             except Exception:
@@ -288,6 +300,9 @@ class Terminals:
             s['last']=time.monotonic()
         if action=='close':
             self.close(token);return {'ok':True}
+        try:self.check_config(s,read_only=action in ('poll','touch'))
+        except Exception:
+            self.close(token);raise
         if action=='overview_inspect':return self.overview_inspect(s,obj.get('kind'),valid)
         if action=='metrics':
             if s['ended']:raise core.SyncError('SSH 会话已结束')
@@ -297,7 +312,7 @@ class Terminals:
         if action=='attach':
             if s['ended'] or not s.get('channel'):raise core.SyncError('SSH 会话已结束，请新建连接')
             with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
-            if terminal_jobs.config_seal(cfg)!=s['config_seal']:raise core.SyncError('原主机配置已改变，请关闭旧会话并新建连接')
+            if terminal_jobs.connection_seal(cfg)!=s.get('connection_seal',terminal_jobs.connection_seal(cfg)):raise core.SyncError('原主机配置已改变，请关闭旧会话并新建连接')
             # Same authenticated owner only. Start at oldest retained output.
             with s['buffer_lock']:offset=s['end']-len(s['buffer'])
             return {'id':token,'profile_id':s['profile_id'],'root':s['root'],'home':s['home'],'offset':offset,'idle':s['idle']}
@@ -329,8 +344,10 @@ class Terminals:
         action=obj['action']
         ep={'service':'server','profile_id':s['profile_id']}
         with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
-        if terminal_jobs.config_seal(cfg)!=s['config_seal']:raise core.SyncError('主机配置已变化，请重新连接')
-        with self.console.file_write_lock,sm.ManagedStorage('server',cfg,self.console.data,max_bytes=float('inf')) as storage:
+        if terminal_jobs.connection_seal(cfg)!=s['connection_seal']:raise core.SyncError('主机配置已变化，请重新连接')
+        with storage_locks.acquire(self.console,('server',cfg)),sm.ManagedStorage('server',cfg,self.console.data,max_bytes=float('inf')) as storage:
+            with self.console.lock:
+                if terminal_jobs.connection_seal(servers.saved(self.console.data,s['profile_id']))!=s['connection_seal']:raise core.SyncError('主机配置已变化，请重新连接')
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             if action in ('chmod','permissions_batch'):
                 ws.instance(self.console).guard(ep,storage)

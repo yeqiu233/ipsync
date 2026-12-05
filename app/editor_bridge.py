@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import requests
+import storage_locks
 import main as core
 import storage_manager as sm
 import monaco_install
@@ -106,7 +107,7 @@ class Bridge:
         scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
         if scope.get('service') not in ('github','webdav','server'): raise core.SyncError('存储连接无效')
         cfg=sm.saved(self.console,scope,scope['service']);cap=float('inf')
-        with self.lock,self.console.file_write_lock,sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=cap) as storage:
+        with self.lock,storage_locks.acquire(self.console,(scope['service'],cfg)),sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=cap) as storage:
             for k,v in list(self.sessions.items()):
                 if v['expires']<time.monotonic(): self.sessions.pop(k,None)
             if len(self.sessions)>=32:
@@ -129,13 +130,13 @@ class Bridge:
         if '\x00' in text: raise core.SyncError('不是普通文本文件')
         return text,encoding
     def read(self,s):
-        with self.console.file_write_lock,self.storage(s) as storage:
+        with storage_locks.acquire(self.console,(s['scope']['service'],s['cfg'])),self.storage(s) as storage:
             raw,v=storage.read(s['path'])
             if core.digest(raw)!=s['digest'] or v!=s['version']: raise core.SyncError('远程文件已变化，请重新打开；本地修改不会覆盖')
             return raw
     def save(self,s,raw):
         if len(raw)>s['cap']: raise core.SyncError('文件超过回传大小限制')
-        with self.console.file_write_lock,self.storage(s) as storage:
+        with storage_locks.acquire(self.console,(s['scope']['service'],s['cfg'])),self.storage(s) as storage:
             import file_workspace as ws
             ws.path(s['path'])
             ws.instance(self.console).guard(ws.scope(s['scope']),storage)

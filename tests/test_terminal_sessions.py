@@ -72,6 +72,28 @@ class JobLibraryTests(unittest.TestCase):
         console=SimpleNamespace(data=Path(self.tmp.name),stop=threading.Event(),lock=threading.RLock())
         console.stop.set()
         self.jobs=Jobs(console)
+    def test_persistent_queue_reopens_only_unstarted_jobs(self):
+        import time
+        from terminal_jobs import Jobs
+        console=self.jobs.console
+        principal=['admin-generation-one']
+        self.jobs.principal=lambda:principal[0]
+        self.jobs.config=lambda ident:{'label':'test','timeout':10,'protocol':'sftp','fingerprint':'p'}
+        opts={'hosts':['a'*20],'command':'true','confirm':True,'run_at':time.time()+60,'persistent':True,'persistent_confirm':True}
+        queued=self.jobs.enqueue('old',opts,lambda:True)
+        running=self.jobs.enqueue('old',opts,lambda:True)
+        with self.jobs.db() as db:
+            j=__import__('json').loads(db.execute('SELECT payload FROM jobs WHERE id=?',(running['id'],)).fetchone()[0])
+            j['state']='running';j['targets'][0]['state']='running';self.jobs.save(db,j)
+        self.jobs.revoke('old')
+        self.assertFalse(self.jobs.cancel[queued['id']].is_set())
+        restarted=Jobs(console,lambda:principal[0])
+        self.assertIn(queued['id'],restarted.detached)
+        self.assertEqual(restarted.handle('new',{'action':'batch_detail','id':queued['id']},lambda:True)['state'],'queued')
+        self.assertEqual(restarted.handle('new',{'action':'batch_detail','id':running['id']},lambda:True)['targets'][0]['state'],'unknown')
+        principal[0]='rotated'
+        self.assertFalse(restarted.valid[queued['id']]())
+        with self.assertRaises(Exception):restarted.handle('new',{'action':'batch_detail','id':queued['id']},lambda:True)
     def test_revision_conflict_and_history(self):
         first=self.jobs.library({'action':'commands_save','revision':'','confirm':True,'commands':[{'name':'a','command':'true','favorite':True}]})
         with self.assertRaises(Exception):self.jobs.library({'action':'commands_save','revision':'','confirm':True,'commands':[]})
@@ -199,3 +221,11 @@ class DeadlineWatchTests(unittest.TestCase):
                 threading.Event().wait(.01)
             channel.close.assert_called_once()
         finally:watch.finish()
+
+
+class ConnectionIdentityTests(unittest.TestCase):
+    def test_display_changes_do_not_invalidate_connection(self):
+        from terminal_jobs import connection_seal
+        a={'host':'example','username':'root','label':'a','group':'x'}
+        self.assertEqual(connection_seal(a),connection_seal({**a,'label':'b','group':'y'}))
+        self.assertNotEqual(connection_seal(a),connection_seal({**a,'host':'other'}))

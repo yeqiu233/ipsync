@@ -62,6 +62,9 @@ def serve(handler,terminals,owner,valid):
         accept=accept_key(h.get('Sec-WebSocket-Key',''))
         if not valid():raise ProtocolError('login expired')
         token,s=terminals.consume_ticket(owner,protocol[7:])
+        try:terminals.check_config(s)
+        except Exception:
+            terminals.release_wire(s);raise
     except Exception:
         handler.send(403,{'error':'实时连接不可用，请使用 HTTP 兼容模式'});return
     sock=handler.connection
@@ -105,6 +108,9 @@ def serve(handler,terminals,owner,valid):
                         offset=None;pending=None
                     else:raise ProtocolError('unknown action')
             if not valid():break
+            try:terminals.check_config(s,read_only=True)
+            except Exception:
+                terminals.close(token);break
             s['last']=time.monotonic()
             if offset is not None and pending is None:
                 r=terminals.output(s,offset)

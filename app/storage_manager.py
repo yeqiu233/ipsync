@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 import yaml
 import main as core
+import storage_locks
 import profiles
 import file_browser as browse
 import file_manage as fm
@@ -476,7 +477,10 @@ def direct_file_download(console,obj,expected_seal):
             info=os.fstat(file.fileno()) if ep['service']=='local' else file.stat()
             if not stat.S_ISREG(info.st_mode) or info.st_size<0:raise core.SyncError('下载目标不是普通文件')
             from types import SimpleNamespace
-            yield SimpleNamespace(file=file,size=info.st_size),p.rsplit('/',1)[-1]
+            identity=None
+            if ep['service']=='local':
+                identity=ws.fingerprint([info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns])
+            yield SimpleNamespace(file=file,size=info.st_size,identity=identity),p.rsplit('/',1)[-1]
 
 
 def stream_file(storage,p,write,limit=float('inf')):
@@ -750,7 +754,7 @@ def handle(console,obj,stream_download=False):
         if action=='list':return {'path':p,'entries':[{**e,'modified':__import__('datetime').datetime.fromtimestamp(e['modified']/1e9,__import__('datetime').timezone.utc).isoformat()} for e in storage.list(p) if not ws.internal_name(e['name'])],'truncated':False,'max_bytes':None}
         if action in ('download','preview_download') and stream_download:return download_payload(storage,p,obj.get('directory') is True),p.rsplit('/',1)[-1]+('.zip' if obj.get('directory') is True else '')
         if action not in ('properties','stat','read','save','mkdir','ensure_dir','create'):raise core.SyncError('本地存储请使用传输中心或回收站操作')
-        with console.file_write_lock:
+        with ws.scope_lock(console,ep):
             ws.instance(console).guard(ep,storage)
             if action in ('mkdir','create','ensure_dir'):ws.verify_namespace(storage,p)
             return operate(storage,obj)
@@ -777,7 +781,8 @@ def handle(console,obj,stream_download=False):
         with console.lock:
             cfg=saved(console,obj,service)
             dest_cfg=saved(console,dest,dest_service)
-        with console.file_write_lock, ManagedStorage(service,cfg,console.data,max_bytes=limit_for(service,cfg)) as source, ManagedStorage(dest_service,dest_cfg,console.data,max_bytes=limit_for(dest_service,dest_cfg)) as destination:
+        with storage_locks.acquire(console,(service,cfg),(dest_service,dest_cfg)), ManagedStorage(service,cfg,console.data,max_bytes=limit_for(service,cfg)) as source, ManagedStorage(dest_service,dest_cfg,console.data,max_bytes=limit_for(dest_service,dest_cfg)) as destination:
+            if saved(console,obj,service)!=cfg or saved(console,dest,dest_service)!=dest_cfg:raise core.SyncError('存储配置已变化')
             ws.instance(console).guard(ws.scope(obj),source);ws.instance(console).guard(ws.scope(dest),destination)
             ws.verify_namespace(destination,obj['target'])
             return (transfer_tree if obj.get('directory') is True else transfer)(source,destination,obj)
@@ -798,7 +803,8 @@ def handle(console,obj,stream_download=False):
             directory=obj.get('directory') is True
             limit=core.webdav_download_limit(cfg) if service=='webdav' and action=='download' else float('inf')
             return download_payload(storage,p,directory,limit),p.rsplit('/',1)[-1]+('.zip' if directory else '')
-    with console.file_write_lock, ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
+    with storage_locks.acquire(console,(service,cfg)), ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
+        if saved(console,obj,service)!=cfg:raise core.SyncError('存储配置已变化')
         if action in ('save','mkdir','ensure_dir','create','upload','delete','copy','move','compress','extract'):
             ws.instance(console).guard(ws.scope(obj),storage)
         if action in ('mkdir','create','upload','copy','move','compress','extract'):ws.verify_namespace(storage,obj.get('target',obj.get('path','')))
