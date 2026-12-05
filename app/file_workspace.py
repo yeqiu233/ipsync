@@ -159,7 +159,7 @@ class Workspace:
         if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):fail('任务标识无效')
         return self.root/(ident+'.upload')
     def public(self,job):
-        return {k:v for k,v in job.items() if k not in ('seal','source_seal','digest')}
+        return {k:v for k,v in job.items() if k not in ('seal','source_seal','digest','directory_snapshot','checks','stage','directory_paths')}
     def new(self,obj,action):
         ep=scope(obj);p=path(obj.get('path',''))
         j=dict(id=secrets.token_hex(16),kind=action,scope=ep,path=p,seal=seal(self.console,ep),created=time.time(),state='queued',done=0,total=0,speed=0,message='等待执行')
@@ -368,7 +368,7 @@ class Workspace:
             with scope_lock(self.console,*endpoints),contextlib.ExitStack() as stack:
                 dest=stack.enter_context(self.open(job['scope'],job['seal']))
                 p=job['path'];write_checked(dest,p)
-                if stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除')
+                if stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除；可在传输中心核对结果')
                 parent=p.rpartition('/')[0]
                 if parent and not (stream.entry(dest,parent) or {}).get('directory'):fail('目标父目录不存在')
                 if job['kind']=='upload':
@@ -394,11 +394,21 @@ class Workspace:
                     else:
                         if not native(dest):fail('目录后台复制目标暂支持本地及SFTP')
                         snapshot=rows(src,sp,True,stop)
+                        if job.get('directory_snapshot') and job['directory_snapshot']!=fingerprint(snapshot):fail('源目录已变化，禁止续传原任务')
                         import sync_safety
                         sync_safety.validate_names([(set(x['path'] for x in snapshot if not x['directory']),set(x['path'] for x in snapshot if x['directory']))])
                         total=sum(x.get('size') or 0 for x in snapshot if not x['directory'])
-                        stage=u.join(p.rpartition('/')[0],PREFIX+'copy-'+secrets.token_hex(16))
+                        stage=job.get('stage') or u.join(p.rpartition('/')[0],PREFIX+'copy-'+secrets.token_hex(16))
+                        if stage.rpartition('/')[0]!=p.rpartition('/')[0] or not re.fullmatch(re.escape(PREFIX)+'copy-[0-9a-f]{32}',stage.rsplit('/',1)[-1]):fail('暂存目录标识异常')
+                        if not job.get('stage') and stream.entry(dest,stage):fail('暂存目录已存在')
+                        with self.lock,self.db() as db:
+                            live=self.get(ident,db);live.update(stage=stage,directory_snapshot=fingerprint(snapshot));self.save(live,db)
                         write_checked(dest,p);u.ensure_directory(dest,stage)
+                        wanted={e['path'][len(sp):].lstrip('/'):e for e in snapshot}
+                        existing=rows(dest,stage,True,stop,internal_root=stage)
+                        for e in existing:
+                            rel=e['path'][len(stage):].lstrip('/')
+                            if rel not in wanted or e['directory']!=wanted[rel]['directory']:fail('暂存目录包含未知或类型变化的项目')
                         done=0;checks={}
                         try:
                             for e in sorted(snapshot,key=lambda x:(x['path'].count('/'),x['path'])):
@@ -408,11 +418,17 @@ class Workspace:
                                 h=hash_file(src,e['path'],stop)
                                 base=done
                                 options['_report']=lambda phase,name,n,maximum:report(phase+' · '+rel,base+min(n or 0,e.get('size') or 0),total)
-                                stream.put(src,e['path'],dest,q,h,None,options,stop)
+                                found=stream.entry(dest,q)
+                                if found:
+                                    if found['directory'] or hash_file(dest,q,stop)!=h:fail('暂存文件内容已变化：'+rel)
+                                else:stream.put(src,e['path'],dest,q,h,None,options,stop)
                                 checks[rel]=h;done+=e.get('size') or 0;report('已校验 · '+rel,done,total)
                             if rows(src,sp,True,stop)!=snapshot:fail('源目录结构或元数据已变化')
                             for rel,h in checks.items():
                                 if hash_file(src,u.join(sp,rel),stop)!=h or hash_file(dest,u.join(stage,rel),stop)!=h:fail('文件在发布前发生变化：'+rel)
+                            if {x['path'][len(stage):].lstrip('/') for x in rows(dest,stage,True,stop,internal_root=stage)}!=set(wanted):fail('暂存目录项目已变化')
+                            with self.lock,self.db() as db:
+                                live=self.get(ident,db);live.update(checks=checks,directory_paths=sorted(wanted));self.save(live,db)
                             write_checked(dest,p);rename(dest,stage,p,True)
                         except Exception as exc:
                             fail(core.safe_error(exc)+'；源目录保留，暂存目录：'+stage)
@@ -448,6 +464,53 @@ class Workspace:
             if state=='success':live['done']=live['total']
             self.save(live,db);self.event(live,db)
             if live['kind']=='upload' and state in ('success','cancelled'):self.spool(ident).unlink(missing_ok=True)
+    def reconcile(self,obj):
+        import unified_stream as stream
+        if obj.get('confirm') is not True:fail('请确认仅核对结果，不覆盖目标')
+        ident=obj.get('id')
+        with self.lock,self.db() as db:
+            job=self.get(ident,db)
+            if job['state'] not in ('error','interrupted','paused'):fail('当前任务无法核对')
+        with scope_lock(self.console,job['scope']),self.open(job['scope'],job['seal']) as storage:
+            self.guard(job['scope'],storage);p=guarded_path(storage,path(job['path']))
+            e=stream.entry(storage,p)
+            if not e:fail('目标不存在，可继续原任务')
+            if job['kind']=='copy' and job.get('directory') and job.get('checks') is not None:
+                if not e['directory']:fail('目标类型不匹配')
+                expected=job['checks']
+                actual={x['path'][len(p):].lstrip('/'):hash_file(storage,x['path']) for x in rows(storage,p,True) if not x['directory']}
+                if actual!=expected:fail('目标内容与发布前校验不一致')
+                # Preserve the exact directory tree as well as file hashes.
+                if job.get('directory_paths') is None:fail('旧任务缺少完整目录清单，无法确认')
+                if sorted(x['path'][len(p):].lstrip('/') for x in rows(storage,p,True))!=job['directory_paths']:fail('目录结构不一致')
+            elif job['kind'] in ('upload','copy') and not job.get('directory') and job.get('digest'):
+                if e['directory'] or hash_file(storage,p)!=job['digest']:fail('目标内容不匹配，禁止标记完成')
+            else:fail('任务缺少可核对的完整校验信息')
+            with self.lock,self.db() as db:
+                live=self.get(ident,db)
+                if live['state']!=job['state']:fail('任务状态已变化')
+                live.update(state='success',message='目标内容已核对一致（不判定文件创建者）',done=live['total'],speed=0,ended=time.time());self.save(live,db);self.event(live,db)
+            return self.public(live)
+
+    def sentinel_list(self):
+        import storage_manager as sm
+        candidates={}
+        for service,items in sm.connections(self.console).items():
+            for item in items:
+                ep=scope({'service':service,'profile_id':item['id'],**({k:item[k] for k in ('owner','repo','branch')} if service=='github' else {})})
+                candidates[fingerprint(ep)]={'scope':ep,'label':item['label']}
+        with self.db() as db:
+            records=dict(db.execute('SELECT scope,payload FROM markers'))
+        for key,raw in records.items():
+            record=json.loads(raw)
+            if record.get('scope') and key not in candidates:candidates[key]={'scope':record['scope'],'label':record['scope']['profile_id']}
+        result=[]
+        for key,item in candidates.items():
+            raw=records.get(key);record=json.loads(raw) if raw else {}
+            state='pending' if record.get('pending') else 'registered' if raw else 'unregistered'
+            result.append({**item,'state':state,'last_check':record.get('last_check'),'healthy':record.get('healthy'),'message':record.get('message','')})
+        return {'items':result,'unresolved':sum(k not in candidates for k in records)}
+
     def marker(self,obj,ep,storage):
         import unified_stream as stream
         key=fingerprint(ep);p=PREFIX+'guard'
@@ -455,13 +518,20 @@ class Workspace:
         record=json.loads(row[0]) if row else None
         if obj.get('enroll') is not True:
             if record:
+                healthy=True;message='校验通过'
                 try:self.guard(ep,storage)
-                except core.SyncError as exc:return {'enrolled':True,'healthy':False,'pending':bool(record.get('pending')),'message':core.safe_error(exc)}
-            return {'enrolled':bool(record),'healthy':bool(record)}
+                except Exception as exc:healthy=False;message=core.safe_error(exc)
+                record.update(scope=ep,last_check=time.time(),healthy=healthy,message=message)
+                with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
+                return {'enrolled':True,'healthy':healthy,'pending':bool(record.get('pending')),'message':message}
+            return {'enrolled':False,'healthy':False}
         if obj.get('confirm') is not True:fail('请确认挂载正确')
         current=seal(self.console,ep)
         existing=stream.entry(storage,p)
-        if record and record['seal']!=current:fail('存储配置已变化，禁止自动重新登记')
+        if record and record['seal']!=current:
+            if obj.get('rebind') is not True or not existing or existing['directory'] or existing.get('size')!=64 or hash_file(storage,p)!=record['digest']:fail('存储配置已变化，须核对原哨兵后确认重新绑定')
+            record['seal']=current
+            with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
         if record and existing:
             self.guard(ep,storage)
         elif record and not record.get('pending') and obj.get('repair') is not True:
@@ -478,8 +548,8 @@ class Workspace:
                 with self.db() as db:db.execute('INSERT OR REPLACE INTO markers VALUES(?,?)',(key,canonical(record)))
             storage.apply(p,raw,None,create=True)
             self.guard(ep,storage)
-        if record and record.get('pending'):
-            record.pop('pending',None)
+        if record:
+            record.pop('pending',None);record.update(scope=ep,last_check=time.time(),healthy=True,message='校验通过')
             with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
         return {'enrolled':True,'healthy':True}
     def recycle_action(self,obj,ep,storage):
@@ -517,17 +587,23 @@ class Workspace:
         record=json.loads(row[0])
         if record['scope']!=ep or record['seal']!=seal(self.console,ep) or obj.get('confirm') is not True:fail('回收位置已变化或未确认')
         if action=='workspace_purge':
-            if record['state']!='recycled':fail('回收状态异常，请手工核对')
+            if record['state'] not in ('recycled','purging'):fail('回收状态异常，请手工核对')
             expected=(record['path'].rpartition('/')[0]+'/' if '/' in record['path'] else '')+PREFIX+'trash-'+record['id']
             if record['trash']!=expected:fail('回收路径异常')
-            snapshot=rows(storage,expected,record['directory'],internal_root=expected)
-            original=[]
-            for entry in snapshot:
-                q=record['path']+entry['path'][len(expected):]
-                original.append({**entry,'path':q,'name':q.rsplit('/',1)[-1]})
-            if fingerprint(original)!=record['snapshot']:fail('回收文件已变化，禁止清理')
-            record['state']='purging'
-            with self.db() as db:db.execute('UPDATE recycle SET payload=? WHERE id=?',(canonical(record),record['id']))
+            snapshot=rows(storage,expected,record['directory'],internal_root=expected) if stream.entry(storage,expected) else []
+            if record['state']=='recycled':
+                original=[]
+                for entry in snapshot:
+                    q=record['path']+entry['path'][len(expected):]
+                    original.append({**entry,'path':q,'name':q.rsplit('/',1)[-1]})
+                if fingerprint(original)!=record['snapshot']:fail('回收文件已变化，禁止清理')
+                record['state']='purging';record['purge_plan']=snapshot
+                with self.db() as db:db.execute('UPDATE recycle SET payload=? WHERE id=?',(canonical(record),record['id']))
+            if 'purge_plan' not in record:fail('旧任务缺少清理清单，请人工核对')
+            plan={e['path']:e for e in record['purge_plan']}
+            for e in snapshot:
+                old=plan.get(e['path'])
+                if not old or e['directory']!=old['directory'] or not e['directory'] and any(e.get(k)!=old.get(k) for k in ('size','modified','mode')):fail('回收内容已变化，禁止继续清理')
             for entry in sorted(snapshot,key=lambda e:(e['path'].count('/'),e['path']),reverse=True):
                 self.guard(ep,storage)
                 q=entry['path'];now=stream.entry(storage,q)
@@ -612,13 +688,26 @@ class Workspace:
         if action=='workspace_upload_resume':return self.resume_upload(obj)
         if action=='workspace_cleanup':return self.cleanup(obj)
         if action in ('workspace_upload_finish','workspace_pause','workspace_cancel','workspace_retry'):return self.command(obj)
-        if action=='workspace_tasks':
+        if action in ('workspace_tasks','workspace_recycle_list'):
+            page=obj.get('page',1);size=obj.get('page_size',200)
+            if type(page) is not int or not 1<=page<=1000000 or type(size) is not int or not 1<=size<=200:fail('分页参数无效')
+            table='tasks' if action=='workspace_tasks' else 'recycle'
+            where='';args=[]
+            if table=='tasks' and obj.get('state'):
+                if obj['state'] not in ('receiving','queued','running','success','paused','error','interrupted','cancelled','pausing','cancelling'):fail('任务状态无效')
+                where=' WHERE state=?';args=[obj['state']]
             with self.db() as db:
-                jobs=[self.public(json.loads(x[0])) for x in db.execute('SELECT payload FROM tasks ORDER BY rowid DESC LIMIT 200')]
-                stats=dict(db.execute('SELECT state,count(*) FROM tasks GROUP BY state'))
-                return {'tasks':jobs,'stats':stats,'events':[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events ORDER BY seq DESC LIMIT 100')]}
-        if action=='workspace_recycle_list':
-            with self.db() as db:return {'items':[{k:v for k,v in json.loads(x[0]).items() if k not in ('seal','snapshot')} for x in db.execute('SELECT payload FROM recycle ORDER BY rowid DESC LIMIT 200')]}
+                total=db.execute('SELECT count(*) FROM '+table+where,args).fetchone()[0]
+                page=min(page,max(1,(total+size-1)//size))
+                raw=[json.loads(x[0]) for x in db.execute('SELECT payload FROM '+table+where+' ORDER BY rowid DESC LIMIT ? OFFSET ?',args+[size,(page-1)*size])]
+                result={'page':page,'page_size':size,'total':total}
+                if table=='tasks':
+                    result.update(tasks=[self.public(x) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks GROUP BY state')),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events ORDER BY seq DESC LIMIT 100')])
+                else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','purge_plan')} for x in raw]
+                return result
+        if action=='workspace_reconcile':return self.reconcile(obj)
+        if action=='workspace_sentinel_list':return self.sentinel_list()
+
         ep=scope(obj)
         endpoints=[ep]+([scope(obj.get('other',{}))] if action=='workspace_compare' else [])
         with scope_lock(self.console,*endpoints),self.open(ep) as storage:

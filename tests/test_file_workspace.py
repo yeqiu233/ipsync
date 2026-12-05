@@ -16,6 +16,17 @@ class WorkspaceTests(unittest.TestCase):
         self.console.stop.set();self.manager.worker.join(3)
         self.ep={'service':'local','profile_id':'unified-files'}
         self.storage=ws.adapter(self.console,self.ep)
+    def test_paging_and_result_reconcile(self):
+        import hashlib
+        for name in ('a','b','c'):
+            job=self.manager.new({**self.ep,'path':name,'size':1,'confirm':True},'upload')
+        r=self.manager.handle({'action':'workspace_tasks','page_size':2,'page':2})
+        self.assertEqual(r['total'],3);self.assertEqual(len(r['tasks']),1)
+        self.storage.locate('c').write_bytes(b'x')
+        with self.manager.db() as db:
+            live=self.manager.get(job['id'],db);live.update(state='error',digest=hashlib.sha256(b'x').hexdigest());self.manager.save(live,db)
+        self.assertEqual(self.manager.reconcile({'id':job['id'],'confirm':True})['state'],'success')
+        self.assertEqual(self.storage.locate('c').read_bytes(),b'x')
     def test_native_local_download(self):
         import storage_manager as sm
         self.storage.locate('native.bin').write_bytes(b'abc')
