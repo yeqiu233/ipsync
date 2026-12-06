@@ -3591,3 +3591,33 @@ dialog.fmImagePseudoFull .externalEditorBody{overflow:visible!important}
 .fmMediaStage.video,.fmMediaStage.video>.fmVideoGestureSurface,.fmMediaStage.video>video{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
 .fmMediaStage.video>.fmVideoGestureSurface{touch-action:none;-webkit-tap-highlight-color:transparent}
 .fmMediaStage.video>.fmVideoGestureControls,.fmMediaStage.video>.fmVideoLock{touch-action:manipulation;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+
+/* Terminal session layout and touch controls. */
+#terminalView .termTab{border-left:3px solid var(--tab-marker,var(--line))}
+#terminalView .termTab.active{border-left-color:var(--tab-marker,var(--accent))}
+#terminalView .termTmuxBadge{font-size:10px;opacity:.75}
+#terminalView .termScreens.termMulti{display:grid;gap:4px;padding:3px;box-sizing:border-box;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+#terminalView .termScreens[data-split=columns]{grid-template-columns:minmax(0,var(--term-pane-x,50%)) minmax(0,1fr)}
+#terminalView .termScreens[data-split=rows]{grid-template-rows:minmax(0,var(--term-pane-y,50%)) minmax(0,1fr)}
+#terminalView .termScreens[data-split=quad]{grid-template-columns:minmax(0,var(--term-pane-x,50%)) minmax(0,1fr);grid-template-rows:minmax(0,var(--term-pane-y,50%)) minmax(0,1fr)}
+#terminalView .termScreens.termMulti .termScreen{position:relative;inset:auto;width:100%;height:100%;min-width:0;min-height:0;box-sizing:border-box;border:1px solid #64748b55}
+#terminalView .termScreens.termMulti .termScreen.termPaneActive{border-color:var(--accent)}
+#terminalView .termScreen[hidden],#terminalView .termPaneDivider[hidden],#terminalView .termLatest[hidden],#terminalView .termHistorySuggestions[hidden]{display:none!important}
+#terminalView .termPaneDivider{position:absolute;z-index:15;background:var(--line);touch-action:none}
+#terminalView .termPaneDivider.x{left:var(--term-pane-x,50%);top:0;bottom:0;width:5px;transform:translateX(-2px);cursor:col-resize}
+#terminalView .termPaneDivider.y{top:var(--term-pane-y,50%);left:0;right:0;height:5px;transform:translateY(-2px);cursor:row-resize}
+#terminalView .termLatest{position:absolute;bottom:8px;right:12px;z-index:10}
+#terminalView .termScreen{-webkit-touch-callout:none}
+#terminalView .termKeyBar{flex-wrap:wrap;flex:1 1 auto}
+#terminalView .termKeyBar.keysCollapsed{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:32px}
+#terminalView .termKeyBar.termKeysHidden{display:none}
+#terminalView .termCustomKey[aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:var(--soft)}
+#terminalView .termCustomKey{touch-action:manipulation;user-select:none;-webkit-touch-callout:none}
+#terminalView .termHistorySuggestions{position:absolute;bottom:100%;right:0;left:0;z-index:20;max-height:35vh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #0003;padding:5px;display:flex;flex-direction:column;gap:3px}
+#terminalView .termHistorySuggestions button{text-align:left;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#terminalView .termCommandBar{position:relative}
+.termSearchActive{outline:1px solid var(--accent);background:var(--soft)}
+@media(max-width:900px){body:has(#terminalView:not([hidden])) .workspace{height:var(--term-keyboard-height,100dvh)!important}#terminalView .termSplit{min-height:80px}#terminalView .termKeyBar.keysCollapsed{flex:1 1 0;max-height:34px}#terminalView .termScreens.termMulti{gap:3px}#terminalView .termTab .termSessionLatency{max-width:110px;overflow:hidden;text-overflow:ellipsis}}
+
+#terminalView .termKeyBar>button[hidden]{display:none!important}
+@media(max-width:680px){#terminalView .termSplit:not(.termFilesHidden) .termScreens{display:none}}

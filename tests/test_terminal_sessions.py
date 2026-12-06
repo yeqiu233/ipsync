@@ -6,6 +6,16 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 import terminal_service as term
 
+class TerminalOptionsTests(unittest.TestCase):
+    def test_tmux_name_validation(self):
+        self.assertIn('exec tmux new-session -A -s ipsync-main',term.tmux_command('main'))
+        for value in ('','a;id','a b','$(id)','a/b','x'*33,None,1):
+            with self.assertRaises(Exception):term.tmux_command(value)
+    def test_session_limits(self):
+        for limit in (1,8,12):self.assertEqual(term.terminal_limit(limit),limit)
+        for limit in (0,13,True,'8',None):
+            with self.assertRaises(Exception):term.terminal_limit(limit)
+
 class TerminalBufferTests(unittest.TestCase):
     def test_replay_and_gap(self):
         service=object.__new__(term.Terminals)

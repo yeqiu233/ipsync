@@ -15,6 +15,15 @@ import main as core
 import server_storage as servers
 
 
+def tmux_command(name):
+    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}',name):
+        raise core.SyncError('Tmux 会话名称无效')
+    return "command -v tmux >/dev/null 2>&1 || { echo 'tmux is not installed'; exit 127; }; exec tmux new-session -A -s ipsync-"+name
+
+def terminal_limit(value):
+    if type(value) is not int or not 1<=value<=12:raise core.SyncError('终端会话上限必须为1至12')
+    return value
+
 def permission_targets(remote,p):
     # Preflight the whole tree, never follow symbolic links or special files.
     import file_workspace as ws
@@ -250,7 +259,7 @@ class Terminals:
         action=obj.get('action')
         if isinstance(action,str) and action.startswith(('batch_','commands_','inspect_')):return self.jobs.handle(owner,obj,valid)
         if action=='list':
-            with self.lock:return {'sessions':[{'id':k,'profile_id':s['profile_id'],'ended':s['ended'],'idle':s['idle']} for k,s in self.sessions.items() if s['owner']==owner and not s['closed'] and s.get('channel')]}
+            with self.lock:return {'sessions':[{'id':k,'profile_id':s['profile_id'],'ended':s['ended'],'idle':s['idle'],'tmux':s.get('tmux',''),'age':max(0,time.monotonic()-s.get('created',s['last'])),'inactive':max(0,time.monotonic()-s['last'])} for k,s in self.sessions.items() if s['owner']==owner and not s['closed'] and s.get('channel')]}
         if action=='open':
             ident=obj.get('profile_id')
             if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('无效主机')
@@ -260,10 +269,12 @@ class Terminals:
             cols,rows=self.size(obj)
             idle=obj.get('idle',600)
             if type(idle) is not int or not 90<=idle<=3600:raise core.SyncError('后台保留时间必须为90至3600秒')
+            limit=terminal_limit(obj.get('limit',8));tmux=obj.get('tmux','');command=tmux_command(tmux) if tmux!='' else None
             token=secrets.token_urlsafe(32)
-            s={'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'metrics_lock':threading.Lock(),'inspect_lock':threading.Lock(),'input_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
+            s={'created':time.monotonic(),'tmux':tmux,'owner':owner,'profile_id':ident,'idle':idle,'valid':valid,'last':time.monotonic(),'lock':threading.RLock(),'buffer_lock':threading.Lock(),'metrics_lock':threading.Lock(),'inspect_lock':threading.Lock(),'input_lock':threading.Lock(),'buffer':bytearray(),'end':0,'ended':False,'legacy_offset':0,'closed':False,'remote':None,'channel':None}
             with self.lock:
-                if self.closed or len(self.sessions)>=16 or sum(x['owner']==owner for x in self.sessions.values())>=8:raise core.SyncError('终端会话已达上限')
+                if self.closed or len(self.sessions)>=16 or sum(x['owner']==owner for x in self.sessions.values())>=limit:raise core.SyncError('终端会话已达上限')
+                if tmux and any(x['profile_id']==ident and x.get('tmux')==tmux and not x['ended'] for x in self.sessions.values()):raise core.SyncError('此 Tmux 会话已连接，请恢复或关闭旧连接')
                 self.sessions[token]=s
             try:
                 with s['lock']:
@@ -278,7 +289,9 @@ class Terminals:
                     s['channel']=ch;ch.settimeout(2)
                     watch=ssh_deadline.Watch(ch,cfg['timeout'],lambda:s['closed'] or not valid() or self.console.stop.is_set())
                     try:
-                        ch.get_pty(term='xterm-256color',width=cols,height=rows);ch.invoke_shell()
+                        ch.get_pty(term='xterm-256color',width=cols,height=rows)
+                        if command:ch.exec_command(command)
+                        else:ch.invoke_shell()
                         if watch.expired.is_set():raise core.SyncError('SSH Shell 初始化超时')
                     except Exception:
                         if watch.expired.is_set():raise core.SyncError('SSH Shell 初始化超时或会话关闭') from None
@@ -289,7 +302,7 @@ class Terminals:
                     if s['closed'] or not valid():remote.__exit__();raise core.SyncError('登录已失效或会话已关闭')
                     s.update(root=cfg['root'],home=home,config_seal=terminal_jobs.config_seal(cfg),connection_seal=terminal_jobs.connection_seal(cfg))
                     threading.Thread(target=self.reader,args=(token,s),daemon=True).start()
-                return {'id':token,'root':cfg['root'],'home':home,'offset':0,'idle':idle}
+                return {'id':token,'root':cfg['root'],'home':home,'offset':0,'idle':idle,'tmux':tmux}
             except Exception:
                 self.close(token);raise
         token=obj.get('id')
@@ -315,7 +328,7 @@ class Terminals:
             if terminal_jobs.connection_seal(cfg)!=s.get('connection_seal',terminal_jobs.connection_seal(cfg)):raise core.SyncError('原主机配置已改变，请关闭旧会话并新建连接')
             # Same authenticated owner only. Start at oldest retained output.
             with s['buffer_lock']:offset=s['end']-len(s['buffer'])
-            return {'id':token,'profile_id':s['profile_id'],'root':s['root'],'home':s['home'],'offset':offset,'idle':s['idle']}
+            return {'id':token,'profile_id':s['profile_id'],'root':s['root'],'home':s['home'],'offset':offset,'idle':s['idle'],'tmux':s.get('tmux','')}
         if action=='poll':
             legacy='offset' not in obj
             result=self.output(s,obj.get('offset',s['legacy_offset']))
