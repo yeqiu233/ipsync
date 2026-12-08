@@ -3678,9 +3678,9 @@ body:has(:is(#tasksView,#dnsView):not([hidden])) main{
 }
 
 
-/* V1.14.15: overview is a two-panel workspace; each status panel gets half the remaining viewport. */
-#overview>.modulePageNav,
-#overview>#overviewMetrics{display:none!important}
+/* V1.14.18: retain overview navigation and live KPI cards above the equal-height status panels. */
+#overview>.modulePageNav{flex:0 0 auto!important}
+#overview>#overviewMetrics{flex:0 0 auto!important;min-width:0}
 
 body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])){overflow-y:hidden!important}
 body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) .workspace{

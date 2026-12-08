@@ -62,7 +62,8 @@ async ({html,target,width,height,pinned,theme,density,custom})=>{
  if(target==='overview'){
   const nav=d.querySelector('#overview>.modulePageNav'),metrics=d.querySelector('#overviewMetrics'),panel=d.querySelector('#statusPanel'),sync=d.querySelector('#syncStatusModule'),dns=d.querySelector('#dnsStatusModule'),main=d.querySelector('main');
   const pr=panel.getBoundingClientRect(),sr=sync.getBoundingClientRect(),dr=dns.getBoundingClientRect(),mr=main.getBoundingClientRect(),bottom=parseFloat(w.getComputedStyle(main).paddingBottom);
-  if(w.getComputedStyle(nav).display!=='none'||w.getComputedStyle(metrics).display!=='none')diffs.push({overviewChrome:'top navigation and metric cards must be hidden'});
+  const navRect=nav.getBoundingClientRect(),metricsRect=metrics.getBoundingClientRect(),tabs=[...nav.querySelectorAll('.moduleNavButton')].map(n=>n.textContent.trim()),metricCount=metrics.querySelectorAll('.metric').length;
+  if(w.getComputedStyle(nav).display==='none'||w.getComputedStyle(metrics).display==='none'||navRect.height<1||metricsRect.height<1||tabs.length!==2||metricCount!==4)diffs.push({overviewChrome:'overview tabs and four live KPI cards must remain visible',nav:w.getComputedStyle(nav).display,metrics:w.getComputedStyle(metrics).display,navHeight:navRect.height,metricsHeight:metricsRect.height,tabs,metricCount});
   if(Math.abs(sr.height-dr.height)>1.1)diffs.push({statusSplit:'sync and DNS modules must be equal height',sync:sr.height,dns:dr.height});
   if(Math.abs(bottom-3)>0.1||Math.abs(mr.bottom-pr.bottom-3)>1.1)diffs.push({bottomInset:'overview must leave 3px at the bottom',padding:bottom,mainBottom:mr.bottom,panelBottom:pr.bottom});
  }
@@ -339,7 +340,7 @@ def check_overview_five_slots(page):
       const before=chrome();overviewStatusResize(document,window);const after=chrome();
       const snapshot=()=>lists.map(list=>({count:list.querySelectorAll('.stateRow:not([hidden])').length,size:list.nextElementSibling.querySelector('select').value,height:rect(list).height,row:rect(list.querySelector('.stateRow:not([hidden])')).height,pagerBottom:rect(list.nextElementSibling).bottom,moduleBottom:rect(list.closest('.statusModule')).bottom}));
       const first=snapshot(),panel=document.getElementById('statusPanel'),modules=['syncStatusModule','dnsStatusModule'].map(id=>document.getElementById(id)),main=document.querySelector('main'),nav=document.querySelector('#overview>.modulePageNav'),metrics=document.getElementById('overviewMetrics');
-      const layout={nav:getComputedStyle(nav).display,metrics:getComputedStyle(metrics).display,paddingBottom:parseFloat(getComputedStyle(main).paddingBottom),footerGap:rect(main).bottom-rect(panel).bottom,moduleHeights:modules.map(n=>rect(n).height),panelGap:parseFloat(getComputedStyle(panel).rowGap),panelBottom:rect(panel).bottom,mainBottom:rect(main).bottom};
+      const layout={nav:getComputedStyle(nav).display,metrics:getComputedStyle(metrics).display,navHeight:rect(nav).height,metricsHeight:rect(metrics).height,metricCards:metrics.querySelectorAll('.metric').length,tabs:[...nav.querySelectorAll('.moduleNavButton')].map(n=>n.textContent.trim()),paddingBottom:parseFloat(getComputedStyle(main).paddingBottom),footerGap:rect(main).bottom-rect(panel).bottom,moduleHeights:modules.map(n=>rect(n).height),panelGap:parseFloat(getComputedStyle(panel).rowGap),panelBottom:rect(panel).bottom,mainBottom:rect(main).bottom};
       [...lists[1].nextElementSibling.querySelectorAll('button')].find(n=>n.textContent==='›').click();overviewStatusResize(document,window);const second=snapshot();
       const empty=[];for(const [scope,id] of [['tasksView','tasks'],['dnsView','dnsTasks']]){show(scope);const list=document.getElementById(id);list.innerHTML='<p class="empty">暂无任务</p>';const cs=getComputedStyle(list.firstElementChild);empty.push([cs.paddingLeft,cs.paddingTop]);}
       return {before,after,first,second,layout,empty};
@@ -352,7 +353,10 @@ def check_overview_five_slots(page):
     assert abs(result["first"][0]["height"]-result["first"][1]["height"])<=0.5,result
     assert abs(result["first"][1]["row"]-result["second"][1]["row"])<=0.1,result
     assert abs(result["layout"]["moduleHeights"][0]-result["layout"]["moduleHeights"][1])<=0.5,result
-    assert result["layout"]["nav"]=="none" and result["layout"]["metrics"]=="none",result
+    assert result["layout"]["nav"]!="none" and result["layout"]["metrics"]!="none",result
+    assert result["layout"]["navHeight"]>0 and result["layout"]["metricsHeight"]>0,result
+    assert result["layout"]["metricCards"]==4,result
+    assert result["layout"]["tabs"]==["概览","优选统计"],result
     assert result["layout"]["paddingBottom"]==3 and abs(result["layout"]["footerGap"]-3)<=0.5,result
     assert abs(result["layout"]["panelBottom"]-1047)<=1,result
     assert all(x["pagerBottom"]<=x["moduleBottom"]+0.5 for x in result["first"]),result

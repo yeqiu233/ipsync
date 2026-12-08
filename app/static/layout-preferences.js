@@ -441,9 +441,10 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   if(scope==='filesView')rule(' > .fmPageHead','margin-bottom:'+(layoutValue('navGap')-layoutValue('moduleGap'))+'px!important');
  }
  if(scope==='overview'){
-  // This view no longer exposes the overview tabs or the four metric cards.
-  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)','display:none!important');
-  rule(' > #overviewMetrics','display:none!important');
+  // Keep the overview tabs and four live KPI cards visible; only the two status panels share the remaining height.
+  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)','flex:0 0 auto!important');
+  rule(' > #overviewMetrics','flex:0 0 auto!important;min-width:0');
+  rule(' #statusPanel','flex:1 1 0!important;min-height:0!important');
   cards(' > .metrics','overviewMetrics');put(' > .metrics > .metric','padding','cardPadding','overviewMetrics');
   put(' > .metrics','margin-bottom','moduleGap');put(' #statusPanel','gap','moduleGap');
   container(' #statusPanel','overview');
