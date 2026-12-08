@@ -3676,3 +3676,89 @@ body:has(:is(#tasksView,#dnsView):not([hidden])) main{
   flex:0 0 auto;
   margin-top:var(--card-gap,12px);
 }
+
+
+/* V1.14.14: overview is a two-panel workspace; each status panel gets half the remaining viewport. */
+#overview>.modulePageNav,
+#overview>#overviewMetrics{display:none!important}
+
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])){overflow-y:hidden!important}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) .workspace{
+  height:100dvh!important;
+  min-height:0!important;
+  max-height:100dvh!important;
+  display:flex!important;
+  flex-direction:column!important;
+  overflow:hidden!important;
+  padding-bottom:0!important;
+}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) main{
+  display:flex!important;
+  flex:1 1 0!important;
+  flex-direction:column!important;
+  min-width:0!important;
+  min-height:0!important;
+  width:100%!important;
+  max-width:none!important;
+  margin:0!important;
+  overflow:hidden!important;
+  padding-top:max(4px,env(safe-area-inset-top,0px))!important;
+  padding-bottom:max(3px,env(safe-area-inset-bottom,0px))!important;
+}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) main>#notice{flex:0 0 auto}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #overview{
+  display:flex!important;
+  flex:1 1 0!important;
+  flex-direction:column!important;
+  min-width:0!important;
+  min-height:0!important;
+  max-width:none!important;
+  overflow:hidden!important;
+  margin:0!important;
+}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel{
+  display:flex!important;
+  flex:1 1 0!important;
+  flex-direction:column!important;
+  min-width:0!important;
+  min-height:0!important;
+  width:100%!important;
+  max-width:none!important;
+  align-self:stretch!important;
+  overflow:hidden!important;
+  margin:0!important;
+}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel>:is(#syncStatusModule,#dnsStatusModule){
+  display:flex!important;
+  flex:1 1 0!important;
+  flex-direction:column!important;
+  min-width:0!important;
+  min-height:0!important;
+  width:100%!important;
+  max-width:none!important;
+  margin:0!important;
+  overflow:hidden!important;
+}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel .moduleHeading{flex:0 0 auto}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel>:is(#syncStatusModule,#dnsStatusModule)>:is(#syncStatusGroup,#dnsStatusGroup){
+  display:flex!important;
+  flex:1 1 0!important;
+  flex-direction:column!important;
+  min-width:0!important;
+  min-height:0!important;
+  overflow:hidden!important;
+}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel :is(#syncStatusGroup,#dnsStatusGroup)>.tableHead{flex:0 0 auto}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel :is(#statusList,#dnsStatusList){
+  flex:1 1 0!important;
+  min-width:0!important;
+  min-height:0!important;
+  overflow:auto!important;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable;
+  align-content:start;
+}
+body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel :is(#statusList,#dnsStatusList)+.statusPager{
+  flex:0 0 auto!important;
+  margin:0!important;
+}

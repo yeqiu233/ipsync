@@ -59,9 +59,12 @@ async ({html,target,width,height,pinned,theme,density,custom})=>{
  if(w.innerWidth!==width||w.innerHeight!==height)diffs.push({viewport:[w.innerWidth,w.innerHeight],expected:[width,height]});
  if(device==='desktop'&&(document.body.scrollWidth<1280||d.body.scrollWidth<1280))diffs.push({fixedCanvas:[document.body.scrollWidth,d.body.scrollWidth],expectedMinimum:1280});
  if(device==='mobile'&&(document.body.getBoundingClientRect().width>width+1||d.body.getBoundingClientRect().width>width+1))diffs.push({mobileCanvas:[document.body.getBoundingClientRect().width,d.body.getBoundingClientRect().width],expected:width});
- if(target==='overview'&&device==='desktop'){
-  const grid=d.querySelector('#overviewMetrics'),cards=[...grid.querySelectorAll('.metric')],r=grid.getBoundingClientRect(),last=cards.at(-1).getBoundingClientRect();
-  if(cards.length!==4||Math.abs(r.right-last.right)>1.1||cards.some(n=>Math.abs(n.getBoundingClientRect().width-cards[0].getBoundingClientRect().width)>1.1))diffs.push({metricGrid:'four equal cards must fill the row',grid:r.width,cardWidths:cards.map(n=>n.getBoundingClientRect().width),unused:r.right-last.right});
+ if(target==='overview'){
+  const nav=d.querySelector('#overview>.modulePageNav'),metrics=d.querySelector('#overviewMetrics'),panel=d.querySelector('#statusPanel'),sync=d.querySelector('#syncStatusModule'),dns=d.querySelector('#dnsStatusModule'),main=d.querySelector('main');
+  const pr=panel.getBoundingClientRect(),sr=sync.getBoundingClientRect(),dr=dns.getBoundingClientRect(),mr=main.getBoundingClientRect(),bottom=parseFloat(w.getComputedStyle(main).paddingBottom);
+  if(w.getComputedStyle(nav).display!=='none'||w.getComputedStyle(metrics).display!=='none')diffs.push({overviewChrome:'top navigation and metric cards must be hidden'});
+  if(Math.abs(sr.height-dr.height)>1.1)diffs.push({statusSplit:'sync and DNS modules must be equal height',sync:sr.height,dns:dr.height});
+  if(Math.abs(bottom-3)>0.1||Math.abs(mr.bottom-pr.bottom-3)>1.1)diffs.push({bottomInset:'overview must leave 3px at the bottom',padding:bottom,mainBottom:mr.bottom,panelBottom:pr.bottom});
  }
  frame.remove();style.remove();
  return diffs;
@@ -334,11 +337,12 @@ def check_overview_five_slots(page):
       for(const [i,list] of lists.entries()){list.innerHTML=Array.from({length:i?6:2},(_,j)=>'<div class="stateRow"><div class="stateName"><span class="taskIcon">▤</span><div><strong>任务 '+(j+1)+'</strong><p class="muted">测试</p></div></div><span class="tag">正常</span><span>最近完成</span>'+Array.from({length:i?5:4},()=>'<div class="ipMetric"><strong>1</strong></div>').join('')+'<div class="actions"><button>执行</button></div></div>').join('');paginateRendered(list);}
       const chrome=()=>[...document.querySelectorAll('#overview > .pageHead,#overviewMetrics,#syncStatusModule .moduleHeading,#dnsStatusModule .moduleHeading,#syncStatusGroup .tableHead,#dnsStatusGroup .tableHead,#statusPanel .statusPager')].map(n=>rect(n).height);
       const before=chrome();overviewStatusResize(document,window);const after=chrome();
-      const snapshot=()=>lists.map(list=>({count:list.querySelectorAll('.stateRow:not([hidden])').length,size:list.nextElementSibling.querySelector('select').value,height:rect(list).height,row:rect(list.querySelector('.stateRow:not([hidden])')).height}));
-      const first=snapshot(),bottom=rect(document.getElementById('statusPanel')).bottom;
+      const snapshot=()=>lists.map(list=>({count:list.querySelectorAll('.stateRow:not([hidden])').length,size:list.nextElementSibling.querySelector('select').value,height:rect(list).height,row:rect(list.querySelector('.stateRow:not([hidden])')).height,pagerBottom:rect(list.nextElementSibling).bottom,moduleBottom:rect(list.closest('.statusModule')).bottom}));
+      const first=snapshot(),panel=document.getElementById('statusPanel'),modules=['syncStatusModule','dnsStatusModule'].map(id=>document.getElementById(id)),main=document.querySelector('main'),nav=document.querySelector('#overview>.modulePageNav'),metrics=document.getElementById('overviewMetrics');
+      const layout={nav:getComputedStyle(nav).display,metrics:getComputedStyle(metrics).display,paddingBottom:parseFloat(getComputedStyle(main).paddingBottom),footerGap:rect(main).bottom-rect(panel).bottom,moduleHeights:modules.map(n=>rect(n).height),panelGap:parseFloat(getComputedStyle(panel).rowGap),panelBottom:rect(panel).bottom,mainBottom:rect(main).bottom};
       [...lists[1].nextElementSibling.querySelectorAll('button')].find(n=>n.textContent==='›').click();overviewStatusResize(document,window);const second=snapshot();
       const empty=[];for(const [scope,id] of [['tasksView','tasks'],['dnsView','dnsTasks']]){show(scope);const list=document.getElementById(id);list.innerHTML='<p class="empty">暂无任务</p>';const cs=getComputedStyle(list.firstElementChild);empty.push([cs.paddingLeft,cs.paddingTop]);}
-      return {before,after,first,second,bottom,empty};
+      return {before,after,first,second,layout,empty};
     }""")
     assert result["before"] == result["after"],result
     assert [x["count"] for x in result["first"]]==[2,5],result
@@ -347,9 +351,13 @@ def check_overview_five_slots(page):
     assert abs(result["first"][0]["row"]-result["first"][1]["row"])<=0.1,result
     assert abs(result["first"][0]["height"]-result["first"][1]["height"])<=0.5,result
     assert abs(result["first"][1]["row"]-result["second"][1]["row"])<=0.1,result
-    assert abs(result["bottom"]-1047)<=1,result
+    assert abs(result["layout"]["moduleHeights"][0]-result["layout"]["moduleHeights"][1])<=0.5,result
+    assert result["layout"]["nav"]=="none" and result["layout"]["metrics"]=="none",result
+    assert result["layout"]["paddingBottom"]==3 and abs(result["layout"]["footerGap"]-3)<=0.5,result
+    assert abs(result["layout"]["panelBottom"]-1047)<=1,result
+    assert all(x["pagerBottom"]<=x["moduleBottom"]+0.5 for x in result["first"]),result
     assert result["empty"]==[["12px","8px"],["12px","8px"]],result
-    print("Overview five equal task slots, untouched chrome, 3px bottom and empty hints passed",result)
+    print("Overview: top navigation/metrics hidden, sync and DNS split 50/50, 3px bottom and five-row pagination passed",result)
 
 
 def check_quality_rank_fill(page):
