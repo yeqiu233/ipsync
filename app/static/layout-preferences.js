@@ -657,8 +657,13 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  if(scope==='overview'){
   geometry(' > .metrics','overviewMetrics');
   grid(' > .metrics',' > .metrics > .metric','overviewMetrics',device==='mobile'?145:160,8,{resetPlacement:true,autoColumns:device==='mobile'?2:4,maxAutoColumns:device==='mobile'?2:4});
-  grid(' #statusPanel',' #statusPanel > .statusModule','overview',850,8,{moduleGrid:true});
-  if(device==='desktop')rule(' :is(#statusList,#dnsStatusList)','min-height:var(--overview-task-list-height,0px)!important;align-content:start;box-sizing:border-box');
+  rule(' #statusPanel','display:flex!important;flex-direction:column!important;align-items:stretch!important;min-width:0;min-height:0!important;overflow:hidden!important');
+  rule(' #statusPanel > :is(#syncStatusModule,#dnsStatusModule)','display:flex!important;flex:1 1 0!important;flex-direction:column!important;min-width:0;min-height:0!important;width:100%!important;max-width:none!important;overflow:hidden!important;margin:0!important');
+  rule(' #statusPanel .moduleHeading','flex:0 0 auto');
+  rule(' #statusPanel > :is(#syncStatusModule,#dnsStatusModule) > :is(#syncStatusGroup,#dnsStatusGroup)','display:flex!important;flex:1 1 0!important;flex-direction:column!important;min-width:0;min-height:0!important;overflow:hidden!important');
+  rule(' #statusPanel :is(#syncStatusGroup,#dnsStatusGroup) > .tableHead','flex:0 0 auto');
+  rule(' #statusPanel :is(#statusList,#dnsStatusList)','flex:1 1 0!important;min-width:0;min-height:0!important;overflow:auto!important;align-content:start;box-sizing:border-box');
+  rule(' #statusPanel :is(#statusList,#dnsStatusList)+.statusPager','flex:0 0 auto!important;margin:0!important');
   for(const [id,owner] of [['#syncStatusModule','overviewSync'],['#dnsStatusModule','overviewDns']]){
    geometry(' '+id,owner);rowMinimum(' '+id+' .stateRow',owner);
    if(device==='desktop')rule(' '+id+' .stateRow','height:var(--overview-task-row-height,auto)!important;box-sizing:border-box');
