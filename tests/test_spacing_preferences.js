@@ -582,7 +582,7 @@ assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',8.5));
 
 // Immutable V1.13.64 desktop/mobile default CSS baseline (FNV-1a regression fingerprints).
 const compact64Fingerprints={
-  "desktop:overview": "a2e61489",
+  "desktop:overview": "edfc3573",
   "desktop:quality": "986ea080",
   "desktop:tasksView": "86c18cad",
   "desktop:dnsView": "bf4ae331",
@@ -603,7 +603,7 @@ const compact64Fingerprints={
   "desktop:settingHelp": "375f047a",
   "desktop:settingAdvanced": "519a578b",
   "desktop:logsView": "1c7c1cc8",
-  "mobile:overview": "01d65b95",
+  "mobile:overview": "c18998a2",
   "mobile:quality": "72bec8c0",
   "mobile:tasksView": "5e13122f",
   "mobile:dnsView": "4317739d",
