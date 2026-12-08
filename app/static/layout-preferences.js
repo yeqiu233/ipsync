@@ -399,7 +399,11 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   }
   if(files)putRule(cells+' .fmFileName','min-height:0!important;height:auto!important;padding-block:0!important;font-size:inherit!important');
  }
- for(const [prop,f] of [['padding-top','top'],['padding-left','left'],['padding-right','right'],['padding-bottom','bottom']])put('main',prop,f);
+ for(const [prop,f] of [['padding-top','top'],['padding-left','left'],['padding-right','right'],['padding-bottom','bottom']]){
+  // The overview reserves a fixed 3px footer inset; user presets must not expand it.
+  if(scope==='overview'&&f==='bottom')continue;
+  put('main',prop,f);
+ }
  put(' > .pageHead','margin-bottom','navGap');
  put(' > :is(.modulePageActions,.taskPageActions,.fmWindowActions)','margin-bottom','moduleGap');
  put(' > .pageHead','gap','toolbarGap');
@@ -437,6 +441,9 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   if(scope==='filesView')rule(' > .fmPageHead','margin-bottom:'+(layoutValue('navGap')-layoutValue('moduleGap'))+'px!important');
  }
  if(scope==='overview'){
+  // This view no longer exposes the overview tabs or the four metric cards.
+  rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)','display:none!important');
+  rule(' > #overviewMetrics','display:none!important');
   cards(' > .metrics','overviewMetrics');put(' > .metrics > .metric','padding','cardPadding','overviewMetrics');
   put(' > .metrics','margin-bottom','moduleGap');put(' #statusPanel','gap','moduleGap');
   container(' #statusPanel','overview');

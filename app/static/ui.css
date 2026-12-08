@@ -3678,7 +3678,7 @@ body:has(:is(#tasksView,#dnsView):not([hidden])) main{
 }
 
 
-/* V1.14.14: overview is a two-panel workspace; each status panel gets half the remaining viewport. */
+/* V1.14.15: overview is a two-panel workspace; each status panel gets half the remaining viewport. */
 #overview>.modulePageNav,
 #overview>#overviewMetrics{display:none!important}
 
