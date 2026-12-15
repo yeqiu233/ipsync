@@ -594,6 +594,7 @@ def country_detail(entry,cache,obj):
     return {'rows':rows,'region_counts':region_counts,
             'unassigned_region_count':sum(not row['region_code'] for row in rows),
             'region_column':snapshot.get('region_column'),
+            'region_supported':entry['kind']!='github',
             'delete_count':snapshot['all_counts'].get(country,0),
             'version':snapshot['version'],'updated':snapshot['updated']}
 
