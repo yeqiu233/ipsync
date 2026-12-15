@@ -116,6 +116,25 @@ class QualitySummaryRegionAndFullPeriodTests(unittest.TestCase):
         self.assertEqual(sample["suggested"]["region"], "D")
         self.assertEqual(sample["rows"][0]["clean"][3]["region"], "LAX")
 
+    def test_ambiguous_region_headers_do_not_block_auto_detection(self):
+        raw = make_xlsx(
+            ["日期", "IP 地址", "国家/地区", "地区码", "POP Code"],
+            [[date(2026, 12, 14), "1.1.1.1", "美国", "LAX", "LAX"]],
+        )
+
+        result = quality_summary.summarize(
+            raw, "Sheet", None, today=date(2026, 12, 15), details=True,
+        )
+
+        self.assertIsNone(result["region_column"])
+        detail = quality_summary.country_detail(
+            {"id": "source"},
+            {"snapshots": {"source": result}},
+            {"country": "美国"},
+        )
+        self.assertEqual(detail["region_counts"], [])
+        self.assertEqual(detail["unassigned_region_count"], 1)
+
     def test_region_code_column_is_optional_for_existing_table_layouts(self):
         raw = make_xlsx(
             ["日期", "IP 地址", "国家/地区", "延迟", "平均速度"],
