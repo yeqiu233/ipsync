@@ -87,11 +87,12 @@ def normalize_header(value):
     return re.sub(r'[\s/\\_\-()（）]+', '', unicodedata.normalize('NFKC', core.clean_cell(value))).casefold()
 
 
-TABLE_ROLES = ('date', 'ip', 'country', 'latency', 'speed')
+TABLE_ROLES = ('date', 'ip', 'country', 'region', 'latency', 'speed')
 TABLE_HEADERS = {
     'date': {'日期','同步日期','date'},
     'ip': {'ip','ip地址','ipaddress'},
     'country': {'国家地区','国家','国家或地区','country','countryregion','countryname','countryorregion'},
+    'region': {'地区码','地区代码','地区代号','区域码','区域代码','regioncode','colo','colocode','pop','popcode','airportcode','iata','机场代码','机场三字码','城市代码','数据中心代码'},
     'latency': {'tcp延迟ms','tcp延迟','延迟ms','延迟','latencyms','latency','delayms','delay'},
     'speed': {'平均速率mbs','平均速度mbs','平均速率','平均速度','averagespeed','averagespeedmbs','avgspeed','avgspeedmbs'},
 }
@@ -108,7 +109,7 @@ def validate_table_layout(layout):
     if not isinstance(expected,dict): raise core.SyncError('请先读取表格样本')
     for role in TABLE_ROLES:
         col=layout.get(role)
-        if role in ('latency','speed') and not col:
+        if role in ('region','latency','speed') and not col:
             columns[role]=None;continue
         col=get_column_letter(core.col_index(col,role)+1)
         if col in columns.values(): raise core.SyncError('各字段必须选择不同的列')
@@ -185,7 +186,7 @@ def table_sample(raw, sheet, header_row=1, start_row=2):
         return {'sheets':wb.sheetnames,'sheet':ws.title,'header_row':header_row,'start_row':start_row,
                 'columns':[{'column':get_column_letter(i+1),'header':cell_at(header,i)} for i in range(width)],
                 'rows':[{'row':n,'values':[cell_at(row,i) for i in range(width)],'clean':[{
-                    'country':clean_country(cell_at(row,i)),'latency':clean_measurement(cell_at(row,i),'latency'),
+                    'country':clean_country(cell_at(row,i)),'region':clean_region_code(cell_at(row,i)),'latency':clean_measurement(cell_at(row,i),'latency'),
                     'speed':clean_measurement(cell_at(row,i),'speed'),'ip':valid_ip(cell_at(row,i)),
                     'date':day.isoformat() if (day:=dns.as_date(row[i] if i<len(row) else None)) else None
                     } for i in range(width)]} for n,row in rows],
@@ -200,16 +201,16 @@ def check_table_layout(raw, layout):
 
 
 def summarize(raw, sheet, days, today=None, details=False, layout=None):
-    if type(days) is not int or days not in DAYS:
-        raise core.SyncError('请选择 1、3、7、15 或 30 天')
+    if days is not None and (type(days) is not int or days not in DAYS):
+        raise core.SyncError('请选择 1、3、7、15、30 天或全部数据')
     today = today or date.today()
-    first = today - timedelta(days=days - 1)
+    first = today - timedelta(days=days - 1) if days is not None else None
     wb=open_summary_book(raw)
     try:
         ws = wb[core.pick_sheet(wb.sheetnames, layout['sheet'] if layout else sheet)]
         resolved=resolve_table_layout(ws,layout)
         indices={k:core.col_index(resolved[k],k) if resolved[k] else None for k in TABLE_ROLES}
-        col,ipcol,daycol,latency,speed=(indices[k] for k in ('country','ip','date','latency','speed'))
+        col,ipcol,daycol,regioncol,latency,speed=(indices[k] for k in ('country','ip','date','region','latency','speed'))
         latest = {}
         all_counts = Counter()
         bad_date = bad_ip = 0
@@ -221,21 +222,33 @@ def summarize(raw, sheet, days, today=None, details=False, layout=None):
             day = dns.as_date(row[daycol] if daycol<len(row) else None)
             if day is None:
                 bad_date += 1
+                if days is not None: continue
+            elif days is not None and not first <= day <= today:
                 continue
-            if not first <= day <= today: continue
             if ip is None:
                 bad_ip += 1
                 continue
-            if ip not in latest or day >= latest[ip][0]:
-                latest[ip] = (day, country, cell_at(row,latency), cell_at(row,speed))
+            candidate = (day, country, clean_region_code(cell_at(row,regioncol)),
+                         cell_at(row,latency), cell_at(row,speed))
+            previous = latest.get(ip)
+            if days is None:
+                # Full-file mode includes rows with missing dates. Prefer the
+                # newest valid date; when neither row has a date, later file
+                # order wins so the result remains deterministic.
+                if previous is None or (day is not None and (previous[0] is None or day >= previous[0])) or (day is None and previous[0] is None):
+                    latest[ip] = candidate
+            elif previous is None or day >= previous[0]:
+                latest[ip] = candidate
         counts = Counter(x[1] for x in latest.values())
         unknown = counts.pop('', 0)
         countries = [{'name': name, 'count': count} for name, count in sorted(counts.items(), key=lambda x: (-x[1], x[0]))]
         if unknown: countries.append({'name': '未填写国家/地区', 'count': unknown, 'unknown': True})
-        result = {'days': days, 'from': first.isoformat(), 'to': today.isoformat(),
+        result = {'days': days, 'from': first.isoformat() if first else None,
+                'to': today.isoformat() if days is not None else None,
                 'total': len(latest), 'country_count': len(counts), 'unknown': unknown,
                 'countries': countries, 'bad_dates': bad_date, 'bad_ips': bad_ip,
-                'country_column': get_column_letter(col + 1), 'sheet_name': ws.title}
+                'country_column': get_column_letter(col + 1), 'region_column': resolved['region'],
+                'sheet_name': ws.title}
         if details: result.update(detail_rows=detail_rows(latest), all_counts=dict(all_counts), version=core.digest(raw),table_layout=resolved)
         return result
     finally: wb.close()
@@ -285,14 +298,16 @@ def clean_measurement(value, kind):
 
 
 def clean_detail_row(row):
-    return {'ip':row['ip'],'latency':clean_measurement(row.get('latency'),'latency'),
+    return {'ip':row['ip'],'region_code':clean_region_code(row.get('region_code')),
+            'latency':clean_measurement(row.get('latency'),'latency'),
             'speed':clean_measurement(row.get('speed'),'speed')}
 
 
 def detail_rows(latest):
     result={}
-    for ip,(_,country,latency,speed) in latest.items():
-        result.setdefault(country,[]).append(clean_detail_row({'ip':ip,'latency':latency,'speed':speed}))
+    for ip,(_,country,region_code,latency,speed) in latest.items():
+        result.setdefault(country,[]).append(clean_detail_row({
+            'ip':ip,'region_code':region_code,'latency':latency,'speed':speed}))
     return result
 
 
@@ -382,6 +397,11 @@ def clean_country(value):
     return text.strip(_METRIC_EDGE)
 
 
+def clean_region_code(value):
+    """Normalize POP / airport region codes for consistent grouping."""
+    return unicodedata.normalize('NFKC',core.clean_cell(value)).strip(_METRIC_EDGE).upper()
+
+
 def split_text_fields(line, sep):
     """IP first, then configured separator; legacy # is optional.
     A pipe attached to a field is not a delimiter in whitespace mode.
@@ -440,7 +460,7 @@ def summarize_text(raw,layout,details=True):
         row=parse_line(line,layout)
         if row is None: bad+=1;continue
         ip,country,latency,speed=row;counts[country]+=1
-        latest[ip]=(None,country,latency,speed)
+        latest[ip]=(None,country,'',latency,speed)
     grouped=Counter(v[1] for v in latest.values())
     result={'days':None,'from':None,'to':None,'total':len(latest),'country_count':len(grouped),'unknown':0,'bad_dates':0,'bad_ips':0,'unparsed':bad,'sheet_name':'TXT','country_column':('模板' if layout.get('mode')=='template' else str(layout['country'])), 'countries':[{'name':k,'count':v} for k,v in sorted(grouped.items(),key=lambda x:(-x[1],x[0]))]}
     if details: result.update(detail_rows=detail_rows(latest),all_counts=dict(counts),version=core.digest(raw))
@@ -548,7 +568,7 @@ def analyze(entry,raw,days,cache):
 
 
 def refresh(entry, cfg, data, days, cache_path, entries):
-    if entry['kind']!='github' and (type(days) is not int or days not in DAYS): raise core.SyncError('请选择 1、3、7、15 或 30 天')
+    if entry['kind']!='github' and days is not None and (type(days) is not int or days not in DAYS): raise core.SyncError('请选择 1、3、7、15、30 天或全部数据')
     cache=read_cache(cache_path)
     if entry['kind']=='github': validate_layout(cache.get('layouts',{}).get(entry['id']))
     raw=read_target(entry,cfg,data)
@@ -564,7 +584,14 @@ def country_detail(entry,cache,obj):
     country=obj.get('country');
     if stale_country_snapshot(snapshot): raise core.SyncError('旧统计含国家连接符，请重新读取后再查看或删除')
     if not isinstance(country,str) or country not in snapshot['detail_rows']: raise core.SyncError('国家不存在于当前统计，请刷新')
-    return {'rows':[clean_detail_row(row) for row in snapshot['detail_rows'][country]],'delete_count':snapshot['all_counts'].get(country,0),'version':snapshot['version'],'updated':snapshot['updated']}
+    rows=[clean_detail_row(row) for row in snapshot['detail_rows'][country]]
+    counts=Counter(row['region_code'] for row in rows if row['region_code'])
+    region_counts=[{'code':code,'count':count} for code,count in sorted(counts.items(),key=lambda item:(-item[1],item[0]))]
+    return {'rows':rows,'region_counts':region_counts,
+            'unassigned_region_count':sum(not row['region_code'] for row in rows),
+            'region_column':snapshot.get('region_column'),
+            'delete_count':snapshot['all_counts'].get(country,0),
+            'version':snapshot['version'],'updated':snapshot['updated']}
 
 
 def delete_country(entry,cfg,data,cache_path,entries,obj):
@@ -633,6 +660,6 @@ def link_table_rows(raw,sheet,layout=None):
             if len(rows)>=50000: raise core.SyncError('表格有效记录超过50000行，请缩小源表范围')
             di=indices['date'];day=dns.as_date(row[di]) if di is not None and di<len(row) else None
             latency=cell_at(row,indices['latency']);speed=cell_at(row,indices['speed'])
-            rows.append(dict(ip=ip,country=clean_country(cell_at(row,indices['country'])),date=day.isoformat() if day else '',latency=clean_measurement(latency,'latency'),speed=clean_measurement(speed,'speed'),latency_ms=link_metric(latency,'latency'),speed_mbs=link_metric(speed,'speed')))
+            rows.append(dict(ip=ip,country=clean_country(cell_at(row,indices['country'])),region_code=clean_region_code(cell_at(row,indices['region'])),date=day.isoformat() if day else '',latency=clean_measurement(latency,'latency'),speed=clean_measurement(speed,'speed'),latency_ms=link_metric(latency,'latency'),speed_mbs=link_metric(speed,'speed')))
         return dict(rows=rows,invalid=invalid,sheet=ws.title,today=date.today().isoformat(),columns={k:resolved[k] for k in TABLE_ROLES})
     finally: wb.close()
