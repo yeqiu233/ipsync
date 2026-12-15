@@ -160,7 +160,11 @@ def resolve_table_layout(ws, layout=None):
     cols={}
     for role,aliases in TABLE_HEADERS.items():
         hits=[get_column_letter(i+1) for i,v in enumerate(header) if normalize_header(v) in aliases]
-        if len(hits)>1: raise core.SyncError('列名重复：'+role+' 匹配多个表头，请设置表格字段')
+        if len(hits)>1:
+            if role=='region':
+                cols[role]=None
+                continue
+            raise core.SyncError('列名重复：'+role+' 匹配多个表头，请设置表格字段')
         if not hits and role in ('date','ip','country'):
             raise core.SyncError('列名缺失：无法识别 '+role+' 表头，请设置表格字段')
         cols[role]=hits[0] if hits else None
