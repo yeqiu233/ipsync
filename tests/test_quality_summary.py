@@ -92,6 +92,7 @@ class QualitySummaryRegionAndFullPeriodTests(unittest.TestCase):
             self.raw, "Sheet", None, today=date(2026, 12, 15),
             details=True, layout=mapped_layout(),
         )
+        snapshot["updated"] = "2026-12-15T11:00:00+08:00"
         detail = quality_summary.country_detail(
             {"id": "source"},
             {"snapshots": {"source": snapshot}},
@@ -127,6 +128,7 @@ class QualitySummaryRegionAndFullPeriodTests(unittest.TestCase):
         )
 
         self.assertIsNone(result["region_column"])
+        result["updated"] = "2026-12-15T11:00:00+08:00"
         detail = quality_summary.country_detail(
             {"id": "source"},
             {"snapshots": {"source": result}},
