@@ -165,6 +165,7 @@ class QualitySummaryRegionAndFullPeriodTests(unittest.TestCase):
             raw, "Sheet", None, today=date(2026, 12, 15),
             details=True, layout=layout,
         )
+        result["updated"] = "2026-12-15T11:00:00+08:00"
         detail = quality_summary.country_detail(
             {"id": "source"},
             {"snapshots": {"source": result}},
