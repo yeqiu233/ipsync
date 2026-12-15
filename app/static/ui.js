@@ -1469,7 +1469,7 @@ function renderQuality(){
   }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);qualityRankObserver.observe(qualityRankLayout.pager);scheduleQualityRank();}
   if(snap.needs_country_refresh)results.append(el('p','旧统计含国家连接符，请重新读取统计后再查看、删除。','qualityHint'));
   if(snap.unparsed)results.append(el('p',`有 ${snap.unparsed} 行无法按 TXT 字段规则识别，已跳过并保护这些行不被删除。`,'muted qualityNotes'));
-  if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（${snap.days==null?'全文件':'日期范围内'}）；未填写国家 ${snap.unknown} 个 IP。${snap.days==null?'全部数据模式会纳入日期为空的有效 IP。':''}`,'muted qualityNotes'));
+  if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（${snap.days==null?'全文件':'日期范围内'}）；未填写国家 ${snap.unknown} 个 IP。${snap.days==null?'全部数据模式会纳入日期无效的有效 IP。':''}`,'muted qualityNotes'));
 }
 
 function rankCapacity(width,height,total,mobile=false,gap=0,requestedColumns=0,requestedRowHeight=null,columnGap=gap,requestedRows=10){
