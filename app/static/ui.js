@@ -1696,7 +1696,8 @@ async function qualityCountryDialog(source,country,label,deleteFocus=false){
     regionSummary.replaceChildren();
     const groups=detail?.region_counts||[],unassigned=detail?.unassigned_region_count||0;
     if(!groups.length&&!unassigned){
-      regionSummary.append(el('span',detail?.region_column?'已指定地区码列，但该国家没有地区码数据。':'未识别到地区码；如源表包含地区码，请在「表格字段设置」中指定对应列。','muted'));
+      const hint=detail?.region_supported===false?'当前 TXT 来源没有可映射的地区码列。':detail?.region_column?'已指定地区码列，但该国家没有地区码数据。':'尚未配置地区码列；如源表包含地区码，请在「表格字段设置」中指定。';
+      regionSummary.append(el('span',hint,'muted'));
       return;
     }
     regionSummary.append(el('strong','地区码统计'));
@@ -1708,6 +1709,8 @@ async function qualityCountryDialog(source,country,label,deleteFocus=false){
       const chip=button('未填写 · '+unassigned+' 个',()=>{selectedRegion='__unassigned__';regionSelect.value=selectedRegion;page=1;draw();const ips=rowsForRegion(selectedRegion).map(row=>row.ip);copy(ips.join('\n'));notice('已复制 '+ips.length+' 个未填写地区码的 IP。');},'secondary qualityRegionChip');
       chip.title='筛选并复制未填写地区码的 IP';regionSummary.append(chip);
     }
+    if(detail?.region_supported===false)regionSummary.append(el('span','当前 TXT 来源没有可映射的地区码列。','muted'));
+    else if(!detail?.region_column)regionSummary.append(el('span','地区码列尚未配置；请在「表格字段设置」中指定。','muted'));
   }
   function draw(){
     const term=search.value.trim().toLowerCase();
