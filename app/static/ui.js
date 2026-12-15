@@ -1447,7 +1447,7 @@ function renderQuality(){
   $('qualityLayout').hidden=!source;$('qualityLayout').textContent=isText?'TXT 字段设置':'表格字段设置';$('qualityLayout').title=!isText?(source?.table_layout?'已自定义字段':'当前自动识别字段'):'';$('qualityRemoveSource').hidden=!source?.manual;$('qualityAddSource').disabled=qualityBusy;$('qualityLayout').disabled=qualityBusy;$('qualityRemoveSource').disabled=qualityBusy;
   const period=$('qualityDays'),read=$('qualityRead');
   const allowed=isText?['all']:['1','3','7','15','30','all'];
-  const snapshotPeriod=snap?.days==null?'all':String(snap.days);
+  const snapshotPeriod=!snap?'7':snap.days==null?'all':String(snap.days);
    if(qualityPeriodSource!==qualitySource||!allowed.includes(qualityPeriodValue)){qualityPeriodSource=qualitySource;qualityPeriodValue=isText?'all':allowed.includes(snapshotPeriod)?snapshotPeriod:'7';}
   period.replaceChildren();for(const value of allowed){const option=el('option',value==='all'?'全部数据':'最近 '+value+' 天');option.value=value;period.append(option);}
   period.value=qualityPeriodValue;period.disabled=qualityBusy||!qualitySource;read.disabled=qualityBusy||!qualitySource;read.textContent=qualityBusy?'读取中…':'读取统计';
