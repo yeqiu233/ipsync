@@ -94,7 +94,7 @@ class QualitySummaryRegionAndFullPeriodTests(unittest.TestCase):
         )
         snapshot["updated"] = "2026-12-15T11:00:00+08:00"
         detail = quality_summary.country_detail(
-            {"id": "source"},
+            {"id": "source", "kind": "table"},
             {"snapshots": {"source": snapshot}},
             {"country": "美国"},
         )
@@ -130,7 +130,7 @@ class QualitySummaryRegionAndFullPeriodTests(unittest.TestCase):
         self.assertIsNone(result["region_column"])
         result["updated"] = "2026-12-15T11:00:00+08:00"
         detail = quality_summary.country_detail(
-            {"id": "source"},
+            {"id": "source", "kind": "table"},
             {"snapshots": {"source": result}},
             {"country": "美国"},
         )
@@ -167,7 +167,7 @@ class QualitySummaryRegionAndFullPeriodTests(unittest.TestCase):
         )
         result["updated"] = "2026-12-15T11:00:00+08:00"
         detail = quality_summary.country_detail(
-            {"id": "source"},
+            {"id": "source", "kind": "table"},
             {"snapshots": {"source": result}},
             {"country": "美国"},
         )
