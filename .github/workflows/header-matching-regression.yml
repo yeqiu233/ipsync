@@ -11,6 +11,7 @@ on:
       - 'app/webui.py'
       - 'app/static/ui.js'
       - 'tests/test_header_matching.py'
+      - 'tests/test_quality_summary.py'
       - 'tests/test_sync.py'
       - 'tests/test_v180_dns.py'
       - '.github/workflows/header-matching-regression.yml'
@@ -36,5 +37,6 @@ jobs:
       - run: python -m py_compile app/main.py app/table_sync.py app/dns_sync.py app/quality_summary.py app/webui.py
       - run: node --check app/static/ui.js
       - run: python -m unittest discover -s tests -p 'test_header_matching.py' -v
+      - run: python -m unittest discover -s tests -p 'test_quality_summary.py' -v
       - run: python -m unittest discover -s tests -p 'test_sync.py' -v
       - run: python -m unittest discover -s tests -p 'test_v180_dns.py' -v

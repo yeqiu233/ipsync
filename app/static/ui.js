@@ -1432,7 +1432,7 @@ function closeQualitySourceMenu(){const menu=$('qualitySourceActions'),toggle=$(
 function drawQualitySourceLabels(){const select=$('qualitySource');for(const o of select.options){if(o.dataset.full)o.textContent=qualityMobile.matches?o.dataset.short:o.dataset.full;}select.title=select.selectedOptions[0]?.dataset.full||'';}
 function qualityPagerNote(){
   const note=el('div',undefined,'statusPagerNote qualityPagerNote');
-  note.append(el('i',undefined,'dot'),el('span','表格按日期统计，TXT 按全量统计。结果仅在手动读取或删除成功后更新。'));
+  note.append(el('i',undefined,'dot'),el('span','表格可按周期或全部数据统计，TXT 按全量统计。结果仅在手动读取或删除成功后更新。'));
   return note;
 }
 function qualityNoteOnly(){
@@ -1446,8 +1446,9 @@ function renderQuality(){
   const snap=qualityData?.snapshots?.[qualitySource],source=sources.find(s=>s.id===qualitySource),isText=source?.kind==='github';
   $('qualityLayout').hidden=!source;$('qualityLayout').textContent=isText?'TXT 字段设置':'表格字段设置';$('qualityLayout').title=!isText?(source?.table_layout?'已自定义字段':'当前自动识别字段'):'';$('qualityRemoveSource').hidden=!source?.manual;$('qualityAddSource').disabled=qualityBusy;$('qualityLayout').disabled=qualityBusy;$('qualityRemoveSource').disabled=qualityBusy;
   const period=$('qualityDays'),read=$('qualityRead');
-  const allowed=isText?['all']:['1','3','7','15','30'];
-  if(qualityPeriodSource!==qualitySource||!allowed.includes(qualityPeriodValue)){qualityPeriodSource=qualitySource;qualityPeriodValue=isText?'all':allowed.includes(String(snap?.days))?String(snap.days):'7';}
+  const allowed=isText?['all']:['1','3','7','15','30','all'];
+  const snapshotPeriod=!snap?'7':snap.days==null?'all':String(snap.days);
+   if(qualityPeriodSource!==qualitySource||!allowed.includes(qualityPeriodValue)){qualityPeriodSource=qualitySource;qualityPeriodValue=isText?'all':allowed.includes(snapshotPeriod)?snapshotPeriod:'7';}
   period.replaceChildren();for(const value of allowed){const option=el('option',value==='all'?'全部数据':'最近 '+value+' 天');option.value=value;period.append(option);}
   period.value=qualityPeriodValue;period.disabled=qualityBusy||!qualitySource;read.disabled=qualityBusy||!qualitySource;read.textContent=qualityBusy?'读取中…':'读取统计';
   $('qualityMeta').hidden=!qualityBusy;$('qualityMeta').textContent='正在读取汇总文件…'+(snap?' 下方保留上次统计。':'');
@@ -1458,8 +1459,8 @@ function renderQuality(){
     label.replaceChildren(el('span',title,'qualityMetricFullLabel'),el('span',({ip:'优选 IP',regions:'国家 / 地区',leader:'最多 IP 地区'})[kind],'qualityMetricShortLabel'));label.title=title;
     valueLine.append(el('strong',value),el('small',desc,'qualityMetricCaption'));info.append(label,valueLine);card.append(qualityMetricIcon(kind),info);metrics.append(card);
   }results.append(metrics);
-  const listing=el('div',undefined,'qualityListing'),head=el('div',undefined,'qualityListHead');head.append(el('h3','国家 / 地区分布'),el('span',(isText?'全部':snap.days+' 天')+' · '+snap.total+' 个 IP','muted'));listing.append(head);
-  if(!snap.countries.length)listing.append(el('p','该时间范围内没有符合条件的 IP。','qualityEmpty'),qualityNoteOnly());
+  const listing=el('div',undefined,'qualityListing'),head=el('div',undefined,'qualityListHead'),periodLabel=snap.days==null?'全部数据':'最近 '+snap.days+' 天';head.append(el('h3','国家 / 地区分布'),el('span',periodLabel+' · '+snap.total+' 个 IP','muted'));listing.append(head);
+  if(!snap.countries.length)listing.append(el('p','该统计范围内没有符合条件的 IP。','qualityEmpty'),qualityNoteOnly());
   else {
     const key=qualitySource+'|'+(isText?'all':snap.days);
     if(key!==qualityRankKey){qualityRankKey=key;qualityRankPage=1;}
@@ -1468,7 +1469,7 @@ function renderQuality(){
   }results.append(listing);if(qualityRankLayout){qualityRankObserver=new ResizeObserver(scheduleQualityRank);qualityRankObserver.observe(listing);qualityRankObserver.observe(qualityRankLayout.pager);scheduleQualityRank();}
   if(snap.needs_country_refresh)results.append(el('p','旧统计含国家连接符，请重新读取统计后再查看、删除。','qualityHint'));
   if(snap.unparsed)results.append(el('p',`有 ${snap.unparsed} 行无法按 TXT 字段规则识别，已跳过并保护这些行不被删除。`,'muted qualityNotes'));
-  if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（日期范围内）；未填写国家 ${snap.unknown} 个 IP。`,'muted qualityNotes'));
+  if(snap.bad_dates||snap.bad_ips||snap.unknown)results.append(el('p',`统计说明：日期无效 ${snap.bad_dates} 行；无效 IP ${snap.bad_ips} 行（${snap.days==null?'全文件':'日期范围内'}）；未填写国家 ${snap.unknown} 个 IP。${snap.days==null?'全部数据模式会纳入日期无效的有效 IP。':''}`,'muted qualityNotes'));
 }
 
 function rankCapacity(width,height,total,mobile=false,gap=0,requestedColumns=0,requestedRowHeight=null,columnGap=gap,requestedRows=10){
@@ -1633,14 +1634,14 @@ function qualityTableLayoutDialog(source){
   const saved=source.table_layout||null,initialSheet=saved?.sheet??source.sheet??0;
   const sheet=qualityInput('工作表',JSON.stringify(initialSheet),'select',[[JSON.stringify(initialSheet),typeof initialSheet==='number'?'第 '+(initialSheet+1)+' 张':initialSheet]]),header=qualityInput('表头行',saved?.header_row??1,'number'),start=qualityInput('数据起始行',saved?.start_row??2,'number');
   for(const input of [header.i,start.i]){input.min=1;input.max=1048576;input.step=1;}
-  const roles=[['date','日期'],['ip','IP 地址'],['country','国家 / 地区'],['latency','延迟'],['speed','平均速度']];
+  const roles=[['date','日期'],['ip','IP 地址'],['country','国家 / 地区'],['region','地区码'],['latency','延迟'],['speed','平均速度']];
   let sample=null,selection={},aliases={},request=0,loadedKey='',saving=false;
   const controls=el('div',undefined,'qualityTableControls'),split=el('div',undefined,'qualityMappingSplit'),left=el('section',undefined,'qualityMappingPane'),right=el('section',undefined,'qualityMappingPane'),fields=el('div',undefined,'qualityMappingFields'),preview=el('div',undefined,'qualityMappingPreview'),status=el('p','正在读取表格…','muted'),warning=el('p','','qualityTableWarning'),sampleBox=el('div',undefined,'qualityTableSamples');warning.hidden=true;
   const read=button('读取样本',()=>load(),'primary'),infer=button('按表头自动匹配',()=>{if(!sample)return;selection={...sample.suggested};aliases={};draw();}),restore=button('恢复自动识别',async()=>{if(!(await uiConfirm('恢复原有表头自动识别方式？自定义字段及旧统计缓存将被清除，不修改源文件。',{"title":"恢复自动识别","confirmText":"恢复默认","tone":"warning"})))return;try{await qualityAction({source:source.id,action:'table_layout',layout:null});d.close();}catch(e){error.textContent=e.message;error.hidden=false;}});
   const save=button('保存字段设置',async()=>{if(!ready()||saving)return;saving=true;save.disabled=true;read.disabled=true;restore.disabled=true;error.hidden=true;try{const layout={sheet:sample.sheet,header_row:Number(header.i.value),start_row:Number(start.i.value),headers:{}};for(const [key] of roles){layout[key]=selection[key]||null;if(layout[key])layout.headers[key]=aliases[key]?.trim()?normalizeColumnSelector('表头:'+aliases[key]):sample.columns.find(c=>c.column===layout[key]).header;}await qualityAction({source:source.id,action:'table_layout',layout});d.close();notice('表格字段已保存，请点击统计周期重新读取。');}catch(e){error.textContent=e.message;error.hidden=false;}finally{saving=false;read.disabled=false;restore.disabled=!saved;save.disabled=!ready();}},'primary');
   controls.append(sheet.w,header.w,start.w,read);const tools=el('div',undefined,'qualityTableFieldTools');tools.append(el('h3','字段对应关系'),infer);left.append(tools,fields);right.append(el('h3','实际数据预览'),status,preview);split.append(left,right);
   const samplePane=el('section',undefined,'qualityMappingPane');samplePane.append(el('h3','原始表格样本'),el('p','以下仅为读取样本，不会修改表格；横向滚动可查看其他列。','muted'),sampleBox);
-  body.append(el('div','可自由指定列，不要求日期在 A 列、IP 在 B 列。日期、IP、国家必须设置，延迟和速度可留空。保存后按表头动态定位；可填多个别名（用 | 分隔）。缺失或重复匹配时停止处理。','qualityHint'),controls,warning,split,samplePane);
+  body.append(el('div','可自由指定列，不要求日期在 A 列、IP 在 B 列。日期、IP、国家必须设置；地区码、延迟和速度可留空。保存后按表头动态定位；可填多个别名（用 | 分隔）。缺失或重复匹配时停止处理。','qualityHint'),controls,warning,split,samplePane);
   const footNote=el('span','设置仅作用于当前优选汇总来源，不改变同步任务或 DNS 任务。','muted qualityMappingFootNote');foot.append(footNote,restore,button('取消',()=>d.close()),save);restore.disabled=!saved;save.disabled=true;infer.disabled=true;
   const key=()=>JSON.stringify([sheet.i.value,header.i.value,start.i.value]);
   function ready(){const cols=roles.map(([k])=>selection[k]).filter(Boolean);return !!sample&&loadedKey===key()&&['date','ip','country'].every(k=>selection[k])&&new Set(cols).size===cols.length&&cols.every(c=>sample.columns.some(v=>v.column===c));}
@@ -1648,8 +1649,8 @@ function qualityTableLayoutDialog(source){
   function draw(){fields.replaceChildren();preview.replaceChildren();sampleBox.replaceChildren();infer.disabled=!sample;save.disabled=!ready()||saving;
     if(!sample){fields.append(el('p','请读取工作表样本。','qualityEmpty'));preview.append(el('p','暂无预览','qualityEmpty'));status.textContent='请先读取表格';return;}
     const t=el('table',undefined,'qualityDetailTable qualityTableMap'),head=el('thead'),hr=el('tr'),tb=el('tbody');for(const text of ['字段用途','对应表格列'])hr.append(el('th',text));head.append(hr);t.append(head);
-    for(const [role,label] of roles){const row=el('tr'),cell=el('td'),sel=el('select');sel.setAttribute('aria-label',label+'列');const blank=el('option',['latency','speed'].includes(role)?'不提取':'请选择');blank.value='';sel.append(blank);for(const c of sample.columns){const opt=el('option',c.column+' · '+(c.header||'（无表头）'));opt.value=c.column;sel.append(opt);}sel.value=selection[role]||'';sel.addEventListener('change',()=>{selection[role]=sel.value||null;delete aliases[role];draw();});const names=el('input');names.placeholder='表头别名（可选，| 分隔）';names.value=aliases[role]||'';names.disabled=!selection[role];names.onchange=()=>{try{if(!names.value.trim()){delete aliases[role];return;}const selector=normalizeColumnSelector('表头:'+names.value);const index=resolveColumnSelector(selector,sample.columns.map(c=>c.header));if(sample.columns[index]?.column!==selection[role])throw Error('别名必须匹配当前所选列');aliases[role]=names.value.trim();}catch(e){names.value=aliases[role]||'';fail(e);}};cell.append(sel,names);row.append(el('td',label),cell);tb.append(row);}t.append(tb);fields.append(t);
-    if(ready()){let valid=0;const rows=sample.rows.map(r=>{const value=k=>{const i=sample.columns.findIndex(c=>c.column===selection[k]);return r.clean[i]?.[k]||'—';};if(value('date')!=='—'&&value('ip')!=='—')valid++;return [value('date').replaceAll('-','/'),value('ip'),value('country'),value('latency'),value('speed')];});preview.append(makeTable(['日期','IP 地址','国家 / 地区','延迟','平均速度'],rows));status.textContent=`${valid} / ${rows.length} 条样本具有有效日期和 IP；实际统计再按周期筛选及去重。`;}
+    for(const [role,label] of roles){const row=el('tr'),cell=el('td'),sel=el('select');sel.setAttribute('aria-label',label+'列');const blank=el('option',['region','latency','speed'].includes(role)?'不提取':'请选择');blank.value='';sel.append(blank);for(const c of sample.columns){const opt=el('option',c.column+' · '+(c.header||'（无表头）'));opt.value=c.column;sel.append(opt);}sel.value=selection[role]||'';sel.addEventListener('change',()=>{selection[role]=sel.value||null;delete aliases[role];draw();});const names=el('input');names.placeholder='表头别名（可选，| 分隔）';names.value=aliases[role]||'';names.disabled=!selection[role];names.onchange=()=>{try{if(!names.value.trim()){delete aliases[role];return;}const selector=normalizeColumnSelector('表头:'+names.value);const index=resolveColumnSelector(selector,sample.columns.map(c=>c.header));if(sample.columns[index]?.column!==selection[role])throw Error('别名必须匹配当前所选列');aliases[role]=names.value.trim();}catch(e){names.value=aliases[role]||'';fail(e);}};cell.append(sel,names);row.append(el('td',label),cell);tb.append(row);}t.append(tb);fields.append(t);
+    if(ready()){let valid=0;const rows=sample.rows.map(r=>{const value=k=>{const i=sample.columns.findIndex(c=>c.column===selection[k]);return r.clean[i]?.[k]||'—';};if(value('date')!=='—'&&value('ip')!=='—')valid++;return [value('date').replaceAll('-','/'),value('ip'),value('country'),value('region'),value('latency'),value('speed')];});preview.append(makeTable(['日期','IP 地址','国家 / 地区','地区码','延迟','平均速度'],rows));status.textContent=`${valid} / ${rows.length} 条样本具有有效日期和 IP；实际统计再按周期筛选及去重。`;}
     else{preview.append(el('p','请选择三个必填字段，并确保各列不重复。','qualityEmpty'));status.textContent='待完成字段设置';}
     sampleBox.append(makeTable(['行号',...sample.columns.map(c=>c.column+' · '+(c.header||'无表头'))],sample.rows.map(r=>[r.row,...r.values])));if(!sample.rows.length)sampleBox.append(el('p','当前工作表暂无数据样本。','qualityEmpty'));
   }
@@ -1663,9 +1664,92 @@ function qualityTableLayoutDialog(source){
   showDialog(d);load();d.addEventListener('close',()=>{++request;});
 }
 async function qualityCountryDialog(source,country,label,deleteFocus=false){
-  const {d,body,foot,error}=qualityDialog(label+' · 优选 IP 明细','最近一次统计的快照 · 可单独复制 IP 或复制全部');const status=el('p','正在加载…','muted'),toolbar=el('div',undefined,'qualityDetailToolbar'),search=el('input'),list=el('div',undefined,'qualityDetailList'),pager=el('div',undefined,'qualityDetailPager');search.type='search';search.placeholder='搜索 IP';search.setAttribute('aria-label','搜索 IP');body.append(status,toolbar,list,pager);let detail,rows=[],page=1,pageSize=uiPreference('quality.detailPageSize',100),pages=1;if(!validPageSize(pageSize))pageSize=100;const prev=button('上一页',()=>{page--;draw();}),next=button('下一页',()=>{page++;draw();}),pageLabel=el('span','','muted qualityPageLabel'),controls=el('div',undefined,'qualityPageControls'),size=el('select'),jump=el('input');bindPageSizeSelect(size,pageSize,value=>{pageSize=value;uiRemember('quality.detailPageSize',value);page=1;draw();},' IP/页');size.setAttribute('aria-label','每页 IP 数量');jump.type='number';jump.min=1;jump.step=1;jump.value=1;jump.setAttribute('aria-label','跳转页码');function go(){const n=Number(jump.value);page=Number.isFinite(n)?Math.max(1,Math.min(pages,Math.trunc(n))):page;draw();}jump.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});const first=button('首页',()=>{page=1;draw();}),last=button('末页',()=>{page=pages;draw();}),goBtn=button('跳转',go);controls.append(size,first,prev,next,last,el('label','前往','muted'),jump,goBtn);pager.append(pageLabel,controls);const close=button('关闭',()=>d.close()),copyAll=button('复制全部 IP',()=>copy(rows.map(x=>x.ip).join('\n'))),copyDetail=button('复制全部明细',()=>copy(['IP\t延迟\t平均速度',...rows.map(x=>[x.ip,x.latency||'—',x.speed||'—'].join('\t'))].join('\n'))),del=button('删除该国家数据',async()=>{if(!detail)return;const msg=`永久删除源文件中「${label}」的 ${detail.delete_count} 行数据？范围为该文件全部日期（不是仅当前周期），其他国家保留。此操作不直接修改 Cloudflare DNS，自动同步以后可能重新加入这些 IP。`;if(!(await uiConfirm(msg,{"title":"删除国家数据","confirmText":"永久删除","tone":"danger"})))return;del.disabled=true;error.hidden=true;try{const r=await qualityAction({source,action:'delete',country,version:detail.version,updated:detail.updated,confirm:true});d.close();notice('已删除 '+r.removed+' 行，统计已更新。');}catch(e){error.textContent=e.message;error.hidden=false;}finally{del.disabled=false;}},'danger');copyAll.disabled=copyDetail.disabled=del.disabled=true;toolbar.append(search,copyAll,copyDetail);foot.append(del,close);showDialog(d);
-  function draw(){const filtered=rows.filter(x=>x.ip.toLowerCase().includes(search.value.trim().toLowerCase()));pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.max(1,Math.min(page,pages));list.replaceChildren();const table=el('table',undefined,'qualityDetailTable'),thead=el('thead'),head=el('tr');for(const t of ['IP 地址','延迟','平均速度','操作'])head.append(el('th',t));thead.append(head);const tb=el('tbody');for(const row of filtered.slice((page-1)*pageSize,page*pageSize)){const tr=el('tr');tr.append(el('td',row.ip,'qualityIp'),el('td',row.latency||'—'),el('td',row.speed||'—'));const td=el('td');td.append(button('复制 IP',()=>copy(row.ip)),button('复制整行',()=>copy([row.ip,row.latency||'—',row.speed||'—'].join('\t'))));td.classList.add('qualityCopyCell');tr.append(td);tb.append(tr);}table.append(thead,tb);list.append(table);if(!filtered.length)list.append(el('p','没有匹配的 IP','qualityEmpty'));bindTableFit(table,pageSize);pageLabel.textContent=`${filtered.length} 个 IP · 第 ${page}/${pages} 页`;first.disabled=prev.disabled=page<=1;last.disabled=next.disabled=page>=pages;jump.max=pages;jump.value=page;goBtn.disabled=jump.disabled=pages<=1;list.scrollTop=0;}
-  search.addEventListener('input',()=>{page=1;draw();});try{detail=await api('/api/quality-summary',{source,action:'detail',country});if(!d.open)return;rows=detail.rows||[];status.textContent=`当前统计 ${rows.length} 个唯一 IP · 全文件可删除 ${detail.delete_count} 行 · ${fmt(detail.updated)}`;copyAll.disabled=copyDetail.disabled=!rows.length;del.disabled=!detail.delete_count;draw();if(deleteFocus){const warning=el('p','删除针对整个源文件中该国家的有效 IP 行，不限统计周期。请核对后点击底部删除。','qualityHint');body.prepend(warning);del.focus();}}catch(e){status.textContent='无法读取明细';error.textContent=e.message;error.hidden=false;}
+  const {d,body,foot,error}=qualityDialog(label+' · 优选 IP 明细','最近一次统计快照 · 可按地区码筛选、分组复制 IP');
+  const status=el('p','正在加载…','muted'),toolbar=el('div',undefined,'qualityDetailToolbar'),
+    search=el('input'),regionSummary=el('div',undefined,'qualityRegionSummary'),
+    list=el('div',undefined,'qualityDetailList'),pager=el('div',undefined,'qualityDetailPager'),
+    regionSelect=el('select');
+  search.type='search';search.placeholder='搜索 IP 或地区码';search.setAttribute('aria-label','搜索 IP 或地区码');
+  regionSelect.setAttribute('aria-label','按地区码筛选');
+  body.append(status,toolbar,regionSummary,list,pager);
+  let detail,rows=[],page=1,pageSize=uiPreference('quality.detailPageSize',100),pages=1,selectedRegion='';
+  if(!validPageSize(pageSize))pageSize=100;
+  const prev=button('上一页',()=>{page--;draw();}),next=button('下一页',()=>{page++;draw();}),
+    pageLabel=el('span','','muted qualityPageLabel'),controls=el('div',undefined,'qualityPageControls'),
+    size=el('select'),jump=el('input');
+  bindPageSizeSelect(size,pageSize,value=>{pageSize=value;uiRemember('quality.detailPageSize',value);page=1;draw();},' IP/页');
+  size.setAttribute('aria-label','每页 IP 数量');jump.type='number';jump.min=1;jump.step=1;jump.value=1;jump.setAttribute('aria-label','跳转页码');
+  function go(){const n=Number(jump.value);page=Number.isFinite(n)?Math.max(1,Math.min(pages,Math.trunc(n))):page;draw();}
+  jump.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
+  const first=button('首页',()=>{page=1;draw();}),last=button('末页',()=>{page=pages;draw();}),goBtn=button('跳转',go);
+  controls.append(size,first,prev,next,last,el('label','前往','muted'),jump,goBtn);pager.append(pageLabel,controls);
+  const close=button('关闭',()=>d.close()),
+    copyAll=button('复制全部 IP',()=>copy(rows.map(x=>x.ip).join('\n'))),
+    copyRegion=button('复制所选地区 IP',()=>{const selected=rowsForRegion(selectedRegion);copy(selected.map(row=>row.ip).join('\n'));notice('已复制 '+selected.length+' 个 IP。');}),
+    copyDetail=button('复制全部明细',()=>copy(['IP\t地区码\t延迟\t平均速度',...rows.map(x=>[x.ip,x.region_code||'—',x.latency||'—',x.speed||'—'].join('\t'))].join('\n'))),
+    copyGrouped=button('按地区码分组复制',()=>{const groups=new Map();for(const row of rows){const code=row.region_code||'未填写地区码';if(!groups.has(code))groups.set(code,[]);groups.get(code).push(row.ip);}const ordered=[...groups.entries()].sort((a,b)=>a[0]==='未填写地区码'?1:b[0]==='未填写地区码'?-1:b[1].length-a[1].length||a[0].localeCompare(b[0]));copy(ordered.flatMap(([code,ips])=>[code+'（'+ips.length+'）',...ips,'']).join('\n'));}),
+    del=button('删除该国家数据',async()=>{if(!detail)return;const msg=`永久删除源文件中「${label}」的 ${detail.delete_count} 行数据？范围为该文件全部日期（不是仅当前周期），其他国家保留。此操作不直接修改 Cloudflare DNS，自动同步以后可能重新加入这些 IP。`;if(!(await uiConfirm(msg,{"title":"删除国家数据","confirmText":"永久删除","tone":"danger"})))return;del.disabled=true;error.hidden=true;try{const r=await qualityAction({source,action:'delete',country,version:detail.version,updated:detail.updated,confirm:true});d.close();notice('已删除 '+r.removed+' 行，统计已更新。');}catch(e){error.textContent=e.message;error.hidden=false;}finally{del.disabled=false;}},'danger');
+  copyAll.disabled=copyRegion.disabled=copyDetail.disabled=copyGrouped.disabled=del.disabled=true;
+  toolbar.append(search,regionSelect,copyAll,copyRegion,copyDetail,copyGrouped);foot.append(del,close);showDialog(d);
+  function rowsForRegion(code){return rows.filter(row=>code==='__unassigned__'?!row.region_code:row.region_code===code);}
+  function drawRegionSummary(){
+    regionSummary.replaceChildren();
+    const groups=detail?.region_counts||[],unassigned=detail?.unassigned_region_count||0;
+    if(!groups.length&&!unassigned){
+      const hint=detail?.region_supported===false?'当前 TXT 来源没有可映射的地区码列。':detail?.region_column?'已指定地区码列，但该国家没有地区码数据。':'尚未配置地区码列；如源表包含地区码，请在「表格字段设置」中指定。';
+      regionSummary.append(el('span',hint,'muted'));
+      return;
+    }
+    regionSummary.append(el('strong','地区码统计'));
+    for(const item of groups){
+      const chip=button(item.code+' · '+item.count+' 个',()=>{selectedRegion=item.code;regionSelect.value=selectedRegion;page=1;draw();const ips=rowsForRegion(item.code).map(row=>row.ip);copy(ips.join('\n'));notice('已复制 '+item.code+' 的 '+ips.length+' 个 IP。');},'secondary qualityRegionChip');
+      chip.title='筛选并复制 '+item.code+' 的 '+item.count+' 个 IP';regionSummary.append(chip);
+    }
+    if(unassigned){
+      const chip=button('未填写 · '+unassigned+' 个',()=>{selectedRegion='__unassigned__';regionSelect.value=selectedRegion;page=1;draw();const ips=rowsForRegion(selectedRegion).map(row=>row.ip);copy(ips.join('\n'));notice('已复制 '+ips.length+' 个未填写地区码的 IP。');},'secondary qualityRegionChip');
+      chip.title='筛选并复制未填写地区码的 IP';regionSummary.append(chip);
+    }
+    if(detail?.region_supported===false)regionSummary.append(el('span','当前 TXT 来源没有可映射的地区码列。','muted'));
+    else if(!detail?.region_column)regionSummary.append(el('span','地区码列尚未配置；请在「表格字段设置」中指定。','muted'));
+  }
+  function draw(){
+    const term=search.value.trim().toLowerCase();
+    const filtered=rows.filter(row=>{
+      const code=(row.region_code||'').toLowerCase();
+      const matchesText=!term||row.ip.toLowerCase().includes(term)||code.includes(term);
+      const matchesRegion=!selectedRegion||(selectedRegion==='__unassigned__'?!row.region_code:row.region_code===selectedRegion);
+      return matchesText&&matchesRegion;
+    });
+    pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.max(1,Math.min(page,pages));list.replaceChildren();
+    const table=el('table',undefined,'qualityDetailTable'),thead=el('thead'),head=el('tr');
+    for(const title of ['IP 地址','地区码','延迟','平均速度','操作'])head.append(el('th',title));
+    thead.append(head);const tb=el('tbody');
+    for(const row of filtered.slice((page-1)*pageSize,page*pageSize)){
+      const tr=el('tr');
+      tr.append(el('td',row.ip,'qualityIp'),el('td',row.region_code||'—'),el('td',row.latency||'—'),el('td',row.speed||'—'));
+      const td=el('td');td.append(button('复制 IP',()=>copy(row.ip)),button('复制整行',()=>copy([row.ip,row.region_code||'—',row.latency||'—',row.speed||'—'].join('\t'))));
+      td.classList.add('qualityCopyCell');tr.append(td);tb.append(tr);
+    }
+    table.append(thead,tb);list.append(table);if(!filtered.length)list.append(el('p','没有匹配的 IP','qualityEmpty'));
+    bindTableFit(table,pageSize);pageLabel.textContent=`${filtered.length} 个 IP · 第 ${page}/${pages} 页`;
+    first.disabled=prev.disabled=page<=1;last.disabled=next.disabled=page>=pages;jump.max=pages;jump.value=page;goBtn.disabled=jump.disabled=pages<=1;list.scrollTop=0;
+    copyRegion.disabled=!selectedRegion;
+  }
+  regionSelect.addEventListener('change',()=>{selectedRegion=regionSelect.value;page=1;draw();});
+  search.addEventListener('input',()=>{page=1;draw();});
+  try{
+    detail=await api('/api/quality-summary',{source,action:'detail',country});if(!d.open)return;
+    rows=detail.rows||[];
+    const groups=detail.region_counts||[];
+    status.textContent=`当前统计 ${rows.length} 个唯一 IP · 地区码 ${groups.length} 种 · 全文件可删除 ${detail.delete_count} 行 · ${fmt(detail.updated)}`;
+    regionSelect.replaceChildren();const all=el('option','全部地区码');all.value='';regionSelect.append(all);
+    for(const item of groups){const option=el('option',item.code+' · '+item.count+' 个');option.value=item.code;regionSelect.append(option);}
+    if((detail.unassigned_region_count||0)>0){const option=el('option','未填写地区码 · '+detail.unassigned_region_count+' 个');option.value='__unassigned__';regionSelect.append(option);}
+    regionSelect.disabled=groups.length===0&&!(detail.unassigned_region_count||0);
+    copyAll.disabled=copyDetail.disabled=copyGrouped.disabled=!rows.length;del.disabled=!detail.delete_count;
+    drawRegionSummary();draw();
+    if(deleteFocus){const warning=el('p','删除针对整个源文件中该国家的有效 IP 行，不限统计周期。请核对后点击底部删除。','qualityHint');body.prepend(warning);del.focus();}
+  }catch(e){status.textContent='无法读取明细';error.textContent=e.message;error.hidden=false;}
 }
 let dnsOverviewPreviewRequest=0;
 // Result dialogs are attached to body, independent of the current navigation page.

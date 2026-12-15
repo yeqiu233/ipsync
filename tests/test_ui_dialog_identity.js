@@ -226,7 +226,7 @@ assert.ok(css.includes('main{padding-bottom:4px!important}'));
 
 const qualityNoteStart=ui.indexOf('function qualityPagerNote()'),qualityNoteEnd=ui.indexOf('function renderQuality()',qualityNoteStart);
 const qualityNoteFns=new Function('el',ui.slice(qualityNoteStart,qualityNoteEnd)+'return {qualityPagerNote,qualityNoteOnly};')((tag,text,cls)=>({tag,text,cls,children:[],append(...nodes){this.children.push(...nodes);}}));
-const qualityNoteText='表格按日期统计，TXT 按全量统计。结果仅在手动读取或删除成功后更新。';
+const qualityNoteText='表格可按周期或全部数据统计，TXT 按全量统计。结果仅在手动读取或删除成功后更新。';
 assert.equal(qualityNoteFns.qualityPagerNote().children[1].text,qualityNoteText);
 assert.equal(qualityNoteFns.qualityNoteOnly().children[0].children[1].text,qualityNoteText);
 assert.ok(!updateHTML.includes(qualityNoteText));
