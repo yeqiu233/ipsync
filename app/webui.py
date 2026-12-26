@@ -1524,7 +1524,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.20'
+        server_version = 'SyncConsole/1.14.21'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1903,7 +1903,9 @@ def make_handler(console, username, password):
                     filename, kind = static[path]
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
                     page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https:; media-src 'self' https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
-                    self.send(200, (ROOT/'static'/filename).read_bytes(), kind+'; charset=utf-8', csp=page_csp)
+                    content = (ROOT/'static'/filename).read_bytes()
+                    if path == '/': content = update_manager.render_console_version(content)
+                    self.send(200, content, kind+'; charset=utf-8', csp=page_csp)
                 elif path == '/api/ui-layout': self.send(200, window_layouts.read())
                 elif path == '/api/ui-help': self.send(200, help_settings.read())
                 elif path == '/api/ui-preferences': self.send(200, display_preferences.read())

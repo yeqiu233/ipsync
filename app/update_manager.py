@@ -6,7 +6,13 @@ import re
 import tempfile
 import time
 
-VERSION = '1.14.20'
+VERSION = '1.14.21'
+
+
+def render_console_version(template):
+    # Keep the initial HTML and the update API on the running backend's version.
+    return template.replace('data-current-version>—'.encode('utf-8'),
+                            ('data-current-version>V' + VERSION).encode('utf-8'))
 
 
 def clean_release_notes(value):
