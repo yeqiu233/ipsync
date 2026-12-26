@@ -83,7 +83,7 @@ assert.ok(css.includes('.fmAddress .fmCopyPath{display:grid!important;opacity:1!
 assert.ok(ui.includes("grid.append(settings);if(checks)")&&!ui.includes("group('行为与保护',checks)"), 'runtime settings share one grid');
 const unified = fs.readFileSync('app/static/unified-sync.js','utf8');
 assert.ok(unified.includes("const save=button('完成',async()=>")&&unified.includes("notice('任务已保存');}finally{save.disabled=false;}},'primary');footer.append(save);"), 'unified task editor has only the completion action');
-assert.ok(chromeCode.includes("cancel.click()")&&chromeCode.includes("d.append(actions)"), 'read group cancellation and footer remain functional');
+assert.ok(chromeCode.includes("d.dispatchEvent(new Event('cancel'")&&chromeCode.includes("d.append(actions)")&&ui.includes("已创建的 DNS 记录会保留；确定放弃分组设置？"), 'read group title-bar close goes through the existing cancel guard');
 assert.ok(!css.includes('.taskRunSwitchGrid>:only-child{grid-column:1/-1}'), 'single switch must not span both columns');
 assert.ok(css.includes('>:is(.taskSettingTiles,.taskRunSwitchGrid)>*{grid-column:auto!important'), 'each runtime setting occupies exactly one grid cell');
 assert.ok(css.includes(':is(#help-category-appearance,#help-category-navigation) .systemPrefGrid{align-items:stretch;grid-auto-rows:1fr}'), 'appearance and navigation rows share equal heights');
@@ -339,7 +339,16 @@ async function autoSaveScopeRegression(){
  assert.ok(ui.includes("if(taskEditor&&!taskEditor.closing&&dirty)"));
  assert.ok(ui.includes('async function saveTaskOption(){if(!taskEditor)await ensureSaved();}'));
  assert.ok(ui.includes('cfg=JSON.parse(before)'),'cancel restores the task draft');
- assert.ok(ui.includes("button('取消',cancel)")&&ui.includes("button('完成',finish"));
+ assert.ok(ui.includes("button('×',cancel")&&ui.includes("button('完成',finish")&&ui.includes("foot.append(indicator,done)"));
  console.log('Page auto-save and modal deferral regression passed');
 }
 autoSaveScopeRegression().catch(e=>{console.error(e);process.exitCode=1;});
+
+// Duplicate dialog dismiss buttons are removed; real operation cancellation stays available.
+assert.ok(!/button\('取消',\(\)=>[\w.]+\.close\(\)/.test(ui+terminal+unified));
+assert.ok(!ui.includes("decisionCancel") && ui.includes("else x.focus()"), "the safe default focus is the title-bar close");
+assert.ok(ui.includes("act('取消','workspace_cancel')") && terminal.includes("button('取消',async()=>{await call('batch_cancel'"), "retain actual transfer and batch operation cancellation");
+assert.ok(ui.includes("button('取消',()=>{form.hidden=true;})"), "retain cancel of an inline form");
+assert.ok(server.includes("if(close)close.disabled=value") && !server.includes("cancelBtn"), "server close remains locked during saves and tests");
+const outsideEditor=fs.readFileSync('app/static/external-editor.js','utf8');
+assert.ok(outsideEditor.includes("head.append(h,close)") && outsideEditor.includes("actions.append(ok)") && outsideEditor.includes("close.focus()"));

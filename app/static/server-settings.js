@@ -56,7 +56,7 @@ async function serverEdit(existing,refresh){
   }
   function connectionKey(config){const {label,group,description,public_links,...identity}=config;return JSON.stringify(identity);}
   function status(text,kind=''){testStatus.textContent=text;testStatus.className='serverTestStatus '+(kind?'tag '+kind:'muted');}
-  function setBusy(value){busy=value;for(const field of fields)field.disabled=value;saveBtn.disabled=testBtn.disabled=cancelBtn.disabled=value;const close=d.querySelector('.dialogWindowClose');if(close)close.disabled=value;}
+  function setBusy(value){busy=value;for(const field of fields)field.disabled=value;saveBtn.disabled=testBtn.disabled=value;const close=d.querySelector('.dialogWindowClose');if(close)close.disabled=value;}
   function invalidate(){verified=null;status('配置已修改，可重新检测');error.hidden=true;}
   for(const field of fields)if(![name,group,description,publicCheck].includes(field)){field.addEventListener('input',invalidate);field.addEventListener('change',invalidate);}
   const args=existing?{id:existing.id}:{};
@@ -70,11 +70,10 @@ async function serverEdit(existing,refresh){
     const r=await serverApi('save',{...args,config,...(trusted?{trust_fingerprint:trusted}:{})});
     d.close();await refresh(r.id);if(verified&&verified.key===connectionKey(config)){serverResults.set(r.id,verified.sftp_ok===false?['SSH 成功 · SFTP 不可用','muted']:['连接成功','good']);renderServers();}notice('服务器配置已保存');
   }catch(e){error.textContent=e.message;error.hidden=false;}finally{setBusy(false);}},'primary');
-  const cancelBtn=button('取消',()=>{if(!busy)d.close();},'secondary');
   testArea.append(testBtn,testStatus);auth.append(testArea);
   function testLayout(){testArea.classList.toggle('serverWide',mode.value==='key'||protocol.value!=='sftp');}
   mode.addEventListener('change',testLayout);protocol.addEventListener('change',testLayout);testLayout();
-  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});footer.append(cancelBtn,saveBtn);
+  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});footer.append(saveBtn);
 }
 let serverGroups=[],serverSelection='',serverEntries=[],serverLoading=false,serverLoaded=false,serverSftp='',serverTestBusy=false;
 const serverResults=new Map(),serverSelected=new Set(),serverPage=uiPageState('server.connections');
