@@ -683,6 +683,66 @@ def check_command_table_fit(page):
     assert twenty["rows"]==18 and twenty["pagerSize"]=="20" and twenty["target"]<=first["target"],result
     print("Quick commands: 15-row fill, long command preview, last page and page-size change passed")
 
+def check_dialog_dismiss_actions(page):
+    """Use the real decision and task-editor code with only persistence mocked."""
+    source = (STATIC / "ui.js").read_text(encoding="utf-8")
+    decision = source[source.index("let activeDecision=null"):source.index("let noticeTimer=0")]
+    task_editor = source[source.index("let taskEditorOpening=false"):source.index("function attachTaskBody")]
+    outside = (STATIC / "external-editor.js").read_text(encoding="utf-8")
+    outside_decision = outside[outside.index("function decision("):outside.index("async function save()")]
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content="""
+      window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+      window.button=(text,fn,cls='secondary')=>{const b=el('button',text,cls);b.type='button';b.onclick=fn;return b;};
+      window.$=id=>document.getElementById(id);
+      window.taskEditor=null;window.cfg={tasks:[{name:'Original'}],dns_tasks:[]};window.writes=0;
+      window.ensureSaved=async()=>{if(taskEditor)writes++;};
+      window.render=window.renderTasks=window.renderDnsTasks=window.recalcDirty=window.saveIndicator=()=>{};
+      window.showDialog=d=>{document.body.append(d);d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();};
+      window.fail=e=>{throw e;};
+    """ + decision + task_editor + outside_decision)
+    for width in (1440, 390):
+        page.set_viewport_size({"width":width,"height":900})
+        page.evaluate("()=>{window.answer=uiConfirm('测试确认');}")
+        d=page.locator("dialog.decisionDialog")
+        assert d.locator(".decisionActions button").count()==1
+        assert d.get_by_role("button", name="取消", exact=True).count()==0
+        assert page.evaluate("document.activeElement.classList.contains('decisionClose')")
+        d.get_by_role("button",name="关闭确认框").click()
+        assert page.evaluate("answer") is False
+        page.evaluate("()=>{window.answer=uiConfirm('测试确认');}")
+        page.keyboard.press("Escape")
+        assert page.evaluate("answer") is False
+        page.evaluate("()=>{window.answer=uiConfirm('测试确认');}")
+        d.locator(".decisionOK").click()
+        assert page.evaluate("answer") is True
+        page.evaluate("()=>{window.answer=uiPrompt('名称','原值');}")
+        d.get_by_role("button",name="关闭确认框").click()
+        assert page.evaluate("answer") is None
+        page.evaluate("()=>openTaskEditor('sync',cfg.tasks[0])")
+        task=page.locator("dialog.taskSettingsDialog")
+        assert task.locator(".taskSettingsFooter button").count()==1
+        assert task.get_by_role("button",name="完成",exact=True).count()==1
+        page.evaluate("()=>{cfg.tasks[0].name='Changed'}")
+        task.get_by_role("button",name="关闭任务设置").click()
+        d.get_by_role("button",name="关闭确认框").click()
+        assert task.is_visible() and page.evaluate("cfg.tasks[0].name")=="Changed"
+        task.get_by_role("button",name="关闭任务设置").click()
+        d.get_by_role("button",name="放弃修改",exact=True).click()
+        task.wait_for(state="detached")
+        assert page.evaluate("cfg.tasks[0].name")=="Original"
+        page.evaluate("()=>openTaskEditor('sync',cfg.tasks[0])")
+        task.get_by_role("button",name="完成",exact=True).click()
+        task.wait_for(state="detached")
+        page.evaluate("()=>{window.answer=decision('测试外部编辑器关闭');}")
+        external=page.locator("dialog.editorDecision")
+        assert external.locator("div button").count()==1
+        external.get_by_role("button",name="关闭确认框").click()
+        assert page.evaluate("answer") is False
+    assert page.evaluate("writes")==2
+    print("Dialog footer: safe close, Escape, draft rollback, completion and external editor passed on desktop and mobile")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -732,6 +792,7 @@ def main():
         check_output_source_preview_rows(page)
         check_adaptive_table_rows(page)
         check_command_table_fit(page)
+        check_dialog_dismiss_actions(page)
         browser.close()
 
 if __name__=="__main__":

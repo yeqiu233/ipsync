@@ -274,7 +274,7 @@
   const submit=button('开始恢复',async()=>{const dest=path.i.value.trim(),ep=available[Number(target.i.value)];if(!dest){notice('请输入恢复目录');return;}
    if(!await uiConfirm('将备份恢复到 '+ep.label+' / '+dest+'。目标必须不存在，确认恢复？',{title:'确认一键恢复',confirmText:'开始恢复',tone:'warning'}))return;
    submit.disabled=true;try{const result=await call('restore_start',{...archiveArgs(j,run,f),copy_index:Number(copy.i.value),target:{service:ep.service,profile_id:ep.id,path:dest},strip_root:strip.checked,selection,auto_copy:auto.checked,confirm:true});d.close();await showRestores(result.restore.id);}finally{submit.disabled=false;}
-  },'primary');footer.append(button('取消',()=>d.close()),submit);
+  },'primary');footer.append(submit);
  }
  async function showRestores(focus){
   const {d,body,footer}=editorModal('备份恢复记录','恢复任务独占执行；关闭窗口不会中断恢复。',false,'unifiedDialog modernUnifiedDialog');
@@ -510,7 +510,7 @@
  on('unifiedTaskManage',()=>taskPanel($('unifiedActionsBar').hidden,true));
  on('unifiedAdd',()=>openEditor());
  on('unifiedRestores',()=>showRestores());
- on('unifiedParallel',async()=>{const current=await call('archive_parallel'),{d,body,footer}=editorModal('万物同源并行设置','三个模块共用，默认2个，同时最多4个；可能冲突的任务自动串行。');const limit=selectField('最大并行任务数',[['1','1（串行）'],['2','2'],['3','3'],['4','4']],String(current.limit));body.append(limit.w,el('p','压缩上传、单向同步及双向同步共用并行额度；当前仅允许不同源 VPS、路径无冲突的远程任务并行，含本地端点的任务继续串行。','muted'));footer.append(button('取消',()=>d.close()),button('保存',async()=>{await call('archive_parallel',{limit:Number(limit.i.value)});d.close();notice('并行设置已保存');},'primary'));});
+ on('unifiedParallel',async()=>{const current=await call('archive_parallel'),{d,body,footer}=editorModal('万物同源并行设置','三个模块共用，默认2个，同时最多4个；可能冲突的任务自动串行。');const limit=selectField('最大并行任务数',[['1','1（串行）'],['2','2'],['3','3'],['4','4']],String(current.limit));body.append(limit.w,el('p','压缩上传、单向同步及双向同步共用并行额度；当前仅允许不同源 VPS、路径无冲突的远程任务并行，含本地端点的任务继续串行。','muted'));footer.append(button('保存',async()=>{await call('archive_parallel',{limit:Number(limit.i.value)});d.close();notice('并行设置已保存');},'primary'));});
  async function unifiedBatch(action){
    const mode=tab;await refresh();const items=jobs.filter(j=>j.mode===mode).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||''}));
    const apply=async(operation,changes,groups)=>{await call('batch',{mode,operation,changes,groups});await refresh();notice(operation==='run'?'已加入执行队列':'任务设置已保存');};
