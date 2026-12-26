@@ -1,6 +1,8 @@
 import json
 import re
 import unittest
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +41,25 @@ class ReleaseVersionConsistencyTests(unittest.TestCase):
         versions = re.findall(r'(?:src|href)="/[^"]+\?v=(\d+\.\d+\.\d+)"', source)
         self.assertTrue(versions)
         self.assertTrue(all(v == manifest["version"] for v in versions))
+
+    def test_version_indicators_are_rendered_from_running_backend(self):
+        from app import update_manager
+
+        source = (ROOT / "app" / "static" / "index.html").read_bytes()
+        marker = 'data-current-version>—'.encode("utf-8")
+        self.assertEqual(source.count(marker), 2)
+        self.assertNotRegex(source.decode("utf-8"), r">V\d+\.\d+\.\d+<")
+        with patch.object(update_manager, "VERSION", "9.8.7"), TemporaryDirectory() as data:
+            rendered = update_manager.render_console_version(source).decode("utf-8")
+            current = update_manager.state(data)["current"]
+            self.assertIn(f'<span id="sidebarVersion" data-current-version>V{current}</span>', rendered)
+            self.assertIn(f'<strong id="updateCurrent" data-current-version>V{current}</strong>', rendered)
+            self.assertNotIn(marker.decode("utf-8"), rendered)
+        webui = (ROOT / "app" / "webui.py").read_text(encoding="utf-8")
+        self.assertIn("if path == '/': content = update_manager.render_console_version(content)", webui)
+        script = (ROOT / "app" / "static" / "system-update.js").read_text(encoding="utf-8")
+        self.assertIn("document.querySelectorAll('[data-current-version]')", script)
+        self.assertIn("version.textContent='V'+s.current", script)
 
     def test_host_updater_checks_the_same_server_version_contract(self):
         source = (ROOT / "updater" / "agent.py").read_text(encoding="utf-8")

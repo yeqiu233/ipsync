@@ -11,7 +11,7 @@ function showUpdateState(s){
   systemUpdate=s;const newer=['available','package_required'].includes(s.phase)&&s.latest!==s.current;$('sidebarUpdateDot').hidden=!newer;$('sidebarUpdate').title=newer?'发现新版本 V'+s.latest:'系统更新';
   const [label,tone,message]=updateDisplay(s);
   $('updateBadge').textContent=label;$('updateBadge').dataset.tone=tone;
-  $('updateCurrent').textContent='V'+s.current;
+  for(const version of document.querySelectorAll('[data-current-version]'))version.textContent='V'+s.current;
   $('updateLatest').textContent=s.latest?'V'+s.latest:'—';
   $('updateMessage').textContent=message;
   const notes=$('updateReleaseNotes'),list=$('updateReleaseList');list.replaceChildren();const lines=Array.isArray(s.release_notes)?s.release_notes.filter(x=>typeof x==='string'&&x.trim()).slice(0,3):[];for(const line of lines)list.append(el('li',line.slice(0,80)));notes.hidden=!lines.length;
