@@ -407,6 +407,7 @@ class Remote:
         self.verify(p)
         if self.sftp:
             with self.conn.open(self.absolute(p),'rb') as f:
+                if hasattr(f,'prefetch'):f.prefetch(max_concurrent_requests=32)
                 while chunk:=f.read(1024*1024):write(chunk)
         else:self.conn.retrbinary('RETR '+self.absolute(p),write,blocksize=1024*1024)
 
@@ -416,6 +417,7 @@ class Remote:
         a=self.absolute(p)
         if self.sftp:
             with self.conn.open(a,'wx') as f:
+                if hasattr(f,'set_pipelined'):f.set_pipelined(True)
                 while chunk:=stream.read(1024*1024):f.write(chunk)
         else:self.conn.storbinary('STOR '+a,stream,blocksize=1024*1024)
 

@@ -45,10 +45,11 @@ def timestamp(value):
     except (ValueError,TypeError,OverflowError):pass
     return None
 
-def manifest(archive,kind):
+def manifest(archive,kind,stop=lambda:False):
     rows={}
     members=archive if kind=='tar' else archive.infolist()
     for member in members:
+        if stop():fail('任务已暂停或取消')
         if len(rows)>=MAX_MEMBERS:fail('恢复文件数量超过100000项')
         if kind=='tar':
             if member.isdir() and member.name.rstrip('/') in ('.',''):continue
@@ -75,6 +76,7 @@ def manifest(archive,kind):
     if not rows:fail('压缩包没有可恢复的文件或目录')
     # Never write through a symbolic link or a non-directory archive member.
     for name,row in list(rows.items()):
+        if stop():fail('任务已暂停或取消')
         parts=name.split('/')
         for i in range(1,len(parts)):
             parent='/'.join(parts[:i]);existing=rows.get(parent)
@@ -91,6 +93,7 @@ def manifest(archive,kind):
 def write_verified(remote,path,reader,size,report):
     h=hashlib.sha256();count=0
     with remote.conn.open(remote.absolute(path),'wx') as out:
+        if hasattr(out,'set_pipelined'):out.set_pipelined(True)
         while chunk:=reader.read(backup.CHUNK):
             count+=len(chunk)
             if count>size:fail('恢复文件长度超出归档声明')
@@ -100,7 +103,8 @@ def write_verified(remote,path,reader,size,report):
     verify=hashlib.sha256();absolute=remote.absolute(path)
     if not stat.S_ISREG(remote.conn.lstat(absolute).st_mode):fail('恢复文件类型异常')
     with remote.conn.open(absolute,'rb') as actual:
-        while chunk:=actual.read(backup.CHUNK):verify.update(chunk);report(0)
+        if hasattr(actual,'prefetch'):actual.prefetch(file_size=size,max_concurrent_requests=32)
+        while chunk:=actual.read(backup.CHUNK):verify.update(chunk);report(len(chunk))
     if verify.hexdigest()!=h.hexdigest():fail('恢复文件 SHA-256 校验失败：'+path)
 
 def apply_metadata(remote,path,row):
@@ -110,17 +114,17 @@ def apply_metadata(remote,path,row):
     remote.conn.chmod(absolute,row['mode']&0o777)
 
 @contextlib.contextmanager
-def opened_manifest(spool,record):
+def opened_manifest(spool,record,stop=lambda:False):
     with ExitStack() as stack:
         spool.seek(0)
         if record.get('direct'):
             name=safe_name(record['path'].rsplit('/',1)[-1])
             rows={name:{'name':name,'type':'file','size':record['size'],'mode':0o644,'mtime':None,'member':None,'link':None}}
             kind='raw';archive=None
-        elif record['path'].lower().endswith('.tar.gz'):
-            kind='tar';archive=stack.enter_context(tarfile.open(fileobj=spool,mode='r:gz'));rows=manifest(archive,kind)
+        elif record['path'].lower().endswith(('.tar','.tar.gz','.tgz','.tar.bz2','.tbz2','.tar.xz','.txz')):
+            kind='tar';archive=stack.enter_context(tarfile.open(fileobj=spool,mode='r:' if record.get('_tar_uncompressed') else 'r:*'));rows=manifest(archive,kind,stop)
         elif record['path'].lower().endswith('.zip'):
-            kind='zip';archive=stack.enter_context(zipfile.ZipFile(spool,'r'));rows=manifest(archive,kind)
+            kind='zip';archive=stack.enter_context(zipfile.ZipFile(spool,'r'));rows=manifest(archive,kind,stop)
         else:fail('备份格式不支持恢复')
         yield kind,archive,rows
 
@@ -167,7 +171,7 @@ class LocalRestore:
         rc=libc.renameat2(-100,os.fsencode(source),-100,os.fsencode(dest),1)
         if rc:raise OSError(ctypes.get_errno(),'无覆盖目录发布失败')
 
-def restore_archive(remote,spool,record,destination,report,stop,strip_root=False,selection=None):
+def restore_archive(remote,spool,record,destination,report,stop,strip_root=False,selection=None,guard=lambda:None):
     parent=destination.rpartition('/')[0]
     remote.verify(parent,directory=True)
     if remote.occupied(destination):fail('恢复目录已存在，不允许覆盖，请指定新目录')
@@ -177,8 +181,8 @@ def restore_archive(remote,spool,record,destination,report,stop,strip_root=False
         if stop():fail('服务正在停止，恢复已中断')
     def progress(n):
         nonlocal done
-        check();done+=n;report('写入并校验恢复文件',done,total)
-    with opened_manifest(spool,record) as (kind,archive,rows):
+        check();done+=n;report('写入并校验恢复文件',done,2*total)
+    with opened_manifest(spool,record,stop) as (kind,archive,rows):
         if selection and strip_root:fail('指定文件恢复不能同时去掉顶层目录')
         rows=select_rows(rows,selection)
         if getattr(remote,'local',False):
@@ -203,12 +207,12 @@ def restore_archive(remote,spool,record,destination,report,stop,strip_root=False
             rows=flattened
         total=sum(row['size'] for row in rows.values() if row['type'] in ('file','hard'))
         if getattr(remote,'local',False) and shutil.disk_usage(remote.absolute(parent)).free<total+256*backup.CHUNK:fail('本地恢复空间不足')
-        report('归档路径检查完成',0,total)
+        report('归档路径检查完成',0,2*total)
         check()
         # Keep staging private; never overwrite the final destination.
         remote.conn.mkdir(remote.absolute(stage),0o700)
         try:
-            report('已建立暂存目录：'+stage,0,total)
+            report('已建立暂存目录：'+stage,0,2*total)
             dirs=sorted((r for r in rows.values() if r['type']=='dir'),key=lambda r:(r['name'].count('/'),r['name']))
             for row in dirs:
                 check();remote.conn.mkdir(remote.absolute(stage+'/'+row['name']),0o700)
@@ -230,10 +234,11 @@ def restore_archive(remote,spool,record,destination,report,stop,strip_root=False
                 remote.conn.symlink(row['link'],path)
                 if not stat.S_ISLNK(remote.conn.lstat(path).st_mode) or remote.conn.readlink(path)!=row['link']:
                     fail('符号链接恢复校验失败')
-            for row in reversed(dirs):apply_metadata(remote,stage+'/'+row['name'],row)
+            for row in reversed(dirs):
+                check();apply_metadata(remote,stage+'/'+row['name'],row)
             if root_meta:apply_metadata(remote,stage,root_meta)
-            check();report('发布恢复目录',done,total)
-            remote.rename_entry(stage,destination,directory=True)
+            check();report('发布恢复目录',done,2*total)
+            guard();remote.rename_entry(stage,destination,directory=True)
         except Exception as exc:
             # Leave only the uniquely named staging directory for inspection.
             # Never recursively delete a directory that may have been modified externally.
@@ -275,7 +280,7 @@ def verified_copy(manager,job,run,record,copy_index,report,auto=True):
         fail('没有可校验的备份副本：'+'；'.join(errors))
 
 def catalog(spool,record,with_hash=False,stop=lambda:False):
-    with opened_manifest(spool,record) as (kind,archive,rows):
+    with opened_manifest(spool,record,stop) as (kind,archive,rows):
         result={}
         for name,row in rows.items():
             if stop():fail('服务正在停止')

@@ -62,9 +62,9 @@ def marker_identity(console,ep):
     return fingerprint({k:v for k,v in cfg.items() if k not in ('label','group','description')})
 
 @contextlib.contextmanager
-def scope_lock(console,*endpoints):
+def scope_lock(console,*endpoints,stop=None):
     configs=[configuration(console,ep) for ep in endpoints]
-    with storage_locks.acquire(console,*[(ep['service'],cfg) for ep,cfg in zip(endpoints,configs)]):
+    with storage_locks.acquire(console,*[(ep['service'],cfg) for ep,cfg in zip(endpoints,configs)],stop=stop):
         if any(configuration(console,ep)!=cfg for ep,cfg in zip(endpoints,configs)):fail('存储配置已变化，请重新操作')
         yield
 
@@ -131,12 +131,159 @@ def verify_namespace(storage,p):
             except core.SyncError:continue
             if other==key:fail('目标存在跨平台同名冲突：'+e['path'])
 
+def read_progress(storage,p,write,report,stop,stage):
+    import unified_stream as stream
+    e=stream.entry(storage,p)
+    if not e or e['directory']:fail('源文件不存在或类型变化')
+    total=e.get('size');done=0
+    report(stage,0,total)
+    def add(chunk):
+        nonlocal done
+        write(chunk);done+=len(chunk);report(stage,done,total)
+    stream.stream(storage,p,add,stop)
+    report(stage,done,done)
+
+def file_hashes(storage,p,report,stop):
+    """One read for all algorithms. On SSH, hash remotely when Python is available."""
+    import unified_stream as stream
+    import archive_backup as backup
+    before=stream.entry(storage,p)
+    if not before or before['directory']:fail('请选择普通文件')
+    size=before.get('size')
+    if storage.kind=='server' and storage.remote.sftp and getattr(storage.remote,'ssh',None):
+        import shlex
+        remote=storage.remote;remote.verify(p)
+        script="""import sys,hashlib,json
+h=[hashlib.md5(),hashlib.sha1(),hashlib.sha256()]
+n=0
+last=0
+with open(sys.argv[1],'rb') as f:
+    while True:
+        b=f.read(1048576)
+        if not b:break
+        for x in h:x.update(b)
+        n+=len(b)
+        if n-last>=8388608:
+            print(n,flush=True)
+            last=n
+print(json.dumps([n,*[x.hexdigest() for x in h]]),flush=True)
+"""
+        pending=bytearray();result=None
+        def receive(chunk):
+            nonlocal result
+            pending.extend(chunk)
+            while b'\n' in pending:
+                line,_,remain=pending.partition(b'\n');pending[:]=remain
+                if line.strip().isdigit():
+                    n=int(line);report('服务器原地计算哈希',n,size)
+                else:result=json.loads(line)
+            if len(pending)>4096:fail('服务器哈希输出异常')
+        try:
+            report('服务器原地计算哈希',0,size)
+            backup.ssh_command(remote,'python3 -c '+shlex.quote(script)+' '+shlex.quote(remote.absolute(p)),receive,stage='服务器哈希',stop=stop)
+            if pending or not isinstance(result,list) or len(result)!=4 or result[0]!=size or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{'+str(n)+'}',v) for v,n in zip(result[1:],(32,40,64))):fail('服务器哈希输出异常')
+        except Exception:
+            if stop():fail('任务已暂停或取消')
+            # No Python/exec on some SFTP hosts; use bounded streaming instead.
+        else:
+            after=stream.entry(storage,p)
+            if not after or after['directory'] or stream.token(storage,before)!=stream.token(storage,after):fail('源文件在计算期间发生变化')
+            report('哈希计算完成',size,size)
+            return dict(zip(('md5','sha1','sha256'),result[1:]))
+    hashes={k:hashlib.new(k) for k in ('md5','sha1','sha256')}
+    def add(chunk):
+        for h in hashes.values():h.update(chunk)
+    read_progress(storage,p,add,report,stop,'读取并计算文件哈希')
+    return {k:h.hexdigest() for k,h in hashes.items()}
+
+@contextlib.contextmanager
+def prepared_archive(body,source,root,report,stop):
+    """Expand compressed TAR once. Reading to EOF validates the compressor trailer."""
+    import archive_backup as backup
+    import gzip,bz2,lzma
+    lower=source.lower()
+    opener=(gzip.GzipFile if lower.endswith(('.tar.gz','.tgz')) else
+            bz2.BZ2File if lower.endswith(('.tar.bz2','.tbz2')) else
+            lzma.LZMAFile if lower.endswith(('.tar.xz','.txz')) else None)
+    body.seek(0)
+    if not opener:
+        if not lower.endswith(('.tar','.zip')):fail('不支持此压缩格式')
+        yield body,{'path':source,'size':backup.size_of(body),'_tar_uncompressed':lower.endswith('.tar')}
+        return
+    with tempfile.TemporaryFile(dir=root) as tar:
+        checked=backup.CheckedSpool(tar,RESERVE,root);done=0
+        report('解码 TAR 压缩流',0,None)
+        reader=gzip.GzipFile(fileobj=body,mode='rb') if opener==gzip.GzipFile else opener(body,'rb')
+        with reader:
+            while True:
+                if stop():fail('任务已暂停或取消')
+                chunk=reader.read(CHUNK)
+                if not chunk:break
+                checked.write(chunk);done+=len(chunk);report('解码 TAR 压缩流',done,None)
+        yield tar,{'path':source+'.tar','size':backup.size_of(tar),'_tar_uncompressed':True}
+
+def extract_remote(storage,body,record,target,selection,root,report,stop,guard):
+    """Validate before remote publication; never buffer a whole archive in RAM."""
+    import archive_backup as backup
+    import archive_restore as restore
+    import storage_manager as sm
+    import unified_sync as u
+    import unified_stream as stream
+    import sync_safety
+    kind='zip' if record['path'].lower().endswith('.zip') else 'tar'
+    # Unlike native staging, remote directory publication is not atomic.
+    backup.verify_archive(body,kind,stop,report,tar_mode='r:')
+    with restore.opened_manifest(body,record,stop) as (kind,archive,all_rows):
+        if any(row['type'] not in ('file','dir') for row in all_rows.values()):fail('当前存储不支持恢复链接或特殊文件')
+        if len(all_rows)>sm.ARCHIVE_ITEMS:fail('解压超过2000项')
+        rows=restore.select_rows(all_rows,selection)
+        dirs={n for n,row in rows.items() if row['type']=='dir'}
+        files={n for n,row in rows.items() if row['type']=='file'}
+        sync_safety.validate_names([(files,dirs)])
+        for n in rows:
+            path(target+'/'+n)
+            if storage.kind=='github' and rows[n]['size']>backup.GITHUB_LIMIT:fail('GitHub 单文件最多100 MiB')
+        guard(target)
+        if stream.entry(storage,target):fail('目标已存在，禁止覆盖')
+        try:
+            if storage.kind!='github':
+                for n in ['',*sorted(dirs,key=lambda x:(x.count('/'),x))]:
+                    q=target+'/'+n if n else target
+                    report('创建解压目录',0,None);guard(q)
+                    sm.operate(storage,{'action':'mkdir','path':q,'confirm':True})
+            else:
+                for n in ['',*sorted(dirs)]:
+                    prefix=n+'/' if n else ''
+                    if not any(q.startswith(prefix) and q!=n for q in rows):
+                        q=target+'/'+prefix+'.gitkeep'
+                        report('创建空目录标记',0,None);guard(q);sm.create(storage,q,b'')
+            total=sum(rows[n]['size'] for n in files);done=0
+            for n,row in rows.items():
+                if n not in files:continue
+                q=target+'/'+n;guard(q)
+                if stream.entry(storage,q):fail('解压目标已存在：'+q)
+                with tempfile.TemporaryFile(dir=root) as temp:
+                    checked=backup.CheckedSpool(temp,RESERVE,root);h=hashlib.sha256();size=0
+                    reader=archive.extractfile(row['member']) if kind=='tar' else archive.open(row['member'])
+                    with reader:
+                        while True:
+                            if stop():fail('任务已暂停或取消')
+                            chunk=reader.read(CHUNK)
+                            if not chunk:break
+                            size+=len(chunk);checked.write(chunk);h.update(chunk);report('解压归档成员',done+size,total)
+                    if size!=row['size']:fail('归档成员长度不匹配')
+                    if stream.entry(storage,q):fail('解压目标已出现：'+q)
+                    backup.upload(storage,q,temp,h.hexdigest(),'timestamp',report,guard=lambda:guard(q),stop=stop)
+                done+=size;report('已解压并校验',done,total)
+        except Exception as exc:
+            fail(core.safe_error(exc)+'；原压缩包保留，目标可能有部分文件：'+target)
+
 class Workspace:
     def __init__(self,console):
         self.console=console;self.root=Path(console.data)/'workspace-private'
         self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
         if self.root.is_symlink():fail('工作区数据目录无效')
-        self.lock=threading.RLock();self.wake=threading.Event();self.active=None
+        self.lock=threading.RLock();self.wake=threading.Event();self.active=None;self.signals={}
         with self.db() as db:
             db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS markers(scope TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
             for ident,raw in db.execute("SELECT id,payload FROM tasks WHERE state IN ('running','pausing','cancelling')").fetchall():
@@ -179,6 +326,8 @@ class Workspace:
             j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True)
             if src==ep and (sp==p or p.startswith(sp+'/')):fail('不能复制到自身或子目录')
             if j['directory'] and ep['service'] not in ('local','server'):fail('后台目录复制目标暂支持本地及SFTP')
+        elif action=='hash':
+            pass
         elif action in ('compress','extract'):
             j['source_path']=path(obj.get('source_path',''))
             if p==j['source_path'] or p.startswith(j['source_path']+'/'):fail('目标与源路径重叠')
@@ -299,9 +448,11 @@ class Workspace:
                 if j['state'] not in ('error','paused','interrupted'):fail('当前任务无法重试')
                 # No blind replay of uncertain publications: user must inspect existing target.
                 if obj.get('confirm') is not True:fail('请确认重试')
-                j.update(state='queued',message='重新核对目标后执行',done=0,speed=0)
+                j.update(state='queued',message='重新执行',done=0,speed=0);j.pop('hashes',None)
+                if j['kind']!='upload':j['total']=0
             else:fail('未知队列操作')
             self.save(j,db);self.event(j,db)
+            if j['state'] in ('pausing','cancelling') and ident in self.signals:self.signals[ident].set()
         self.wake.set();return self.public(j)
     def guard(self,ep,storage):
         import unified_stream as stream
@@ -353,38 +504,56 @@ class Workspace:
         import archive_backup as backup
         import archive_restore as restore
         import unified_sync as u
-        ident=job['id'];last=0.;start=time.monotonic()
-        def stop():
-            if self.console.stop.is_set():return True
-            with self.lock,self.db() as db:return self.get(ident,db)['state'] in ('pausing','cancelling')
+        ident=job['id'];last=0.;start=time.monotonic();phase=None;previous=None
+        signal=threading.Event()
+        with self.lock,self.db() as db:
+            self.signals[ident]=signal
+            live=self.get(ident,db)
+            if live['state'] in ('pausing','cancelling'):signal.set()
+        def stop():return self.console.stop.is_set() or signal.is_set()
         def report(stage,done=0,total=None,*args):
-            nonlocal last
+            nonlocal last,start,phase,previous
             if stop():fail('任务已暂停或取消')
             now=time.monotonic()
-            if now-last<.4 and done!=total:return
-            last=now
+            # Item counters are text, not a new speed-measurement phase.
+            key=stage.split(' · ')[0]
+            changed=key!=phase
+            if changed or previous and (done or 0)<previous[0]:phase=key;start=now
+            # Persist at most ~3 updates/second, plus stage transitions and completion.
+            if not changed and now-last<.4 and not (total is not None and done==total and previous!=(done,total)):return
+            last=now;previous=(done or 0,total)
             with self.lock,self.db() as db:
-                live=self.get(ident,db);live.update(message=stage,done=done or 0,speed=round((done or 0)/max(.001,now-start)))
-                if total is not None:live['total']=total
+                live=self.get(ident,db)
+                if live['state'] in ('pausing','cancelling'):fail('任务已暂停或取消')
+                live.update(message=stage,done=done or 0,speed=round((done or 0)/max(.1,now-start)))
+                if live['kind']!='upload' or total is not None:live['total']=total
                 self.save(live,db)
         def write_checked(storage,p):
             if stop():fail('操作已暂停')
             if seal(self.console,job['scope'])!=job['seal'] or job.get('source') and seal(self.console,job['source'])!=job['source_seal']:fail('传输期间连接配置已变化，禁止继续发布')
             self.guard(job['scope'],storage);guarded_path(storage,p);verify_namespace(storage,p)
+            if stop():fail('任务已暂停或取消')
         try:
             endpoints=[job['scope']]+([job['source']] if job.get('source') else [])
-            with scope_lock(self.console,*endpoints),contextlib.ExitStack() as stack:
+            report('等待存储连接',0,None)
+            with scope_lock(self.console,*endpoints,stop=stop),contextlib.ExitStack() as stack:
                 dest=stack.enter_context(self.open(job['scope'],job['seal']))
-                p=job['path'];write_checked(dest,p)
-                if stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除；可在传输中心核对结果')
+                p=job['path']
+                report('检查存储和文件路径',0,None)
+                if job['kind']=='hash':
+                    self.guard(job['scope'],dest);guarded_path(dest,p)
+                else:write_checked(dest,p)
+                if job['kind']!='hash' and stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除；可在传输中心核对结果')
                 parent=p.rpartition('/')[0]
-                if parent and not (stream.entry(dest,parent) or {}).get('directory'):fail('目标父目录不存在')
-                if job['kind']=='upload':
+                if job['kind']!='hash' and parent and not (stream.entry(dest,parent) or {}).get('directory'):fail('目标父目录不存在')
+                if job['kind']=='hash':
+                    result=file_hashes(dest,p,report,stop)
+                elif job['kind']=='upload':
                     spool=self.spool(ident)
                     if spool.is_symlink() or spool.stat().st_size!=job['total']:fail('上传暂存文件异常')
                     with spool.open('rb') as body:
-                        if backup.digest_stream(body)!=job['digest']:fail('上传暂存哈希不一致')
-                        write_checked(dest,p);backup.upload(dest,p,body,job['digest'],'timestamp',report,resume_key=ident,guard=lambda:write_checked(dest,p))
+                        if backup.digest_stream(body,stop,report)!=job['digest']:fail('上传暂存哈希不一致')
+                        write_checked(dest,p);backup.upload(dest,p,body,job['digest'],'timestamp',report,resume_key=ident,guard=lambda:write_checked(dest,p),stop=stop)
                 elif job['kind']=='copy':
                     src=stack.enter_context(self.open(job['source'],job['source_seal']))
                     self.guard(job['source'],src);sp=guarded_path(src,job['source_path'])
@@ -447,19 +616,33 @@ class Workspace:
                         if job['kind']=='compress':
                             kind='tar' if dest.kind=='server' else 'zip'
                             if not p.lower().endswith('.tar.gz' if kind=='tar' else '.zip'):fail('当前存储压缩后缀不匹配')
-                            backup.make_archive(dest,[{'path':sp,'directory':job['directory']}],checked,report,{'parallel_compress':True})
-                            backup.verify_archive(body,kind,stop)
-                            h=backup.digest_stream(body);write_checked(dest,p);backup.upload(dest,p,body,h,'timestamp',report,guard=lambda:write_checked(dest,p))
+                            report('检查压缩源',0,None)
+                            e=stream.entry(dest,sp)
+                            if not e or bool(e['directory'])!=job['directory']:fail('源路径不存在或类型变化')
+                            options={'parallel_compress':True,'compression_level':1,'store_compressed':True,'_stop':stop,'_total':e.get('size') if not e['directory'] else None}
+                            backup.make_archive(dest,[{'path':sp,'directory':job['directory']}],checked,report,options)
+                            # Compressed TAR validation is faster on an uncompressed, disk-backed stream.
+                            if kind=='tar':
+                                with prepared_archive(body,p,self.root,report,stop) as (tar,_):
+                                    backup.verify_archive(tar,kind,stop,report,tar_mode='r:')
+                            else:backup.verify_archive(body,kind,stop,report)
+                            h=backup.digest_stream(body,stop,report);write_checked(dest,p)
+                            backup.upload(dest,p,body,h,'timestamp',report,guard=lambda:write_checked(dest,p),stop=stop)
                         else:
-                            if not native(dest):fail('流式解压暂支持本地及 SFTP')
-                            stream.stream(dest,sp,checked.write,stop)
-                            record={'path':sp,'size':backup.size_of(body)}
-                            kind='zip' if sp.lower().endswith('.zip') else 'tar'
-                            backup.verify_archive(body,kind,stop)
-                            write_checked(dest,p)
-                            remote=restore.LocalRestore(dest) if dest.kind=='local' else dest.remote
-                            restore.restore_archive(remote,body,record,p,report,stop,False,job['selection'])
-            state='success';message='传输完成并校验'
+                            read_progress(dest,sp,checked.write,report,stop,'读取压缩包')
+                            with prepared_archive(body,sp,self.root,report,stop) as (archive,record):
+                                kind='zip' if record['path'].lower().endswith('.zip') else 'tar'
+                                write_checked(dest,p)
+                                if native(dest):
+                                    # Full staged restore validates every member as it is read.
+                                    # Partial restore also verifies members not selected.
+                                    if job['selection']:backup.verify_archive(archive,kind,stop,report,tar_mode='r:')
+                                    remote=restore.LocalRestore(dest) if dest.kind=='local' else dest.remote
+                                    report('检查归档目录',0,None)
+                                    restore.restore_archive(remote,archive,record,p,report,stop,False,job['selection'],guard=lambda:write_checked(dest,p))
+                                else:
+                                    extract_remote(dest,archive,record,p,job['selection'],self.root,report,stop,lambda q:write_checked(dest,q))
+            state='success';message='哈希计算完成' if job['kind']=='hash' else '传输完成并校验'
         except Exception as exc:
             state='error';message=core.safe_error(exc)
         with self.lock,self.db() as db:
@@ -468,8 +651,12 @@ class Workspace:
                 if live['state']=='pausing':state='paused'
                 elif live['state']=='cancelling':state='cancelled'
                 elif self.console.stop.is_set():state='interrupted'
+            self.signals.pop(ident,None)
             live.update(state=state,message=message,ended=time.time(),speed=0)
-            if state=='success':live['done']=live['total']
+            if state=='success':
+                if job['kind']=='hash':live['hashes']=result
+                if live['total'] is None:live['total']=live['done']
+                live['done']=live['total']
             self.save(live,db);self.event(live,db)
             if live['kind']=='upload' and state in ('success','cancelled'):self.spool(ident).unlink(missing_ok=True)
     def reconcile(self,obj):
@@ -750,6 +937,8 @@ class Workspace:
         import archive_restore as restore
         action=obj['action']
         if action=='workspace_enqueue':return self.new(obj,obj.get('kind'))
+        if action=='workspace_task':
+            with self.db() as db:return self.public(self.get(obj.get('id'),db))
         if action=='workspace_upload_chunk':return self.append(obj)
         if action=='workspace_upload_resume':return self.resume_upload(obj)
         if action=='workspace_cleanup':return self.cleanup(obj)
@@ -794,11 +983,7 @@ class Workspace:
             p=guarded_path(storage,path(obj.get('path',''),True))
             if action=='workspace_search':return self.search(obj,ep,storage)
             if action=='workspace_hash':
-                p=path(p);hashes={k:hashlib.new(k) for k in ('md5','sha1','sha256')}
-                def add(chunk):
-                    for h in hashes.values():h.update(chunk)
-                stream.stream(storage,p,add,self.console.stop.is_set)
-                return {k:h.hexdigest() for k,h in hashes.items()}
+                return file_hashes(storage,path(p),lambda *args:None,self.console.stop.is_set)
             if action=='workspace_capacity':
                 if storage.kind=='local':
                     d=shutil.disk_usage(storage.locate(p));return {'total':d.total,'used':d.used,'free':d.free}
