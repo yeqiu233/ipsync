@@ -16,6 +16,124 @@ class WorkspaceTests(unittest.TestCase):
         self.console.stop.set();self.manager.worker.join(3)
         self.ep={'service':'local','profile_id':'unified-files'}
         self.storage=ws.adapter(self.console,self.ep)
+    def run_task(self,kind,**values):
+        self.console.stop.clear()
+        job=self.manager.handle({'action':'workspace_enqueue','kind':kind,**self.ep,'confirm':True,**values})
+        with self.manager.db() as db:
+            internal=self.manager.get(job['id'],db);internal['state']='running';self.manager.save(internal,db)
+        self.manager.run(internal)
+        return self.manager.handle({'action':'workspace_task','id':job['id']})
+
+    def test_hash_job_is_read_only_and_returns_all_digests(self):
+        import hashlib
+        raw=b'abc'*1000000
+        self.storage.locate('source.bin').write_bytes(raw)
+        task=self.run_task('hash',path='source.bin')
+        self.assertEqual(task['state'],'success',task)
+        self.assertEqual(task['hashes'],{k:hashlib.new(k,raw).hexdigest() for k in ('md5','sha1','sha256')})
+        self.assertEqual(task['done'],len(raw));self.assertEqual(task['total'],len(raw))
+        self.assertEqual(self.storage.locate('source.bin').read_bytes(),raw)
+        self.assertEqual(self.manager.handle({'action':'workspace_tasks'})['tasks'][0]['hashes'],task['hashes'])
+
+    def test_fast_compress_and_queued_extract(self):
+        import zipfile
+        raw=b'%PDF-'+b'a'*2000000
+        self.storage.locate('source.pdf').write_bytes(raw)
+        task=self.run_task('compress',path='source.zip',source_path='source.pdf')
+        self.assertEqual(task['state'],'success',task)
+        with zipfile.ZipFile(self.storage.locate('source.zip')) as archive:
+            self.assertEqual(archive.getinfo('source.pdf').compress_type,zipfile.ZIP_STORED)
+            self.assertEqual(archive.read('source.pdf'),raw)
+        task=self.run_task('extract',path='out',source_path='source.zip')
+        self.assertEqual(task['state'],'success',task)
+        self.assertEqual(self.storage.locate('out/source.pdf').read_bytes(),raw)
+        task=self.run_task('extract',path='out',source_path='source.zip')
+        self.assertEqual(task['state'],'error')
+        self.assertEqual(self.storage.locate('out/source.pdf').read_bytes(),raw)
+
+    def test_queued_tar_variants(self):
+        import io,tarfile
+        raw=b'Hello archive'*1000
+        for i,(suffix,mode) in enumerate((('.tar','w'),('.tgz','w:gz'),('.tbz2','w:bz2'),('.txz','w:xz'))):
+            source='source'+suffix
+            with tarfile.open(self.storage.locate(source),mode) as a:
+                item=tarfile.TarInfo('data.txt');item.size=len(raw);a.addfile(item,io.BytesIO(raw))
+            out='out'+str(i)
+            task=self.run_task('extract',path=out,source_path=source)
+            self.assertEqual(task['state'],'success',task)
+            self.assertEqual(self.storage.locate(out+'/data.txt').read_bytes(),raw)
+
+    def test_cancel_before_archive_verification_publishes_nothing(self):
+        import archive_backup as backup
+        from unittest.mock import patch
+        self.storage.locate('src.txt').write_bytes(b'x'*ws.CHUNK*3)
+        original=backup.verify_archive
+        def cancel(body,kind,stop,report,*args,**kwargs):
+            task=self.manager.handle({'action':'workspace_tasks'})['tasks'][0]
+            self.manager.command({'action':'workspace_cancel','id':task['id']})
+            self.assertTrue(stop())
+            return original(body,kind,stop,report,*args,**kwargs)
+        with patch.object(backup,'verify_archive',side_effect=cancel):
+            result=self.run_task('compress',path='dest.zip',source_path='src.txt')
+        self.assertEqual(result['state'],'cancelled',result)
+        self.assertFalse(self.storage.locate('dest.zip').exists())
+        self.assertTrue(self.storage.locate('src.txt').exists())
+
+    def test_cancel_hash_during_stream_and_waiting_lock(self):
+        import unified_stream as stream
+        from unittest.mock import patch
+        import storage_locks,time
+        self.storage.locate('large.bin').write_bytes(b'12345')
+        self.console.stop.clear()
+        job=self.manager.new({**self.ep,'path':'large.bin','confirm':True},'hash')
+        with self.manager.db() as db:
+            internal=self.manager.get(job['id'],db);internal['state']='running';self.manager.save(internal,db)
+        started=threading.Event()
+        def read(storage,p,write,stop):
+            write(b'1');started.set()
+            deadline=time.monotonic()+2
+            while not stop() and time.monotonic()<deadline:time.sleep(.01)
+            self.assertTrue(stop())
+            ws.fail('任务已暂停或取消')
+        with patch.object(stream,'stream',side_effect=read):
+            worker=threading.Thread(target=self.manager.run,args=(internal,));worker.start()
+            self.assertTrue(started.wait(2))
+            self.manager.command({'action':'workspace_cancel','id':job['id']})
+            worker.join(1);self.assertFalse(worker.is_alive())
+        self.assertEqual(self.manager.handle({'action':'workspace_task','id':job['id']})['state'],'cancelled')
+        # A task waiting for another storage operation must also be cancellable.
+        self.console.file_write_lock=storage_locks.StorageLocks()
+        job=self.manager.new({**self.ep,'path':'large.bin','confirm':True},'hash')
+        with self.manager.db() as db:
+            internal=self.manager.get(job['id'],db);internal['state']='running';self.manager.save(internal,db)
+        with self.console.file_write_lock:
+            worker=threading.Thread(target=self.manager.run,args=(internal,));worker.start()
+            self.manager.command({'action':'workspace_cancel','id':job['id']})
+            worker.join(1);self.assertFalse(worker.is_alive())
+        self.assertEqual(self.manager.handle({'action':'workspace_task','id':job['id']})['state'],'cancelled')
+
+    def test_remote_extract_validates_before_writes_and_streams_files(self):
+        import io,zipfile,hashlib
+        import storage_manager as sm,archive_backup as backup,unified_stream as stream
+        from unittest.mock import patch
+        remote=SimpleNamespace(kind='webdav')
+        raw=io.BytesIO()
+        with zipfile.ZipFile(raw,'w') as z:
+            z.writestr('nested/a.txt',b'hello');z.writestr('nested/b.txt',b'world')
+        dirs=[];files={};progress=[]
+        def mkdir(storage,obj):dirs.append(obj['path'])
+        def upload(storage,p,body,digest,policy,report,**kwargs):
+            kwargs['guard']();body.seek(0);files[p]=body.read()
+            self.assertEqual(digest,hashlib.sha256(files[p]).hexdigest());self.assertFalse(kwargs['stop']())
+        with patch.object(sm,'operate',side_effect=mkdir),patch.object(backup,'upload',side_effect=upload),patch.object(stream,'entry',return_value=None):
+            ws.extract_remote(remote,raw,{'path':'archive.zip'},'out',[],self.manager.root,lambda *x:progress.append(x),lambda:False,lambda p:None)
+            self.assertEqual(dirs,['out','out/nested'])
+            self.assertEqual(files,{'out/nested/a.txt':b'hello','out/nested/b.txt':b'world'})
+            self.assertTrue(any(x[0]=='校验归档内容' for x in progress))
+            invalid=io.BytesIO()
+            with zipfile.ZipFile(invalid,'w') as z:z.writestr('../oops',b'bad')
+            with self.assertRaises(Exception):ws.extract_remote(remote,invalid,{'path':'bad.zip'},'bad',[],self.manager.root,lambda *x:None,lambda:False,lambda p:None)
+            self.assertEqual(dirs,['out','out/nested'])
     def test_paging_and_result_reconcile(self):
         import hashlib
         for name in ('a','b','c'):

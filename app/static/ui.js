@@ -3261,6 +3261,34 @@ new ResizeObserver(()=>{for(const w of fmWindows.values())fmClamp(w);}).observe(
 let fmClipboard=null;
 const fmStorageCall=(action,scope={},extra={})=>api('/api/storage/files',{action,...scope,...extra});
 
+const fmTaskStates={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};
+const fmTaskKinds={upload:'上传',copy:'复制',compress:'压缩',extract:'解压',hash:'文件哈希'};
+function fmTaskProgress(x){
+ const wrap=el('div'),done=x.state==='receiving'?x.received:x.done,total=x.total,active=['receiving','running','pausing','cancelling'].includes(x.state),known=Number.isFinite(total)&&total>0;
+ const parts=[fmTaskKinds[x.kind]||x.kind];if(known)parts.push(fmFormatSize(done||0)+' / '+fmFormatSize(total)+' · '+Math.min(100,Math.floor(100*(done||0)/total))+'%');else if(done>0)parts.push(fmFormatSize(done));else if(active)parts.push('等待统计进度');
+ if(x.speed>0&&active)parts.push(fmFormatSize(x.speed)+'/s');
+ wrap.append(el('small',parts.join(' · '),'muted'));
+ if(active){const bar=el('progress');bar.max=known?total:1;if(known)bar.value=Math.min(total,done||0);bar.style.width='100%';bar.setAttribute('aria-label','当前处理阶段进度');wrap.append(bar);}
+ return wrap;
+}
+function fmHashResult(body,hashes){
+ for(const k of ['md5','sha1','sha256']){if(!hashes?.[k])continue;const row=el('div',undefined,'fmShareRow'),info=el('div'),value=el('small',hashes[k]);value.style.overflowWrap='anywhere';info.append(el('strong',k.toUpperCase()),value);row.append(info,button('复制',()=>copy(hashes[k])));body.append(row);}
+}
+async function fmHashDialog(job){
+ const {d,body,footer}=editorModal('文件哈希',job.path);footer.hidden=true;
+ let busy=false,terminal=false;
+ const status=el('p','等待计算…','muted'),detail=el('div'),results=el('div'),cancel=button('取消计算',async()=>{cancel.disabled=true;try{const x=await fmStorageCall('workspace_cancel',{}, {id:job.id});render(x);}catch(e){cancel.disabled=false;throw e;}});
+ body.append(status,detail,results,cancel);
+ function render(x){
+  status.textContent=(fmTaskStates[x.state]||x.state)+' · '+(x.message||'');
+  detail.replaceChildren(fmTaskProgress(x));results.replaceChildren();
+  if(x.state==='success')fmHashResult(results,x.hashes);
+  cancel.hidden=!['queued','running'].includes(x.state);
+  cancel.disabled=false;terminal=['success','cancelled','paused','error','interrupted'].includes(x.state);
+ }
+ async function poll(){if(!d.open||busy||terminal)return;busy=true;try{const x=await fmStorageCall('workspace_task',{}, {id:job.id});if(d.open)render(x);}catch(e){if(d.open)status.textContent='读取任务状态失败，正在重试：'+e.message;}finally{busy=false;}}
+ render(job);const timer=setInterval(poll,750);d.addEventListener('close',()=>clearInterval(timer),{once:true});await poll();
+}
 async function fmTransferCenter(){
  const {d,body,footer}=editorModal('全局传输中心','服务端独立执行；关闭窗口不影响已入队任务。中断或目标已存在时须人工核对。',false,'archiveHistoryDialog');
  let busy=false,page=1;
@@ -3268,10 +3296,11 @@ async function fmTransferCenter(){
  for(const [v,n] of [['','全部任务'],...Object.entries(labels)]){const o=el('option',n);o.value=v;filter.append(o);}
  const count=el('span','','muted'),prev=button('上一页',()=>{page--;return draw();}),next=button('下一页',()=>{page++;return draw();});filter.onchange=()=>{page=1;draw().catch(fail);};
  async function draw(){if(busy||!d.open)return;busy=true;try{const r=await fmStorageCall('workspace_tasks',{}, {page,page_size:30,state:filter.value});if(!d.open)return;page=r.page;count.textContent='第 '+page+' 页 / 共 '+r.total+' 条';prev.disabled=page<=1;next.disabled=page*r.page_size>=r.total;body.replaceChildren(el('p',Object.entries(r.stats).map(([k,v])=>(labels[k]||k)+' '+v).join(' · ')||'暂无任务','muted'));
- for(const x of r.tasks){const row=el('div',undefined,'fmShareRow'),info=el('div'),actions=el('div',undefined,'fmRowActions'),labels={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};info.append(el('strong',x.path),el('small',labels[x.state]+' · '+x.message,'muted'),el('small',x.kind+' · '+(x.state==='receiving'?x.received:x.done)+' / '+x.total+' B · '+Math.round((x.speed||0)/1024)+' KiB/s','muted'));
- const act=(label,action)=>button(label,async()=>{if(action==='workspace_retry'&&!await uiConfirm('请先确认目标路径不存在。重新执行不会覆盖既有文件。',{title:'重试任务',confirmText:'重试'}))return;await fmStorageCall(action,{}, {id:x.id,confirm:true});await draw();});
+ for(const x of r.tasks){const row=el('div',undefined,'fmShareRow'),info=el('div'),actions=el('div',undefined,'fmRowActions'),labels={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};info.append(el('strong',x.path),el('small',labels[x.state]+' · '+x.message,'muted'),fmTaskProgress(x));
+ const act=(label,action)=>button(label,async()=>{if(action==='workspace_retry'&&x.kind!=='hash'&&!await uiConfirm('请先确认目标路径不存在。重新执行不会覆盖既有文件。',{title:'重试任务',confirmText:'重试'}))return;await fmStorageCall(action,{}, {id:x.id,confirm:true});await draw();});
  if(['running','queued'].includes(x.state))actions.append(act('暂停','workspace_pause'));
- if(['paused','error','interrupted'].includes(x.state)){actions.append(act('继续/重试','workspace_retry'),button('核对结果',async()=>{if(!await uiConfirm('仅验证现有目标内容，不覆盖文件。确认核对？'))return;await fmStorageCall('workspace_reconcile',{}, {id:x.id,confirm:true});await draw();}));}
+ if(['paused','error','interrupted'].includes(x.state)){actions.append(act('继续/重试','workspace_retry'));if(x.kind!=='hash')actions.append(button('核对结果',async()=>{if(!await uiConfirm('仅验证现有目标内容，不覆盖文件。确认核对？'))return;await fmStorageCall('workspace_reconcile',{}, {id:x.id,confirm:true});await draw();}));}
+ if(x.kind==='hash')actions.append(button(x.state==='success'?'查看哈希':'查看详情',()=>fmHashDialog(x)));
  if(x.state==='receiving')actions.append(button('选择原文件续传',()=>fmResumePicker(x,draw)));
  if(['queued','running','paused','error','interrupted','receiving'].includes(x.state))actions.append(act('取消','workspace_cancel'));
  row.append(info,actions);body.append(row);}
@@ -3583,15 +3612,17 @@ async function fmProperties(item){
 }
 async function fmBrowseArchive(item){
  const scope={...fmState.scope},{d,body,footer}=editorModal('压缩包内容',item.path,false,'archiveHistoryDialog'),r=await fmCall('workspace_catalog',scope,{path:item.path}),selected=new Set();
- body.append(el('p','共 '+r.total+' 项，最多显示前1000项。','muted'));const restore=button('解压选中对象',async()=>{const target=await uiPrompt('解压到同目录的新文件夹',item.name.replace(/(\.zip|\.tar\.gz)$/i,'')+'-restore',{title:'选择解压目录',confirmText:'继续'});if(!target)return;if(/[\\/]/.test(target))throw Error('请输入目录名称');await fmCall('workspace_enqueue',scope,{kind:'extract',path:fmJoin(fmParent(item.path),target),source_path:item.path,selection:[...selected],confirm:true});d.close();notice('已加入传输中心');},'primary');restore.disabled=true;
- for(const x of r.items){const label=el('label',undefined,'check'),c=el('input');c.type='checkbox';c.onchange=()=>{if(c.checked)selected.add(x.name);else selected.delete(x.name);restore.disabled=!selected.size||!(scope.service==='local'||scope.service==='server'&&fmState.connections?.server?.find(y=>y.id===scope.profile_id)?.protocol==='sftp');};label.append(c,el('span',x.name+' · '+x.type+' · '+fmFormatSize(x.size)));body.append(label);}footer.append(restore,button('关闭',()=>d.close()));
+ body.append(el('p','共 '+r.total+' 项，最多显示前1000项。','muted'));const restore=button('解压选中对象',async()=>{const target=await uiPrompt('解压到同目录的新文件夹',item.name.replace(/(\.zip|\.tar\.gz|\.tgz|\.tar\.bz2|\.tbz2|\.tar\.xz|\.txz|\.tar)$/i,'')+'-restore',{title:'选择解压目录',confirmText:'继续'});if(!target)return;if(/[\\/]/.test(target))throw Error('请输入目录名称');await fmCall('workspace_enqueue',scope,{kind:'extract',path:fmJoin(fmParent(item.path),target),source_path:item.path,selection:[...selected],confirm:true});d.close();notice('已加入传输中心');},'primary');restore.disabled=true;
+ for(const x of r.items){const label=el('label',undefined,'check'),c=el('input');c.type='checkbox';c.onchange=()=>{if(c.checked)selected.add(x.name);else selected.delete(x.name);restore.disabled=!selected.size;};label.append(c,el('span',x.name+' · '+x.type+' · '+fmFormatSize(x.size)));body.append(label);}footer.append(restore,button('关闭',()=>d.close()));
 }
 async function fmArchive(item,extract){
     const suffix=/(\.tar\.gz|\.tar\.bz2|\.tar\.xz|\.tgz|\.tbz2|\.txz|\.tar|\.zip)$/i;
-    const name=await uiPrompt(extract?'解压到新文件夹':'压缩文件名称',extract?item.name.replace(suffix,''):item.name+(fmState.scope.service==='server'?'.tar.gz':'.zip'),{title:extract?'解压文件':'压缩为 ZIP',confirmText:extract?'解压':'压缩'});
+    const name=await uiPrompt(extract?'解压到新文件夹':'压缩文件名称',extract?item.name.replace(suffix,''):item.name+(fmState.scope.service==='server'?'.tar.gz':'.zip'),{title:extract?'解压文件':(fmState.scope.service==='server'?'压缩为 TAR.GZ':'压缩为 ZIP'),confirmText:extract?'解压':'压缩'});
     if(name===null)return;const n=name.trim();if(!n||n==='.'||n==='..'||/[\\/\x00-\x1f\x7f]/.test(n))throw Error('请输入有效名称');
     const parent=item.path.split('/').slice(0,-1).join('/'),target=(parent?parent+'/':'')+n,scope={...fmState.scope};
-    await fmWorking(async()=>{fmState.last='';fmMessage(extract?'正在解压…':'正在压缩…');if(extract&&(!/\.(zip|tar\.gz)$/i.test(item.name)||scope.service!=='local'&&!(scope.service==='server'&&fmState.connections?.server?.find(c=>c.id===scope.profile_id)?.protocol==='sftp'))){const r=await fmCall('extract',scope,{path:item.path,target,confirm:true});await fmLoad(fmState.folder);notice('解压完成 · '+r.files+' 个文件');return;}await fmCall('workspace_enqueue',scope,{kind:extract?'extract':'compress',path:target,source_path:item.path,directory:!!item.directory,confirm:true});notice('已加入传输中心');});
+    await fmCall('workspace_enqueue',scope,{kind:extract?'extract':'compress',path:target,source_path:item.path,directory:!!item.directory,confirm:true});
+    notice((extract?'解压':'压缩')+'任务已加入传输中心');
+
 }
 async function fmBatchPermissions(items){
  if(!ssh?.batchPermissions||!items.length||items.length>200)throw Error('请选择1至200个文件或目录');
@@ -3635,7 +3666,7 @@ function sshMenu(x,y,item){
   add('打开',onItem(()=>item.directory?fmNavigate(item.path):fmState.scope.service!=='local'&&fmMediaKind(item.name)?fmMediaPreview(item,{...fmState.scope}):fmOpenEditor(item)));
   if(!item.directory&&fmImageSupported(item.name))add('图片预览',onItem(()=>fmImagePreview(item,{...fmState.scope},fmVisible())));
   if(!item.directory&&(fmState.scope.service!=='local'||fmImageSupported(item.name)))add('打开方式',onItem(()=>fmOpenWith(item)));
-  if(!item.directory)add('计算文件哈希',onItem(async()=>{const r=await fmCall('workspace_hash',fmState.scope,{path:item.path});const {d,body,footer}=editorModal('文件哈希',item.name);for(const [k,v] of Object.entries(r)){body.append(el('p',k.toUpperCase()+': '+v),button('复制 '+k,()=>copy(v)));}footer.append(button('关闭',()=>d.close()));}));
+  if(!item.directory)add('计算文件哈希',onItem(async()=>{const task=await fmCall('workspace_enqueue',{...fmState.scope},{kind:'hash',path:item.path,confirm:true});await fmHashDialog(task);}));
   if(fmState.scope.service!=='local'&&chosen.some(e=>!e.directory&&fmMediaKind(e.name)==='audio'))add('加入播放队列',fmAddSelectedAudio);
   if(ssh&&item.directory)add('在终端打开目录',onItem(()=>ssh.cd(item.path)));
   add('下载',onItem(()=>fmDownload(item)));
@@ -3649,7 +3680,7 @@ function sshMenu(x,y,item){
   add('重命名',onItem(()=>fmTransfer('rename')));
   divider();
   add('压缩',onItem(()=>fmArchive(item,false)));
-  if(!item.directory&&/\.(zip|tar\.gz)$/i.test(item.name))add('浏览归档内容',onItem(()=>fmBrowseArchive(item)));
+  if(!item.directory&&/\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i.test(item.name))add('浏览归档内容',onItem(()=>fmBrowseArchive(item)));
   if(chosen.length===2&&chosen.every(x=>x.directory))add('比较两个目录',async()=>{const r=await fmCall('workspace_compare',fmState.scope,{path:chosen[0].path,other:{...fmState.scope,path:chosen[1].path},directory:true}),{d,body,footer}=editorModal('目录内容对比',r.equal?'目录一致':'差异 '+r.total+' 项（最多展示1000项）');for(const x of r.items)body.append(el('p',x.path+' · '+({'left-only':'仅左侧','right-only':'仅右侧','different':'不同'}[x.state])));footer.append(button('关闭',()=>d.close()));});
   if(chosen.length===2&&chosen.every(x=>!x.directory))add('比较所选文件哈希',async()=>{const r=await fmCall('workspace_compare',fmState.scope,{path:chosen[0].path,other:{...fmState.scope,path:chosen[1].path}});notice(r.equal?'两个文件内容一致':'文件内容不同');});
   if(chosen.length>1&&(fmState.scope.service==='local'||fmState.scope.service==='server'&&fmState.connections?.server?.find(c=>c.id===fmState.scope.profile_id)?.protocol==='sftp'))add('批量重命名（添加前缀）',async()=>{const prefix=await uiPrompt('为所选项目添加前缀','',{title:'批量重命名',confirmText:'下一步'});if(!prefix)return;const items=chosen.map(x=>({path:x.path,target:fmJoin(fmParent(x.path),prefix+x.name)}));if(!await uiConfirm(items.map(x=>x.path+' → '+x.target).join('\n'),{title:'确认批量重命名',confirmText:'重命名'}))return;await fmWorking(async()=>{await fmCall('workspace_rename_batch',fmState.scope,{items,confirm:true});await fmLoad(fmState.folder);});});

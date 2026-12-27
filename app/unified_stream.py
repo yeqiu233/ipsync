@@ -96,6 +96,7 @@ def stream(storage,p,write,stop):
         n+=len(data);write(data)
     if storage.kind=='server' and storage.remote.sftp:
         with storage.remote.conn.open(storage.remote.absolute(p),'rb') as f:
+            if hasattr(f,'prefetch'):f.prefetch(file_size=before.get('size'),max_concurrent_requests=32)
             while chunk:=f.read(CHUNK):add(chunk)
     else:backup.stream_source(storage,p,add)
     after=entry(storage,p)

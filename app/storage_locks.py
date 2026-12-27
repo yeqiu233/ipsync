@@ -29,14 +29,18 @@ class StorageLocks:
             if not self.depth:self.exclusive=None;self.cv.notify_all()
 
     @contextlib.contextmanager
-    def scoped(self,keys):
+    def scoped(self,keys,stop=None):
         keys=set(keys);ident=threading.get_ident()
         with self.cv:
             inherited=self.exclusive==ident
             if not inherited:
                 owned={k for k,v in self.held.items() if v[0]==ident}
                 if owned and not keys<=owned:raise RuntimeError('nested scope expansion not allowed')
-                self.cv.wait_for(lambda:self.exclusive is None and (not self.waiting or bool(owned)) and all(k not in self.held or self.held[k][0]==ident for k in keys))
+                ready=lambda:self.exclusive is None and (not self.waiting or bool(owned)) and all(k not in self.held or self.held[k][0]==ident for k in keys)
+                while not ready():
+                    if stop and stop():raise RuntimeError('任务已暂停或取消')
+                    self.cv.wait(.1 if stop else None)
+                if stop and stop():raise RuntimeError('任务已暂停或取消')
                 for k in keys:self.held[k]=(ident,self.held.get(k,(ident,0))[1]+1)
         try:yield
         finally:
@@ -55,7 +59,7 @@ def keys(service,cfg):
     # Conservative shared keys across local roots, WebDAV roots and GitHub repos.
     return (service,)
 
-def acquire(console,*bindings):
+def acquire(console,*bindings,stop=None):
     lock=console.file_write_lock
     if not hasattr(lock,'scoped'):return lock
-    return lock.scoped(k for service,cfg in bindings for k in keys(service,cfg))
+    return lock.scoped((k for service,cfg in bindings for k in keys(service,cfg)),stop=stop)

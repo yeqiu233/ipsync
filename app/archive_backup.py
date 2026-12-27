@@ -29,10 +29,17 @@ GITHUB_LIMIT = 100 * 1024 * 1024
 def fail(message):
     raise core.SyncError(message)
 
-def digest_stream(stream):
+def digest_stream(stream,stop=lambda:False,report=None):
     stream.seek(0)
     h=hashlib.sha256()
-    while chunk:=stream.read(CHUNK): h.update(chunk)
+    total=size_of(stream) if report else None
+    done=0
+    while True:
+        if stop():fail('任务已暂停或取消')
+        chunk=stream.read(CHUNK)
+        if not chunk:break
+        h.update(chunk);done+=len(chunk)
+        if report:report('计算归档校验值',done,total)
     stream.seek(0)
     return h.hexdigest()
 
@@ -83,17 +90,20 @@ def native_tar(storage,items,out,report,options=None):
     remote=storage.remote
     if not remote.sftp or remote.ssh is None:fail('原地压缩需要 SFTP/SSH')
     options=options or {}
+    stop=options.get('_stop',lambda:False)
     # gzip level is chosen by tar's compressor; all paths and patterns are shell quoted.
     compressor='gzip'
     if options.get('parallel_compress'):
         try:
-            ssh_command(remote,'command -v pigz',lambda _:None,timeout=10,stage='pigz 检测',hard_timeout=15)
+            ssh_command(remote,'command -v pigz',lambda _:None,timeout=10,stage='pigz 检测',hard_timeout=15,stop=stop)
             compressor='pigz -p 2'
-        except Exception:pass
+        except Exception:
+            if stop():fail('任务已暂停或取消')
     args=['tar','-cf','-','-I',compressor+' -'+str(options.get('compression_level',6))]
     for pattern in ['.ipsync-archive-guard-*','.ipsync-sync-workspace-*',*options.get('exclude',[])]:
         args.append('--exclude='+pattern)
     for item in items:
+        if stop():fail('任务已暂停或取消')
         p=item['path'];remote.verify(p,directory=item['directory'])
         absolute=remote.absolute(p)
         parent,_,base=absolute.rpartition('/')
@@ -102,7 +112,7 @@ def native_tar(storage,items,out,report,options=None):
     def add(chunk):
         nonlocal total
         out.write(chunk);total+=len(chunk);report('VPS 原地压缩并传输',total,None)
-    ssh_command(remote,' '.join(shlex.quote(x) for x in args),add,stage='VPS tar 压缩')
+    ssh_command(remote,' '.join(shlex.quote(x) for x in args),add,stage='VPS tar 压缩',stop=stop)
     if not total:fail('VPS 未返回压缩包')
 
 def excluded(member,patterns):
@@ -111,7 +121,7 @@ def excluded(member,patterns):
     if any(x.startswith(('.ipsync-archive-guard-','.ipsync-sync-workspace-')) for x in parts):return True
     return any(fnmatch.fnmatchcase(name,p.rstrip('/')) or fnmatch.fnmatchcase(name.rsplit('/',1)[-1],p.rstrip('/')) or any(fnmatch.fnmatchcase('/'.join(parts[i:]),p.rstrip('/')) for i in range(len(parts))) for p in patterns)
 
-def walk(storage,items,patterns=()):
+def walk(storage,items,patterns=(),stop=lambda:False):
     import unified_sync as u
     for item in items:
         root=item['path']; base=root.rsplit('/',1)[-1]
@@ -119,6 +129,7 @@ def walk(storage,items,patterns=()):
         if not e or bool(e['directory'])!=item['directory']:fail('源路径不存在或类型变化：'+root)
         stack=[(root,base,e)]
         while stack:
+            if stop():fail('任务已暂停或取消')
             p,member,e=stack.pop()
             if excluded(member,patterns):continue
             yield p,member,e
@@ -129,40 +140,43 @@ def walk(storage,items,patterns=()):
                     if q.rpartition('/')[0]!=p:fail('目录路径越界')
                     stack.append((q,member+'/'+q.rsplit('/',1)[-1],child))
 
-def verify_archive(spool,kind,stop=lambda:False):
-    """Read every member and the gzip footer before any publication or cleanup."""
+def verify_archive(spool,kind,stop=lambda:False,report=None,tar_mode='r:gz'):
+    """Read every member and (for gzip) its footer before publication."""
     import archive_restore
     spool.seek(0)
     if kind=='raw':return
+    def check():
+        if stop():fail('任务已暂停或取消')
     try:
-        if kind=='zip':
-            with zipfile.ZipFile(spool) as archive:
-                rows=archive_restore.manifest(archive,'zip')
-                for row in rows.values():
-                    if row['type']!='file':continue
-                    with archive.open(row['member']) as reader:
-                        while reader.read(CHUNK):
-                            if stop():fail('服务正在停止')
-        else:
-            with tarfile.open(fileobj=spool,mode='r:gz') as archive:
-                rows=archive_restore.manifest(archive,'tar')
-                for row in rows.values():
-                    if row['type']!='file':continue
-                    with archive.extractfile(row['member']) as reader:
-                        count=0
-                        while chunk:=reader.read(CHUNK):
-                            if stop():fail('服务正在停止')
-                            count+=len(chunk)
-                        if count!=row['size']:fail('归档成员长度不匹配')
+        with (zipfile.ZipFile(spool) if kind=='zip' else tarfile.open(fileobj=spool,mode=tar_mode)) as archive:
+            rows=archive_restore.manifest(archive,kind,stop)
+            total=sum(row['size'] for row in rows.values() if row['type']=='file');done=0
+            if report:report('校验归档内容',0,total)
+            for row in rows.values():
+                check()
+                if row['type']!='file':continue
+                reader=archive.open(row['member']) if kind=='zip' else archive.extractfile(row['member'])
+                with reader:
+                    count=0
+                    while True:
+                        check();chunk=reader.read(CHUNK)
+                        if not chunk:break
+                        count+=len(chunk);done+=len(chunk)
+                        if report:report('校验归档内容',done,total)
+                    if count!=row['size']:fail('归档成员长度不匹配')
+        if kind=='tar' and tar_mode=='r:gz':
             spool.seek(0)
+            if report:report('校验 GZIP 完整性',0,None)
             with gzip.GzipFile(fileobj=spool) as gz:
-                while gz.read(CHUNK):
-                    if stop():fail('服务正在停止')
+                while True:
+                    check()
+                    if not gz.read(CHUNK):break
     finally:spool.seek(0)
 
 def make_archive(storage,items,out,report,options=None):
     options=options or {}
     patterns=options.get('exclude',[])
+    stop=options.get('_stop',lambda:False)
     level=options.get('compression_level',6)
     if options.get('smart_level') and all(not x['directory'] and x['path'].lower().endswith(ARCHIVE_EXTENSIONS+('.mp4','.mkv','.jpg','.jpeg','.png','.webp','.pdf','.mp3')) for x in items):
         level=1;options={**options,'compression_level':1}
@@ -173,33 +187,40 @@ def make_archive(storage,items,out,report,options=None):
     if storage.kind=='server':
         # FTP has no SSH shell. Stage one file at a time on disk for TAR.GZ.
         with gzip.GzipFile(fileobj=out,mode='wb',mtime=0,compresslevel=level) as gz, tarfile.open(fileobj=gz,mode='w|') as archive:
-            for p,name,e in walk(storage,items,patterns):
+            for p,name,e in walk(storage,items,patterns,stop):
                 info=tarfile.TarInfo(name);info.mode=0o755 if e['directory'] else 0o644
                 if e['directory']:
                     info.type=tarfile.DIRTYPE;archive.addfile(info)
                 else:
                     with tempfile.TemporaryFile() as temp:
-                        stream_source(storage,p,temp.write);info.size=size_of(temp)
-                        archive.addfile(info,temp);total+=info.size
+                        def add(chunk):
+                            if stop():fail('任务已暂停或取消')
+                            temp.write(chunk);report('读取 FTP 源文件',temp.tell(),e.get('size'))
+                        stream_source(storage,p,add);info.size=size_of(temp)
+                        def advance(stage,n,maximum):report('流式压缩 · '+str(count+1)+' 项',total+n,None)
+                        archive.addfile(info,ProgressReader(temp,advance,info.size));total+=info.size
                 count+=1;report('流式压缩 · '+str(count)+' 项',total,None)
     else:
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,allowZip64=True,compresslevel=level) as archive:
-            for p,name,e in walk(storage,items,patterns):
+            for p,name,e in walk(storage,items,patterns,stop):
                 if storage.kind=='local':
                     info=zipfile.ZipInfo.from_file(storage.locate(p),name,strict_timestamps=False)
                     info.compress_type=zipfile.ZIP_DEFLATED
                 else:
                     info=zipfile.ZipInfo(name+('/' if e['directory'] else ''));info.compress_type=zipfile.ZIP_DEFLATED
+                if options.get('store_compressed') and name.lower().endswith(ARCHIVE_EXTENSIONS+('.pdf','.jpg','.jpeg','.png','.webp','.mp3','.mp4','.mkv','.7z','.rar','.gz','.bz2','.xz','.docx','.xlsx','.pptx')):
+                    info.compress_type=zipfile.ZIP_STORED
                 info._compresslevel=level
                 if e['directory']:archive.writestr(info,b'')
                 else:
                     with archive.open(info,'w',force_zip64=True) as dest:
                         def add(chunk):
                             nonlocal total
-                            dest.write(chunk);total+=len(chunk);report('流式压缩 · '+str(count+1)+' 项',total,None)
+                            if stop():fail('任务已暂停或取消')
+                            dest.write(chunk);total+=len(chunk);report('流式压缩 · '+str(count+1)+' 项',total,options.get('_total'))
                         stream_source(storage,p,add)
                 count+=1
-                report('流式压缩 · '+str(count)+' 项',total,None)
+                report('流式压缩 · '+str(count)+' 项',total,options.get('_total'))
 
 def existing(storage,p):
     if getattr(storage,'_archive_offline',False):fail('备份目标暂不可用')
@@ -212,7 +233,7 @@ def existing(storage,p):
     if e and e['directory']:fail('目标路径是目录：'+p)
     return bool(e)
 
-def target_digest(storage,p,native=False):
+def target_digest(storage,p,native=False,stop=lambda:False,report=None,total=None):
     if getattr(storage,'_archive_offline',False):fail('备份目标暂不可用')
     if storage.kind=='multi':
         values=[target_digest(dest,path,native=True) for dest,path in storage.routes(p)]
@@ -225,13 +246,22 @@ def target_digest(storage,p,native=False):
             result.extend(chunk)
         try:
             # stdin redirection avoids filename escaping in sha256sum output.
-            ssh_command(remote,'sha256sum < '+shlex.quote(remote.absolute(p)),add,stage='VPS 本地 SHA-256')
+            ssh_command(remote,'sha256sum < '+shlex.quote(remote.absolute(p)),add,stage='VPS 本地 SHA-256',stop=stop)
             match=re.fullmatch(rb'([0-9a-fA-F]{64})[ \t]+-\r?\n?',bytes(result))
             if match:return match.group(1).decode().lower()
         except Exception:
+            if stop():fail('任务已暂停或取消')
             # Restricted SSH shells may disallow exec; retain the streaming verification fallback.
             pass
-    h=hashlib.sha256();stream_source(storage,p,h.update);return h.hexdigest()
+    h=hashlib.sha256();done=0
+    def add(chunk):
+        nonlocal done
+        if stop():fail('任务已暂停或取消')
+        h.update(chunk);done+=len(chunk)
+        if report:report('正在校验上传结果',done,total)
+    stream_source(storage,p,add)
+    if stop():fail('任务已暂停或取消')
+    return h.hexdigest()
 
 class SourceNotStable(core.SyncError):
     pass
@@ -312,7 +342,7 @@ class ProgressReader:
             if wait>0:time.sleep(wait)
         self.report('正在上传',self.stream.tell(),self.size);return data
 
-def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=lambda:None):
+def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=lambda:None,stop=None):
     if storage.kind=='multi':
         routes=storage.routes(p);results=[];errors=[];lock=threading.RLock()
         def deliver(i,dest,path,body):
@@ -386,7 +416,11 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
         try:
             if stable:resume_sftp(remote,tmp,stream,reader,size,report)
             else:remote.stream_create(tmp,reader)
-            if target_digest(storage,tmp)!=digest:fail('服务器临时压缩包校验失败')
+            if stop:
+                report('校验服务器临时文件',0,size)
+                actual_digest=target_digest(storage,tmp,native=True,stop=stop,report=report,total=size)
+            else:actual_digest=target_digest(storage,tmp)
+            if actual_digest!=digest:fail('服务器临时压缩包校验失败')
             guard()
             if found:
                 if target_digest(storage,p)!=actual:fail('目标在上传期间变化')
@@ -414,7 +448,8 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
         guard()
         storage.apply(p,raw,version,create=not found)
     report('正在校验上传结果',0,size)
-    if target_digest(storage,p)!=digest:fail('上传后 SHA-256 校验失败：'+p)
+    actual_digest=target_digest(storage,p,native=True,stop=stop,report=report,total=size) if stop else target_digest(storage,p)
+    if actual_digest!=digest:fail('上传后 SHA-256 校验失败：'+p)
     report('上传校验完成',size,size)
     return 'uploaded'
 

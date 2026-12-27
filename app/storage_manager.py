@@ -500,7 +500,7 @@ def stream_file(storage,p,write,limit=float('inf')):
         c=storage.cfg
         with webdav_read.open_read(storage.client.session,core.source_url(c['url'],p),headers={'Accept-Encoding':'identity','Cache-Control':'no-cache'},timeout=c['timeout'],verify=c['verify_ssl']) as r:
             if r.status_code!=200:raise core.SyncError(f'WebDAV 文件读取失败 HTTP {r.status_code}')
-            for chunk in r.iter_content(1024*1024):add(chunk)
+            for chunk in r.iter_content(128*1024):add(chunk)
     else:
         raw,_=storage.read(p);add(raw)
     return total
