@@ -365,3 +365,68 @@ assert.ok(ui.includes("button('取消',()=>{form.hidden=true;})"), "retain cance
 assert.ok(server.includes("if(close)close.disabled=value") && !server.includes("cancelBtn"), "server close remains locked during saves and tests");
 const outsideEditor=fs.readFileSync('app/static/external-editor.js','utf8');
 assert.ok(outsideEditor.includes("head.append(h,close)") && outsideEditor.includes("actions.append(ok)") && outsideEditor.includes("close.focus()"));
+
+
+// Exercise global transfer dialogs without ever creating a file controller.
+// This catches helpers accidentally declared inside createFileController.
+async function transferCenterRegression(){
+ const start=ui.indexOf('let fmClipboard=null;'),end=ui.indexOf('async function fmRecycleCenter()',start);
+ assert.ok(start>=0&&end>start);
+ class Node{
+  constructor(tag,text='',cls=''){this.tagName=tag;this.textContent=String(text??'');this.className=cls;this.children=[];this.style={};this.listeners={};}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  setAttribute(key,value){this[key]=value;}
+  addEventListener(event,fn){this.listeners[event]=fn;}
+  close(){this.open=false;this.listeners.close?.();}
+ }
+ const el=(...args)=>new Node(...args);
+ const button=(text,fn,cls)=>{const b=el('button',text,cls);b.click=fn;return b;};
+ const flatten=n=>[n,...n.children.flatMap(flatten)];
+ const content=n=>flatten(n).map(x=>x.textContent).join(' ');
+ const dialogs=[],notices=[],calls=[],timers=new Set();
+ const editorModal=title=>{const d=el('dialog'),body=el('main'),footer=el('footer');d.open=true;d.append(body,footer);dialogs.push({title,d,body,footer});return {d,body,footer};};
+ const tasks=[
+  {id:'c',kind:'compress',state:'running',path:'archive.zip',message:'压缩中',total:4096,done:2048,speed:1024},
+  {id:'e',kind:'extract',state:'queued',path:'extract.zip',message:'排队',total:0,done:0,speed:0},
+  {id:'u',kind:'upload',state:'receiving',path:'upload.zip',message:'接收中',total:8192,received:4096,done:0,speed:2048},
+  {id:'h',kind:'hash',state:'success',path:'hash.zip',message:'已完成',total:3072,done:3072,hashes:{sha256:'sample-hash'}},
+  {id:'p',kind:'copy',state:'cancelling',path:'copy.zip',message:'请求取消',total:null,done:0,speed:0}
+ ];
+ const api=async(path,request)=>{assert.equal(path,'/api/storage/files');calls.push(request);
+  if(request.action==='workspace_tasks')return {page:1,page_size:30,total:tasks.length,stats:{running:1,queued:1,receiving:1,success:1,cancelling:1},tasks};
+  if(request.action==='workspace_cleanup')return {removed:1,remote_removed:1,bytes:1024,remote_bytes:2048,errors:[]};
+  if(request.action==='workspace_task')return tasks.find(t=>t.id===request.id);
+  throw Error('Unexpected API request: '+request.action);
+ };
+ const noop=()=>{};
+ const run=new Function('el','button','editorModal','api','uiConfirm','notice','fail','fmSentinelCenter','fmResumePicker','copy','setInterval','clearInterval',
+   ui.slice(start,end)+'\nreturn {fmTransferCenter,fmHashDialog,fmTaskProgress};')(
+   el,button,editorModal,api,async()=>true,(message)=>notices.push(message),e=>{throw e;},noop,noop,noop,
+   fn=>{timers.add(fn);return fn;},fn=>timers.delete(fn));
+ await run.fmTransferCenter();
+ const center=dialogs[0],rows=center.body.children.filter(n=>n.className==='fmShareRow');
+ assert.equal(rows.length,tasks.length,'all task kinds render in the global transfer center');
+ assert.ok(content(rows[0]).includes('2.0 KB / 4.0 KB · 50%')&&content(rows[0]).includes('1.0 KB/s'));
+ assert.ok(content(rows[1]).includes('解压'));
+ assert.ok(content(rows[2]).includes('4.0 KB / 8.0 KB · 50%'),'upload receiving uses received bytes');
+ assert.ok(content(rows[3]).includes('3.0 KB / 3.0 KB · 100%'));
+ assert.ok(content(rows[4]).includes('等待统计进度'));
+ assert.equal(flatten(rows[0]).find(n=>n.tagName==='progress').value,2048);
+ const action=(root,text)=>flatten(root).find(n=>n.tagName==='button'&&n.textContent===text);
+ await action(center.footer,'刷新').click();
+ assert.equal(center.body.children.filter(n=>n.className==='fmShareRow').length,tasks.length);
+ await action(center.footer,'清理暂存').click();
+ assert.ok(notices.some(n=>n.includes('已清理 2 个暂存文件 · 3.0 KB')),'cleanup can format combined bytes');
+ await action(center.body,'查看哈希').click();
+ const hash=dialogs[1];
+ assert.ok(content(hash.body).includes('3.0 KB / 3.0 KB · 100%')&&content(hash.body).includes('sample-hash'));
+ hash.d.close();
+ await run.fmHashDialog({...tasks[3],state:'running',done:1024,speed:512,hashes:{}});
+ const activeHash=dialogs[2];assert.ok(content(activeHash.body).includes('文件哈希'));
+ activeHash.d.close();center.d.close();
+ assert.equal(timers.size,0,'closing dialogs stops their polling');
+ assert.ok(calls.some(x=>x.action==='workspace_cleanup'));
+ console.log('Global transfer center progress, cleanup and shared file hash formatting passed');
+}
+transferCenterRegression().catch(e=>{console.error(e);process.exitCode=1;});
