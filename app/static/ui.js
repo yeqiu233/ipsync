@@ -3265,13 +3265,55 @@ const fmStorageCall=(action,scope={},extra={})=>api('/api/storage/files',{action
 const fmFormatSize=n=>Number.isFinite(n)?n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB':'—';
 const fmTaskStates={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};
 const fmTaskKinds={upload:'上传',copy:'复制',compress:'压缩',extract:'解压',hash:'文件哈希'};
+const fmArchiveTask=x=>x.kind==='compress'||x.kind==='extract';
+function fmArchiveStages(x){
+ if(!fmArchiveTask(x))return null;
+ const labels=x.kind==='compress'?['准备','压缩','校验','保存']:['准备','读取压缩包','解析校验','解压保存'];
+ const finished=x.state==='success',step=finished?4:Number.isInteger(x.archive_step)?Math.max(0,Math.min(4,x.archive_step)):x.state==='queued'?0:null;
+ // Older persisted tasks may not have stage metadata. Do not invent a percentage.
+ if(step===null)return null;
+ const track=el('div',undefined,'fmArchiveStages'),status=el('small',finished?'全部阶段已完成':step?'阶段 '+step+' / 4 · '+labels[step-1]:'等待执行 · 0 / 4','muted'),segments=el('div',undefined,'fmArchiveStageTrack');
+ track.append(status,segments);
+ labels.forEach((label,i)=>{const complete=finished||i+1<step,current=!finished&&i+1===step;const cell=el('span',label,complete?'fmArchiveStageDone':current?'fmArchiveStageCurrent':'');if(current)cell.setAttribute('aria-current','step');segments.append(cell);});
+ return track;
+}
 function fmTaskProgress(x){
- const wrap=el('div'),done=x.state==='receiving'?x.received:x.done,total=x.total,active=['receiving','running','pausing','cancelling'].includes(x.state),known=Number.isFinite(total)&&total>0;
- const parts=[fmTaskKinds[x.kind]||x.kind];if(known)parts.push(fmFormatSize(done||0)+' / '+fmFormatSize(total)+' · '+Math.min(100,Math.floor(100*(done||0)/total))+'%');else if(done>0)parts.push(fmFormatSize(done));else if(active)parts.push('等待统计进度');
+ const wrap=el('div',undefined,'fmTaskProgress'),done=x.state==='receiving'?x.received:x.done,total=x.total,active=['receiving','running','pausing','cancelling'].includes(x.state),known=Number.isFinite(total)&&total>0,archive=fmArchiveTask(x);
+ const stages=fmArchiveStages(x);if(stages)wrap.append(stages);
+ if(archive&&x.archive_members&&Number.isFinite(x.archive_members.total))wrap.append(el('small','已解压并校验 '+x.archive_members.done+' / '+x.archive_members.total+' 个文件','muted'));
+ const parts=[fmTaskKinds[x.kind]||x.kind];if(known)parts.push(fmFormatSize(done||0)+' / '+fmFormatSize(total)+' · '+Math.min(100,Math.floor(100*(done||0)/total))+'%');else if(done>0)parts.push(fmFormatSize(done)+(archive&&active?' 已处理（总量未确定）':''));else if(active)parts.push('等待统计进度');else if(archive&&x.state==='success')parts.push('100%');
  if(x.speed>0&&active)parts.push(fmFormatSize(x.speed)+'/s');
  wrap.append(el('small',parts.join(' · '),'muted'));
- if(active){const bar=el('progress');bar.max=known?total:1;if(known)bar.value=Math.min(total,done||0);bar.style.width='100%';bar.setAttribute('aria-label','当前处理阶段进度');wrap.append(bar);}
+ if(active||archive){const bar=el('progress',undefined,'fmTaskPhaseBar');bar.max=known?total:1;if(archive&&x.state==='success')bar.value=bar.max;else if(known)bar.value=Math.min(total,Math.max(0,done||0));else if(!active)bar.value=0;bar.style.width='100%';bar.setAttribute('aria-label','当前处理阶段进度');wrap.append(bar);}
  return wrap;
+}
+async function fmArchiveProgressDialog(job){
+ const {d,body,footer}=editorModal(job.kind==='extract'?'解压任务进度':'压缩任务进度','',false,'fmArchiveProgressDialog');
+ const status=el('strong','等待执行'),message=el('p','','muted'),target=el('p','目标：'+job.path,'fmArchiveTarget'),detail=el('div'),hint=el('small','','muted'),cancel=button('取消任务',cancelTask,'danger');
+ body.append(status,target,message,detail,el('small','关闭窗口不影响任务，可在传输中心继续查看进度。','muted'),hint);footer.append(cancel);
+ let polling=false,acting=false,terminal=false,generation=0,current=job,timer;
+ function render(x){
+  current=x;status.textContent=fmTaskStates[x.state]||x.state;message.textContent=x.message||'';detail.replaceChildren(fmTaskProgress(x));hint.textContent='';
+  terminal=['success','cancelled','paused','error','interrupted'].includes(x.state);
+  cancel.hidden=!['queued','running'].includes(x.state);cancel.disabled=acting;footer.hidden=cancel.hidden;
+  if(terminal&&timer!==undefined){clearInterval(timer);timer=undefined;}
+ }
+ async function cancelTask(){
+  if(acting||!d.open||!['queued','running'].includes(current.state))return;
+  acting=true;generation++;cancel.disabled=true;
+  try{const x=await fmStorageCall('workspace_cancel',{}, {id:job.id});if(d.open)render(x);}
+  catch(e){if(d.open)hint.textContent='取消任务失败：'+e.message;}
+  finally{acting=false;cancel.disabled=false;}
+ }
+ async function poll(){
+  if(!d.open||polling||acting||terminal)return;
+  polling=true;const version=generation;
+  try{const x=await fmStorageCall('workspace_task',{}, {id:job.id});if(d.open&&version===generation)render(x);}
+  catch(e){if(d.open&&version===generation)hint.textContent='读取任务状态失败，正在重试：'+e.message;}
+  finally{polling=false;}
+ }
+ render(job);
+ if(!terminal){timer=setInterval(poll,750);d.addEventListener('close',()=>{if(timer!==undefined)clearInterval(timer);},{once:true});await poll();}
 }
 function fmHashResult(body,hashes){
  for(const k of ['md5','sha1','sha256']){if(!hashes?.[k])continue;const row=el('div',undefined,'fmShareRow'),info=el('div'),value=el('small',hashes[k]);value.style.overflowWrap='anywhere';info.append(el('strong',k.toUpperCase()),value);row.append(info,button('复制',()=>copy(hashes[k])));body.append(row);}
@@ -3303,6 +3345,7 @@ async function fmTransferCenter(){
  if(['running','queued'].includes(x.state))actions.append(act('暂停','workspace_pause'));
  if(['paused','error','interrupted'].includes(x.state)){actions.append(act('继续/重试','workspace_retry'));if(x.kind!=='hash')actions.append(button('核对结果',async()=>{if(!await uiConfirm('仅验证现有目标内容，不覆盖文件。确认核对？'))return;await fmStorageCall('workspace_reconcile',{}, {id:x.id,confirm:true});await draw();}));}
  if(x.kind==='hash')actions.append(button(x.state==='success'?'查看哈希':'查看详情',()=>fmHashDialog(x)));
+ if(fmArchiveTask(x))actions.append(button('查看进度',()=>fmArchiveProgressDialog(x)));
  if(x.state==='receiving')actions.append(button('选择原文件续传',()=>fmResumePicker(x,draw)));
  if(['queued','running','paused','error','interrupted','receiving'].includes(x.state))actions.append(act('取消','workspace_cancel'));
  row.append(info,actions);body.append(row);}
@@ -3613,7 +3656,7 @@ async function fmProperties(item){
 }
 async function fmBrowseArchive(item){
  const scope={...fmState.scope},{d,body,footer}=editorModal('压缩包内容',item.path,false,'archiveHistoryDialog'),r=await fmCall('workspace_catalog',scope,{path:item.path}),selected=new Set();
- body.append(el('p','共 '+r.total+' 项，最多显示前1000项。','muted'));const restore=button('解压选中对象',async()=>{const target=await uiPrompt('解压到同目录的新文件夹',item.name.replace(/(\.zip|\.tar\.gz|\.tgz|\.tar\.bz2|\.tbz2|\.tar\.xz|\.txz|\.tar)$/i,'')+'-restore',{title:'选择解压目录',confirmText:'继续'});if(!target)return;if(/[\\/]/.test(target))throw Error('请输入目录名称');await fmCall('workspace_enqueue',scope,{kind:'extract',path:fmJoin(fmParent(item.path),target),source_path:item.path,selection:[...selected],confirm:true});d.close();notice('已加入传输中心');},'primary');restore.disabled=true;
+ body.append(el('p','共 '+r.total+' 项，最多显示前1000项。','muted'));const restore=button('解压选中对象',async()=>{const target=await uiPrompt('解压到同目录的新文件夹',item.name.replace(/(\.zip|\.tar\.gz|\.tgz|\.tar\.bz2|\.tbz2|\.tar\.xz|\.txz|\.tar)$/i,'')+'-restore',{title:'选择解压目录',confirmText:'继续'});if(!target)return;if(/[\\/]/.test(target))throw Error('请输入目录名称');const job=await fmCall('workspace_enqueue',scope,{kind:'extract',path:fmJoin(fmParent(item.path),target),source_path:item.path,selection:[...selected],confirm:true});d.close();notice('已加入传输中心');await fmArchiveProgressDialog(job);},'primary');restore.disabled=true;
  for(const x of r.items){const label=el('label',undefined,'check'),c=el('input');c.type='checkbox';c.onchange=()=>{if(c.checked)selected.add(x.name);else selected.delete(x.name);restore.disabled=!selected.size;};label.append(c,el('span',x.name+' · '+x.type+' · '+fmFormatSize(x.size)));body.append(label);}footer.append(restore,button('关闭',()=>d.close()));
 }
 async function fmArchive(item,extract){
@@ -3621,8 +3664,8 @@ async function fmArchive(item,extract){
     const name=await uiPrompt(extract?'解压到新文件夹':'压缩文件名称',extract?item.name.replace(suffix,''):item.name+(fmState.scope.service==='server'?'.tar.gz':'.zip'),{title:extract?'解压文件':(fmState.scope.service==='server'?'压缩为 TAR.GZ':'压缩为 ZIP'),confirmText:extract?'解压':'压缩'});
     if(name===null)return;const n=name.trim();if(!n||n==='.'||n==='..'||/[\\/\x00-\x1f\x7f]/.test(n))throw Error('请输入有效名称');
     const parent=item.path.split('/').slice(0,-1).join('/'),target=(parent?parent+'/':'')+n,scope={...fmState.scope};
-    await fmCall('workspace_enqueue',scope,{kind:extract?'extract':'compress',path:target,source_path:item.path,directory:!!item.directory,confirm:true});
-    notice((extract?'解压':'压缩')+'任务已加入传输中心');
+    const job=await fmCall('workspace_enqueue',scope,{kind:extract?'extract':'compress',path:target,source_path:item.path,directory:!!item.directory,confirm:true});
+    notice((extract?'解压':'压缩')+'任务已加入传输中心');await fmArchiveProgressDialog(job);
 
 }
 async function fmBatchPermissions(items){

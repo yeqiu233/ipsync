@@ -184,10 +184,27 @@ def make_archive(storage,items,out,report,options=None):
         native_tar(storage,items,out,report,options)
         return
     count=0;total=0
+    entries=walk(storage,items,patterns,stop)
+    maximum=options.get('_total')
+    if options.get('_measure_progress'):
+        # Enumerate once, bounded. Reuse these entries for compression instead
+        # of repeating PROPFIND/list calls; very large/unknown trees stay indeterminate.
+        import itertools
+        measured=[];size=0;known=True
+        for index,e in enumerate(entries,1):
+            measured.append(e)
+            if not e[2]['directory']:
+                n=e[2].get('size')
+                if type(n) is not int or n<0:known=False
+                else:size+=n
+            report('统计压缩文件 · '+str(index)+' 项',0,None)
+            if index>=20000:known=False;break
+        entries=itertools.chain(measured,entries)
+        maximum=size if known else None
     if storage.kind=='server':
         # FTP has no SSH shell. Stage one file at a time on disk for TAR.GZ.
         with gzip.GzipFile(fileobj=out,mode='wb',mtime=0,compresslevel=level) as gz, tarfile.open(fileobj=gz,mode='w|') as archive:
-            for p,name,e in walk(storage,items,patterns,stop):
+            for p,name,e in entries:
                 info=tarfile.TarInfo(name);info.mode=0o755 if e['directory'] else 0o644
                 if e['directory']:
                     info.type=tarfile.DIRTYPE;archive.addfile(info)
@@ -197,12 +214,12 @@ def make_archive(storage,items,out,report,options=None):
                             if stop():fail('任务已暂停或取消')
                             temp.write(chunk);report('读取 FTP 源文件',temp.tell(),e.get('size'))
                         stream_source(storage,p,add);info.size=size_of(temp)
-                        def advance(stage,n,maximum):report('流式压缩 · '+str(count+1)+' 项',total+n,None)
+                        def advance(stage,n,member_size):report('流式压缩 · '+str(count+1)+' 项',total+n,maximum)
                         archive.addfile(info,ProgressReader(temp,advance,info.size));total+=info.size
-                count+=1;report('流式压缩 · '+str(count)+' 项',total,None)
+                count+=1;report('流式压缩 · '+str(count)+' 项',total,maximum)
     else:
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,allowZip64=True,compresslevel=level) as archive:
-            for p,name,e in walk(storage,items,patterns,stop):
+            for p,name,e in entries:
                 if storage.kind=='local':
                     info=zipfile.ZipInfo.from_file(storage.locate(p),name,strict_timestamps=False)
                     info.compress_type=zipfile.ZIP_DEFLATED
@@ -217,10 +234,10 @@ def make_archive(storage,items,out,report,options=None):
                         def add(chunk):
                             nonlocal total
                             if stop():fail('任务已暂停或取消')
-                            dest.write(chunk);total+=len(chunk);report('流式压缩 · '+str(count+1)+' 项',total,options.get('_total'))
+                            dest.write(chunk);total+=len(chunk);report('流式压缩 · '+str(count+1)+' 项',total,maximum)
                         stream_source(storage,p,add)
                 count+=1
-                report('流式压缩 · '+str(count)+' 项',total,options.get('_total'))
+                report('流式压缩 · '+str(count)+' 项',total,maximum)
 
 def existing(storage,p):
     if getattr(storage,'_archive_offline',False):fail('备份目标暂不可用')
