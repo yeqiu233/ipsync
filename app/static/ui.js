@@ -3333,24 +3333,66 @@ async function fmHashDialog(job){
  async function poll(){if(!d.open||busy||terminal)return;busy=true;try{const x=await fmStorageCall('workspace_task',{}, {id:job.id});if(d.open)render(x);}catch(e){if(d.open)status.textContent='读取任务状态失败，正在重试：'+e.message;}finally{busy=false;}}
  render(job);const timer=setInterval(poll,750);d.addEventListener('close',()=>clearInterval(timer),{once:true});await poll();
 }
+function fmTransferDayText(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
+function fmTransferParseDay(value){
+ const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value||'');if(!match)return null;
+ const [,y,m,day]=match.map(Number);if(y<1970||y>9999)return null;
+ const date=new Date(y,m-1,day);return date.getFullYear()===y&&date.getMonth()===m-1&&date.getDate()===day?date:null;
+}
+function fmTransferDateBounds(mode,from='',to='',now=new Date()){
+ if(mode==='all')return {};
+ let start,last;
+ if(['1','7','15','30'].includes(mode)){last=new Date(now);last.setHours(0,0,0,0);start=new Date(last);start.setDate(start.getDate()-Number(mode)+1);}
+ else if(mode==='single'||mode==='range'){start=fmTransferParseDay(from);last=mode==='single'&&start?new Date(start):fmTransferParseDay(to);}
+ if(!start||!last)throw Error('请选择有效日期');
+ if(start>last)throw Error('开始日期不能晚于结束日期');
+ const before=new Date(last);before.setDate(before.getDate()+1);
+ return {created_from:start.getTime()/1000,created_before:before.getTime()/1000};
+}
 async function fmTransferCenter(){
- const {d,body,footer}=editorModal('全局传输中心','服务端独立执行；关闭窗口不影响已入队任务。中断或目标已存在时须人工核对。',false,'archiveHistoryDialog');
- let busy=false,page=1;
- const filter=el('select'),labels={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};
- for(const [v,n] of [['','全部任务'],...Object.entries(labels)]){const o=el('option',n);o.value=v;filter.append(o);}
- const count=el('span','','muted'),prev=button('上一页',()=>{page--;return draw();}),next=button('下一页',()=>{page++;return draw();});filter.onchange=()=>{page=1;draw().catch(fail);};
- async function draw(){if(busy||!d.open)return;busy=true;try{const r=await fmStorageCall('workspace_tasks',{}, {page,page_size:30,state:filter.value});if(!d.open)return;page=r.page;count.textContent='第 '+page+' 页 / 共 '+r.total+' 条';prev.disabled=page<=1;next.disabled=page*r.page_size>=r.total;body.replaceChildren(el('p',Object.entries(r.stats).map(([k,v])=>(labels[k]||k)+' '+v).join(' · ')||'暂无任务','muted'));
- for(const x of r.tasks){const row=el('div',undefined,'fmShareRow'),info=el('div'),actions=el('div',undefined,'fmRowActions'),labels={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};info.append(el('strong',x.path),el('small',labels[x.state]+' · '+x.message,'muted'),fmTaskProgress(x));
- const act=(label,action)=>button(label,async()=>{if(action==='workspace_retry'&&x.kind!=='hash'&&!await uiConfirm('请先确认目标路径不存在。重新执行不会覆盖既有文件。',{title:'重试任务',confirmText:'重试'}))return;await fmStorageCall(action,{}, {id:x.id,confirm:true});await draw();});
+ const {d,body,footer}=editorModal('全局传输中心','服务端独立执行；关闭窗口不影响已入队任务。中断或目标已存在时须人工核对。',false,'archiveHistoryDialog fmTransferCenterDialog');
+ let busy=false,page=1,revision=0,pending=false,searchTimer;
+ const filter=el('select'),dateMode=el('select'),search=el('input'),from=el('input'),to=el('input'),labels={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};
+ function options(select,values,initial){for(const [v,n] of values){const o=el('option',n);o.value=v;select.append(o);}select.value=initial;}
+ options(filter,[['','全部任务'],...Object.entries(labels)],'');filter.setAttribute('aria-label','任务状态');
+ options(dateMode,[['all','全部日期'],...['1','7','15','30'].map(n=>[n,'最近 '+n+' 天']),['single','指定日期'],['range','自定义范围']],'all');dateMode.setAttribute('aria-label','日期筛选');dateMode.title='按创建时间筛选，最近天数包含今天';
+ search.type='search';search.value='';search.maxLength=512;search.placeholder='搜索文件名、路径或类型';search.setAttribute('aria-label','搜索传输任务');
+ const today=fmTransferDayText(new Date());for(const input of [from,to]){input.type='date';input.min='1970-01-01';input.value=today;}
+ from.setAttribute('aria-label','开始日期');to.setAttribute('aria-label','结束日期');
+ const controls=el('div',undefined,'fmTransferFilters'),main=el('div',undefined,'fmTransferFilterRow'),dates=el('div',undefined,'fmTransferDateFields'),fromLabel=el('label',undefined,'fmTransferDateField'),toLabel=el('label',undefined,'fmTransferDateField'),fromText=el('span','开始日期');
+ fromLabel.append(fromText,from);toLabel.append(el('span','结束日期'),to);dates.append(fromLabel,toLabel);main.append(search,filter,dateMode);controls.append(main,dates);
+ const feedback=el('small','','errorText'),summary=el('p','','muted fmTransferSummary'),results=el('div',undefined,'fmTransferResults');feedback.hidden=true;feedback.setAttribute('role','alert');controls.append(feedback);body.append(controls,summary,results);
+ const count=el('span','第 1 页 / 共 0 条','muted'),prev=button('上一页',()=>movePage(-1)),next=button('下一页',()=>movePage(1));prev.disabled=next.disabled=true;
+ function updateDates(){dates.hidden=!['single','range'].includes(dateMode.value);toLabel.hidden=dateMode.value!=='range';fromText.textContent=dateMode.value==='single'?'日期':'开始日期';from.setAttribute('aria-label',fromText.textContent);}
+ function clearSearchTimer(){if(searchTimer!==undefined){clearTimeout(searchTimer);searchTimer=undefined;}}
+ function changed(delay=false){page=1;revision++;results.scrollTop=0;prev.disabled=next.disabled=true;clearSearchTimer();if(delay){pending=false;searchTimer=setTimeout(()=>{searchTimer=undefined;draw(true).catch(fail);},250);return;}return draw(true);}
+ function movePage(delta){if(delta<0?prev.disabled:next.disabled)return;page+=delta;revision++;results.scrollTop=0;return draw(true);}
+ filter.onchange=()=>changed();dateMode.onchange=()=>{updateDates();return changed();};from.onchange=to.onchange=()=>changed();search.oninput=()=>changed(true);search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();return changed();}};updateDates();
+ function showError(message){feedback.textContent=message;feedback.hidden=!message;}
+ async function draw(force=false){
+  if(!d.open||!force&&searchTimer!==undefined)return;
+  if(busy){if(force)pending=true;return;}
+  let criteria;try{criteria={page,page_size:30,state:filter.value,query:search.value.trim(),...fmTransferDateBounds(dateMode.value,from.value,to.value)};}catch(e){showError(e.message);results.replaceChildren();summary.textContent='';count.textContent='第 1 页 / 共 0 条';prev.disabled=next.disabled=true;return;}
+  busy=true;const requestRevision=revision;
+  try{
+   const r=await fmStorageCall('workspace_tasks',{},criteria);if(!d.open||requestRevision!==revision)return;
+   showError('');page=r.page;count.textContent='第 '+page+' 页 / 共 '+r.total+' 条';prev.disabled=page<=1;next.disabled=page*r.page_size>=r.total;
+   summary.textContent=Object.entries(r.stats).map(([k,v])=>(labels[k]||k)+' '+v).join(' · ')||'暂无匹配任务';const scrollTop=results.scrollTop||0;results.replaceChildren();
+ for(const x of r.tasks){const row=el('div',undefined,'fmShareRow'),info=el('div'),actions=el('div',undefined,'fmRowActions'),labels={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};info.append(el('strong',x.path),el('small',(labels[x.state]||x.state)+' · '+(x.message||''),'muted'));if(x.source_path&&x.source_path!==x.path)info.append(el('small','来源：'+x.source_path,'muted'));if(Number.isFinite(x.created))info.append(el('small','创建：'+new Date(x.created*1000).toLocaleString('zh-CN',{hour12:false}),'muted'));info.append(fmTaskProgress(x));
+ const act=(label,action)=>button(label,async()=>{if(action==='workspace_retry'&&x.kind!=='hash'&&!await uiConfirm('请先确认目标路径不存在。重新执行不会覆盖既有文件。',{title:'重试任务',confirmText:'重试'}))return;await fmStorageCall(action,{}, {id:x.id,confirm:true});await draw(true);});
  if(['running','queued'].includes(x.state))actions.append(act('暂停','workspace_pause'));
- if(['paused','error','interrupted'].includes(x.state)){actions.append(act('继续/重试','workspace_retry'));if(x.kind!=='hash')actions.append(button('核对结果',async()=>{if(!await uiConfirm('仅验证现有目标内容，不覆盖文件。确认核对？'))return;await fmStorageCall('workspace_reconcile',{}, {id:x.id,confirm:true});await draw();}));}
+ if(['paused','error','interrupted'].includes(x.state)){actions.append(act('继续/重试','workspace_retry'));if(x.kind!=='hash')actions.append(button('核对结果',async()=>{if(!await uiConfirm('仅验证现有目标内容，不覆盖文件。确认核对？'))return;await fmStorageCall('workspace_reconcile',{}, {id:x.id,confirm:true});await draw(true);}));}
  if(x.kind==='hash')actions.append(button(x.state==='success'?'查看哈希':'查看详情',()=>fmHashDialog(x)));
  if(fmArchiveTask(x))actions.append(button('查看进度',()=>fmArchiveProgressDialog(x)));
- if(x.state==='receiving')actions.append(button('选择原文件续传',()=>fmResumePicker(x,draw)));
+ if(x.state==='receiving')actions.append(button('选择原文件续传',()=>fmResumePicker(x,()=>draw(true))));
  if(['queued','running','paused','error','interrupted','receiving'].includes(x.state))actions.append(act('取消','workspace_cancel'));
- row.append(info,actions);body.append(row);}
- }finally{busy=false;}}
- const timer=setInterval(()=>draw().catch(()=>{}),1500);d.addEventListener('close',()=>clearInterval(timer),{once:true});footer.append(filter,prev,count,next,button('存储哨兵',fmSentinelCenter),button('清理暂存',async()=>{if(!await uiConfirm('清理已完成、已取消及超过24小时的孤立上传暂存，并清理已取消任务的已知 SFTP 断点文件；保留可续传任务。',{title:'清理暂存',confirmText:'清理'}))return;const r=await fmStorageCall('workspace_cleanup',{}, {confirm:true});notice('已清理 '+(r.removed+(r.remote_removed||0))+' 个暂存文件 · '+fmFormatSize(r.bytes+(r.remote_bytes||0))+(r.errors?.length?'；部分远程清理失败：'+r.errors.join('；'):''),!!r.errors?.length);await draw();}),button('刷新',draw),button('关闭',()=>d.close(),'primary'));await draw();
+ row.append(info,actions);results.append(row);}
+   results.scrollTop=scrollTop;
+  }catch(e){if(d.open&&requestRevision===revision)showError('读取任务失败：'+e.message);}
+  finally{busy=false;if(pending&&d.open){pending=false;await draw(true);}}
+ }
+ const timer=setInterval(()=>draw(),1500);d.addEventListener('close',()=>{clearInterval(timer);clearSearchTimer();},{once:true});
+ footer.append(prev,count,next,button('存储哨兵',fmSentinelCenter),button('清理暂存',async()=>{if(!await uiConfirm('清理已完成、已取消及超过24小时的孤立上传暂存，并清理已取消任务的已知 SFTP 断点文件；保留可续传任务。',{title:'清理暂存',confirmText:'清理'}))return;const r=await fmStorageCall('workspace_cleanup',{}, {confirm:true});notice('已清理 '+(r.removed+(r.remote_removed||0))+' 个暂存文件 · '+fmFormatSize(r.bytes+(r.remote_bytes||0))+(r.errors?.length?'；部分远程清理失败：'+r.errors.join('；'):''),!!r.errors?.length);await draw(true);}),button('刷新',()=>{clearSearchTimer();return draw(true);}),button('关闭',()=>d.close(),'primary'));await draw();
 }
 async function fmRecycleCenter(){
  const {d,body,footer}=editorModal('文件回收站','同存储隔离保留，不自动永久删除；恢复时禁止覆盖原路径。',false,'archiveHistoryDialog');

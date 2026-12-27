@@ -402,11 +402,11 @@ async function transferCenterRegression(){
  };
  const noop=()=>{};
  const run=new Function('el','button','editorModal','api','uiConfirm','notice','fail','fmSentinelCenter','fmResumePicker','copy','setInterval','clearInterval',
-   ui.slice(start,end)+'\nreturn {fmTransferCenter,fmHashDialog,fmTaskProgress,fmArchiveProgressDialog};')(
+   ui.slice(start,end)+'\nreturn {fmTransferCenter,fmHashDialog,fmTaskProgress,fmArchiveProgressDialog,fmTransferDateBounds};')(
    el,button,editorModal,api,async()=>true,(message)=>notices.push(message),e=>{throw e;},noop,noop,noop,
    fn=>{timers.add(fn);return fn;},fn=>timers.delete(fn));
  await run.fmTransferCenter();
- const center=dialogs[0],rows=center.body.children.filter(n=>n.className==='fmShareRow');
+ const center=dialogs[0],rows=flatten(center.body).filter(n=>n.className==='fmShareRow');
  assert.equal(rows.length,tasks.length,'all task kinds render in the global transfer center');
  assert.ok(content(rows[0]).includes('2.0 KB / 4.0 KB · 50%')&&content(rows[0]).includes('1.0 KB/s'));
  assert.ok(content(rows[1]).includes('解压'));
@@ -419,7 +419,7 @@ async function transferCenterRegression(){
  assert.equal(flatten(rows[1]).find(n=>n.tagName==='progress').value,0,'queued tasks have no fictitious progress');
  const action=(root,text)=>flatten(root).find(n=>n.tagName==='button'&&n.textContent===text);
  await action(center.footer,'刷新').click();
- assert.equal(center.body.children.filter(n=>n.className==='fmShareRow').length,tasks.length);
+ assert.equal(flatten(center.body).filter(n=>n.className==='fmShareRow').length,tasks.length);
  await action(center.footer,'清理暂存').click();
  assert.ok(notices.some(n=>n.includes('已清理 2 个暂存文件 · 3.0 KB')),'cleanup can format combined bytes');
  // Reopen the archive detail from the global center and observe its live poll.
@@ -448,7 +448,37 @@ async function transferCenterRegression(){
  hash.d.close();
  await run.fmHashDialog({...tasks[3],state:'running',done:1024,speed:512,hashes:{}});
  const activeHash=dialogs.at(-1);assert.ok(content(activeHash.body).includes('文件哈希'));
- activeHash.d.close();center.d.close();
+ activeHash.d.close();
+ // Date boundaries use local calendar days, not UTC string parsing or a rolling 24h window.
+ const date=new Date(2026,11,27,23,45),midnight=new Date(2026,11,28).getTime()/1000;
+ for(const n of [1,7,15,30]){
+   const bounds=run.fmTransferDateBounds(String(n),'','',date);
+   assert.equal(bounds.created_from,new Date(2026,11,27-n+1).getTime()/1000);
+   assert.equal(bounds.created_before,midnight);
+ }
+ assert.deepEqual(run.fmTransferDateBounds('all','','',date),{});
+ assert.deepEqual(run.fmTransferDateBounds('single','2026-12-27'),{created_from:new Date(2026,11,27).getTime()/1000,created_before:midnight});
+ assert.deepEqual(run.fmTransferDateBounds('range','2026-12-20','2026-12-27'),{created_from:new Date(2026,11,20).getTime()/1000,created_before:midnight});
+ assert.throws(()=>run.fmTransferDateBounds('range','2026-12-28','2026-12-27'),/开始日期/);
+ assert.throws(()=>run.fmTransferDateBounds('single','2026-02-30'),/有效日期/);
+ const control=label=>flatten(center.body).find(n=>n['aria-label']===label);
+ const mode=control('日期筛选'),state=control('任务状态'),search=control('搜索传输任务');
+ assert.deepEqual(mode.children.map(n=>n.value),['all','1','7','15','30','single','range']);
+ assert.equal(mode.value,'all');assert.equal(calls.find(x=>x.action==='workspace_tasks').created_from,undefined);
+ mode.value='range';await mode.onchange();
+ control('开始日期').value='2026-12-20';control('结束日期').value='2026-12-27';await control('结束日期').onchange();
+ state.value='success';await state.onchange();
+ search.value='  hash.zip  ';await search.onkeydown({key:'Enter',preventDefault(){}});
+ let last=calls.filter(x=>x.action==='workspace_tasks').at(-1);
+ assert.equal(last.query,'hash.zip');assert.equal(last.state,'success');assert.equal(last.page,1);
+ assert.equal(last.created_from,new Date(2026,11,20).getTime()/1000);assert.equal(last.created_before,midnight);
+ await action(center.footer,'刷新').click();assert.deepEqual(calls.filter(x=>x.action==='workspace_tasks').at(-1),last,'refresh keeps criteria');
+ const beforeInvalid=calls.length;control('开始日期').value='2026-12-28';await control('开始日期').onchange();
+ assert.equal(calls.length,beforeInvalid,'invalid ranges are not sent');
+ assert.ok(content(center.body).includes('开始日期不能晚于结束日期'));
+ mode.value='all';await mode.onchange();last=calls.filter(x=>x.action==='workspace_tasks').at(-1);
+ assert.equal(last.created_from,undefined);assert.equal(last.created_before,undefined);assert.equal(last.query,'hash.zip');
+ center.d.close();
  assert.equal(timers.size,0,'closing dialogs stops their polling');
  assert.ok(calls.some(x=>x.action==='workspace_cleanup'));
  assert.ok(ui.includes('await fmArchiveProgressDialog(job);')&&ui.split('await fmArchiveProgressDialog(job);').length===3,'both archive creation entry points open the task progress dialog');
