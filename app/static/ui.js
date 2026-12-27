@@ -4012,8 +4012,10 @@ async function fmDelete(permanent=false){
  }
  await fmWorking(async()=>{
   const stats=[];for(const [i,e] of items.entries()){fmMessage('正在检查 '+(i+1)+'/'+items.length+' · '+e.name+'…');stats.push(await fmCall('stat',scope,{path:e.path,directory:!!e.directory,native_move:scope.service==='server'&&!e.directory,stream_tree:scope.service==='server'&&!!e.directory,delete_check:scope.service==='webdav'&&!e.directory,fast_delete_check:scope.service==='webdav'&&!e.directory}));}
-  const folders=items.filter(e=>e.directory).length,compat=stats.filter(x=>x.webdav_compat_delete===true).length,fastCompat=stats.filter(x=>x.webdav_fast_compat_delete===true).length;
-  if(!await uiConfirm('彻底删除 '+(items.length-folders)+' 个文件、'+folders+' 个文件夹？\n'+items.map(e=>e.path+(e.directory?'/':'')).join('\n')+'\n文件夹及其全部子项将被删除，此操作不可撤销。'+(scope.service==='webdav'&&folders?'\n若服务端不支持安全目录锁，将停止删除。':'')+(fastCompat?'\n'+fastCompat+' 个文件缺少强 ETag，使用快速兼容删除：只复核大小、修改时间和可用 ETag，不下载文件计算哈希；无法识别属性相同的内容替换。请确认没有其他客户端正在修改这些文件。':'')+(compat>fastCompat?'\n'+(compat-fastCompat)+' 个文件缺少可靠的版本属性，将完整复核内容；仍无法完全防止同时替换，请确认没有其他客户端正在修改。':'')+(compat?'\nAList/OpenList 返回服务端异常时可能使用同一账户的原生删除接口（内网 HTTP 沿用当前未加密连接）。':''),{title:'确认彻底删除',confirmText:fastCompat?'确认快速删除':'彻底删除',tone:'danger'}))return;
+  const folders=items.filter(e=>e.directory).length,files=items.length-folders,compat=stats.some(x=>x.webdav_compat_delete===true),fastCompat=stats.some(x=>x.webdav_fast_compat_delete===true);
+  const selection=[files?files+' 个文件':'',folders?folders+' 个文件夹':''].filter(Boolean).join('、');
+  const warning=fastCompat?'\n部分文件仅核对文件属性，无法确认内容是否被替换。请确保没有其他客户端同时修改。':compat?'\n请确保没有其他客户端同时修改这些文件。':'';
+  if(!await uiConfirm('彻底删除 '+selection+'？\n'+items.map(e=>e.path+(e.directory?'/':'')).join('\n')+'\n'+(folders?'所选文件夹及其子项也将删除，':'')+'此操作不可撤销。'+(scope.service==='webdav'&&folders?'\n如果无法安全删除文件夹，将停止操作。':'')+warning,{title:'确认彻底删除',confirmText:'彻底删除',tone:'danger'}))return;
   let ok=0,errors=[];for(let i=0;i<items.length;i++){const e=items[i];try{fmMessage('正在删除 '+(i+1)+'/'+items.length+' · '+e.name+'…');await fmCall('delete',scope,{path:e.path,directory:!!e.directory,version:stats[i].version,confirm:true,allow_unlocked_delete:false,allow_compat_delete:stats[i].webdav_compat_delete===true,allow_fast_compat_delete:stats[i].webdav_fast_compat_delete===true});ok++;}catch(err){errors.push(e.name+'：'+err.message);}}
   fmMessage('正在刷新文件列表…');await fmLoad(fmState.folder);notice('删除成功 '+ok+'/'+items.length+(errors.length?'；'+errors.join('；'):''),!!errors.length);
  });fmRenderRows();
