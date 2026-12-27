@@ -231,6 +231,82 @@ def dav_request(storage,method,p,**kwargs):
     return storage.client.session.request(method,core.source_url(c['url'],p)+'/',timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False,**kwargs)
 
 
+def dav_strong_etag(value):
+    return isinstance(value,str) and re.fullmatch(r'"[^"\r\n]*"',value) is not None
+
+def dav_http_date(value):
+    # Never send an arbitrary header value returned by a storage provider.
+    from email.utils import parsedate_to_datetime,format_datetime
+    from datetime import timezone
+    if not isinstance(value,str) or len(value)>100:return None
+    try:
+        dt=parsedate_to_datetime(value)
+        if dt.tzinfo is None:return None
+        return format_datetime(dt.astimezone(timezone.utc),usegmt=True)
+    except (TypeError,ValueError,OverflowError):return None
+
+def dav_delete_snapshot(storage,p):
+    """Version token for an explicitly confirmed, ordinary-file deletion.
+
+    Check resource type and metadata before/after streaming its content. Unlike
+    editor operations, the manual delete path does not buffer the whole file.
+    A validator from a redirected CDN response must never guard an origin DELETE.
+    """
+    def metadata():
+        e=find_entry(storage,p)
+        if not e or e['directory']:raise core.SyncError('文件不存在或已变为目录，请刷新并重新确认')
+        return {key:e.get(key) for key in ('size','modified','etag')}
+    before=metadata()
+    c=storage.cfg;url=core.source_url(c['url'],p)
+    headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'}
+    opts=dict(headers=headers,timeout=c['timeout'],verify=c['verify_ssl'])
+    h=hashlib.sha256();n=0;tag=None;modified=None
+    def consume(response):
+        nonlocal n
+        if response.status_code!=200:raise core.SyncError('WebDAV 文件读取失败 HTTP '+str(response.status_code))
+        for chunk in response.iter_content(256*1024):
+            h.update(chunk);n+=len(chunk)
+            if n>getattr(storage,'max_bytes',float('inf')):raise core.SyncError('文件超过大小上限')
+    with storage.client.session.get(url,**opts,allow_redirects=False,stream=True) as r:
+        redirected=r.status_code in webdav_read.REDIRECTS
+        if not redirected:
+            tag=r.headers.get('ETag');modified=r.headers.get('Last-Modified');consume(r)
+    if redirected:
+        with webdav_read.open_read(storage.client.session,url,**opts) as r:consume(r)
+    after=metadata()
+    if before!=after or type(after['size']) is int and n!=after['size']:
+        raise core.SyncError('文件在检查期间发生变化，请刷新并重新确认')
+    # PROPFIND getetag describes the origin resource. Only use it if the
+    # direct GET provides no tag (e.g. a download redirect).
+    validator=tag if tag is not None else after['etag']
+    etag=validator if dav_strong_etag(validator) else None
+    last_modified=dav_http_date(modified) or dav_http_date(after['modified'])
+    token=core.digest(json.dumps([url,dav_account(storage),h.hexdigest(),n,after,tag,modified],ensure_ascii=False,sort_keys=True).encode())
+    return {'version':'dav-delete:'+token,'size':n,'etag':etag,'last_modified':last_modified}
+
+def dav_delete_file(storage,p,obj):
+    """Manual deletion only; never relax conditional writes, moves or recursion."""
+    if obj.get('confirm') is not True or obj.get('directory') is True:
+        raise core.SyncError('请确认普通文件的删除操作')
+    snapshot=dav_delete_snapshot(storage,p)
+    if snapshot['version']!=obj.get('version'):
+        raise core.SyncError('文件已变化，请刷新并重新确认')
+    headers={}
+    if snapshot['etag']:
+        headers['If-Match']=snapshot['etag']
+    else:
+        if obj.get('allow_compat_delete') is not True:
+            raise core.SyncError('WebDAV 未提供强 ETag，请确认兼容删除（仅在没有其他客户端同时修改时使用）')
+        # Best-effort concurrency protection; some providers ignore this
+        # conditional header, hence explicit opt-in and the content recheck.
+        if snapshot['last_modified']:headers['If-Unmodified-Since']=snapshot['last_modified']
+    c=storage.cfg
+    with storage.client.session.request('DELETE',core.source_url(c['url'],p),headers=headers,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as r:
+        if r.status_code not in (200,204):
+            raise core.SyncError('WebDAV 文件删除失败 HTTP '+str(r.status_code)+'，请检查删除权限、锁定或文件变化后重试')
+    if find_entry(storage,p):raise core.SyncError('WebDAV 文件删除结果未确认，文件仍存在，请刷新检查')
+    return {'ok':True}
+
 def remove_dav_tree(storage,p,snapshot,allow_unlocked=False):
     # Depth-infinity exclusive lock prevents newly added files from being lost.
     payload=b'<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>'
@@ -737,6 +813,9 @@ def operate(storage, obj):
     if action in ('read','save'):
         return fm.operate(storage,obj)
     if action == 'stat':
+        if storage.kind=='webdav' and obj.get('delete_check') is True:
+            snapshot=dav_delete_snapshot(storage,p)
+            return {'size':snapshot['size'],'version':snapshot['version'],'webdav_compat_delete':snapshot['etag'] is None}
         if storage.kind=='server' and obj.get('native_move') is True:return {'version':storage.remote.entry_token(p),'size':None}
         if storage.kind=='server' and obj.get('stream_tree') is True:return {'version':server_manifest(server_snapshot(storage.remote,p,False)),'size':None}
         raw,_=storage.read(p)
@@ -784,6 +863,8 @@ def operate(storage, obj):
             raw=fm.new_file(p,obj) if Path(p).suffix.lower() in fm.EXT else b''
         create(storage,p,raw)
     elif action == 'delete':
+        if storage.kind=='webdav' and str(obj.get('version','')).startswith('dav-delete:'):
+            return dav_delete_file(storage,p,obj)
         if storage.kind=='server' and str(obj.get('version','')).startswith('native:'):
             if storage.remote.entry_token(p)!=obj['version']:raise core.SyncError('源文件已变化，请刷新')
             storage.remote.remove_entry(p);return {'ok':True}

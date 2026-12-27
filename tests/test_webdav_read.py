@@ -119,3 +119,93 @@ class RedirectTests(unittest.TestCase):
         self.assertEqual(link,'https://dav.test/p/private/%E8%A7%86%E9%A2%91.mp4?force=1&d=1&sign=file-sign')
         self.assertEqual(api.get.call_args.args[0],'https://dav.test/api/me')
         self.assertEqual(anon.get.call_args.args[0],link)
+
+
+class ManualWebDAVDeleteTests(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        self.session=Mock()
+        self.storage=SimpleNamespace(kind='webdav',cfg={'url':'https://dav.test/dav','timeout':5,'verify_ssl':True,'username':'test'},client=SimpleNamespace(session=self.session))
+        self.path='百度/穿越时空的思念1.mp3.zip'
+        self.date='Sun, 27 Dec 2026 10:00:00 GMT'
+        self.entry={'path':self.path,'directory':False,'size':3,'modified':self.date}
+        self.listing=patch.object(sm,'find_entry',return_value=self.entry)
+        self.lookup=self.listing.start();self.addCleanup(self.listing.stop)
+        self.session.get.return_value=Response(200,{'Last-Modified':self.date},b'abc')
+        self.session.request.return_value=Response(204)
+
+    def stat(self):
+        return sm.operate(self.storage,{'action':'stat','path':self.path,'delete_check':True})
+
+    def delete(self,stat,compat=False,confirm=True):
+        return sm.operate(self.storage,{'action':'delete','path':self.path,'version':stat['version'],'allow_compat_delete':compat,'confirm':confirm})
+
+    def test_missing_etag_requires_confirmation_and_compatibility(self):
+        stat=self.stat()
+        self.assertTrue(stat['webdav_compat_delete']);self.assertEqual(stat['size'],3)
+        self.assertTrue(stat['version'].startswith('dav-delete:'))
+        with self.assertRaises(core.SyncError):self.delete(stat)
+        with self.assertRaises(core.SyncError):self.delete(stat,True,False)
+        self.session.request.assert_not_called()
+        self.lookup.side_effect=[self.entry,self.entry,None]
+        self.assertEqual(self.delete(stat,True),{'ok':True})
+        args,kwargs=self.session.request.call_args
+        self.assertEqual(args,('DELETE',core.source_url(self.storage.cfg['url'],self.path)))
+        self.assertEqual(kwargs['headers'],{'If-Unmodified-Since':self.date})
+        self.assertFalse(kwargs['allow_redirects'])
+
+    def test_weak_etag_and_no_timestamp(self):
+        self.entry.pop('modified')
+        self.session.get.return_value=Response(200,{'ETag':'W/"weak"'},b'abc')
+        stat=self.stat();self.assertTrue(stat['webdav_compat_delete'])
+        self.lookup.side_effect=[self.entry,self.entry,None]
+        self.assertEqual(self.delete(stat,True),{'ok':True})
+        self.assertEqual(self.session.request.call_args.kwargs['headers'],{})
+
+    def test_strong_etag_preserves_if_match(self):
+        self.session.get.return_value=Response(200,{'ETag':'"strong"'},b'abc')
+        stat=self.stat();self.assertFalse(stat['webdav_compat_delete'])
+        self.lookup.side_effect=[self.entry,self.entry,None]
+        self.assertEqual(self.delete(stat),{'ok':True})
+        self.assertEqual(self.session.request.call_args.kwargs['headers'],{'If-Match':'"strong"'})
+
+    def test_rejects_content_change_same_size(self):
+        stat=self.stat()
+        self.session.get.return_value=Response(200,{'Last-Modified':self.date},b'xyz')
+        with self.assertRaisesRegex(core.SyncError,'文件已变化'):self.delete(stat,True)
+        self.session.request.assert_not_called()
+
+    def test_rejects_file_replaced_by_directory_or_metadata_change(self):
+        stat=self.stat()
+        self.lookup.return_value=dict(self.entry,directory=True)
+        with self.assertRaises(core.SyncError):self.delete(stat,True)
+        self.lookup.side_effect=[self.entry,dict(self.entry,modified='later')]
+        with self.assertRaises(core.SyncError):self.delete(stat,True)
+        self.session.request.assert_not_called()
+
+    def test_no_fallback_on_server_rejections_or_unconfirmed_deletion(self):
+        stat=self.stat()
+        for code in (403,405,412,423,500):
+            with self.subTest(code=code):
+                self.session.request.reset_mock()
+                self.session.request.return_value=Response(code)
+                with self.assertRaisesRegex(core.SyncError,str(code)):self.delete(stat,True)
+                self.session.request.assert_called_once()
+        self.session.request.return_value=Response(204)
+        with self.assertRaisesRegex(core.SyncError,'仍存在'):self.delete(stat,True)
+
+    def test_redirected_download_does_not_use_cdn_etag_for_delete(self):
+        self.session.get.return_value=Response(302,{'Location':'https://cdn.test/file'})
+        @contextmanager
+        def read(*args,**kwargs):yield Response(200,{'ETag':'"cdn"'},b'abc')
+        with patch.object(rd,'open_read',side_effect=read):
+            stat=self.stat();self.assertTrue(stat['webdav_compat_delete'])
+            self.lookup.side_effect=[self.entry,self.entry,None]
+            self.assertEqual(self.delete(stat,True),{'ok':True})
+            self.assertNotIn('If-Match',self.session.request.call_args.kwargs['headers'])
+
+    def test_generic_storage_apply_remains_strict_for_missing_etag(self):
+        import file_manage as fm
+        with self.assertRaisesRegex(core.SyncError,'强 ETag'):
+            fm.Storage.apply(self.storage,self.path,None,None,delete=True)
+        self.session.request.assert_not_called()
