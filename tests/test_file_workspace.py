@@ -51,6 +51,60 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(task['state'],'error')
         self.assertEqual(self.storage.locate('out/source.pdf').read_bytes(),raw)
 
+    def test_archive_stages_and_measured_directory_progress(self):
+        import archive_backup as backup
+        import archive_restore as restore
+        import zipfile
+        from unittest.mock import patch
+        (self.storage.locate('folder')).mkdir()
+        self.storage.locate('folder/a.txt').write_bytes(b'a'*(ws.CHUNK+10))
+        self.storage.locate('folder/b.txt').write_bytes(b'b'*(ws.CHUNK+20))
+        total=2*ws.CHUNK+30
+        stages=[];reports=[]
+        def current():
+            return self.manager.handle({'action':'workspace_tasks'})['tasks'][0]
+        make0=backup.make_archive;verify0=backup.verify_archive;upload0=backup.upload
+        def make(storage,items,out,report,options):
+            stages.append(current()['archive_step'])
+            def capture(stage,done=0,maximum=None,*args):
+                reports.append((stage,done,maximum))
+                report(stage,done,maximum,*args)
+            return make0(storage,items,out,capture,options)
+        def verify(*args,**kwargs):
+            stages.append(current()['archive_step']);return verify0(*args,**kwargs)
+        def upload(*args,**kwargs):
+            stages.append(current()['archive_step']);return upload0(*args,**kwargs)
+        with patch.object(backup,'make_archive',side_effect=make),patch.object(backup,'verify_archive',side_effect=verify),patch.object(backup,'upload',side_effect=upload):
+            task=self.run_task('compress',path='folder.zip',source_path='folder',directory=True)
+        self.assertEqual(task['state'],'success',task)
+        self.assertEqual(task['archive_step'],4);self.assertEqual(stages,[2,3,4])
+        self.assertTrue(any(label.startswith('统计压缩文件') for label,_,_ in reports))
+        compressed=[(done,maximum) for label,done,maximum in reports if label.startswith('流式压缩')]
+        self.assertTrue(any(0<done<total and maximum==total for done,maximum in compressed))
+        self.assertEqual(compressed[-1],(total,total))
+        with zipfile.ZipFile(self.storage.locate('folder.zip')) as z:
+            self.assertEqual(z.read('folder/a.txt'),b'a'*(ws.CHUNK+10))
+        read0=ws.read_progress;restore0=restore.restore_archive;stages=[]
+        def read(*args,**kwargs):
+            stages.append(current()['archive_step']);return read0(*args,**kwargs)
+        def extract(*args,**kwargs):
+            stages.append(current()['archive_step']);return restore0(*args,**kwargs)
+        with patch.object(ws,'read_progress',side_effect=read),patch.object(restore,'restore_archive',side_effect=extract):
+            result=self.run_task('extract',path='restored',source_path='folder.zip')
+        self.assertEqual(result['state'],'success',result);self.assertEqual(result['archive_step'],4)
+        self.assertEqual(stages,[2,4]);self.assertEqual(self.storage.locate('restored/folder/b.txt').read_bytes(),b'b'*(ws.CHUNK+20))
+
+    def test_archive_retry_clears_prior_progress(self):
+        job=self.manager.new({**self.ep,'path':'out','source_path':'source.zip','confirm':True},'extract')
+        self.assertEqual(job['archive_step'],0)
+        with self.manager.db() as db:
+            live=self.manager.get(job['id'],db)
+            live.update(state='error',archive_step=4,archive_members={'done':2,'total':5},done=50,total=100)
+            self.manager.save(live,db)
+        result=self.manager.command({'action':'workspace_retry','id':job['id'],'confirm':True})
+        self.assertEqual(result['archive_step'],0);self.assertEqual(result['done'],0)
+        self.assertNotIn('archive_members',result)
+
     def test_queued_tar_variants(self):
         import io,tarfile
         raw=b'Hello archive'*1000
@@ -120,16 +174,18 @@ class WorkspaceTests(unittest.TestCase):
         raw=io.BytesIO()
         with zipfile.ZipFile(raw,'w') as z:
             z.writestr('nested/a.txt',b'hello');z.writestr('nested/b.txt',b'world')
-        dirs=[];files={};progress=[]
+        dirs=[];files={};progress=[];members=[];started=[]
         def mkdir(storage,obj):dirs.append(obj['path'])
         def upload(storage,p,body,digest,policy,report,**kwargs):
             kwargs['guard']();body.seek(0);files[p]=body.read()
             self.assertEqual(digest,hashlib.sha256(files[p]).hexdigest());self.assertFalse(kwargs['stop']())
         with patch.object(sm,'operate',side_effect=mkdir),patch.object(backup,'upload',side_effect=upload),patch.object(stream,'entry',return_value=None):
-            ws.extract_remote(remote,raw,{'path':'archive.zip'},'out',[],self.manager.root,lambda *x:progress.append(x),lambda:False,lambda p:None)
+            ws.extract_remote(remote,raw,{'path':'archive.zip'},'out',[],self.manager.root,lambda *x:progress.append(x),lambda:False,lambda p:None,on_write=lambda:started.append(True),on_members=lambda done,total:members.append((done,total)))
             self.assertEqual(dirs,['out','out/nested'])
             self.assertEqual(files,{'out/nested/a.txt':b'hello','out/nested/b.txt':b'world'})
             self.assertTrue(any(x[0]=='校验归档内容' for x in progress))
+            self.assertEqual(started,[True]);self.assertEqual(members,[(0,2),(1,2),(2,2)])
+            self.assertTrue(any(x[0]=='解压归档成员 · nested/a.txt' for x in progress))
             invalid=io.BytesIO()
             with zipfile.ZipFile(invalid,'w') as z:z.writestr('../oops',b'bad')
             with self.assertRaises(Exception):ws.extract_remote(remote,invalid,{'path':'bad.zip'},'bad',[],self.manager.root,lambda *x:None,lambda:False,lambda p:None)

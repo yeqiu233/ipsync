@@ -222,7 +222,7 @@ def prepared_archive(body,source,root,report,stop):
                 checked.write(chunk);done+=len(chunk);report('解码 TAR 压缩流',done,None)
         yield tar,{'path':source+'.tar','size':backup.size_of(tar),'_tar_uncompressed':True}
 
-def extract_remote(storage,body,record,target,selection,root,report,stop,guard):
+def extract_remote(storage,body,record,target,selection,root,report,stop,guard,on_write=lambda:None,on_members=lambda done,total:None):
     """Validate before remote publication; never buffer a whole archive in RAM."""
     import archive_backup as backup
     import archive_restore as restore
@@ -245,6 +245,7 @@ def extract_remote(storage,body,record,target,selection,root,report,stop,guard):
             if storage.kind=='github' and rows[n]['size']>backup.GITHUB_LIMIT:fail('GitHub 单文件最多100 MiB')
         guard(target)
         if stream.entry(storage,target):fail('目标已存在，禁止覆盖')
+        on_write();on_members(0,len(files))
         try:
             if storage.kind!='github':
                 for n in ['',*sorted(dirs,key=lambda x:(x.count('/'),x))]:
@@ -257,7 +258,7 @@ def extract_remote(storage,body,record,target,selection,root,report,stop,guard):
                     if not any(q.startswith(prefix) and q!=n for q in rows):
                         q=target+'/'+prefix+'.gitkeep'
                         report('创建空目录标记',0,None);guard(q);sm.create(storage,q,b'')
-            total=sum(rows[n]['size'] for n in files);done=0
+            total=sum(rows[n]['size'] for n in files);done=0;completed=0
             for n,row in rows.items():
                 if n not in files:continue
                 q=target+'/'+n;guard(q)
@@ -270,11 +271,12 @@ def extract_remote(storage,body,record,target,selection,root,report,stop,guard):
                             if stop():fail('任务已暂停或取消')
                             chunk=reader.read(CHUNK)
                             if not chunk:break
-                            size+=len(chunk);checked.write(chunk);h.update(chunk);report('解压归档成员',done+size,total)
+                            size+=len(chunk);checked.write(chunk);h.update(chunk);report('解压归档成员 · '+n,done+size,total)
                     if size!=row['size']:fail('归档成员长度不匹配')
                     if stream.entry(storage,q):fail('解压目标已出现：'+q)
-                    backup.upload(storage,q,temp,h.hexdigest(),'timestamp',report,guard=lambda:guard(q),stop=stop)
-                done+=size;report('已解压并校验',done,total)
+                    def member_progress(stage,nbytes=0,maximum=None,*args):report(stage+' · '+n,nbytes,maximum,*args)
+                    backup.upload(storage,q,temp,h.hexdigest(),'timestamp',member_progress,guard=lambda:guard(q),stop=stop)
+                done+=size;completed+=1;on_members(completed,len(files));report('已解压并校验 · '+n,done,total)
         except Exception as exc:
             fail(core.safe_error(exc)+'；原压缩包保留，目标可能有部分文件：'+target)
 
@@ -329,6 +331,7 @@ class Workspace:
         elif action=='hash':
             pass
         elif action in ('compress','extract'):
+            j['archive_step']=0
             j['source_path']=path(obj.get('source_path',''))
             if p==j['source_path'] or p.startswith(j['source_path']+'/'):fail('目标与源路径重叠')
             j['directory']=obj.get('directory') is True
@@ -450,6 +453,7 @@ class Workspace:
                 if obj.get('confirm') is not True:fail('请确认重试')
                 j.update(state='queued',message='重新执行',done=0,speed=0);j.pop('hashes',None)
                 if j['kind']!='upload':j['total']=0
+                if j['kind'] in ('compress','extract'):j['archive_step']=0;j.pop('archive_members',None)
             else:fail('未知队列操作')
             self.save(j,db);self.event(j,db)
             if j['state'] in ('pausing','cancelling') and ident in self.signals:self.signals[ident].set()
@@ -504,7 +508,8 @@ class Workspace:
         import archive_backup as backup
         import archive_restore as restore
         import unified_sync as u
-        ident=job['id'];last=0.;start=time.monotonic();phase=None;previous=None
+        ident=job['id'];last=0.;start=time.monotonic();phase=None;previous=None;baseline=0
+        archive_step=1 if job['kind'] in ('compress','extract') else None;archive_members=None
         signal=threading.Event()
         with self.lock,self.db() as db:
             self.signals[ident]=signal
@@ -512,22 +517,31 @@ class Workspace:
             if live['state'] in ('pausing','cancelling'):signal.set()
         def stop():return self.console.stop.is_set() or signal.is_set()
         def report(stage,done=0,total=None,*args):
-            nonlocal last,start,phase,previous
+            nonlocal last,start,phase,previous,baseline
             if stop():fail('任务已暂停或取消')
             now=time.monotonic()
             # Item counters are text, not a new speed-measurement phase.
             key=stage.split(' · ')[0]
             changed=key!=phase
-            if changed or previous and (done or 0)<previous[0]:phase=key;start=now
+            if changed or previous and (done or 0)<previous[0]:phase=key;start=now;baseline=done or 0
             # Persist at most ~3 updates/second, plus stage transitions and completion.
             if not changed and now-last<.4 and not (total is not None and done==total and previous!=(done,total)):return
             last=now;previous=(done or 0,total)
             with self.lock,self.db() as db:
                 live=self.get(ident,db)
                 if live['state'] in ('pausing','cancelling'):fail('任务已暂停或取消')
-                live.update(message=stage,done=done or 0,speed=round((done or 0)/max(.1,now-start)))
+                live.update(message=stage,done=done or 0,speed=round(max(0,(done or 0)-baseline)/max(.1,now-start)))
+                if archive_step is not None:live['archive_step']=archive_step
+                if archive_members is not None:live['archive_members']=archive_members
                 if live['kind']!='upload' or total is not None:live['total']=total
                 self.save(live,db)
+        def advance_archive(step,stage):
+            nonlocal archive_step
+            archive_step=step
+            report(stage,0,None)
+        def update_members(done,total):
+            nonlocal archive_members
+            archive_members={'done':done,'total':total}
         def write_checked(storage,p):
             if stop():fail('操作已暂停')
             if seal(self.console,job['scope'])!=job['seal'] or job.get('source') and seal(self.console,job['source'])!=job['source_seal']:fail('传输期间连接配置已变化，禁止继续发布')
@@ -619,17 +633,22 @@ class Workspace:
                             report('检查压缩源',0,None)
                             e=stream.entry(dest,sp)
                             if not e or bool(e['directory'])!=job['directory']:fail('源路径不存在或类型变化')
-                            options={'parallel_compress':True,'compression_level':1,'store_compressed':True,'_stop':stop,'_total':e.get('size') if not e['directory'] else None}
+                            options={'parallel_compress':True,'compression_level':1,'store_compressed':True,'_stop':stop,'_total':e.get('size') if not e['directory'] else None,'_measure_progress':e['directory']}
+                            advance_archive(2,'准备压缩文件')
                             backup.make_archive(dest,[{'path':sp,'directory':job['directory']}],checked,report,options)
                             # Compressed TAR validation is faster on an uncompressed, disk-backed stream.
+                            advance_archive(3,'准备校验压缩包')
                             if kind=='tar':
                                 with prepared_archive(body,p,self.root,report,stop) as (tar,_):
                                     backup.verify_archive(tar,kind,stop,report,tar_mode='r:')
                             else:backup.verify_archive(body,kind,stop,report)
                             h=backup.digest_stream(body,stop,report);write_checked(dest,p)
+                            advance_archive(4,'准备保存压缩包')
                             backup.upload(dest,p,body,h,'timestamp',report,guard=lambda:write_checked(dest,p),stop=stop)
                         else:
+                            advance_archive(2,'准备读取压缩包')
                             read_progress(dest,sp,checked.write,report,stop,'读取压缩包')
+                            advance_archive(3,'检查归档内容')
                             with prepared_archive(body,sp,self.root,report,stop) as (archive,record):
                                 kind='zip' if record['path'].lower().endswith('.zip') else 'tar'
                                 write_checked(dest,p)
@@ -638,10 +657,11 @@ class Workspace:
                                     # Partial restore also verifies members not selected.
                                     if job['selection']:backup.verify_archive(archive,kind,stop,report,tar_mode='r:')
                                     remote=restore.LocalRestore(dest) if dest.kind=='local' else dest.remote
-                                    report('检查归档目录',0,None)
+                                    advance_archive(4,'检查归档目录')
                                     restore.restore_archive(remote,archive,record,p,report,stop,False,job['selection'],guard=lambda:write_checked(dest,p))
                                 else:
-                                    extract_remote(dest,archive,record,p,job['selection'],self.root,report,stop,lambda q:write_checked(dest,q))
+                                    extract_remote(dest,archive,record,p,job['selection'],self.root,report,stop,lambda q:write_checked(dest,q),
+                                                   on_write=lambda:advance_archive(4,'准备解压文件'),on_members=update_members)
             state='success';message='哈希计算完成' if job['kind']=='hash' else '传输完成并校验'
         except Exception as exc:
             state='error';message=core.safe_error(exc)
@@ -653,8 +673,10 @@ class Workspace:
                 elif self.console.stop.is_set():state='interrupted'
             self.signals.pop(ident,None)
             live.update(state=state,message=message,ended=time.time(),speed=0)
+            if archive_members is not None:live['archive_members']=archive_members
             if state=='success':
                 if job['kind']=='hash':live['hashes']=result
+                if job['kind'] in ('compress','extract'):live['archive_step']=4
                 if live['total'] is None:live['total']=live['done']
                 live['done']=live['total']
             self.save(live,db);self.event(live,db)

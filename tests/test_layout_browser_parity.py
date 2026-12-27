@@ -791,6 +791,47 @@ def check_decision_geometry(page):
     print("Decision window: resize, reopen, independent sizes and memory preference passed")
 
 
+def check_archive_progress_dialog(page):
+    """Use the actual progress dialog and Chrome's progress element on both layouts."""
+    source=(STATIC/"ui.js").read_text(encoding="utf-8")
+    helpers=source[source.index("function uiLayoutHash("):source.index("function uiPageState(")]
+    chrome=source[source.index("const nativeShowModal="):source.index("function prepareDialog(")]
+    modal=source[source.index("function editorModal("):source.index("function editorField(")]
+    task_ui=source[source.index("let fmClipboard=null;"):source.index("async function fmRecycleCenter()")]
+    for width,height in ((1440,900),(390,844)):
+        page.set_viewport_size({"width":width,"height":height})
+        page.goto("http://ipsync.test/")
+        page.add_script_tag(content="""
+          window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+          window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n;};
+          window.readSystemPreferences=()=>({rememberWindows:false});
+          window.uiRemember=()=>{};window.uiPreference=(key,fallback)=>fallback;
+          window.uiWindowLayoutsLoaded=true;window.uiWindowLayoutsReady=Promise.resolve();
+          window.uiTextareaWatch=new Map();window.uiScanTextareas=window.updateMobileDialogViewport=()=>{};
+          window.job={id:'a',kind:'compress',path:'示例文件夹.zip',state:'running',archive_step:2,message:'压缩文件中',done:1024,total:4096,speed:512};
+          window.api=async (url,request)=>{if(request.action!=='workspace_task')throw Error('unexpected action');return {...job};};
+        """+helpers+chrome+modal+task_ui)
+        page.evaluate("()=>fmArchiveProgressDialog(job)")
+        d=page.locator("dialog.fmArchiveProgressDialog")
+        d.wait_for(state="visible")
+        bar=d.locator("progress.fmTaskPhaseBar")
+        assert bar.is_visible()
+        assert bar.evaluate("e=>e.value/e.max")==.25
+        size=bar.bounding_box()
+        assert size["width"]>130 and size["height"]>=9,size
+        assert d.locator(".fmArchiveStageCurrent").inner_text()=="压缩"
+        page.evaluate("()=>Object.assign(job,{archive_step:3,message:'验证归档',done:2048})")
+        page.wait_for_function("document.querySelector('dialog.fmArchiveProgressDialog progress').value===2048")
+        assert d.locator(".fmArchiveStageCurrent").inner_text()=="校验"
+        page.evaluate("()=>Object.assign(job,{state:'success',archive_step:4,done:4096,message:'传输完成并校验'})")
+        page.wait_for_function("document.querySelector('dialog.fmArchiveProgressDialog .fmArchiveStageTrack').querySelectorAll('.fmArchiveStageDone').length===4")
+        assert bar.evaluate("e=>e.value/e.max")==1
+        assert d.get_by_role("button",name="取消任务").count()==0
+        d.evaluate("e=>e.close()")
+        d.wait_for(state="detached")
+    print("Archive progress: live phase/byte progress, completion and mobile/desktop visibility passed")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -842,6 +883,7 @@ def main():
         check_command_table_fit(page)
         check_dialog_dismiss_actions(page)
         check_decision_geometry(page)
+        check_archive_progress_dialog(page)
         browser.close()
 
 if __name__=="__main__":

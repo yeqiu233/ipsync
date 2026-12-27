@@ -3766,3 +3766,18 @@ body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsS
 
 /* No empty action bar when the title-bar close is the only action. */
 dialog.windowedDialog[open]>.externalEditorFoot:empty{display:none}
+
+
+/* File archive tasks: explicit workflow stages and real current-stage progress. */
+.fmTaskProgress{display:grid;gap:5px;min-width:0;margin-top:4px}
+.fmTaskProgress>progress{display:block;width:100%;height:9px;accent-color:var(--accent);border-radius:5px;overflow:hidden}
+.fmArchiveStages{display:grid;gap:4px;min-width:0}
+.fmArchiveStageTrack{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;text-align:center}
+.fmArchiveStageTrack>span{border-top:3px solid var(--line);padding-top:4px;font-size:calc(11px * var(--system-font-scale,1));color:var(--muted);overflow-wrap:anywhere}
+.fmArchiveStageTrack>.fmArchiveStageDone{border-color:var(--accent);color:var(--text)}
+.fmArchiveStageTrack>.fmArchiveStageCurrent{border-color:var(--accent);color:var(--accent);font-weight:600;background:var(--surface2);border-radius:3px}
+dialog.fmArchiveProgressDialog{--dialog-default-width:600px;--dialog-default-height:350px}
+.fmArchiveProgressDialog .externalEditorBody{display:flex;flex-direction:column;gap:10px}
+.fmArchiveProgressDialog .fmArchiveTarget,.fmArchiveProgressDialog .externalEditorBody>p{margin:0;overflow-wrap:anywhere}
+.fmArchiveProgressDialog .fmTaskProgress>progress{height:14px}
+.fmArchiveProgressDialog .fmArchiveStageTrack>span{padding:8px 2px 3px;font-size:calc(12px * var(--system-font-scale,1))}

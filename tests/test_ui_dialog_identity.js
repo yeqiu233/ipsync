@@ -387,8 +387,8 @@ async function transferCenterRegression(){
  const dialogs=[],notices=[],calls=[],timers=new Set();
  const editorModal=title=>{const d=el('dialog'),body=el('main'),footer=el('footer');d.open=true;d.append(body,footer);dialogs.push({title,d,body,footer});return {d,body,footer};};
  const tasks=[
-  {id:'c',kind:'compress',state:'running',path:'archive.zip',message:'压缩中',total:4096,done:2048,speed:1024},
-  {id:'e',kind:'extract',state:'queued',path:'extract.zip',message:'排队',total:0,done:0,speed:0},
+  {id:'c',kind:'compress',state:'running',path:'archive.zip',message:'压缩中',archive_step:2,total:4096,done:2048,speed:1024},
+  {id:'e',kind:'extract',state:'queued',path:'extract.zip',message:'排队',archive_step:0,total:0,done:0,speed:0},
   {id:'u',kind:'upload',state:'receiving',path:'upload.zip',message:'接收中',total:8192,received:4096,done:0,speed:2048},
   {id:'h',kind:'hash',state:'success',path:'hash.zip',message:'已完成',total:3072,done:3072,hashes:{sha256:'sample-hash'}},
   {id:'p',kind:'copy',state:'cancelling',path:'copy.zip',message:'请求取消',total:null,done:0,speed:0}
@@ -396,12 +396,13 @@ async function transferCenterRegression(){
  const api=async(path,request)=>{assert.equal(path,'/api/storage/files');calls.push(request);
   if(request.action==='workspace_tasks')return {page:1,page_size:30,total:tasks.length,stats:{running:1,queued:1,receiving:1,success:1,cancelling:1},tasks};
   if(request.action==='workspace_cleanup')return {removed:1,remote_removed:1,bytes:1024,remote_bytes:2048,errors:[]};
-  if(request.action==='workspace_task')return tasks.find(t=>t.id===request.id);
+  if(request.action==='workspace_task')return {...tasks.find(t=>t.id===request.id)};
+  if(request.action==='workspace_cancel'){const t=tasks.find(x=>x.id===request.id);t.state=t.state==='queued'?'cancelled':'cancelling';return {...t};}
   throw Error('Unexpected API request: '+request.action);
  };
  const noop=()=>{};
  const run=new Function('el','button','editorModal','api','uiConfirm','notice','fail','fmSentinelCenter','fmResumePicker','copy','setInterval','clearInterval',
-   ui.slice(start,end)+'\nreturn {fmTransferCenter,fmHashDialog,fmTaskProgress};')(
+   ui.slice(start,end)+'\nreturn {fmTransferCenter,fmHashDialog,fmTaskProgress,fmArchiveProgressDialog};')(
    el,button,editorModal,api,async()=>true,(message)=>notices.push(message),e=>{throw e;},noop,noop,noop,
    fn=>{timers.add(fn);return fn;},fn=>timers.delete(fn));
  await run.fmTransferCenter();
@@ -413,20 +414,44 @@ async function transferCenterRegression(){
  assert.ok(content(rows[3]).includes('3.0 KB / 3.0 KB · 100%'));
  assert.ok(content(rows[4]).includes('等待统计进度'));
  assert.equal(flatten(rows[0]).find(n=>n.tagName==='progress').value,2048);
+ assert.ok(content(rows[0]).includes('阶段 2 / 4 · 压缩'),'real archive phase is shown in the center');
+ assert.ok(content(rows[1]).includes('等待执行 · 0 / 4'));
+ assert.equal(flatten(rows[1]).find(n=>n.tagName==='progress').value,0,'queued tasks have no fictitious progress');
  const action=(root,text)=>flatten(root).find(n=>n.tagName==='button'&&n.textContent===text);
  await action(center.footer,'刷新').click();
  assert.equal(center.body.children.filter(n=>n.className==='fmShareRow').length,tasks.length);
  await action(center.footer,'清理暂存').click();
  assert.ok(notices.some(n=>n.includes('已清理 2 个暂存文件 · 3.0 KB')),'cleanup can format combined bytes');
+ // Reopen the archive detail from the global center and observe its live poll.
+ await action(center.body,'查看进度').click();
+ const archive=dialogs.at(-1),poll=[...timers].at(-1);
+ assert.equal(archive.title,'压缩任务进度');
+ assert.ok(content(archive.body).includes('阶段 2 / 4 · 压缩')&&content(archive.body).includes('50%'));
+ tasks[0].archive_step=3;tasks[0].message='校验归档内容';tasks[0].done=1024;
+ await poll();
+ assert.ok(content(archive.body).includes('阶段 3 / 4 · 校验')&&content(archive.body).includes('25%'));
+ await action(archive.footer,'取消任务').click();assert.ok(content(archive.body).includes('正在取消'));
+ tasks[0].state='cancelled';await poll();
+ assert.ok(content(archive.body).includes('已取消'));assert.ok(!timers.has(poll));
+ archive.d.close();
+ tasks[1].state='running';tasks[1].archive_step=4;tasks[1].archive_members={done:1,total:3};tasks[1].done=4096;tasks[1].total=8192;
+ await run.fmArchiveProgressDialog(tasks[1]);
+ const extraction=dialogs.at(-1),extractPoll=[...timers].at(-1);
+ assert.equal(extraction.title,'解压任务进度');assert.ok(content(extraction.body).includes('阶段 4 / 4 · 解压保存')&&content(extraction.body).includes('已解压并校验 1 / 3 个文件'));
+ extraction.d.close();assert.ok(!timers.has(extractPoll));assert.equal(tasks[1].state,'running','closing never cancels a background task');
+ tasks[1].state='success';tasks[1].archive_members.done=3;tasks[1].done=8192;
+ await run.fmArchiveProgressDialog(tasks[1]);const complete=dialogs.at(-1);
+ assert.ok(content(complete.body).includes('全部阶段已完成'));assert.equal(flatten(complete.body).find(n=>n.tagName==='progress').value,8192);complete.d.close();
  await action(center.body,'查看哈希').click();
- const hash=dialogs[1];
+ const hash=dialogs.at(-1);
  assert.ok(content(hash.body).includes('3.0 KB / 3.0 KB · 100%')&&content(hash.body).includes('sample-hash'));
  hash.d.close();
  await run.fmHashDialog({...tasks[3],state:'running',done:1024,speed:512,hashes:{}});
- const activeHash=dialogs[2];assert.ok(content(activeHash.body).includes('文件哈希'));
+ const activeHash=dialogs.at(-1);assert.ok(content(activeHash.body).includes('文件哈希'));
  activeHash.d.close();center.d.close();
  assert.equal(timers.size,0,'closing dialogs stops their polling');
  assert.ok(calls.some(x=>x.action==='workspace_cleanup'));
- console.log('Global transfer center progress, cleanup and shared file hash formatting passed');
+ assert.ok(ui.includes('await fmArchiveProgressDialog(job);')&&ui.split('await fmArchiveProgressDialog(job);').length===3,'both archive creation entry points open the task progress dialog');
+ console.log('Global transfer center, archive stages, live progress, cancellation, cleanup and file hash passed');
 }
 transferCenterRegression().catch(e=>{console.error(e);process.exitCode=1;});
