@@ -212,3 +212,102 @@ def openlist_proxy_url(cfg,path):
         with anonymous.get(raw,headers={'Range':'bytes=0-0','Accept-Encoding':'identity'},timeout=timeout,verify=True,allow_redirects=False,stream=True) as r:
             if r.status_code not in (200,206) or r.headers.get('Content-Type','').split(';')[0].strip().lower() in ('text/html','application/json','application/xhtml+xml'):return None
     return requests.utils.requote_uri(urlunsplit((target.scheme,target.netloc,target.path,target.query,'')))
+
+
+def delete_error_hint(body):
+    """Classify bounded server diagnostics without echoing secrets or paths."""
+    detail=body.decode('utf-8',errors='replace').lower()
+    for words,label in (
+        (('permission denied','access denied','forbidden','unauthorized','not allowed','no permission','权限','禁止'),'服务端拒绝删除权限'),
+        (('locked','lock token','锁定','文件锁'),'文件被锁定'),
+        (('precondition failed','etag mismatch','file changed','条件失败'),'文件条件校验失败'),
+        (('rate limit','too many requests','频率','限流'),'服务端限流'),
+        (('captcha','验证码','token expired','login expired','登录过期','invalid token','refresh token'),'网盘登录或验证失效'),
+        (('not supported','not implemented','unsupported','不支持'),'存储驱动不支持此操作'),
+        (('read-only','readonly','只读'),'存储为只读'),
+    ):
+        if any(word in detail for word in words):return label
+    return None
+
+
+def bounded_body(response,limit=8192):
+    raw=bytearray()
+    for chunk in response.iter_content(min(limit,8192)):
+        raw.extend(chunk[:limit-len(raw)])
+        if len(raw)>=limit:break
+    return bytes(raw)
+
+
+def alist_delete_file(cfg,path,size,recheck):
+    """Try same-account native deletion only for a verified AList/OpenList mount.
+
+    Return False if the API cannot be identified safely; once identified, errors
+    are explicit. Never follow redirects or use administrator tokens. The
+    recheck callback verifies the exact user-confirmed DAV version immediately
+    before the one native mutation.
+    """
+    from urllib.parse import unquote
+    u,origin=parsed(cfg['url'])
+    if origin[0]!='https' or not cfg['verify_ssl'] or u.query or u.fragment:return False
+    parts=u.path.strip('/').split('/')
+    if parts.count('dav')!=1:return False
+    i=parts.index('dav')
+    decoded=[unquote(x) for x in parts]
+    components=decoded[i+1:]+path.split('/')
+    def safe_component(x):
+        return bool(x) and x not in ('.','..') and '/' not in x and chr(92) not in x and not any(ord(c)<32 or ord(c)==127 for c in x)
+    if not all(safe_component(x) for x in decoded+components):return False
+    prefix='/'+'/'.join(parts[:i]) if i else ''
+    root=urlunsplit((u.scheme,u.netloc,prefix,'',''))
+    requested='/'+ '/'.join(components)
+    username=core.configured_secret(cfg,'username','WEBDAV_USERNAME',required=False)
+    password=core.configured_secret(cfg,'password','WEBDAV_PASSWORD',required=False)
+    if not username or not password:return False
+    timeout=min(cfg['timeout'],15)
+    with requests.Session() as session:
+        session.trust_env=False
+        headers={}
+        def api(endpoint,payload=None):
+            opts=dict(headers=headers,timeout=timeout,verify=True,allow_redirects=False,stream=True)
+            try:
+                request=session.get(root+endpoint,**opts) if payload is None else session.post(root+endpoint,json=payload,**opts)
+                with request as r:
+                    raw=bounded_body(r,1024*1024)
+                    if r.status_code!=200:
+                        raise core.SyncError('AList API HTTP '+str(r.status_code)+(('：'+delete_error_hint(raw)) if delete_error_hint(raw) else ''))
+                data=json.loads(raw)
+            except (requests.RequestException,ValueError,UnicodeError):
+                raise core.SyncError('AList API 连接或响应异常，请检查服务端日志') from None
+            if not isinstance(data,dict) or data.get('code')!=200:
+                code=data.get('code') if isinstance(data,dict) else None
+                hint=delete_error_hint(raw)
+                raise core.SyncError('AList API 返回错误'+(' '+str(code) if type(code) is int else '')+('：'+hint if hint else '，请检查 AList 存储驱动日志'))
+            return data.get('data')
+        try:settings=api('/api/public/settings')
+        except core.SyncError:return False
+        if not isinstance(settings,dict) or not {'version','site_title'}.issubset(settings) or not {'allow_indexed','allow_mounted','filename_char_mapping','pagination_type'}.intersection(settings):return False
+        # Shared cooldown with media discovery: never hammer an account with
+        # a WebDAV-only password or one requiring a second login factor.
+        cache_key=hashlib.sha256(json.dumps([root,username,password]).encode()).digest()
+        with _openlist_auth_lock:
+            now=time.monotonic()
+            for k,v in list(_openlist_auth_failures.items()):
+                if v<=now:_openlist_auth_failures.pop(k,None)
+            if cache_key in _openlist_auth_failures:raise core.SyncError('AList 登录暂时受限，请检查账户密码或双重验证后重试')
+            if len(_openlist_auth_failures)>=128:_openlist_auth_failures.pop(next(iter(_openlist_auth_failures)))
+            _openlist_auth_failures[cache_key]=now+300
+        auth=api('/api/auth/login',{'username':username,'password':password})
+        token=auth.get('token') if isinstance(auth,dict) else None
+        if not isinstance(token,str) or not token or len(token)>8192 or any(ord(c)<33 or ord(c)>126 for c in token):raise core.SyncError('AList 未返回有效登录令牌')
+        with _openlist_auth_lock:_openlist_auth_failures.pop(cache_key,None)
+        headers={'Authorization':token}
+        me=api('/api/me')
+        base=me.get('base_path') if isinstance(me,dict) else None
+        if not isinstance(me,dict) or me.get('username')!=username or not isinstance(base,str) or not base.startswith('/') or (base!='/' and not all(safe_component(x) for x in base.strip('/').split('/'))):
+            raise core.SyncError('AList 账户或根目录不匹配，未执行删除')
+        info=api('/api/fs/get',{'path':requested,'password':''})
+        if not isinstance(info,dict) or info.get('name')!=components[-1] or info.get('is_dir') is not False or type(info.get('size')) is not int or info['size']!=size:
+            raise core.SyncError('AList 文件与 WebDAV 文件不匹配，未执行删除')
+        recheck()
+        api('/api/fs/remove',{'dir':requested.rpartition('/')[0] or '/','names':[components[-1]],'follow_seed':False})
+        return True

@@ -743,6 +743,54 @@ def check_dialog_dismiss_actions(page):
     print("Dialog footer: safe close, Escape, draft rollback, completion and external editor passed on desktop and mobile")
 
 
+def check_decision_geometry(page):
+    """Resize the real confirmation window, close it, and restore by purpose."""
+    source=(STATIC/"ui.js").read_text(encoding="utf-8")
+    helpers=source[source.index("function uiLayoutHash("):source.index("function uiPageState(")]
+    chrome=source[source.index("const nativeShowModal="):source.index("function prepareDialog(")]
+    decision=source[source.index("let activeDecision=null"):source.index("let noticeTimer=0")]
+    page.set_viewport_size({"width":1440,"height":1000})
+    page.goto("http://ipsync.test/")
+    page.add_script_tag(content="""
+      window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+      window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n;};
+      window.remember=true;window.layoutStore={};
+      window.readSystemPreferences=()=>({rememberWindows:window.remember});
+      window.uiRemember=(key,value)=>{layoutStore[key]=value;};
+      window.uiPreference=(key,fallback)=>layoutStore[key]??fallback;
+      window.uiWindowLayoutsLoaded=true;window.uiWindowLayoutsReady=Promise.resolve();
+      window.uiTextareaWatch=new Map();
+      window.uiScanTextareas=window.updateMobileDialogViewport=()=>{};
+    """+helpers+chrome+decision)
+    d=page.locator("dialog.decisionDialog")
+    def open_dialog(title,message):
+        page.evaluate("""({title,message})=>{window.answer=uiConfirm(message,{title,tone:'danger',confirmText:'彻底删除'});}""",{"title":title,"message":message})
+        d.wait_for(state="visible")
+        return d.bounding_box()
+    def close():
+        d.locator(".decisionClose").click()
+        d.wait_for(state="detached")
+        assert page.evaluate("answer") is False
+    initial=open_dialog("确认彻底删除","测试文件")
+    handle=d.locator(".dialogWindowResize").bounding_box()
+    x,y=handle["x"]+handle["width"]/2,handle["y"]+handle["height"]/2
+    page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+140,y+120,steps=8);page.mouse.up()
+    changed=d.bounding_box()
+    assert changed["width"]>initial["width"]+100 and changed["height"]>initial["height"]+80,(initial,changed)
+    close()
+    restored=open_dialog("确认彻底删除","另一个文件")
+    assert all(abs(restored[k]-changed[k])<=2 for k in ("x","y","width","height")),(changed,restored)
+    close()
+    other=open_dialog("确认移入回收站","测试文件")
+    assert abs(other["width"]-initial["width"])<=2 and abs(other["height"]-initial["height"])<=2,(other,initial)
+    close()
+    page.evaluate("window.remember=false")
+    disabled=open_dialog("确认彻底删除","测试文件")
+    assert abs(disabled["width"]-initial["width"])<=2 and abs(disabled["height"]-initial["height"])<=2,(disabled,initial)
+    close()
+    print("Decision window: resize, reopen, independent sizes and memory preference passed")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -793,6 +841,7 @@ def main():
         check_adaptive_table_rows(page)
         check_command_table_fit(page)
         check_dialog_dismiss_actions(page)
+        check_decision_geometry(page)
         browser.close()
 
 if __name__=="__main__":
