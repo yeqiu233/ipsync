@@ -5,7 +5,7 @@ session. Other targets must use public HTTPS, with DNS pinned to an approved
 address and independent TLS hostname verification. Never forward cookies or auth to external hosts. Explicit media discovery
 returns only an eligible short-lived URL to the authenticated browser. Write methods are unchanged.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager,ExitStack
 import ipaddress
 import socket
 import json
@@ -238,17 +238,50 @@ def bounded_body(response,limit=8192):
     return bytes(raw)
 
 
+def alist_lan_address(host,port):
+    """Resolve an HTTP mount to a verified local address and pin that address.
+
+    Do not treat all non-global addresses as LAN (metadata/link-local and
+    reserved ranges are excluded). Mixed public/private DNS answers fail closed.
+    """
+    networks=tuple(ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8','fc00::/7','::1/128'))
+    try:
+        try:addresses=[ipaddress.ip_address(host)]
+        except ValueError:addresses=[ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)]
+    except (OSError,ValueError):return None
+    for ip in addresses:
+        check=getattr(ip,'ipv4_mapped',None) or ip
+        if not any(check.version==n.version and check in n for n in networks):return None
+    return str(addresses[0]) if addresses else None
+
+
+@contextmanager
+def alist_lan_response(pool,authority,endpoint,headers,payload):
+    # Connect only to the verified address, but keep the configured Host and
+    # API prefix. No proxy, re-resolution, redirects or automatic write retry.
+    h={'Host':authority,'Accept':'application/json',**headers}
+    body=None
+    if payload is not None:
+        h['Content-Type']='application/json'
+        body=json.dumps(payload,ensure_ascii=False).encode('utf-8')
+    raw=pool.urlopen('GET' if payload is None else 'POST',requests.utils.requote_uri(endpoint),body=body,headers=h,redirect=False,retries=False,preload_content=False)
+    try:yield ExternalResponse(raw)
+    finally:raw.close()
+
+
 def alist_delete_file(cfg,path,size,recheck):
     """Try same-account native deletion only for a verified AList/OpenList mount.
 
-    Return False if the API cannot be identified safely; once identified, errors
+    For HTTPS require certificate verification; for configured HTTP require a
+    verified local address and pin the connection. Return False if the API
+    cannot be identified safely; once identified, errors
     are explicit. Never follow redirects or use administrator tokens. The
     recheck callback verifies the exact user-confirmed DAV version immediately
     before the one native mutation.
     """
     from urllib.parse import unquote
     u,origin=parsed(cfg['url'])
-    if origin[0]!='https' or not cfg['verify_ssl'] or u.query or u.fragment:return False
+    if u.query or u.fragment or (origin[0]=='https' and not cfg['verify_ssl']):return False
     parts=u.path.strip('/').split('/')
     if parts.count('dav')!=1:return False
     i=parts.index('dav')
@@ -264,19 +297,30 @@ def alist_delete_file(cfg,path,size,recheck):
     password=core.configured_secret(cfg,'password','WEBDAV_PASSWORD',required=False)
     if not username or not password:return False
     timeout=min(cfg['timeout'],15)
-    with requests.Session() as session:
+    local=None
+    if origin[0]=='http':
+        local=alist_lan_address(origin[1],origin[2])
+        if local is None:return False
+    with requests.Session() as session, ExitStack() as resources:
         session.trust_env=False
+        pool=None
+        if local is not None:
+            pool=urllib3.HTTPConnectionPool(local,port=origin[2],timeout=urllib3.Timeout(connect=timeout,read=timeout),maxsize=1,retries=False)
+            resources.callback(pool.close)
+        host=origin[1]
+        authority=('['+host+']' if ':' in host else host)+(':'+str(origin[2]) if u.port is not None else '')
         headers={}
         def api(endpoint,payload=None):
             opts=dict(headers=headers,timeout=timeout,verify=True,allow_redirects=False,stream=True)
             try:
-                request=session.get(root+endpoint,**opts) if payload is None else session.post(root+endpoint,json=payload,**opts)
+                if pool is not None:request=alist_lan_response(pool,authority,prefix+endpoint,headers,payload)
+                else:request=session.get(root+endpoint,**opts) if payload is None else session.post(root+endpoint,json=payload,**opts)
                 with request as r:
                     raw=bounded_body(r,1024*1024)
                     if r.status_code!=200:
                         raise core.SyncError('AList API HTTP '+str(r.status_code)+(('：'+delete_error_hint(raw)) if delete_error_hint(raw) else ''))
                 data=json.loads(raw)
-            except (requests.RequestException,ValueError,UnicodeError):
+            except (requests.RequestException,urllib3.exceptions.HTTPError,OSError,ValueError,UnicodeError):
                 raise core.SyncError('AList API 连接或响应异常，请检查服务端日志') from None
             if not isinstance(data,dict) or data.get('code')!=200:
                 code=data.get('code') if isinstance(data,dict) else None
