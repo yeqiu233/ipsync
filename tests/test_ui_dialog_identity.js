@@ -505,9 +505,11 @@ async function fastDeleteRegression(){
  await fmDelete(true);
  assert.equal(calls.filter(x=>x.action==='delete').length,0);
  assert.ok(calls.every(x=>x.fast_delete_check===true&&x.delete_check===true));
- assert.equal(prompts[0].options.confirmText,'确认快速删除');
- assert.ok(prompts[0].msg.includes('无法识别属性相同的内容替换')&&prompts[0].msg.includes('完整复核内容'));
+ assert.equal(prompts[0].options.confirmText,'彻底删除');
+ assert.ok(prompts[0].msg.includes('彻底删除 2 个文件？')&&prompts[0].msg.includes('无法确认内容是否被替换'));
+ assert.ok(!prompts[0].msg.includes('ETag')&&!prompts[0].msg.includes('AList')&&!prompts[0].msg.includes('0 个文件夹'));
  confirm=true;await fmDelete(true);
+ assert.equal(prompts.length,2,'one ordinary confirmation for each deletion attempt');
  const deletes=calls.filter(x=>x.action==='delete');
  assert.equal(deletes.length,2);
  assert.equal(deletes[0].allow_fast_compat_delete,true);
