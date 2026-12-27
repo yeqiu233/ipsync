@@ -275,6 +275,101 @@ class ManualWebDAVDeleteTests(unittest.TestCase):
         self.session.request.assert_not_called()
 
 
+class FastManualWebDAVDeleteTests(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        self.session=Mock()
+        self.storage=SimpleNamespace(kind='webdav',cfg={'url':'https://dav.test/dav','timeout':5,'verify_ssl':True,'username':'test'},client=SimpleNamespace(session=self.session))
+        self.path='百度/大文件 1.zip';self.date='Sun, 27 Dec 2026 10:00:00 GMT'
+        self.session.get.side_effect=AssertionError('fast deletion must not download file contents')
+
+    def prop(self,etag=None,size=10*1024**3,modified=None,directory=False,href=None):
+        from xml.sax.saxutils import escape
+        url=core.source_url(self.storage.cfg['url'],self.path)
+        fields='<D:resourcetype>'+('<D:collection/>' if directory else '')+'</D:resourcetype>'
+        if size is not None:fields+='<D:getcontentlength>'+str(size)+'</D:getcontentlength>'
+        if modified is not None:fields+='<D:getlastmodified>'+escape(modified)+'</D:getlastmodified>'
+        if etag is not None:fields+='<D:getetag>'+escape(etag)+'</D:getetag>'
+        return Response(207,data=('<D:multistatus xmlns:D="DAV:"><D:response><D:href>'+escape(href or url)+'</D:href><D:propstat><D:prop>'+fields+'</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>').encode())
+
+    def stat(self):
+        return sm.operate(self.storage,{'action':'stat','path':self.path,'delete_check':True,'fast_delete_check':True})
+
+    def delete(self,stat,compat=False,fast=False):
+        return sm.operate(self.storage,{'action':'delete','path':self.path,'version':stat['version'],'allow_compat_delete':compat,'allow_fast_compat_delete':fast,'confirm':True})
+
+    def test_10gb_file_is_never_downloaded_and_uses_origin_if_match(self):
+        self.session.request.side_effect=[self.prop(etag='"v1"'),self.prop(etag='"v1"'),Response(204),Response(404)]
+        stat=self.stat();self.assertEqual(stat['size'],10*1024**3);self.assertFalse(stat['webdav_compat_delete'])
+        self.assertEqual(self.delete(stat),{'ok':True})
+        calls=self.session.request.call_args_list
+        self.assertEqual([x.args[0] for x in calls],['PROPFIND','PROPFIND','DELETE','PROPFIND'])
+        self.assertTrue(all(x.kwargs['headers']['Depth']=='0' for x in calls if x.args[0]=='PROPFIND'))
+        self.assertEqual(calls[2].kwargs['headers'],{'If-Match':'"v1"'})
+        self.assertTrue(all(not x.kwargs['allow_redirects'] for x in calls))
+        self.session.get.assert_not_called()
+
+    def test_missing_strong_etag_requires_explicit_fast_acknowledgment(self):
+        self.session.request.side_effect=[self.prop(modified=self.date),self.prop(modified=self.date),self.prop(modified=self.date),Response(204),Response(404)]
+        stat=self.stat();self.assertTrue(stat['webdav_fast_compat_delete'])
+        with self.assertRaisesRegex(core.SyncError,'快速兼容删除'):self.delete(stat,compat=True)
+        self.assertEqual(self.delete(stat,compat=True,fast=True),{'ok':True})
+        self.assertEqual(self.session.request.call_args_list[-2].kwargs['headers'],{'If-Unmodified-Since':self.date})
+        self.session.get.assert_not_called()
+
+    def test_changed_metadata_or_type_prevents_delete(self):
+        for other in (self.prop(modified=self.date,size=11),self.prop(modified='Mon, 28 Dec 2026 10:00:00 GMT'),self.prop(modified=self.date,directory=True),self.prop(etag='"other"',modified=self.date),Response(404)):
+            with self.subTest(other=other):
+                self.session.request.reset_mock()
+                self.session.request.side_effect=[self.prop(modified=self.date),other]
+                stat=self.stat()
+                with self.assertRaises(core.SyncError):self.delete(stat,compat=True,fast=True)
+                self.assertEqual([c.args[0] for c in self.session.request.call_args_list],['PROPFIND','PROPFIND'])
+
+    def test_missing_metadata_falls_back_to_full_content_check(self):
+        self.session.request.return_value=self.prop()
+        self.session.get.side_effect=None
+        self.session.get.return_value=Response(200,{},b'abc')
+        with patch.object(sm,'find_entry',return_value={'path':self.path,'directory':False,'size':3}):
+            stat=self.stat()
+        self.assertTrue(stat['version'].startswith('dav-delete:'))
+        self.assertFalse(stat['webdav_fast_compat_delete'])
+        self.session.get.assert_called_once()
+
+    def test_depth_zero_unsupported_falls_back_to_strict_parent_lookup(self):
+        self.session.request.return_value=Response(405)
+        with patch.object(sm,'find_entry',return_value={'path':self.path,'directory':False,'size':3,'modified':self.date}) as lookup:
+            stat=self.stat()
+        self.assertTrue(stat['webdav_fast_compat_delete']);lookup.assert_called_once_with(self.storage,self.path)
+        self.session.get.assert_not_called()
+
+    def test_reject_wrong_path_or_bad_xml(self):
+        for response in (self.prop(href='https://evil.test/dav/other.zip'),self.prop(href='/dav/wrong.zip'),Response(207,data=b'<!DOCTYPE x><x/>'),Response(403)):
+            with self.subTest(response=response):
+                self.session.request.return_value=response
+                with self.assertRaises(core.SyncError):self.stat()
+
+    def test_native_fallback_rechecks_metadata_only_and_verifies_absence(self):
+        self.session.request.side_effect=[self.prop(modified=self.date),self.prop(modified=self.date),Response(500),self.prop(modified=self.date),self.prop(modified=self.date),Response(404)]
+        stat=self.stat()
+        def native(cfg,p,size,recheck):
+            self.assertEqual(p,self.path);self.assertEqual(size,10*1024**3);recheck();return True
+        with patch.object(rd,'alist_delete_file',side_effect=native) as fallback:
+            self.assertEqual(self.delete(stat,compat=True,fast=True),{'ok':True})
+            fallback.assert_called_once()
+        self.session.get.assert_not_called()
+
+    def test_denial_and_precondition_failure_never_retry(self):
+        for status in (403,412,423):
+            with self.subTest(status=status):
+                self.session.request.side_effect=[self.prop(modified=self.date),self.prop(modified=self.date),Response(status)]
+                with patch.object(rd,'alist_delete_file') as native:
+                    stat=self.stat()
+                    with self.assertRaisesRegex(core.SyncError,str(status)):self.delete(stat,compat=True,fast=True)
+                    native.assert_not_called()
+        self.session.get.assert_not_called()
+
+
 class AListNativeDeleteTests(unittest.TestCase):
     def setUp(self):
         self.cfg={'url':'https://dav.test/alist/dav/%E7%99%BE%E5%BA%A6','verify_ssl':True,'timeout':5,'username':'test-user','password':'test-secret'}
