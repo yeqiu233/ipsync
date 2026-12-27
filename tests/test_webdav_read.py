@@ -317,7 +317,8 @@ class AListNativeDeleteTests(unittest.TestCase):
     def test_unsafe_address_and_unknown_provider_never_login(self):
         for url in ('http://dav.test/dav','https://dav.test/no-dav','https://dav.test/dav/%2e%2e','https://dav.test/dav/folder%2Fother','https://dav.test/dav?unsafe=1'):
             with self.subTest(url=url):
-                self.cfg['url']=url;self.assertFalse(self.delete())
+                self.cfg['url']=url
+                with patch.object(rd,'alist_lan_address',return_value=None):self.assertFalse(self.delete())
         self.session.get.assert_not_called()
         self.cfg['url']='https://dav.test/dav'
         self.session.get.return_value=self.response({'site_title':'unknown'})
@@ -342,3 +343,53 @@ class AListNativeDeleteTests(unittest.TestCase):
         with self.assertRaisesRegex(core.SyncError,'拒绝删除权限') as exc:self.delete()
         self.assertNotIn('secret-token',str(exc.exception))
         self.assertEqual(self.session.post.call_count,3)
+
+    def test_local_http_native_api_pins_connection_and_keeps_host(self):
+        self.cfg['url']='http://alist.lan:5244/alist/dav/%E7%99%BE%E5%BA%A6'
+        def raw(data):
+            response=Mock(status=200,headers={})
+            response.stream.return_value=[json.dumps({'code':200,'data':data}).encode()]
+            return response
+        responses=[raw(x) for x in (self.settings,{'token':'test-token'},self.me,self.info,None)]
+        pool=Mock();pool.urlopen.side_effect=responses
+        dns=[(socket.AF_INET,socket.SOCK_STREAM,6,'',('192.168.1.25',5244))]
+        with patch.object(rd.socket,'getaddrinfo',return_value=dns) as resolve,patch.object(rd.urllib3,'HTTPConnectionPool',return_value=pool) as factory:
+            self.assertTrue(self.delete())
+        resolve.assert_called_once()
+        self.assertEqual(factory.call_args.args,('192.168.1.25',))
+        self.assertEqual(factory.call_args.kwargs['port'],5244)
+        self.assertEqual([c.args for c in pool.urlopen.call_args_list],[
+            ('GET','/alist/api/public/settings'),('POST','/alist/api/auth/login'),('GET','/alist/api/me'),('POST','/alist/api/fs/get'),('POST','/alist/api/fs/remove')])
+        for call in pool.urlopen.call_args_list:
+            self.assertEqual(call.kwargs['headers']['Host'],'alist.lan:5244')
+            self.assertFalse(call.kwargs['redirect']);self.assertFalse(call.kwargs['retries'])
+        self.assertNotIn('Authorization',pool.urlopen.call_args_list[0].kwargs['headers'])
+        self.assertEqual(pool.urlopen.call_args.kwargs['headers']['Authorization'],'test-token')
+        self.assertEqual(json.loads(pool.urlopen.call_args.kwargs['body']),{'dir':'/百度/folder','names':['test.zip'],'follow_seed':False})
+        self.recheck.assert_called_once()
+        self.assertTrue(all(r.close.called for r in responses))
+        pool.close.assert_called_once();self.session.get.assert_not_called();self.session.post.assert_not_called()
+
+    def test_http_only_private_loopback_and_ula(self):
+        for host in ('127.0.0.1','10.20.30.40','172.16.5.8','192.168.1.2','::1','fd01::30'):
+            self.assertEqual(rd.alist_lan_address(host,5244),host)
+        for host in ('8.8.8.8','169.254.169.254','100.64.0.1','192.0.2.1','224.0.0.1','fe80::1','::'):
+            self.assertIsNone(rd.alist_lan_address(host,5244))
+        for addresses in (['192.168.1.25','8.8.8.8'],['192.168.1.25','169.254.169.254']):
+            dns=[(socket.AF_INET,socket.SOCK_STREAM,6,'',(ip,5244)) for ip in addresses]
+            with patch.object(rd.socket,'getaddrinfo',return_value=dns):
+                self.assertIsNone(rd.alist_lan_address('alist.lan',5244))
+        self.cfg['url']='http://8.8.8.8:5244/dav'
+        with patch.object(rd.urllib3,'HTTPConnectionPool') as factory:
+            self.assertFalse(self.delete());factory.assert_not_called()
+
+    def test_local_http_redirect_never_followed_or_logged_in(self):
+        self.cfg['url']='http://127.0.0.1:5244/dav'
+        raw=Mock(status=302,headers={'Location':'http://public.test/'})
+        raw.stream.return_value=[b'']
+        pool=Mock();pool.urlopen.return_value=raw
+        with patch.object(rd.urllib3,'HTTPConnectionPool',return_value=pool):
+            self.assertFalse(self.delete())
+        pool.urlopen.assert_called_once()
+        self.assertFalse(pool.urlopen.call_args.kwargs['redirect'])
+        self.recheck.assert_not_called()
