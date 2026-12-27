@@ -190,6 +190,49 @@ class WorkspaceTests(unittest.TestCase):
             with zipfile.ZipFile(invalid,'w') as z:z.writestr('../oops',b'bad')
             with self.assertRaises(Exception):ws.extract_remote(remote,invalid,{'path':'bad.zip'},'bad',[],self.manager.root,lambda *x:None,lambda:False,lambda p:None)
             self.assertEqual(dirs,['out','out/nested'])
+    def test_transfer_search_dates_states_and_paging(self):
+        from datetime import datetime,timezone
+        base=datetime(2026,12,27,tzinfo=timezone.utc).timestamp()
+        def item(i,kind,offset,name,state='success',source=None):
+            return dict(id=f'{i:032x}',kind=kind,scope=self.ep,path=name,state=state,
+                        source_path=source,created=base+offset,done=1,total=1,message='test')
+        jobs=[
+            item(1,'compress',-1,'目录/OLD.zip'),
+            item(2,'extract',0,'目标/结果',source='百度网盘/Straße.ZIP'),
+            item(3,'copy',86400-1,'目标/百分号%_file.txt',state='error'),
+            item(4,'upload',86400,'目标/next-day.txt'),
+            item(5,'compress',-7*86400,'旧历史/特殊.zip'),
+        ]
+        jobs.extend(item(i,'upload',-i*86400,f'历史/file-{i}.txt') for i in range(6,76))
+        with self.manager.db() as db:
+            for job in jobs:self.manager.save(job,db);self.manager.event(job,db)
+        def query(**filters):
+            return self.manager.handle({'action':'workspace_tasks',**filters})
+        self.assertEqual(query()['total'],75)
+        # The day is inclusive at midnight and exclusive at the next midnight.
+        result=query(created_from=base,created_before=base+86400)
+        self.assertEqual({t['id'] for t in result['tasks']},{jobs[1]['id'],jobs[2]['id']})
+        self.assertEqual(result['stats'],{'success':1,'error':1})
+        self.assertEqual({e['id'] for e in result['events']},{jobs[1]['id'],jobs[2]['id']})
+        self.assertEqual(query(query='STRASSE')['tasks'][0]['id'],jobs[1]['id'])
+        self.assertEqual(query(query='百度网盘',created_from=base,created_before=base+86400,state='success')['total'],1)
+        self.assertEqual(query(query='百度网盘',created_from=base,created_before=base+86400,state='error')['total'],0)
+        self.assertEqual(query(query='%_')['tasks'][0]['id'],jobs[2]['id'])
+        self.assertEqual(query(query="x' OR 1=1 --")['total'],0)
+        self.assertEqual(query(query='压缩')['total'],2)
+        self.assertEqual(query(query='特殊.zip',page=100,page_size=1)['page'],1,'search applies before pagination')
+        self.assertEqual(query(query='历史/',page=2,page_size=30)['total'],71)
+        page1=query(query='历史/',page=1,page_size=30)
+        page2=query(query='历史/',page=2,page_size=30)
+        self.assertEqual(len(page1['tasks']),30);self.assertEqual(len(page2['tasks']),30)
+        self.assertFalse({t['id'] for t in page1['tasks']}&{t['id'] for t in page2['tasks']})
+        for criteria in ({'query':None},{'query':'x'*513},{'created_from':True},{'created_before':float('nan')},{'created_from':base,'created_before':base},{'created_before':'tomorrow'}):
+            with self.subTest(criteria=criteria),self.assertRaises(ws.core.SyncError):query(**criteria)
+        # Index creation does not require adding or migrating task columns.
+        with self.manager.db() as db:
+            self.assertEqual([r[1] for r in db.execute("PRAGMA table_info(tasks)")],['id','state','payload'])
+            self.assertIn('workspace_tasks_created_idx',[r[1] for r in db.execute("PRAGMA index_list(tasks)")])
+
     def test_paging_and_result_reconcile(self):
         import hashlib
         for name in ('a','b','c'):

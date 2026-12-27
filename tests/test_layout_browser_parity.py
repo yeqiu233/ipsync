@@ -832,6 +832,82 @@ def check_archive_progress_dialog(page):
     print("Archive progress: live phase/byte progress, completion and mobile/desktop visibility passed")
 
 
+def check_transfer_center_filters(page):
+    """Exercise the actual filter controls and a paged task list at desktop/mobile sizes."""
+    source=(STATIC/"ui.js").read_text(encoding="utf-8")
+    helpers=source[source.index("function uiLayoutHash("):source.index("function uiPageState(")]
+    chrome=source[source.index("const nativeShowModal="):source.index("function prepareDialog(")]
+    modal=source[source.index("function editorModal("):source.index("function editorField(")]
+    task_ui=source[source.index("let fmClipboard=null;"):source.index("async function fmRecycleCenter()")]
+    for width,height in ((1440,900),(390,844)):
+        page.set_viewport_size({"width":width,"height":height})
+        page.goto("http://ipsync.test/")
+        page.add_script_tag(content="""
+          window.el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+          window.button=(text,fn,cls)=>{const n=el('button',text,cls);n.type='button';n.onclick=fn;return n;};
+          window.readSystemPreferences=()=>({rememberWindows:false});
+          window.uiRemember=()=>{};window.uiPreference=(key,fallback)=>fallback;
+          window.uiWindowLayoutsLoaded=true;window.uiWindowLayoutsReady=Promise.resolve();
+          window.uiTextareaWatch=new Map();window.uiScanTextareas=window.updateMobileDialogViewport=()=>{};
+          window.fmSentinelCenter=window.fmResumePicker=window.notice=()=>{};
+          window.uiConfirm=async()=>true;window.fail=e=>{throw e;};
+          const ago=n=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-n);return d;};
+          window.oldDay=ago(40);window.taskRequests=[];
+          window.mockTasks=[...Array.from({length:65},(_,i)=>({id:'t'+i,kind:'upload',path:'报告'+i+'.txt',created:ago(i%10).getTime()/1000,state:'success',message:'已完成',done:1,total:1})),
+            {id:'old',kind:'compress',path:'旧历史/目标.zip',created:oldDay.getTime()/1000,state:'error',message:'错误',done:0,total:1}];
+          window.api=async(url,q)=>{
+            if(q.action!=='workspace_tasks')throw Error('unexpected action');
+            taskRequests.push({...q});
+            const tasks=mockTasks.filter(t=>(!q.query||t.path.includes(q.query))&&(!q.state||q.state===t.state)&&
+              (q.created_from===undefined||t.created>=q.created_from)&&(q.created_before===undefined||t.created<q.created_before));
+            const page=Math.min(q.page,Math.max(1,Math.ceil(tasks.length/q.page_size)));
+            const stats={};for(const t of tasks)stats[t.state]=(stats[t.state]||0)+1;
+            return {tasks:tasks.slice((page-1)*q.page_size,page*q.page_size),total:tasks.length,page,page_size:q.page_size,stats};
+          };
+        """+helpers+chrome+modal+task_ui)
+        page.evaluate("()=>fmTransferCenter()")
+        d=page.locator("dialog.fmTransferCenterDialog")
+        d.wait_for(state="visible")
+        query=d.get_by_role("searchbox",name="搜索传输任务")
+        mode=d.get_by_label("日期筛选")
+        state=d.get_by_label("任务状态")
+        results=d.locator(".fmTransferResults")
+        rows=results.locator(".fmShareRow")
+        assert rows.count()==30 and query.is_visible() and mode.is_visible()
+        assert not d.locator(".fmTransferDateFields").is_visible()
+        assert d.locator(".fmTransferFilters").evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+        assert results.evaluate("e=>e.scrollHeight>e.clientHeight")
+        d.get_by_role("button",name="下一页").click()
+        page.wait_for_function("taskRequests.at(-1).page===2")
+        mode.select_option("7")
+        page.wait_for_function("taskRequests.at(-1).page===1&&taskRequests.at(-1).created_from!==undefined")
+        query.fill("目标.zip")
+        page.wait_for_function("taskRequests.at(-1).query==='目标.zip'&&document.querySelectorAll('.fmTransferResults .fmShareRow').length===0")
+        assert rows.count()==0
+        mode.select_option("all")
+        page.wait_for_function("taskRequests.at(-1).created_from===undefined&&document.querySelectorAll('.fmTransferResults .fmShareRow').length===1")
+        assert "旧历史/目标.zip" in rows.first.inner_text() and "创建：" in rows.first.inner_text()
+        mode.select_option("single")
+        assert d.get_by_label("日期",exact=True).is_visible()
+        old=page.evaluate("()=>fmTransferDayText(oldDay)")
+        d.get_by_label("日期",exact=True).fill(old)
+        page.wait_for_function("document.querySelectorAll('.fmTransferResults .fmShareRow').length===1")
+        state.select_option("success")
+        page.wait_for_function("taskRequests.at(-1).state==='success'&&document.querySelectorAll('.fmTransferResults .fmShareRow').length===0")
+        state.select_option("error")
+        page.wait_for_function("document.querySelectorAll('.fmTransferResults .fmShareRow').length===1")
+        mode.select_option("range")
+        assert d.get_by_label("开始日期").is_visible() and d.get_by_label("结束日期").is_visible()
+        d.get_by_label("开始日期").fill(old)
+        d.get_by_label("结束日期").fill(old)
+        page.wait_for_function("taskRequests.at(-1).created_from===oldDay.getTime()/1000&&taskRequests.at(-1).created_before===(new Date(oldDay.getFullYear(),oldDay.getMonth(),oldDay.getDate()+1)).getTime()/1000")
+        assert rows.count()==1
+        assert d.locator(".fmTransferFilters").evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+        d.evaluate("e=>e.close()")
+        d.wait_for(state="detached")
+    print("Transfer center: real search/date/status controls, pagination and responsive filter layout passed")
+
+
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -884,6 +960,7 @@ def main():
         check_dialog_dismiss_actions(page)
         check_decision_geometry(page)
         check_archive_progress_dialog(page)
+        check_transfer_center_filters(page)
         browser.close()
 
 if __name__=="__main__":

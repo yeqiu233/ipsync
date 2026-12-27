@@ -21,6 +21,36 @@ CHUNK=1024*1024
 RESERVE=128*CHUNK
 PREFIX='.ipsync-sync-workspace-'
 MAX_ITEMS=20000
+TASK_CREATED_SQL="CAST(json_extract(payload,'$.created') AS REAL)"
+TASK_SEARCH_SQL=(
+    "workspace_fold(COALESCE(json_extract(payload,'$.path'),'') || char(10) || "
+    "COALESCE(json_extract(payload,'$.source_path'),'') || char(10) || "
+    "COALESCE(json_extract(payload,'$.kind'),'') || char(10) || "
+    "CASE json_extract(payload,'$.kind') WHEN 'upload' THEN '上传' WHEN 'copy' THEN '复制' "
+    "WHEN 'compress' THEN '压缩' WHEN 'extract' THEN '解压' WHEN 'hash' THEN '文件哈希' ELSE '' END)"
+)
+TASK_STATES=('receiving','queued','running','success','paused','error','interrupted','cancelled','pausing','cancelling')
+def task_filters(obj):
+    # All criteria are bound values. Date boundaries are the browser's local
+    # calendar midnights in Unix seconds; upper bound is exclusive.
+    filters=[];args=[]
+    state=obj.get('state','')
+    if state:
+        if state not in TASK_STATES:fail('任务状态无效')
+        filters.append('state=?');args.append(state)
+    query=obj.get('query','')
+    if not isinstance(query,str) or len(query)>512:fail('搜索关键词无效或过长')
+    query=query.strip().casefold()
+    if query:
+        filters.append('instr('+TASK_SEARCH_SQL+',?)>0');args.append(query)
+    start=obj.get('created_from');end=obj.get('created_before')
+    for value in (start,end):
+        if value is not None and (type(value) not in (int,float) or not 0<=value<=253402300800):
+            fail('任务日期范围无效')
+    if start is not None and end is not None and start>=end:fail('开始日期不能晚于结束日期')
+    if start is not None:filters.append(TASK_CREATED_SQL+'>=?');args.append(start)
+    if end is not None:filters.append(TASK_CREATED_SQL+'<?');args.append(end)
+    return (' WHERE '+' AND '.join(filters) if filters else ''),args
 def fail(message):raise core.SyncError(message)
 def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),default=str)
 def fingerprint(value):return hashlib.sha256(canonical(value).encode()).hexdigest()
@@ -288,6 +318,8 @@ class Workspace:
         self.lock=threading.RLock();self.wake=threading.Event();self.active=None;self.signals={}
         with self.db() as db:
             db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS markers(scope TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
+            db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_created_idx ON tasks('+TASK_CREATED_SQL+')')
+            db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_state_idx ON tasks(state)')
             for ident,raw in db.execute("SELECT id,payload FROM tasks WHERE state IN ('running','pausing','cancelling')").fetchall():
                 job=json.loads(raw);job.update(state='interrupted',message='上次传输中断，请核对目标后重试')
                 self.save(job,db)
@@ -295,6 +327,7 @@ class Workspace:
     @contextlib.contextmanager
     def db(self):
         db=sqlite3.connect(self.root/'workspace.sqlite3',timeout=30)
+        db.create_function('workspace_fold',1,lambda value:str(value or '').casefold(),deterministic=True)
         try:
             with db:yield db
         finally:db.close()
@@ -970,17 +1003,15 @@ class Workspace:
             page=obj.get('page',1);size=obj.get('page_size',200)
             if type(page) is not int or not 1<=page<=1000000 or type(size) is not int or not 1<=size<=200:fail('分页参数无效')
             table='tasks' if action=='workspace_tasks' else 'recycle'
-            where='';args=[]
-            if table=='tasks' and obj.get('state'):
-                if obj['state'] not in ('receiving','queued','running','success','paused','error','interrupted','cancelled','pausing','cancelling'):fail('任务状态无效')
-                where=' WHERE state=?';args=[obj['state']]
+            where,args=task_filters(obj) if table=='tasks' else ('',[])
             with self.db() as db:
                 total=db.execute('SELECT count(*) FROM '+table+where,args).fetchone()[0]
                 page=min(page,max(1,(total+size-1)//size))
                 raw=[json.loads(x[0]) for x in db.execute('SELECT payload FROM '+table+where+' ORDER BY rowid DESC LIMIT ? OFFSET ?',args+[size,(page-1)*size])]
                 result={'page':page,'page_size':size,'total':total}
                 if table=='tasks':
-                    result.update(tasks=[self.public(x) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks GROUP BY state')),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events ORDER BY seq DESC LIMIT 100')])
+                    event_where=' WHERE id IN (SELECT id FROM tasks'+where+')' if where else ''
+                    result.update(tasks=[self.public(x) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
                 else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','purge_plan')} for x in raw]
                 return result
         if action=='workspace_reconcile':return self.reconcile(obj)
