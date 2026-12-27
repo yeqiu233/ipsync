@@ -301,11 +301,44 @@ def dav_delete_file(storage,p,obj):
         # conditional header, hence explicit opt-in and the content recheck.
         if snapshot['last_modified']:headers['If-Unmodified-Since']=snapshot['last_modified']
     c=storage.cfg
-    with storage.client.session.request('DELETE',core.source_url(c['url'],p),headers=headers,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as r:
-        if r.status_code not in (200,204):
-            raise core.SyncError('WebDAV 文件删除失败 HTTP '+str(r.status_code)+'，请检查删除权限、锁定或文件变化后重试')
-    if find_entry(storage,p):raise core.SyncError('WebDAV 文件删除结果未确认，文件仍存在，请刷新检查')
-    return {'ok':True}
+    def recheck():
+        if dav_delete_snapshot(storage,p)['version']!=snapshot['version']:
+            raise core.SyncError('文件已变化，请刷新并重新确认')
+    def remove(request_headers):
+        with storage.client.session.request('DELETE',core.source_url(c['url'],p),headers=request_headers,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False,stream=True) as r:
+            status=r.status_code
+            hint=webdav_read.delete_error_hint(webdav_read.bounded_body(r)) if status==500 else None
+        return status,hint
+    def absent():
+        return find_entry(storage,p) is None
+    def confirmed():
+        if not absent():raise core.SyncError('WebDAV 文件删除结果未确认，文件仍存在，请刷新检查')
+        return {'ok':True}
+    status,hint=remove(headers)
+    if status in (200,204):return confirmed()
+    if status==500:
+        # A cloud driver may commit the delete before the DAV wrapper fails.
+        if absent():return {'ok':True}
+        if not snapshot['etag'] and not hint:
+            # Try the native API first for verified AList/OpenList connections.
+            # Explicit compatibility confirmation covers this one same-account,
+            # ordinary-file operation. Never fall back after denial or a lock.
+            try:
+                native=webdav_read.alist_delete_file(c,p,snapshot['size'],recheck)
+            except core.SyncError as exc:
+                if absent():return {'ok':True}
+                raise core.SyncError('WebDAV HTTP 500；'+str(exc)) from None
+            if native:return confirmed()
+            if 'If-Unmodified-Since' in headers:
+                # Some DAV implementations cannot handle date preconditions.
+                # Revalidate the confirmed content, then retry at most once.
+                recheck()
+                status,hint=remove({})
+                if status in (200,204):return confirmed()
+                if status==500 and absent():return {'ok':True}
+        if status==500:
+            raise core.SyncError('WebDAV 文件删除失败 HTTP 500：'+(hint or '服务端内部错误，请检查 AList/WebDAV 存储驱动日志及网盘授权；未确认删除'))
+    raise core.SyncError('WebDAV 文件删除失败 HTTP '+str(status)+'，请检查删除权限、锁定或文件变化后重试')
 
 def remove_dav_tree(storage,p,snapshot,allow_unlocked=False):
     # Depth-infinity exclusive lock prevents newly added files from being lost.

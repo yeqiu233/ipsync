@@ -1,4 +1,5 @@
 import unittest
+import json
 from unittest.mock import Mock,patch
 from contextlib import contextmanager
 import socket
@@ -185,7 +186,7 @@ class ManualWebDAVDeleteTests(unittest.TestCase):
 
     def test_no_fallback_on_server_rejections_or_unconfirmed_deletion(self):
         stat=self.stat()
-        for code in (403,405,412,423,500):
+        for code in (403,405,412,423):
             with self.subTest(code=code):
                 self.session.request.reset_mock()
                 self.session.request.return_value=Response(code)
@@ -193,6 +194,69 @@ class ManualWebDAVDeleteTests(unittest.TestCase):
                 self.session.request.assert_called_once()
         self.session.request.return_value=Response(204)
         with self.assertRaisesRegex(core.SyncError,'仍存在'):self.delete(stat,True)
+
+    def test_500_after_committed_delete_is_success_without_retry(self):
+        stat=self.stat()
+        self.session.request.return_value=Response(500)
+        self.lookup.side_effect=[self.entry,self.entry,None]
+        with patch.object(rd,'alist_delete_file') as native:
+            self.assertEqual(self.delete(stat,True),{'ok':True})
+            native.assert_not_called()
+        self.session.request.assert_called_once()
+
+    def test_500_unsupported_date_header_rechecks_and_retries_once(self):
+        stat=self.stat()
+        self.session.request.side_effect=[Response(500),Response(204)]
+        self.lookup.side_effect=[self.entry,self.entry,self.entry,self.entry,self.entry,None]
+        with patch.object(rd,'alist_delete_file',return_value=False):
+            self.assertEqual(self.delete(stat,True),{'ok':True})
+        self.assertEqual([c.kwargs['headers'] for c in self.session.request.call_args_list],[{'If-Unmodified-Since':self.date},{}])
+
+    def test_changed_file_and_explicit_denial_never_retry(self):
+        stat=self.stat()
+        self.session.request.return_value=Response(500)
+        self.session.get.side_effect=[Response(200,{'Last-Modified':self.date},b'abc'),Response(200,{'Last-Modified':self.date},b'xyz')]
+        with patch.object(rd,'alist_delete_file',return_value=False):
+            with self.assertRaisesRegex(core.SyncError,'文件已变化'):self.delete(stat,True)
+        self.session.request.assert_called_once()
+        self.session.get.side_effect=None
+        self.session.request.reset_mock()
+        self.session.request.return_value=Response(500,data=b'permission denied: secret https://example.test?token=private')
+        with patch.object(rd,'alist_delete_file') as native:
+            with self.assertRaisesRegex(core.SyncError,'拒绝删除权限') as exc:self.delete(stat,True)
+            self.assertNotIn('secret',str(exc.exception));native.assert_not_called()
+        self.session.request.assert_called_once()
+
+    def test_strong_etag_500_never_relaxes_condition(self):
+        self.session.get.return_value=Response(200,{'ETag':'"strong"'},b'abc')
+        stat=self.stat()
+        self.session.request.return_value=Response(500)
+        with patch.object(rd,'alist_delete_file') as native:
+            with self.assertRaisesRegex(core.SyncError,'HTTP 500'):self.delete(stat,True)
+            native.assert_not_called()
+        self.session.request.assert_called_once()
+        self.assertEqual(self.session.request.call_args.kwargs['headers'],{'If-Match':'"strong"'})
+
+    def test_plain_500_does_not_repeat_identical_delete(self):
+        self.entry.pop('modified')
+        self.session.get.return_value=Response(200,{},b'abc')
+        stat=self.stat()
+        self.session.request.return_value=Response(500)
+        with patch.object(rd,'alist_delete_file',return_value=False):
+            with self.assertRaisesRegex(core.SyncError,'HTTP 500'):self.delete(stat,True)
+        self.session.request.assert_called_once()
+
+    def test_native_fallback_checks_confirmed_version_and_final_absence(self):
+        stat=self.stat()
+        self.session.request.return_value=Response(500)
+        def native(cfg,path,size,recheck):
+            self.assertEqual(path,self.path);self.assertEqual(size,3)
+            recheck()
+            return True
+        self.lookup.side_effect=[self.entry,self.entry,self.entry,self.entry,self.entry,None]
+        with patch.object(rd,'alist_delete_file',side_effect=native):
+            self.assertEqual(self.delete(stat,True),{'ok':True})
+        self.session.request.assert_called_once()
 
     def test_redirected_download_does_not_use_cdn_etag_for_delete(self):
         self.session.get.return_value=Response(302,{'Location':'https://cdn.test/file'})
@@ -209,3 +273,72 @@ class ManualWebDAVDeleteTests(unittest.TestCase):
         with self.assertRaisesRegex(core.SyncError,'强 ETag'):
             fm.Storage.apply(self.storage,self.path,None,None,delete=True)
         self.session.request.assert_not_called()
+
+
+class AListNativeDeleteTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg={'url':'https://dav.test/alist/dav/%E7%99%BE%E5%BA%A6','verify_ssl':True,'timeout':5,'username':'test-user','password':'test-secret'}
+        self.session=Mock()
+        self.session.__enter__=Mock(return_value=self.session)
+        self.session.__exit__=Mock(return_value=False)
+        self.name='test.zip'
+        self.settings={'version':'v3.45.0','site_title':'AList','pagination_type':'all'}
+        self.me={'username':'test-user','base_path':'/private'}
+        self.info={'name':self.name,'size':3,'is_dir':False}
+        self.recheck=Mock()
+        self.addCleanup(rd._openlist_auth_failures.clear)
+        self.factory=patch.object(rd.requests,'Session',return_value=self.session)
+        self.factory.start();self.addCleanup(self.factory.stop)
+
+    def response(self,data,code=200):
+        return Response(200,data=json.dumps({'code':code,'data':data}).encode())
+
+    def setup_api(self):
+        self.session.get.side_effect=[self.response(self.settings),self.response(self.me)]
+        self.session.post.side_effect=[self.response({'token':'test-token'}),self.response(self.info),self.response(None)]
+
+    def delete(self):
+        return rd.alist_delete_file(self.cfg,'folder/'+self.name,3,self.recheck)
+
+    def test_same_account_scoped_exact_path(self):
+        self.setup_api()
+        self.assertTrue(self.delete())
+        self.recheck.assert_called_once()
+        calls=self.session.post.call_args_list
+        self.assertEqual(calls[0].args[0],'https://dav.test/alist/api/auth/login')
+        self.assertEqual(calls[1].kwargs['json'],{'path':'/百度/folder/test.zip','password':''})
+        self.assertEqual(calls[2].args[0],'https://dav.test/alist/api/fs/remove')
+        self.assertEqual(calls[2].kwargs['json'],{'dir':'/百度/folder','names':['test.zip'],'follow_seed':False})
+        self.assertEqual(calls[2].kwargs['headers'],{'Authorization':'test-token'})
+        for c in [*self.session.get.call_args_list,*calls]:
+            self.assertTrue(c.kwargs['verify']);self.assertFalse(c.kwargs['allow_redirects'])
+        self.assertEqual(self.session.get.call_args_list[0].kwargs['headers'],{})
+
+    def test_unsafe_address_and_unknown_provider_never_login(self):
+        for url in ('http://dav.test/dav','https://dav.test/no-dav','https://dav.test/dav/%2e%2e','https://dav.test/dav/folder%2Fother','https://dav.test/dav?unsafe=1'):
+            with self.subTest(url=url):
+                self.cfg['url']=url;self.assertFalse(self.delete())
+        self.session.get.assert_not_called()
+        self.cfg['url']='https://dav.test/dav'
+        self.session.get.return_value=self.response({'site_title':'unknown'})
+        self.assertFalse(self.delete());self.session.post.assert_not_called()
+
+    def test_mismatched_account_or_file_never_mutates(self):
+        for me,info in (({'username':'other','base_path':'/'},self.info),(self.me,dict(self.info,size=4)),(self.me,dict(self.info,is_dir=True)),(self.me,dict(self.info,name='other.zip'))):
+            self.me=me;self.info=info;self.setup_api()
+            with self.assertRaises(core.SyncError):self.delete()
+            self.assertTrue(all(not c.args[0].endswith('/remove') for c in self.session.post.call_args_list))
+            self.me={'username':'test-user','base_path':'/private'}
+        self.recheck.assert_not_called()
+
+    def test_failed_recheck_prevents_native_mutation(self):
+        self.setup_api();self.recheck.side_effect=core.SyncError('changed')
+        with self.assertRaisesRegex(core.SyncError,'changed'):self.delete()
+        self.assertEqual(self.session.post.call_count,2)
+
+    def test_api_error_does_not_leak_detail_or_repeat(self):
+        self.setup_api()
+        self.session.post.side_effect=[self.response({'token':'test-token'}),self.response(self.info),Response(200,data=b'{"code":500,"message":"permission denied secret-token"}')]
+        with self.assertRaisesRegex(core.SyncError,'拒绝删除权限') as exc:self.delete()
+        self.assertNotIn('secret-token',str(exc.exception))
+        self.assertEqual(self.session.post.call_count,3)
