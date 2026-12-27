@@ -9,6 +9,7 @@ from contextlib import contextmanager,ExitStack
 import ipaddress
 import socket
 import json
+import re
 import hashlib
 import time
 import threading
@@ -230,6 +231,36 @@ def delete_error_hint(body):
     return None
 
 
+
+def delete_error_code(body):
+    """Expose only a bounded numeric provider error code, never raw messages."""
+    detail=body.decode('utf-8',errors='replace')
+    try:
+        envelope=json.loads(detail)
+        if isinstance(envelope,dict):
+            message=envelope.get('message')
+            if isinstance(message,str):detail=message
+            for key in ('errno','errcode','error_code'):
+                value=envelope.get(key)
+                if type(value) is int and -99999999<=value<=99999999:return f'{key}={value}'
+    except (ValueError,TypeError):pass
+    match=re.search(r'(?i)\b(errno|errcode|error_code)["\']?\s*[:=]\s*["\']?(-?\d{1,8})(?!\d)',detail)
+    return match.group(1).lower()+'='+match.group(2) if match else None
+
+
+class NativeDeleteUnavailable:
+    """Falsey, with a safe explanation of why no native mutation was attempted."""
+    def __init__(self,reason):self.reason=reason
+    def __bool__(self):return False
+
+
+def alist_delete_candidate(cfg):
+    """Local syntactic check for the one-confirmation UI; no network or login."""
+    try:
+        u,origin=parsed(cfg['url'])
+        return not (u.query or u.fragment) and u.path.strip('/').split('/').count('dav')==1 and (origin[0]=='http' or cfg['verify_ssl'])
+    except (core.SyncError,KeyError):return False
+
 def bounded_body(response,limit=8192):
     raw=bytearray()
     for chunk in response.iter_content(min(limit,8192)):
@@ -273,34 +304,36 @@ def alist_delete_file(cfg,path,size,recheck):
     """Try same-account native deletion only for a verified AList/OpenList mount.
 
     For HTTPS require certificate verification; for configured HTTP require a
-    verified local address and pin the connection. Return False if the API
-    cannot be identified safely; once identified, errors
+    verified local address and pin the connection. Return a falsey reason if
+    the API cannot be identified safely; once identified, errors
     are explicit. Never follow redirects or use administrator tokens. The
     recheck callback verifies the exact user-confirmed DAV version immediately
     before the one native mutation.
     """
     from urllib.parse import unquote
     u,origin=parsed(cfg['url'])
-    if u.query or u.fragment or (origin[0]=='https' and not cfg['verify_ssl']):return False
+    unavailable=NativeDeleteUnavailable
+    if u.query or u.fragment:return unavailable('连接地址包含查询参数或片段，不能安全识别原生接口')
+    if origin[0]=='https' and not cfg['verify_ssl']:return unavailable('HTTPS 证书校验未启用')
     parts=u.path.strip('/').split('/')
-    if parts.count('dav')!=1:return False
+    if parts.count('dav')!=1:return unavailable('连接地址缺少唯一的 /dav 路径')
     i=parts.index('dav')
     decoded=[unquote(x) for x in parts]
     components=decoded[i+1:]+path.split('/')
     def safe_component(x):
         return bool(x) and x not in ('.','..') and '/' not in x and chr(92) not in x and not any(ord(c)<32 or ord(c)==127 for c in x)
-    if not all(safe_component(x) for x in decoded+components):return False
+    if not all(safe_component(x) for x in decoded+components):return unavailable('连接或文件路径无法安全映射至原生接口')
     prefix='/'+'/'.join(parts[:i]) if i else ''
     root=urlunsplit((u.scheme,u.netloc,prefix,'',''))
     requested='/'+ '/'.join(components)
     username=core.configured_secret(cfg,'username','WEBDAV_USERNAME',required=False)
     password=core.configured_secret(cfg,'password','WEBDAV_PASSWORD',required=False)
-    if not username or not password:return False
+    if not username or not password:return unavailable('未配置可用于网页登录的 WebDAV 账户密码')
     timeout=min(cfg['timeout'],15)
     local=None
     if origin[0]=='http':
         local=alist_lan_address(origin[1],origin[2])
-        if local is None:return False
+        if local is None:return unavailable('HTTP 地址未解析为可信内网或本地地址')
     with requests.Session() as session, ExitStack() as resources:
         session.trust_env=False
         pool=None
@@ -311,6 +344,8 @@ def alist_delete_file(cfg,path,size,recheck):
         authority=('['+host+']' if ':' in host else host)+(':'+str(origin[2]) if u.port is not None else '')
         headers={}
         def api(endpoint,payload=None):
+            stage={'/api/public/settings':'识别服务','/api/auth/login':'账户登录','/api/me':'账户校验','/api/fs/get':'目标校验','/api/fs/remove':'执行删除'}[endpoint]
+            label='AList 原生接口('+stage+')'
             opts=dict(headers=headers,timeout=timeout,verify=True,allow_redirects=False,stream=True)
             try:
                 if pool is not None:request=alist_lan_response(pool,authority,prefix+endpoint,headers,payload)
@@ -318,18 +353,19 @@ def alist_delete_file(cfg,path,size,recheck):
                 with request as r:
                     raw=bounded_body(r,1024*1024)
                     if r.status_code!=200:
-                        raise core.SyncError('AList API HTTP '+str(r.status_code)+(('：'+delete_error_hint(raw)) if delete_error_hint(raw) else ''))
+                        detail='；'.join(x for x in (delete_error_hint(raw),delete_error_code(raw)) if x)
+                        raise core.SyncError(label+' HTTP '+str(r.status_code)+(('：'+detail) if detail else ''))
                 data=json.loads(raw)
             except (requests.RequestException,urllib3.exceptions.HTTPError,OSError,ValueError,UnicodeError):
-                raise core.SyncError('AList API 连接或响应异常，请检查服务端日志') from None
+                raise core.SyncError(label+'连接或响应异常，请检查服务端日志') from None
             if not isinstance(data,dict) or data.get('code')!=200:
                 code=data.get('code') if isinstance(data,dict) else None
-                hint=delete_error_hint(raw)
-                raise core.SyncError('AList API 返回错误'+(' '+str(code) if type(code) is int else '')+('：'+hint if hint else '，请检查 AList 存储驱动日志'))
+                hint='；'.join(x for x in (delete_error_hint(raw),delete_error_code(raw)) if x)
+                raise core.SyncError(label+'返回错误'+(' '+str(code) if type(code) is int else '')+('：'+hint if hint else '，请检查 AList 存储驱动日志'))
             return data.get('data')
         try:settings=api('/api/public/settings')
-        except core.SyncError:return False
-        if not isinstance(settings,dict) or not {'version','site_title'}.issubset(settings) or not {'allow_indexed','allow_mounted','filename_char_mapping','pagination_type'}.intersection(settings):return False
+        except core.SyncError as exc:return unavailable(str(exc))
+        if not isinstance(settings,dict) or not {'version','site_title'}.issubset(settings) or not {'allow_indexed','allow_mounted','filename_char_mapping','pagination_type'}.intersection(settings):return unavailable('公开设置无法确认 AList/OpenList 服务身份')
         # Shared cooldown with media discovery: never hammer an account with
         # a WebDAV-only password or one requiring a second login factor.
         cache_key=hashlib.sha256(json.dumps([root,username,password]).encode()).digest()

@@ -488,14 +488,15 @@ transferCenterRegression().catch(e=>{console.error(e);process.exitCode=1;});
 
 async function fastDeleteRegression(){
  const start=ui.indexOf('async function fmDelete(permanent=false)'),end=ui.indexOf("on('fmReload',fmReload)",start);
- const selected=[{name:'大文件.zip',path:'百度/大文件.zip',directory:false},{name:'旧文件.zip',path:'百度/旧文件.zip',directory:false}];
+ const selected=[{name:'大文件.zip',path:'百度/大文件.zip',directory:false},{name:'旧文件.zip',path:'百度/旧文件.zip',directory:false},{name:'强版本.zip',path:'百度/强版本.zip',directory:false}];
  const calls=[],messages=[],prompts=[],notices=[];
  let confirm=false;
  const fmCall=async(action,scope,request)=>{
   calls.push({action,...request});
   if(action==='stat')return request.path===selected[0].path
-   ?{version:'dav-delete-meta:one',webdav_compat_delete:true,webdav_fast_compat_delete:true}
-   :{version:'dav-delete:two',webdav_compat_delete:true,webdav_fast_compat_delete:false};
+   ?{version:'dav-delete-meta:one',webdav_compat_delete:true,webdav_fast_compat_delete:true,webdav_native_delete_candidate:true}
+   :request.path===selected[1].path?{version:'dav-delete:two',webdav_compat_delete:true,webdav_fast_compat_delete:false}
+   :{version:'dav-delete-meta:three',webdav_compat_delete:false,webdav_fast_compat_delete:false,webdav_native_delete_candidate:true};
   if(action==='delete')return {ok:true};
   throw Error('Unexpected action');
  };
@@ -506,17 +507,19 @@ async function fastDeleteRegression(){
  assert.equal(calls.filter(x=>x.action==='delete').length,0);
  assert.ok(calls.every(x=>x.fast_delete_check===true&&x.delete_check===true));
  assert.equal(prompts[0].options.confirmText,'彻底删除');
- assert.ok(prompts[0].msg.includes('彻底删除 2 个文件？')&&prompts[0].msg.includes('无法确认内容是否被替换'));
+ assert.ok(prompts[0].msg.includes('彻底删除 3 个文件？')&&prompts[0].msg.includes('无法确认内容是否被替换'));
  assert.ok(!prompts[0].msg.includes('ETag')&&!prompts[0].msg.includes('AList')&&!prompts[0].msg.includes('0 个文件夹'));
  confirm=true;await fmDelete(true);
  assert.equal(prompts.length,2,'one ordinary confirmation for each deletion attempt');
  const deletes=calls.filter(x=>x.action==='delete');
- assert.equal(deletes.length,2);
+ assert.equal(deletes.length,3);
  assert.equal(deletes[0].allow_fast_compat_delete,true);
  assert.equal(deletes[1].allow_fast_compat_delete,false);
- assert.ok(deletes.every(x=>x.allow_compat_delete===true&&x.allow_unlocked_delete===false));
- assert.ok(messages.includes('正在删除 1/2 · 大文件.zip…')&&messages.includes('正在删除 2/2 · 旧文件.zip…'));
- assert.ok(notices.includes('删除成功 2/2'));
+ assert.ok(deletes.slice(0,2).every(x=>x.allow_compat_delete===true&&x.allow_unlocked_delete===false));
+ assert.equal(deletes[2].allow_compat_delete,false);assert.equal(deletes[2].allow_native_delete,true);assert.equal(deletes[1].allow_native_delete,false);
+ assert.ok(prompts[0].msg.includes('网页删除接口')&&prompts[0].msg.includes('无法锁定文件版本'));
+ assert.ok(messages.includes('正在删除 1/3 · 大文件.zip…')&&messages.includes('正在删除 3/3 · 强版本.zip…'));
+ assert.ok(notices.includes('删除成功 3/3'));
  console.log('WebDAV fast deletion confirmation, strict fallback and progress passed');
 }
 fastDeleteRegression().catch(e=>{console.error(e);process.exitCode=1;});

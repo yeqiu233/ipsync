@@ -295,8 +295,8 @@ class FastManualWebDAVDeleteTests(unittest.TestCase):
     def stat(self):
         return sm.operate(self.storage,{'action':'stat','path':self.path,'delete_check':True,'fast_delete_check':True})
 
-    def delete(self,stat,compat=False,fast=False):
-        return sm.operate(self.storage,{'action':'delete','path':self.path,'version':stat['version'],'allow_compat_delete':compat,'allow_fast_compat_delete':fast,'confirm':True})
+    def delete(self,stat,compat=False,fast=False,native=False):
+        return sm.operate(self.storage,{'action':'delete','path':self.path,'version':stat['version'],'allow_compat_delete':compat,'allow_fast_compat_delete':fast,'allow_native_delete':native,'confirm':True})
 
     def test_10gb_file_is_never_downloaded_and_uses_origin_if_match(self):
         self.session.request.side_effect=[self.prop(etag='"v1"'),self.prop(etag='"v1"'),Response(204),Response(404)]
@@ -370,6 +370,66 @@ class FastManualWebDAVDeleteTests(unittest.TestCase):
         self.session.get.assert_not_called()
 
 
+
+    def test_alist_345_lan_generic_500_strong_etag_uses_same_account_web_api(self):
+        # The real reported configuration: AList 3.45.0, HTTP via LAN IP,
+        # the web UI can delete, WebDAV returns a generic HTTP 500.
+        self.storage.cfg.update(url='http://192.168.1.25:5244/dav',password='test-password')
+        self.session.request.side_effect=[self.prop(etag='"origin"'),self.prop(etag='"origin"'),Response(500),self.prop(etag='"origin"'),self.prop(etag='"origin"'),Response(404)]
+        def raw(data):
+            response=Mock(status=200,headers={})
+            response.stream.return_value=[json.dumps({'code':200,'data':data}).encode()]
+            return response
+        pool=Mock()
+        pool.urlopen.side_effect=[raw({'version':'v3.45.0','site_title':'AList','pagination_type':'all'}),
+            raw({'token':'test-token'}),raw({'username':'test','base_path':'/'}),raw({'name':self.path.rsplit('/',1)[1],'is_dir':False,'size':10*1024**3}),raw(None)]
+        native_session=Mock();native_session.__enter__=Mock(return_value=native_session);native_session.__exit__=Mock(return_value=False)
+        stat=self.stat()
+        self.assertTrue(stat['webdav_native_delete_candidate'])
+        self.assertFalse(stat['webdav_compat_delete'])
+        with patch.object(rd.requests,'Session',return_value=native_session),patch.object(rd.urllib3,'HTTPConnectionPool',return_value=pool):
+            self.assertEqual(self.delete(stat,native=True),{'ok':True})
+        self.assertEqual([c.args for c in pool.urlopen.call_args_list],[('GET','/api/public/settings'),('POST','/api/auth/login'),('GET','/api/me'),('POST','/api/fs/get'),('POST','/api/fs/remove')])
+        self.assertEqual(json.loads(pool.urlopen.call_args.kwargs['body']),{'dir':'/百度','names':['大文件 1.zip'],'follow_seed':False})
+        self.assertEqual([c.args[0] for c in self.session.request.call_args_list],['PROPFIND','PROPFIND','DELETE','PROPFIND','PROPFIND','PROPFIND'])
+        self.assertEqual(self.session.request.call_args_list[2].kwargs['headers'],{'If-Match':'"origin"'})
+        self.session.get.assert_not_called()
+
+    def test_strong_etag_native_fallback_requires_acknowledgment_and_never_relaxes_dav(self):
+        for explicit,reason in ((False,'未获确认'),(True,'公开设置无法确认')):
+            with self.subTest(explicit=explicit):
+                self.session.request.reset_mock()
+                self.session.request.side_effect=[self.prop(etag='"v1"'),self.prop(etag='"v1"'),Response(500),self.prop(etag='"v1"')]
+                with patch.object(rd,'alist_delete_file',return_value=rd.NativeDeleteUnavailable('公开设置无法确认')) as native:
+                    stat=self.stat()
+                    with self.assertRaisesRegex(core.SyncError,reason):self.delete(stat,native=explicit)
+                    self.assertEqual(native.call_count,int(explicit))
+                self.assertEqual(sum(c.args[0]=='DELETE' for c in self.session.request.call_args_list),1)
+
+    def test_strong_etag_native_fallback_checks_changed_version_and_denial(self):
+        self.session.request.side_effect=[self.prop(etag='"v1"'),self.prop(etag='"v1"'),Response(500),self.prop(etag='"v1"'),self.prop(etag='"v2"'),self.prop(etag='"v2"')]
+        stat=self.stat()
+        def fallback(cfg,path,size,recheck):
+            recheck()
+            self.fail('must not delete after version change')
+        with patch.object(rd,'alist_delete_file',side_effect=fallback):
+            with self.assertRaisesRegex(core.SyncError,'文件已变化'):self.delete(stat,native=True)
+        for code,body in ((412,b''),(403,b''),(423,b''),(500,b'permission denied'),(500,b'precondition failed')):
+            with self.subTest(code=code,body=body):
+                self.session.request.side_effect=[self.prop(etag='"v1"'),self.prop(etag='"v1"'),Response(code,data=body),self.prop(etag='"v1"')]
+                with patch.object(rd,'alist_delete_file') as native:
+                    stat=self.stat()
+                    with self.assertRaises(core.SyncError):self.delete(stat,native=True)
+                    native.assert_not_called()
+
+    def test_provider_code_and_skip_reason_without_leaking_server_content(self):
+        self.session.request.side_effect=[self.prop(etag='"v1"'),self.prop(etag='"v1"'),Response(500,data=b'failed remove: errno: -9; token=SECRET'),self.prop(etag='"v1"')]
+        with patch.object(rd,'alist_delete_file',return_value=rd.NativeDeleteUnavailable('公开设置无法确认')):
+            stat=self.stat()
+            with self.assertRaisesRegex(core.SyncError,'errno=-9.*公开设置无法确认') as exc:self.delete(stat,native=True)
+        self.assertNotIn('SECRET',str(exc.exception))
+
+
 class AListNativeDeleteTests(unittest.TestCase):
     def setUp(self):
         self.cfg={'url':'https://dav.test/alist/dav/%E7%99%BE%E5%BA%A6','verify_ssl':True,'timeout':5,'username':'test-user','password':'test-secret'}
@@ -436,6 +496,16 @@ class AListNativeDeleteTests(unittest.TestCase):
         self.setup_api()
         self.session.post.side_effect=[self.response({'token':'test-token'}),self.response(self.info),Response(200,data=b'{"code":500,"message":"permission denied secret-token"}')]
         with self.assertRaisesRegex(core.SyncError,'拒绝删除权限') as exc:self.delete()
+        self.assertNotIn('secret-token',str(exc.exception))
+        self.assertEqual(self.session.post.call_count,3)
+
+    def test_native_probe_reason_and_error_stage_do_not_leak_server_body(self):
+        self.session.get.return_value=Response(500,data=b'failed settings SECRET')
+        result=self.delete()
+        self.assertFalse(result);self.assertIn('识别服务',result.reason);self.assertIn('500',result.reason);self.assertNotIn('SECRET',result.reason)
+        self.setup_api()
+        self.session.post.side_effect=[self.response({'token':'test-token'}),self.response(self.info),Response(200,data=b'{"code":500,"message":"failed: errno: -9; secret-token"}')]
+        with self.assertRaisesRegex(core.SyncError,'执行删除.*errno=-9') as exc:self.delete()
         self.assertNotIn('secret-token',str(exc.exception))
         self.assertEqual(self.session.post.call_count,3)
 
