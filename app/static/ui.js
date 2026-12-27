@@ -3261,6 +3261,8 @@ new ResizeObserver(()=>{for(const w of fmWindows.values())fmClamp(w);}).observe(
 let fmClipboard=null;
 const fmStorageCall=(action,scope={},extra={})=>api('/api/storage/files',{action,...scope,...extra});
 
+// Shared by global transfer/hash dialogs and individual file controllers.
+const fmFormatSize=n=>Number.isFinite(n)?n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB':'—';
 const fmTaskStates={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};
 const fmTaskKinds={upload:'上传',copy:'复制',compress:'压缩',extract:'解压',hash:'文件哈希'};
 function fmTaskProgress(x){
@@ -3513,7 +3515,6 @@ function createFileController(root,updateCaption,ssh=null){
 const fmState={connections:null,scope:null,connectionService:'webdav',folder:'',entries:[],selected:new Set(),busy:false,ready:false,sort:'name',asc:true,history:[''],index:0,cap:0,warning:'',last:'',searchResults:null,searchTerm:'',searchWarning:'',searchStop:false};
 const fmCall=(action,scope,extra={})=>api('/api/storage/files',{action,...scope,...extra});
 const fmEditSupported=p=>fmImageSupported(p)||extText(p)||extOffice(p)||extLegacyOffice(p)||extPreview(p);
-const fmFormatSize=n=>Number.isFinite(n)?n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB':'—';
 const fmType=e=>e.directory?'文件夹':(e.name.includes('.')?e.name.split('.').pop().toUpperCase()+' 文件':'文件');
 function fmMessage(msg,error=false){$('fmStatus').textContent=msg;$('fmStatus').classList.toggle('errorText',error);}
 function fmVisible(){const term=fmState.searchResults!==null?'':$('fmSearchScope').value==='current'?$('fmSearch').value.trim().toLowerCase():'',key=fmState.sort,sign=fmState.asc?1:-1;return (fmState.searchResults??fmState.entries).filter(e=>e.name.toLowerCase().includes(term)).sort((a,b)=>{if(a.directory!==b.directory)return a.directory?-1:1;const cmp=key==='size'?(a.size??-1)-(b.size??-1):key==='modified'?(Date.parse(a.modified)||0)-(Date.parse(b.modified)||0):String(key==='type'?fmType(a):a.name).localeCompare(String(key==='type'?fmType(b):b.name),undefined,{numeric:true,sensitivity:'base'});return sign*cmp||a.name.localeCompare(b.name);});}
