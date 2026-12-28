@@ -320,7 +320,7 @@ class WorkspaceTests(unittest.TestCase):
         def request(method,url,**kw):
             self.assertEqual(method,'MOVE')
             self.assertEqual(kw['headers']['Overwrite'],'F')
-            self.assertEqual(kw['headers']['If-Match'],'"v1"')
+            self.assertNotIn('If-Match',kw['headers']);self.assertNotIn('If-Unmodified-Since',kw['headers'])
             self.assertFalse(kw['allow_redirects'])
             src=unquote(urlsplit(url).path)[5:]
             dest=unquote(urlsplit(kw['headers']['Destination']).path)[5:]
@@ -329,11 +329,13 @@ class WorkspaceTests(unittest.TestCase):
             return SimpleResponse(201)
         class SimpleResponse:
             def __init__(self,status):self.status_code=status
+            def iter_content(self,n):yield b""
             def __enter__(self):return self
             def __exit__(self,*args):pass
         def run(action,**kw):return self.manager.recycle_action(dict(action=action,confirm=True,**kw),ep,storage)
         with patch.object(ws,'seal',return_value='s'),patch.object(sm,'dav_delete_entry',side_effect=entry),patch.object(sm,'children',side_effect=children):
             plan=run('workspace_delete_plan',items=items)
+            entries[name]['etag']='changed'
             storage.client.session.request.return_value=SimpleResponse(405)
             with self.assertRaisesRegex(ws.core.SyncError,'405'):run('workspace_recycle',items=items,token=plan['token'])
             self.assertIn(name,entries)

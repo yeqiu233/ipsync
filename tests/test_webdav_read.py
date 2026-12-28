@@ -298,6 +298,50 @@ class FastManualWebDAVDeleteTests(unittest.TestCase):
     def delete(self,stat,compat=False,fast=False,native=False):
         return sm.operate(self.storage,{'action':'delete','path':self.path,'version':stat['version'],'allow_compat_delete':compat,'allow_fast_compat_delete':fast,'allow_native_delete':native,'confirm':True})
 
+    def test_manual_delete_ignores_changing_tags_without_downloading(self):
+        for tag in ('"v1"',None,'W/"weak"'):
+            self.session.request.side_effect=[self.prop(etag=tag,modified=self.date),self.prop(etag='"v2"',modified=self.date),Response(204),Response(404)]
+            st=sm.operate(self.storage,dict(action='stat',path=self.path,manual_dav=True,delete_check=True))
+            self.assertTrue(self.delete(st)['ok'])
+            self.assertEqual(self.session.request.call_args_list[-2].kwargs['headers'],{})
+        self.session.get.assert_not_called()
+
+    def test_manual_native_move_no_etag_no_overwrite_no_download(self):
+        from unittest.mock import patch
+        import file_workspace as ws
+        for directory in (False,True):
+            for target in ('百度/新名.zip','其他/原名.zip'):
+                self.session.request.reset_mock()
+                self.session.request.side_effect=[self.prop(directory=directory),Response(404),self.prop(directory=directory,etag='"new"'),Response(201),Response(404),self.prop(directory=directory,href=core.source_url(self.storage.cfg['url'],target))]
+                st=sm.operate(self.storage,dict(action='stat',path=self.path,manual_dav=True,directory=directory))
+                with patch.object(ws,'dav_manual_rows',return_value=[]):
+                    result=sm.operate(self.storage,dict(action='move',path=self.path,target=target,version=st['version'],directory=directory,confirm=True))
+                self.assertTrue(result['native'])
+                move=self.session.request.call_args_list[3]
+                self.assertEqual(move.args[0],'MOVE')
+                self.assertEqual(move.kwargs['headers'],{'Destination':core.source_url(self.storage.cfg['url'],target),'Overwrite':'F'})
+                self.assertFalse(move.kwargs['allow_redirects'])
+        self.session.get.assert_not_called()
+
+    def test_manual_move_collisions_and_changed_size_never_mutate(self):
+        target='百度/新名.zip'
+        for lookup in ([self.prop(href=core.source_url(self.storage.cfg['url'],target))],[Response(404),self.prop(size=10)]):
+            self.session.request.reset_mock()
+            self.session.request.side_effect=[self.prop(),*lookup]
+            st=sm.operate(self.storage,dict(action='stat',path=self.path,manual_dav=True))
+            with self.assertRaises(core.SyncError):
+                sm.operate(self.storage,dict(action='move',path=self.path,target=target,version=st['version'],confirm=True))
+            self.assertTrue(all(c.args[0]=='PROPFIND' for c in self.session.request.call_args_list))
+
+    def test_cross_move_no_tag_still_requires_verified_copy(self):
+        from types import SimpleNamespace
+        self.session.request.side_effect=[self.prop(size=3),self.prop(size=3),self.prop(size=3),Response(204),Response(404)]
+        st=sm.operate(self.storage,dict(action='stat',path=self.path,manual_dav=True))
+        self.storage.read=Mock(side_effect=[(b'abc',None),(b'abc','"new"')])
+        dest=SimpleNamespace(kind='github',read=Mock(side_effect=[(None,None),(b'abc','sha')]),apply=Mock(),bounded=Mock())
+        self.assertTrue(sm.transfer(self.storage,dest,dict(action='move',path=self.path,target='other',confirm=True,version=st['version']))['ok'])
+        self.assertEqual(self.session.request.call_args_list[-2].args[0],'DELETE')
+
     def test_10gb_file_is_never_downloaded_and_uses_origin_if_match(self):
         self.session.request.side_effect=[self.prop(etag='"v1"'),self.prop(etag='"v1"'),Response(204),Response(404)]
         stat=self.stat();self.assertEqual(stat['size'],10*1024**3);self.assertFalse(stat['webdav_compat_delete'])
