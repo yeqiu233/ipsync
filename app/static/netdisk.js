@@ -2,7 +2,8 @@
 const netdiskNames={baidu:'百度网盘',tianyi:'天翼云盘',quark:'夸克网盘'};
 const netdiskRoots={baidu:'/',tianyi:'-11',quark:'0'};
 const netdiskCall=(action,extra={})=>api('/api/netdisk',{action,...extra});
-let netdiskEntries=[],netdiskGeneration=0;
+let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0,netdiskPageSize=12;
+const netdiskRowsPerPage=3;
 const netdiskQuotaCache=new Map(),netdiskQuotaTTL=120000;
 const netdiskBrand={
  baidu:{subtitle:'百度网盘 · 个人文件',method:'OpenList 授权',image:'/netdisk-baidu.png'},
@@ -54,19 +55,61 @@ function netdiskViewCredentials(x){
  body.append(badge,warning,status,list);footer.append(button('关闭',()=>d.close()),reveal);
  d.addEventListener('close',clear,{once:true});
 }
-async function loadNetdisks(force=false){
- const gen=++netdiskGeneration,r=await netdiskCall('connections');if(gen!==netdiskGeneration)return;
+// Measure the actual tracks, including saved layout preferences and narrow
+// screens. auto-fill keeps the final page's columns the same width.
+function netdiskPageCapacity(){
+ const box=$('netdiskConnections');
+ if(!box.getClientRects().length)return netdiskPageSize;
+ const tracks=getComputedStyle(box).gridTemplateColumns;
+ const columns=tracks&&tracks!=='none'?Math.min(4,Math.max(1,tracks.trim().split(/\s+/).length)):4;
+ return columns*netdiskRowsPerPage;
+}
+function netdiskFitGrid(){
+ const box=$('netdiskConnections'),pager=$('netdiskPager'),panel=$('netdiskTool');
+ if(!box.getClientRects().length||pager.hidden||window.innerWidth<=900){
+  box.style.removeProperty('--netdisk-grid-min-height');return;
+ }
+ const main=box.closest('main'),workspace=box.closest('.workspace'),style=getComputedStyle(panel),footer=getComputedStyle(pager);
+ const n=v=>parseFloat(v)||0;
+ const top=box.getBoundingClientRect().top+(workspace?.scrollTop||0)+window.scrollY;
+ const bottom=main?n(getComputedStyle(main).paddingBottom):3;
+ const trailing=n(style.paddingBottom)+n(style.borderBottomWidth)+n(style.marginBottom);
+ const available=Math.max(0,Math.floor(window.innerHeight-top-bottom-trailing-pager.getBoundingClientRect().height-n(footer.marginTop)-n(footer.marginBottom)));
+ const value=available+'px';
+ if(box.style.getPropertyValue('--netdisk-grid-min-height')!==value)box.style.setProperty('--netdisk-grid-min-height',value);
+}
+function netdiskChangePage(delta){
+ const last=Math.max(0,Math.ceil(netdiskEntries.length/netdiskPageSize)-1);
+ const next=Math.max(0,Math.min(last,netdiskPage+delta));
+ if(next===netdiskPage)return;
+ netdiskPage=next;renderNetdiskPage();
+}
+async function loadNetdisks(force=false,selectId=null){
+ const gen=++netdiskListGeneration,r=await netdiskCall('connections');if(gen!==netdiskListGeneration)return;
  netdiskEntries=r.entries||[];window.dispatchEvent(new CustomEvent('ipNetdiskConnectionsChanged',{detail:netdiskEntries}));
- const box=$('netdiskConnections');box.replaceChildren();
+ netdiskPageSize=netdiskPageCapacity();
+ if(selectId){const index=netdiskEntries.findIndex(x=>x.id===selectId);if(index>=0)netdiskPage=Math.floor(index/netdiskPageSize);}
+ renderNetdiskPage(force);
+}
+function renderNetdiskPage(force=false){
+ const gen=++netdiskGeneration,box=$('netdiskConnections'),pager=$('netdiskPager');box.replaceChildren();
  $('netdiskCount').textContent=netdiskEntries.length+' 个连接';
- $('netdiskRefreshAll').disabled=!netdiskEntries.some(x=>x.has_credential&&!x.needs_reauth);
+ const pageCount=Math.max(1,Math.ceil(netdiskEntries.length/netdiskPageSize));
+ netdiskPage=Math.max(0,Math.min(netdiskPage,pageCount-1));
+ const start=netdiskPage*netdiskPageSize,entries=netdiskEntries.slice(start,start+netdiskPageSize);
+ $('netdiskRefreshAll').disabled=!entries.some(x=>x.has_credential&&!x.needs_reauth);
+ pager.hidden=!netdiskEntries.length;
+ $('netdiskPageInfo').textContent=netdiskEntries.length?'显示 '+(start+1)+'–'+(start+entries.length)+' / '+netdiskEntries.length+' 个连接':'';
+ $('netdiskPageNumber').textContent=(netdiskPage+1)+' / '+pageCount;
+ $('netdiskPrev').disabled=netdiskPage===0;$('netdiskNext').disabled=netdiskPage>=pageCount-1;
+ box.classList.toggle('netdiskPaged',!!netdiskEntries.length);
  if(!netdiskEntries.length){
   const empty=el('section',undefined,'netdiskEmpty'),marks=el('div',undefined,'netdiskEmptyMarks');
   for(const p of Object.keys(netdiskBrand))marks.append(netdiskMark(p));
-  empty.append(marks,el('h3','把网盘集中到这里'),el('p','添加百度、天翼或夸克网盘，授权后查看容量并管理文件。','muted'),button('添加网盘',()=>netdiskEdit(),'primary'));box.append(empty);return;
+  empty.append(marks,el('h3','把网盘集中到这里'),el('p','添加百度、天翼或夸克网盘，授权后查看容量并管理文件。','muted'),button('添加网盘',()=>netdiskEdit(),'primary'));box.append(empty);netdiskFitGrid();return;
  }
  const queue=[];
- for(const x of netdiskEntries){
+ for(const x of entries){
   const card=el('article',undefined,'fmShareRow netdiskConnectionCard');card.dataset.provider=x.provider;card.dataset.netdiskId=x.id;
   const head=el('header',undefined,'netdiskCardHead'),identity=el('div',undefined,'netdiskCardIdentity'),status=el('span',x.needs_reauth?'待授权':x.has_credential?'已保存':'未授权','netdiskCardStatus');
   status.dataset.state=x.has_credential&&!x.needs_reauth?'saved':'warning';
@@ -79,7 +122,7 @@ async function loadNetdisks(force=false){
   const capMeta=el('div',undefined,'netdiskCapacityMeta'),free=el('span','可用 —'),pct=el('span','—');capMeta.append(free,pct);
   const capStatus=el('p','正在读取真实容量…','netdiskCapacityStatus muted');capacity.append(capHead,metric,progress,capMeta,capStatus);
   const actions=el('div',undefined,'netdiskCardActions'),open=button(x.needs_reauth?'重新授权':'打开文件',()=>x.needs_reauth?netdiskEdit(x):openNetdiskFiles(x.id),'primary netdiskCardPrimary');
-  const edit=button('更新授权 / 编辑',()=>netdiskEdit(x));
+  const edit=button('编辑 / 授权',()=>netdiskEdit(x));
   const view=button(x.authorization==='openlist'?'查看令牌':'查看 Cookie',()=>netdiskViewCredentials(x));
   view.disabled=!x.has_credential||x.needs_reauth;
   actions.append(open,edit,view);
@@ -117,6 +160,7 @@ async function loadNetdisks(force=false){
  // Don't block rendering or the settings navigation while providers respond.
  async function worker(){while(gen===netdiskGeneration&&queue.length)await queue.shift()();}
  void Promise.all([worker(),worker()]);
+ netdiskFitGrid();
 }
 function netdiskQR(content){
  // The locally bundled QR encoder receives only the provider's login URI.
@@ -189,8 +233,8 @@ function netdiskEdit(existing=null){
    const config={provider:provider.input.value,label:label.input.value||netdiskNames[provider.input.value],root:root.input.value,auth_mode:isOnline()?'openlist':'cookie'};
    if(isOnline()){config.refresh_token=refresh.value.trim();config.openlist_region=region.value;}
    else config.credential=cookie.value;
-   await netdiskCall('save',{id:existing?.id,auth_id:(!isOnline()&&ready)?authId:undefined,config});
-   authId='';ready=false;refresh.value='';cookie.value='';if(existing?.id)netdiskQuotaCache.delete(existing.id);d.close();await loadNetdisks(true);notice('网盘连接已保存');
+   const result=await netdiskCall('save',{id:existing?.id,auth_id:(!isOnline()&&ready)?authId:undefined,config});
+   authId='';ready=false;refresh.value='';cookie.value='';if(existing?.id)netdiskQuotaCache.delete(existing.id);d.close();await loadNetdisks(true,result.entry?.id);notice('网盘连接已保存');
   }finally{saving=false;update();}
  },'primary');
  function isOnline(){return provider.input.value==='baidu'&&mode.input.value==='openlist';}
@@ -297,5 +341,17 @@ function netdiskEdit(existing=null){
 async function openNetdiskFiles(preferred=null){return fmOpenNetdiskWorkspace(preferred);}
 $('netdiskAdd').addEventListener('click',()=>netdiskEdit());
 $('netdiskRefreshAll').addEventListener('click',()=>loadNetdisks(true).catch(fail));
+$('netdiskPrev').addEventListener('click',()=>netdiskChangePage(-1));
+$('netdiskNext').addEventListener('click',()=>netdiskChangePage(1));
+function netdiskResize(){
+ const box=$('netdiskConnections');if(!box.getClientRects().length)return;
+ const capacity=netdiskPageCapacity();
+ if(capacity!==netdiskPageSize){
+  const first=netdiskPage*netdiskPageSize;
+  netdiskPageSize=capacity;netdiskPage=Math.floor(first/capacity);renderNetdiskPage();
+ }else netdiskFitGrid();
+}
+if(typeof ResizeObserver==='function'){const observer=new ResizeObserver(netdiskResize);observer.observe($('netdiskConnections'));}
+window.addEventListener('resize',netdiskResize);
 $('fmNetdisk').addEventListener('click',()=>openNetdiskFiles().catch(fail));
 if(activeSetting==='netdisk')loadNetdisks().catch(fail);

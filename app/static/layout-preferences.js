@@ -107,10 +107,10 @@ function spacingFormat(f,v){
  if(f==='tableRowMaxHeight'&&v===0)return '0（不限高度）';
  return v+' '+(moduleFields[f]?.[4]||'px');
 }
-function spacingGridTemplate(count,minWidth,floor,gap,mobile=false){
+function spacingGridTemplate(count,minWidth,floor,gap,mobile=false,fill=false){
  if(count===null&&minWidth===null)return null;
  const columns=Number.isInteger(count)&&count>0?count:1;
- if(mobile&&columns>1){const width=Math.max(floor,minWidth||0);return 'repeat(auto-fit,minmax(min(100%,max('+width+'px,calc((100% - '+((columns-1)*gap)+'px) / '+columns+'))),1fr))';}
+ if(mobile&&columns>1){const width=Math.max(floor,minWidth||0);return 'repeat('+(fill?'auto-fill':'auto-fit')+',minmax(min(100%,max('+width+'px,calc((100% - '+((columns-1)*gap)+'px) / '+columns+'))),1fr))';}
  return 'repeat('+columns+',minmax(0,1fr))';
 }
 const spacingKey=(device,scope,field)=>'spacing.'+device+'.'+scope+'.'+field;
@@ -174,7 +174,7 @@ function spacingBuiltinSnapshot(mode){
    if(device==='desktop'&&mode==='compact')put(scope,{bottom:3,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
   }
   for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','terminalSettings'])put(scope,{cardColumns:device==='mobile'?1:mode==='relaxed'?1:2,cardMinWidth:device==='mobile'?265:mode==='compact'?265:300});
-  put('settingNetdisk',{cardColumns:device==='mobile'?1:mode==='relaxed'?2:3,cardMinWidth:device==='mobile'?265:280});
+  put('settingNetdisk',{bottom:3,cardColumns:device==='mobile'?1:4,cardMinWidth:device==='mobile'?240:210,cardX:4,cardY:4,cardPadding:6,cardPaddingX:8,cardPaddingY:6,modulePadY:0});
  }
  return snapshot;
 }
@@ -354,7 +354,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   let count=layoutValue(field,owner),width=options.moduleGrid?null:layoutValue('cardMinWidth',owner);
   if(count===0||count===null)count=spacingDefaultValues()[spacingKey(device,owner,field)]||options.autoColumns||options.maxAutoColumns||1;
   audit(owner,options.moduleGrid?'moduleGap':'cardX',selector(sel),'column-gap');const customGap=layoutValue(options.moduleGrid?'moduleGap':'cardX',owner);
-  const template=spacingGridTemplate(count,width,floor,customGap??defaultGap,device==='mobile'||options.adaptive);
+  const template=spacingGridTemplate(count,width,floor,customGap??defaultGap,device==='mobile'||options.adaptive,options.fill);
   if(template!==null){
    rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+(customGap??defaultGap)+'px!important;align-items:stretch;min-width:0');
    if(width!==null)rule(items,'min-width:'+((device==='mobile'||options.adaptive)?'min(100%,'+width+'px)':width+'px')+'!important');
@@ -734,7 +734,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    settingMonitor:[[' .monitorTopGrid',' .monitorTopGrid > *'],[' .monitorManagementGrid',' .monitorManagementGrid > *']],
    settingEditor:[[' .editorSettingsStudio',' .editorSettingsStudio > *']],settingAdvanced:[[' #systemPreferences',' #systemPreferences > .systemPrefCard']]
   };
-  for(const [container,items] of settingGrids[scope]||[]){grid(container,items,scope,265,8,{autoColumns:scope==='settingAdvanced'?1:2,adaptive:scope==='settingNetdisk'});put(container,'row-gap','cardY');}
+  for(const [container,items] of settingGrids[scope]||[]){grid(container,items,scope,scope==='settingNetdisk'?210:265,8,{autoColumns:scope==='settingNetdisk'?4:scope==='settingAdvanced'?1:2,adaptive:scope==='settingNetdisk',fill:scope==='settingNetdisk'});put(container,'row-gap','cardY');}
   if(scope==='settingLayout'&&layoutValue('moduleWidth')!==null)rule(' #layoutPreferences','container:spacing-editor / inline-size');
  }else if(scope==='logsView'){
   geometry(' .logManagement',scope,true);tableFitRules(' .logDataTable');

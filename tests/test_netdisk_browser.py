@@ -218,6 +218,50 @@ def main():
                 page.locator('#fmConnectionPickerMenu').get_by_text('百度公共授权',exact=True).click()
                 page.wait_for_function("() => (window.fmState?.scope?.service==='netdisk'&&window.fmState.ready)")
                 assert '百度公共授权' in page.locator('#fmConnectionCurrentName').inner_text()
+                # Pagination must not truncate the shared file-manager connection list.
+                for i in range(22):
+                    netdisk.manage(console,{'action':'save','config':{'provider':'quark','root':'0','label':f'分页测试 {i:02d}','credential':f'__pus=page-fixture-{i}'}})
+                page.set_viewport_size({'width':1920,'height':1080})
+                if not page.locator('[data-setting="netdisk"]').is_visible():
+                    page.locator('#settingsNav').click()
+                page.locator('[data-setting="netdisk"]').click()
+                page.locator('#netdiskTool').wait_for(state='visible')
+                page.wait_for_function("() => document.querySelectorAll('.netdiskConnectionCard').length===12")
+                page.wait_for_function("() => getComputedStyle(document.querySelector('#netdiskConnections')).gridTemplateColumns.split(/\\s+/).length===4")
+                cards=page.locator('.netdiskConnectionCard')
+                first=cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")
+                coords=cards.evaluate_all("a=>a.map(x=>({x:Math.round(x.getBoundingClientRect().x),y:Math.round(x.getBoundingClientRect().y)}))")
+                assert len({c['x'] for c in coords})==4 and len({c['y'] for c in coords})==3,coords
+                assert page.locator('#netdiskPageNumber').inner_text()=='1 / 3'
+                assert page.locator('#netdiskPrev').is_disabled()
+                page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard progress')].every(p=>p.value===25)")
+                page.wait_for_function("() => {const f=document.querySelector('#netdiskPager').getBoundingClientRect();return f.bottom<=innerHeight-3&&f.bottom>=innerHeight-10}")
+                assert page.locator('main').evaluate("m=>getComputedStyle(m).paddingBottom")=='3px'
+                initial_width=cards.first.bounding_box()['width']
+                page.locator('#netdiskNext').click()
+                page.wait_for_function("() => document.querySelector('#netdiskPageNumber').textContent==='2 / 3'")
+                second=cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")
+                assert len(second)==12 and not set(first)&set(second)
+                page.locator('#netdiskNext').click()
+                page.wait_for_function("() => document.querySelectorAll('.netdiskConnectionCard').length===1")
+                assert page.locator('#netdiskPageNumber').inner_text()=='3 / 3'
+                assert page.locator('#netdiskNext').is_disabled()
+                assert abs(cards.first.bounding_box()['width']-initial_width)<2
+                assert not set(cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)"))&(set(first)|set(second))
+                # Deleting the final account clamps the page to the previous page.
+                cards.first.locator('summary').click()
+                cards.first.get_by_role('button',name='移除连接',exact=True).click()
+                page.locator('dialog[open].decisionDialog').get_by_role('button',name='移除',exact=True).click()
+                page.wait_for_function("() => document.querySelector('#netdiskPageNumber').textContent==='2 / 2'")
+                assert cards.count()==12
+                page.locator('#netdiskPrev').click()
+                page.wait_for_function("() => document.querySelector('#netdiskPageNumber').textContent==='1 / 2'")
+                assert cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")==first
+                page.set_viewport_size({'width':390,'height':845})
+                page.wait_for_function("() => document.querySelectorAll('.netdiskConnectionCard').length===3")
+                assert page.locator('#netdiskPageNumber').inner_text()=='1 / 8'
+                page.locator('#netdiskNext').click()
+                assert cards.count()==3
                 assert not layout_errors,layout_errors
                 assert not errors,errors
                 browser.close()
