@@ -458,6 +458,10 @@ def put(source,p,target,q,h,previous,job,stop):
             headers.update({'If-Match':version} if version else {'If-None-Match':'*'})
             with target.client.session.put(core.source_url(c['url'],q),headers=headers,data=reader,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as response:
                 if response.status_code not in (200,201,204):fail('WebDAV 同步写入失败 HTTP '+str(response.status_code))
+        elif target.kind=='netdisk':
+            if previous is not None:fail('网盘目标已存在，不允许自动覆盖')
+            expected(target,q,None,stop);before_write(job,stop)
+            target.stream_create(q,spool,size,stop=stop,progress=lambda n:report(job,'正在上传网盘',q,n,size))
         else:
             if size>backup.GITHUB_LIMIT:fail('GitHub 单文件超过100 MiB')
             core.check_file_memory(size,multiplier=5)

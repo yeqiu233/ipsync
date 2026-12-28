@@ -23,7 +23,7 @@ def request_args(query):
     if set(values)-{'service','profile_id','owner','repo','branch','path','download'} or any(len(v)!=1 for v in values.values()):
         raise core.SyncError('媒体请求参数无效')
     obj = {k:v[0] for k,v in values.items()}
-    if obj.get('service') not in ('webdav','github','server') or obj.get('download','0') not in ('0','1'):
+    if obj.get('service') not in ('webdav','github','server','netdisk') or obj.get('download','0') not in ('0','1'):
         raise core.SyncError('媒体请求参数无效')
     p = sm.path(obj.get('path',''))
     name = PurePosixPath(p).name
@@ -85,8 +85,13 @@ def open_media(console,obj,path,range_value,frozen_cfg=None):
     r=parse_range(range_value)
     service=obj['service']; cfg=frozen_cfg if frozen_cfg is not None else sm.saved(console,obj,service)
     if service=='server' and frozen_cfg is not None and (not cfg.get('public_links') or sm.saved(console,obj,service)!=cfg):raise core.SyncError('服务器外链播放授权已失效')
+    if service=='netdisk' and frozen_cfg is not None:
+        from netdisk_storage import revision
+        current=sm.saved(console,obj,service)
+        if revision(current)!=revision(frozen_cfg):raise core.SyncError('网盘播放授权已失效')
+        cfg=current
     # Read-only request: do not hold the file write lock during playback.
-    with sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf')) as storage:
+    with (sm.manual_storage(console,service,cfg,max_bytes=float('inf')) if service=='netdisk' else sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf'))) as storage:
         # SFTP supports actual random access: do not download the entire video on every seek or HEAD.
         if service=='server' and storage.remote.sftp:
             remote=storage.remote;remote.verify(path)
@@ -94,7 +99,7 @@ def open_media(console,obj,path,range_value,frozen_cfg=None):
                 total=f.stat().st_size
                 yield file_response(f,total,r)
             return
-        if service in ('github','server'):
+        if service in ('github','server','netdisk'):
             payload=sm.download_payload(storage,path)
             try:
                 total=payload.size

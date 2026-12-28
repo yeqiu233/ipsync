@@ -47,6 +47,9 @@ def share_duration(obj):
 
 
 def config_digest(cfg):
+    if '_profile_id' in cfg and cfg.get('provider') in ('baidu','tianyi','quark'):
+        from netdisk_storage import revision
+        cfg={'profile_id':cfg['_profile_id'],'revision':revision(cfg)}
     return hashlib.sha256(json.dumps(cfg,sort_keys=True,ensure_ascii=False,default=str).encode()).hexdigest()
 
 
@@ -113,7 +116,7 @@ class Shares:
         if action!='create' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','directory','minutes','permanent','password','permissions','max_downloads'}:
             raise core.SyncError('分享参数无效')
         service=obj.get('service')
-        if service not in ('webdav','github','server') or type(obj.get('directory')) is not bool: raise core.SyncError('分享参数无效')
+        if service not in ('webdav','github','server','netdisk') or type(obj.get('directory')) is not bool: raise core.SyncError('分享参数无效')
         import file_workspace as ws
         p=ws.path(obj.get('path',''));seconds=share_duration(obj)
         perms=obj.get('permissions',['view','download'])
@@ -127,7 +130,7 @@ class Shares:
         scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
         cfg=sm.saved(self.console,scope,service)
         if service=='server' and not cfg.get('public_links'): raise core.SyncError('请先在服务器管理中启用外链分享')
-        with sm.ManagedStorage(service,cfg,self.console.data,max_bytes=MAX_BYTES) as storage:
+        with (sm.manual_storage(self.console,service,cfg,max_bytes=MAX_BYTES) if service=='netdisk' else sm.ManagedStorage(service,cfg,self.console.data,max_bytes=MAX_BYTES)) as storage:
             entry=sm.find_entry(storage,p)
             if not entry or entry['directory']!=obj['directory']: raise core.SyncError('文件或文件夹不存在，请刷新')
         token=secrets.token_urlsafe(32);salt=secrets.token_hex(16) if password else ''
@@ -271,7 +274,7 @@ class Shares:
         if not matches_config_digest(cfg,service,e['config_digest']) or service=='server' and not cfg.get('public_links'): raise core.SyncError('连接配置已变化，分享已失效')
         if not self.slots.acquire(blocking=False):raise core.SyncError('分享访问繁忙，请稍后重试')
         try:
-            with sm.ManagedStorage(service,cfg,self.console.data,max_bytes=MAX_BYTES) as storage:
+            with (sm.manual_storage(self.console,service,cfg,max_bytes=MAX_BYTES) if service=='netdisk' else sm.ManagedStorage(service,cfg,self.console.data,max_bytes=MAX_BYTES)) as storage:
                 p,item=self.target(storage,e,rel);name=PurePosixPath(p).name
                 if download:
                     if e.get('max_downloads',0) and e.get('downloads',0)>=e['max_downloads']:raise core.SyncError('分享下载次数已用尽')

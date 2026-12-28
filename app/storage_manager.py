@@ -100,6 +100,9 @@ def saved(console, obj, service):
         raise core.SyncError('连接组无效')
     with console.lock:
         if service=='server': return servers.saved(console.data,ident)
+        if service=='netdisk':
+            import netdisk
+            return {**netdisk.saved(console,ident),'_profile_id':ident}
         stored = yaml.safe_load(console.path().read_bytes())
         settings = dict(profiles.get(stored, service, ident))
         if service == 'github':
@@ -196,6 +199,7 @@ def transfer(source, destination, obj):
 
 
 def children(storage, folder):
+    if storage.kind=='netdisk':return storage.list(folder)
     if storage.kind=='local':return storage.list(folder,strict=True)
     if storage.kind=='server': return storage.remote.list(folder)
     rows = (browse.github(storage.cfg, folder, metadata=True, strict=True)
@@ -245,6 +249,7 @@ def dav_account(storage):
 def same_scope(a,b):
     if a is b: return True
     if a.kind!=b.kind: return False
+    if a.kind=='netdisk':return a.cfg['_profile_id']==b.cfg['_profile_id']
     if a.kind=='server': return all(a.cfg.get(k)==b.cfg.get(k) for k in ('protocol','host','port','username','root'))
     if a.kind=='github': return all(str(a.cfg.get(k,'')).lower()==str(b.cfg.get(k,'')).lower() for k in ('owner','repo')) and a.cfg.get('branch')==b.cfg.get('branch')
     return a.cfg.get('url','').rstrip('/')==b.cfg.get('url','').rstrip('/') and dav_account(a)==dav_account(b) and core.configured_secret(a.cfg,'password','WEBDAV_PASSWORD',required=False)==core.configured_secret(b.cfg,'password','WEBDAV_PASSWORD',required=False)
@@ -751,6 +756,7 @@ def stream_file(storage,p,write,limit=float('inf')):
         total+=len(chunk)
         if total>limit:raise core.SyncError('文件超过配置的下载大小上限')
         write(chunk)
+    if storage.kind=='netdisk':return storage.stream_read(p,write,limit)
     if storage.kind=='local':
         with storage.locate(p).open('rb') as f:
             while chunk:=f.read(1024*1024):add(chunk)
@@ -808,7 +814,7 @@ def image_preview(console,obj):
     if obj.get('directory') is True or Path(p).suffix.lower() not in IMAGE_PREVIEW_TYPES:raise core.SyncError('不支持此图片格式')
     limit=min(IMAGE_PREVIEW_LIMIT,8*1024*1024) if obj.get('thumbnail') is True else IMAGE_PREVIEW_LIMIT
     cfg=ws.configuration(console,ep)
-    adapter=ws.adapter(console,ep) if ep['service']=='local' else ManagedStorage(ep['service'],cfg,console.data,max_bytes=limit)
+    adapter=ws.adapter(console,ep) if ep['service']=='local' else manual_storage(console,ep['service'],cfg,max_bytes=limit) if ep['service']=='netdisk' else ManagedStorage(ep['service'],cfg,console.data,max_bytes=limit)
     with adapter as storage:
         storage._workspace_data=console.data;ws.guarded_path(storage,p)
         result=download_payload(storage,p,False,limit)
@@ -963,7 +969,9 @@ def operate(storage, obj):
             return {'version':'dav-tree:'+ws.fingerprint(ws.dav_manual_rows(storage,p,True)),'size':None}
         snap=dav_manual_snapshot(storage,p,obj.get('directory') is True)
         return {'version':snap['version'],'size':snap['size'],'webdav_native_delete_candidate':webdav_read.alist_delete_candidate(storage.cfg)}
-    if action=='properties':return properties(storage,p,obj.get('calculate') is True)
+    if action=='properties':
+        if storage.kind=='netdisk' and obj.get('item_id') and (storage.entry(p) or {}).get('id')!=obj['item_id']:raise core.SyncError('网盘项目已变化，请刷新')
+        return properties(storage,p,obj.get('calculate') is True)
     if action in ('compress','extract'):return archive_operation(storage,p,obj)
     if obj.get('directory') is True:
         if action=='stat':
@@ -1037,7 +1045,7 @@ def operate(storage, obj):
             return {'ok':True}
         action='mkdir'
     if action == 'mkdir':
-        if storage.kind=='local':storage.mkdir(p);return {'ok':True}
+        if storage.kind in ('local','netdisk'):storage.mkdir(p);return {'ok':True}
         if storage.kind=='server':
             storage.remote.mkdir(p);return {'ok':True}
         if storage.kind=='github':
@@ -1073,6 +1081,9 @@ def operate(storage, obj):
 
 
 def manual_storage(console,service,cfg,max_bytes=float('inf')):
+    if service=='netdisk':
+        from netdisk_storage import NetdiskStorage
+        return NetdiskStorage(console,cfg,max_bytes)
     pool=servers.manual_pool(console) if service=='server' and cfg['protocol']=='sftp' else None
     return ManagedStorage(service,cfg,console.data,max_bytes=max_bytes,remote_pool=pool)
 
@@ -1080,21 +1091,23 @@ def manual_storage(console,service,cfg,max_bytes=float('inf')):
 def handle(console,obj,stream_download=False):
     action=obj.get('action')
     if action=='connections': return connections(console)
-    if obj.get('service')=='netdisk':
-        # Native personal cloud drives have their own ID-based operations.
-        # Do not pass them to the generic workspace, transfer, editor or share
-        # adapters (those require capabilities not yet provided by these APIs).
+    if obj.get('service')=='netdisk' and action in ('list','mkdir','rename','move','delete') and 'destination' not in obj and (action in ('list','mkdir') or obj.get('item_id')):
+        # Preserve the fast native ID-bound actions for the interactive manager.
         import netdisk
-        if action not in ('list','mkdir','rename','move','delete','properties'):
-            raise core.SyncError('网盘暂不支持此文件操作，请使用网盘原生操作')
-        if 'destination' in obj:
-            raise core.SyncError('网盘暂不支持跨存储传输')
-        request={'action':action,'profile_id':obj.get('profile_id'),'path':obj.get('path',''),
-                 'item_id':obj.get('item_id'),'target':obj.get('target'),'confirm':obj.get('confirm')}
-        return netdisk.manage(console,request)
+        import file_workspace as ws
+        for k in ('path','target'):
+            if obj.get(k) is not None:ws.path(obj[k],root=k=='path' and action=='list')
+        result=netdisk.manage(console,{'action':action,'profile_id':obj.get('profile_id'),'path':obj.get('path',''),
+                 'item_id':obj.get('item_id'),'target':obj.get('target'),'confirm':obj.get('confirm')})
+        if action=='list':result['entries']=[e for e in result['entries'] if not ws.internal_name(e['name'])]
+        return result
     import file_workspace as ws
     if isinstance(action,str) and action.startswith('workspace_'):return ws.instance(console).handle(obj)
     service=obj.get('service')
+    if action=='stat' and (obj.get('netdisk_transfer') is True or service=='netdisk'):
+        return ws.netdisk_stat(console,obj)
+    if 'destination' in obj and (service=='netdisk' or (isinstance(obj['destination'],dict) and obj['destination'].get('service')=='netdisk')):
+        return ws.netdisk_transfer(console,obj)
     if service=='local':
         ep=ws.scope(obj);storage=ws.adapter(console,ep);storage._workspace_data=console.data
         p=ws.guarded_path(storage,ws.path(obj.get('path',''),root=action=='list'))
@@ -1106,7 +1119,7 @@ def handle(console,obj,stream_download=False):
             return operate(storage,obj)
     for key in ('path','target'):
         if key in obj:ws.path(obj[key],root=key=='path' and action=='list')
-    if service not in ('github','webdav','server'): raise core.SyncError('请选择存储连接')
+    if service not in ('github','webdav','server','netdisk'): raise core.SyncError('请选择存储连接')
     if action in ('repos','branches'):
         if service!='github': raise core.SyncError('仅 GitHub 支持仓库和分支')
         ident=obj.get('profile_id','default')
@@ -1135,7 +1148,7 @@ def handle(console,obj,stream_download=False):
     cap=limit_for(service,cfg)
     if action=='list':
         folder=path(obj.get('path',''),root=True)
-        if service=='server':
+        if service in ('server','netdisk'):
             with manual_storage(console,service,cfg,max_bytes=cap) as storage: items=children(storage,folder)
         else: items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
         return {'path':folder,'entries':sorted((e for e in items if not ws.internal_name(e['name'])),key=lambda e:(not e['directory'],e['name'].casefold())),
@@ -1146,6 +1159,9 @@ def handle(console,obj,stream_download=False):
             raise core.SyncError('不支持此预览格式')
         with manual_storage(console,service,cfg,max_bytes=cap) as storage:
             directory=obj.get('directory') is True
+            if service=='netdisk' and action=='download' and obj.get('item_id'):
+                if not directory:return storage.client.download(p,obj['item_id'])
+                if (storage.entry(p) or {}).get('id')!=obj['item_id']:raise core.SyncError('网盘目录已变化，请刷新')
             limit=core.webdav_download_limit(cfg) if service=='webdav' and action=='download' else float('inf')
             return download_payload(storage,p,directory,limit),p.rsplit('/',1)[-1]+('.zip' if directory else '')
     with storage_locks.acquire(console,(service,cfg)), manual_storage(console,service,cfg,max_bytes=cap) as storage:

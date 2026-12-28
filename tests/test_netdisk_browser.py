@@ -36,10 +36,10 @@ def main():
                     else:files[i]={**row,'path':target,'name':target.rsplit('/',1)[-1]}
                     return {'submitted':True}
             raise AssertionError('unexpected mutation')
-        def download(client,path,item_id):
-            assert (path,item_id)==('新目录/新名字','101')
+        def download(client,path,item_id=None):
+            assert any(x['path']==path and x['id']==item_id and not x['directory'] for x in files)
             payload=storage_manager.DownloadPayload();payload.file.write(b'abc')
-            return payload.finish(),'新名字'
+            return payload.finish(),path.rsplit('/',1)[-1]
         def login_start(flow):
             assert flow.provider=='quark'
             flow.state='waiting';flow.qr_content='https://su.quark.cn/4_eMHBJ?token=mock-challenge'
@@ -133,13 +133,17 @@ def main():
                 assert page.locator('#fmConnectionCurrentName').inner_text()=='网盘 · 夸克网盘'
                 win=page.locator('.fmWindow.fmFocused')
                 win.get_by_text('原文件.txt',exact=True).wait_for()
-                assert win.locator('[data-fm-id=fmUpload]').is_disabled()
-                assert win.locator('[data-fm-id=fmNewFile]').is_disabled()
+                assert win.locator('[data-fm-id=fmUpload]').is_enabled()
+                assert win.locator('[data-fm-id=fmNewFile]').is_enabled()
+                assert win.locator('[data-fm-id=fmLimit]').inner_text()==''
+                assert win.locator('[data-fm-id=fmSearchScope]').is_enabled()
                 assert win.locator('[data-fm-id=fmCopy]').is_disabled()
                 win.locator('[data-fm-id=fmNewFolder]').click()
                 prompt=page.locator('dialog[open].decisionDialog');prompt.locator('input').fill('新目录');prompt.get_by_role('button',name='创建',exact=True).click()
                 win.get_by_text('新目录',exact=True).wait_for()
                 win.get_by_label('选择 原文件.txt',exact=True).check()
+                assert win.locator('[data-fm-id=fmCopy]').is_enabled()
+                assert win.locator('[data-fm-id=fmShare]').is_enabled()
                 win.locator('[data-fm-id=fmRename]').click()
                 prompt=page.locator('dialog[open].decisionDialog');prompt.locator('input').fill('新名字');prompt.get_by_role('button',name='继续',exact=True).click()
                 page.locator('dialog[open].decisionDialog').get_by_role('button',name='重命名',exact=True).click()
@@ -160,7 +164,9 @@ def main():
                 # Download does not alter the selection; wait for window to settle.
                 page.wait_for_function("() => (!window.fmState.busy)")
                 win.locator('[data-fm-id=fmDelete]').click()
-                page.locator('dialog[open].decisionDialog').get_by_role('button',name='删除',exact=True).click()
+                deleteDlg=page.locator('dialog[open].fmDeleteDialog')
+                deleteDlg.get_by_text('直接删除',exact=True).click()
+                deleteDlg.get_by_role('button',name='直接删除',exact=True).click()
                 win.get_by_text('新名字',exact=True).wait_for(state='hidden')
                 assert not any(x['id']=='101' for x in files)
                 # Return to the real settings page without triggering the former layout error.
@@ -189,6 +195,23 @@ def main():
                 assert cred.get_by_label('Refresh Token',exact=True).input_value()=='rotated-refresh-token'
                 assert not cred.get_by_label('网页 Cookie',exact=True).count()
                 cred.get_by_role('button',name='关闭',exact=True).last.click()
+                card=page.locator('.netdiskConnectionCard[data-provider=baidu]')
+                summary=card.locator('.netdiskCardMore summary')
+                rect=summary.bounding_box();other=card.get_by_role('button',name='查看令牌',exact=True).bounding_box()
+                assert abs(rect['y']-other['y'])<2 and abs(rect['height']-other['height'])<2,(rect,other)
+                summary.click();card.locator('.netdiskCardMoreMenu').get_by_role('button',name='查看 Cookie',exact=True).click()
+                cred=page.locator('dialog[open].netdiskCredentialDialog')
+                assert cred.get_by_role('button',name='显示凭据',exact=True).is_disabled()
+                assert '尚未保存网页 Cookie' in cred.inner_text()
+                cred.get_by_label('补充网页 Cookie').fill('BDUSS=web-secret; STOKEN=web-token')
+                cred.get_by_role('button',name='保存 Cookie',exact=True).click()
+                cred.get_by_text('网页 Cookie 已保存，点击显示凭据即可查看。',exact=True).wait_for()
+                cred.get_by_role('button',name='显示凭据',exact=True).click()
+                cred.get_by_label('网页 Cookie',exact=True).wait_for()
+                assert cred.get_by_label('网页 Cookie',exact=True).input_value()=='BDUSS=web-secret; STOKEN=web-token'
+                assert not cred.get_by_label('Access Token',exact=True).count()
+                cred.get_by_role('button',name='关闭',exact=True).last.click()
+                assert 'web-secret' not in page.locator('#netdiskConnections').inner_text()
                 # Real JSEncrypt browser entry point; only RSA ciphertext
                 # reaches the server, not the account or password.
                 page.locator('#netdiskAdd').click()

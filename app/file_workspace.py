@@ -65,7 +65,7 @@ def path(value,root=False):
 
 def scope(obj):
     service=obj.get('service')
-    if service not in ('local','server','webdav','github'):fail('请选择存储空间')
+    if service not in ('local','server','webdav','github','netdisk'):fail('请选择存储空间')
     result={'service':service,'profile_id':obj.get('profile_id','default')}
     if service=='github':
         for key in ('owner','repo','branch'):
@@ -87,12 +87,23 @@ def configuration(console,ep):
         return {'root':str(root)}
     return sm.saved(console,ep,ep['service'])
 
-def seal(console,ep):return fingerprint(configuration(console,ep))
+def seal(console,ep):
+    cfg=configuration(console,ep)
+    if ep['service']=='netdisk':
+        from netdisk_storage import revision
+        return fingerprint([ep['profile_id'],revision(cfg)])
+    return fingerprint(cfg)
 @contextlib.contextmanager
 def scope_lock(console,*endpoints,stop=None):
     configs=[configuration(console,ep) for ep in endpoints]
     with storage_locks.acquire(console,*[(ep['service'],cfg) for ep,cfg in zip(endpoints,configs)],stop=stop):
-        if any(configuration(console,ep)!=cfg for ep,cfg in zip(endpoints,configs)):fail('存储配置已变化，请重新操作')
+        for ep,cfg in zip(endpoints,configs):
+            current=configuration(console,ep)
+            if ep['service']=='netdisk':
+                from netdisk_storage import revision
+                changed=revision(current)!=revision(cfg)
+            else:changed=current!=cfg
+            if changed:fail('存储配置已变化，请重新操作')
         yield
 
 def adapter(console,ep):
@@ -115,6 +126,7 @@ def native(storage):return storage.kind=='local' or storage.kind=='server' and s
 def rename(storage,p,q,directory):
     import archive_restore as restore
     if storage.kind=='local':restore.LocalRestore(storage).rename_entry(p,q,directory)
+    elif storage.kind=='netdisk':storage.rename_entry(p,q,directory)
     elif native(storage):storage.remote.rename_entry(p,q,directory)
     else:fail('此存储不支持安全无覆盖移动')
 
@@ -350,6 +362,92 @@ def extract_remote(storage,body,record,target,selection,root,report,stop,guard,o
         except Exception as exc:
             fail(core.safe_error(exc)+'；原压缩包保留，目标可能有部分文件：'+target)
 
+def transfer_version(storage,p,directory,item_id=None):
+    import unified_stream as stream
+    row=stream.entry(storage,p)
+    if not row or row['directory']!=directory or item_id is not None and row.get('id')!=item_id:fail('源项目已变化，请刷新')
+    if directory:return 'native-workspace:'+fingerprint(rows(storage,p,True))
+    return 'native-workspace:'+fingerprint([row,hash_file(storage,p)])
+
+def netdisk_stat(console,obj):
+    ep=scope(obj);p=path(obj.get('path',''));directory=obj.get('directory') is True
+    with scope_lock(console,ep),adapter(console,ep) as storage:
+        guarded_path(storage,p)
+        return {'version':transfer_version(storage,p,directory,obj.get('item_id')),'size':None}
+
+def netdisk_transfer(console,obj):
+    """Verified relay for transfers involving a native cloud drive.
+    Never remove a source prior to full destination content verification.
+    """
+    import unified_stream as stream
+    import unified_sync as u
+    import archive_backup as backup
+    import sync_safety
+    source_ep=scope(obj);dest_ep=scope(obj.get('destination',{}))
+    p=path(obj.get('path',''));q=path(obj.get('target',''));directory=obj.get('directory') is True
+    action=obj.get('action')
+    if action not in ('copy','move') or obj.get('confirm') is not True:fail('请确认网盘传输')
+    if source_ep==dest_ep and (p==q or q.startswith(p+'/')):fail('不能传输到自身或子目录')
+    stop=console.stop.is_set
+    with scope_lock(console,source_ep,dest_ep),contextlib.ExitStack() as stack:
+        source=stack.enter_context(adapter(console,source_ep))
+        dest=source if source_ep==dest_ep else stack.enter_context(adapter(console,dest_ep))
+        guarded_path(source,p);guarded_path(dest,q);verify_namespace(dest,q)
+        if stream.entry(dest,q):fail('目标已存在，禁止覆盖')
+        if q.rpartition('/')[0] and not (stream.entry(dest,q.rpartition('/')[0]) or {}).get('directory'):fail('目标父目录不存在')
+        version=transfer_version(source,p,directory,obj.get('item_id'))
+        if obj.get('version')!=version:fail('源项目已变化，请刷新并重新确认')
+        if directory and action=='move' and (source.kind=='github' or source.kind=='server' and not native(source)):
+            fail('当前源存储不支持安全的跨存储目录移动，请先复制核对')
+        if directory and dest.kind=='github':fail('GitHub 不支持完整网盘目录传输，请选择本地、WebDAV、SFTP或网盘')
+        if directory and dest.kind=='server' and not native(dest):fail('跨盘目录传输需要SFTP')
+        snapshot=rows(source,p,directory,stop)
+        sync_safety.validate_names([(set(e['path'] for e in snapshot if not e['directory']),set(e['path'] for e in snapshot if e['directory']))])
+        stage=u.join(q.rpartition('/')[0],PREFIX+'copy-'+secrets.token_hex(16)) if directory else q
+        checks={};options={'sync_options':{},'_guard':lambda:verify_namespace(dest,q)}
+        if directory:
+            if stream.entry(dest,stage):fail('暂存目录发生冲突')
+            u.ensure_directory(dest,stage)
+        try:
+            for item in sorted(snapshot,key=lambda x:(x['path'].count('/'),x['path'])):
+                rel=item['path'][len(p):].lstrip('/') if directory else ''
+                target=u.join(stage,rel)
+                if item['directory']:u.ensure_directory(dest,target);continue
+                h=hash_file(source,item['path'],stop)
+                stream.put(source,item['path'],dest,target,h,None,options,stop)
+                checks[rel]=h
+            if rows(source,p,directory,stop)!=snapshot:fail('源目录或文件结构发生变化')
+            for rel,h in checks.items():
+                source_path=u.join(p,rel);target=u.join(stage,rel)
+                if hash_file(source,source_path,stop)!=h or hash_file(dest,target,stop)!=h:fail('源或目标内容哈希不一致')
+            if directory:
+                reference={x['path'][len(p):].lstrip('/') for x in snapshot}
+                if {x['path'][len(stage):].lstrip('/') for x in rows(dest,stage,True,stop,internal_root=stage)}!=reference:fail('暂存目录内容不完整')
+                if stream.entry(dest,q):fail('目标已出现')
+                if dest.kind=='webdav':dav_trash_move(dest,stage,q,True)
+                else:rename(dest,stage,q,True)
+                if {x['path'][len(q):].lstrip('/') for x in rows(dest,q,True,stop)}!=reference:fail('发布目录内容不完整')
+            if action=='move':
+                # A directory can change between the final check and deletion;
+                # preserve the source as an ordinary recoverable sibling.
+                if directory:
+                    if rows(source,p,True,stop)!=snapshot:fail('源目录变化，未移动')
+                    recovery=u.join(p.rpartition('/')[0],'IPSync-移动恢复-'+secrets.token_hex(8)+'-'+p.rsplit('/',1)[-1])
+                    if source.kind=='webdav':dav_trash_move(source,p,recovery,True)
+                    else:rename(source,p,recovery,True)
+                    return {'ok':True,'recovery_path':recovery}
+                if hash_file(source,p,stop)!=checks['']:fail('源文件已变化，未删除')
+                if source.kind=='netdisk':
+                    source.remove_entry(p,snapshot[0]['id'])
+                else:
+                    # Retain generic source's version and recompute content before removing.
+                    raw,ver=source.read(p)
+                    if core.digest(raw)!=checks['']:fail('源文件已变化，未删除')
+                    source.apply(p,None,ver,delete=True)
+            return {'ok':True}
+        except Exception as exc:
+            fail('传输未完全确认，源数据保留或请核对恢复副本；目标可能保留于 '+stage+'；'+core.safe_error(exc))
+
 class Workspace:
     def __init__(self,console):
         self.console=console;self.root=Path(console.data)/'workspace-private'
@@ -400,7 +498,7 @@ class Workspace:
             src=scope(obj.get('source',{}));sp=path(obj['source'].get('path',''))
             j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True)
             if src==ep and (sp==p or p.startswith(sp+'/')):fail('不能复制到自身或子目录')
-            if j['directory'] and ep['service'] not in ('local','server'):fail('后台目录复制目标暂支持本地及SFTP')
+            if j['directory'] and ep['service'] not in ('local','server','netdisk'):fail('后台目录复制目标暂支持本地、SFTP及网盘')
         elif action=='hash':
             pass
         elif action in ('compress','extract'):
@@ -629,7 +727,7 @@ class Workspace:
                         if backup.digest_stream(body,stop,report)!=job['digest']:fail('上传暂存哈希不一致')
                         write_checked(dest,p);backup.upload(dest,p,body,job['digest'],'timestamp',report,resume_key=ident,guard=lambda:write_checked(dest,p),stop=stop)
                 elif job['kind']=='copy':
-                    src=stack.enter_context(self.open(job['source'],job['source_seal']))
+                    src=dest if job['source']==job['scope'] else stack.enter_context(self.open(job['source'],job['source_seal']))
                     sp=guarded_path(src,job['source_path'])
                     if src.kind==dest.kind=='local' and (dest.locate(p)==src.locate(sp) or dest.locate(p).is_relative_to(src.locate(sp))):fail('源目标重叠')
                     if src.kind==dest.kind=='server' and all(src.cfg.get(k)==dest.cfg.get(k) for k in ('host','port','username')):
@@ -643,7 +741,7 @@ class Workspace:
                             live=self.get(ident,db);live['digest']=h;self.save(live,db)
                         stream.put(src,sp,dest,p,h,None,options,stop)
                     else:
-                        if not native(dest):fail('目录后台复制目标暂支持本地及SFTP')
+                        if not native(dest) and dest.kind!='netdisk':fail('目录后台复制目标暂支持本地、SFTP及网盘')
                         snapshot=rows(src,sp,True,stop)
                         if job.get('directory_snapshot') and job['directory_snapshot']!=fingerprint(snapshot):fail('源目录已变化，禁止续传原任务')
                         import sync_safety
@@ -802,8 +900,8 @@ class Workspace:
     def recycle_action(self,obj,ep,storage):
         import unified_stream as stream
         action=obj['action']
-        dav=storage.kind=='webdav'
-        if not native(storage) and not dav:fail('当前存储不支持回收站')
+        dav=storage.kind=='webdav';netdisk=storage.kind=='netdisk'
+        if not native(storage) and not dav and not netdisk:fail('当前存储不支持回收站')
         move=dav_trash_move if dav else rename
         collect=dav_manual_rows if dav else rows
         if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent'):
@@ -816,6 +914,7 @@ class Workspace:
                 if not isinstance(item,dict):fail('删除项目格式无效')
                 p=guarded_path(storage,path(item['path']));directory=item.get('directory') is True
                 snapshot=collect(storage,p,directory)
+                if netdisk and item.get('item_id') and (storage.entry(p) or {}).get('id')!=item['item_id']:fail('网盘项目已变化，请刷新')
                 count+=len(snapshot);total+=sum(e.get('size') or 0 for e in snapshot if not e['directory'])
                 if count>MAX_ITEMS:fail('删除计划超过20000项')
                 selected.append({'path':p,'directory':directory,'snapshot':fingerprint(snapshot),'count':len(snapshot)})
@@ -843,6 +942,9 @@ class Workspace:
                                 loc=storage.locate(q)
                                 if entry['directory']:loc.rmdir()
                                 else:loc.unlink()
+                            elif netdisk:
+                                if entry['directory'] and storage.list(q):fail('目录出现新的项目，未删除')
+                                storage.remove_entry(q,entry['id'])
                             else:storage.remote.remove_entry(q,entry['directory'])
                             deleted+=1
                 except Exception as exc:
@@ -857,7 +959,7 @@ class Workspace:
                 except DavMoveRejected:
                     with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(ident,))
                     raise
-                if dav:
+                if dav or netdisk:
                     moved=collect(storage,q,x['directory'],internal_root=q)
                     if len(moved)!=x['count']:fail('回收项目数量异常，请核对回收站')
                     record['trash_snapshot']=fingerprint(moved)
@@ -869,7 +971,7 @@ class Workspace:
         if not row:fail('回收记录不存在')
         record=json.loads(row[0])
         if record['scope']!=ep or record['seal']!=seal(self.console,ep) or obj.get('confirm') is not True:fail('回收位置已变化或未确认')
-        if dav:
+        if dav or netdisk:
             import storage_manager as sm
             original=path(record['path'])
             expected=(original.rpartition('/')[0]+'/' if '/' in original else '')+PREFIX+'trash-'+record['id']
@@ -883,7 +985,14 @@ class Workspace:
                 move(storage,expected,original,record['directory'])
             elif action=='workspace_purge' and record['state']=='recycled':
                 verify_trash()
-                if record['directory']:
+                if netdisk:
+                    snapshot=collect(storage,expected,record['directory'],internal_root=expected)
+                    for e in sorted(snapshot,key=lambda x:(x['path'].count('/'),x['path']),reverse=True):
+                        now=storage.entry(e['path'])
+                        if not now or now['id']!=e['id'] or (not e['directory'] and (now['size'],now['modified'])!=(e['size'],e['modified'])):fail('回收项目已变化，停止清理')
+                        if e['directory'] and storage.list(e['path']):fail('回收目录出现新项目，停止清理')
+                        storage.remove_entry(e['path'],e['id'])
+                elif record['directory']:
                     sm.remove_dav_tree(storage,expected,None,verify_locked=verify_trash)
                 else:
                     snap=sm.dav_manual_snapshot(storage,expected)
@@ -1023,17 +1132,24 @@ class Workspace:
             if action=='workspace_hash':
                 return file_hashes(storage,path(p),lambda *args:None,self.console.stop.is_set)
             if action=='workspace_capacity':
+                if storage.kind=='netdisk':
+                    q=storage.client.quota();return {'total':q['total_bytes'],'used':q['used_bytes'],'free':q['free_bytes']}
                 if storage.kind=='local':
                     d=shutil.disk_usage(storage.locate(p));return {'total':d.total,'used':d.used,'free':d.free}
                 if storage.kind=='server' and storage.remote.sftp and hasattr(storage.remote.conn,'statvfs'):
                     d=storage.remote.conn.statvfs(storage.remote.absolute(p));return {'total':d.f_blocks*d.f_frsize,'used':(d.f_blocks-d.f_bfree)*d.f_frsize,'free':d.f_bavail*d.f_frsize}
                 fail('当前协议未提供可靠容量接口')
             if action=='workspace_rename_batch':
-                if not native(storage) and storage.kind!='webdav':fail('此存储不支持批量重命名')
+                if not native(storage) and storage.kind not in ('webdav','netdisk'):fail('此存储不支持批量重命名')
                 if storage.kind=='server':
                     # Like a single native SFTP rename, batch rename changes
                     # directory entries atomically without traversing children.
                     def collect(storage,p,directory):return storage.remote.entry_token(p,directory)
+                elif storage.kind=='netdisk':
+                    def collect(storage,p,directory):
+                        row=storage.entry(p)
+                        if not row or row['directory']!=directory:fail('源项目已变化')
+                        return (row['id'],row['size'],row['modified'])
                 else:collect=dav_manual_rows if storage.kind=='webdav' else rows
                 items=obj.get('items')
                 if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=500:fail('请确认重命名计划')
@@ -1094,8 +1210,8 @@ class Workspace:
                 with tempfile.TemporaryFile(dir=self.root) as spool:
                     checked=backup.CheckedSpool(spool,RESERVE,self.root);stream.stream(storage,path(p),checked.write,self.console.stop.is_set)
                     record={'path':p,'size':backup.size_of(spool)}
-                    rows=restore.catalog(spool,record,False,self.console.stop.is_set)
-                    return {'items':[rows[k] for k in sorted(rows)][:1000],'total':len(rows)}
+                    catalog_rows=restore.catalog(spool,record,False,self.console.stop.is_set)
+                    return {'items':[catalog_rows[k] for k in sorted(catalog_rows)][:1000],'total':len(catalog_rows)}
             fail('未知工作区操作')
 
 _INIT=threading.Lock()

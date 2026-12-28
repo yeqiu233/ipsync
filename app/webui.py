@@ -1527,7 +1527,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.44'
+        server_version = 'SyncConsole/1.14.45'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1858,10 +1858,6 @@ def make_handler(console, username, password):
                     self.send(403,{'error':'下载授权已失效，请重新发起下载'});return
                 try:
                     import file_workspace as ws
-                    if entry[2].get('service')=='netdisk':
-                        if ws.fingerprint(netdisk.saved(console,entry[2]['profile_id']))!=entry[3]:raise core.SyncError('网盘配置已变化，请重新发起下载')
-                        content,name=netdisk.manage(console,entry[2])
-                        self.send(200,content,'application/octet-stream',attachment=name);return
                     if ws.seal(console,ws.scope(entry[2]))!=entry[3]:raise core.SyncError('存储配置已变化，请重新发起下载')
                     with storage_manager.direct_file_download(console,entry[2],entry[3]) as direct:
                         if direct is not None:
@@ -2042,7 +2038,7 @@ def make_handler(console, username, password):
                 elif path == '/api/server-connections': self.send(200,server_storage.manage(console,obj))
                 elif path == '/api/netdisk':
                     if obj.get('action')=='download':raise core.SyncError('请通过文件下载授权入口操作')
-                    if obj.get('action')=='reveal_credentials':
+                    if obj.get('action') in ('reveal_credentials','save_web_cookie'):
                         # Sensitive retrieval is confined to the live browser session
                         # and the existing authenticated, same-origin POST channel.
                         sid=self.session_id()
@@ -2069,21 +2065,17 @@ def make_handler(console, username, password):
                             if not sid or sessions.get(sid,0)<=time.time():raise core.SyncError('请使用网页登录')
                         kind=obj.get('kind')
                         if kind not in ('download','workspace_batch_download'):raise core.SyncError('无效下载类型')
-                        if obj.get('service')=='netdisk':
-                            if kind!='download' or obj.get('directory') is True:raise core.SyncError('网盘暂仅支持单文件下载')
-                            ident=obj.get('profile_id');item_id=obj.get('item_id')
+                        ep=ws.scope(obj)
+                        request={**ep,'action':kind,'path':ws.path(obj.get('path',''),root=kind=='workspace_batch_download'),'directory':obj.get('directory') is True}
+                        if ep['service']=='netdisk' and obj.get('item_id') is not None:
+                            item_id=obj.get('item_id')
                             if not isinstance(item_id,str) or not item_id:raise core.SyncError('请选择网盘文件')
-                            ep={'service':'netdisk','profile_id':ident}
-                            request={**ep,'action':'download','path':netdisk.relative(obj.get('path')),'item_id':item_id,'directory':False}
-                            config=ws.fingerprint(netdisk.saved(console,ident))
-                        else:
-                            ep=ws.scope(obj)
-                            request={**ep,'action':kind,'path':ws.path(obj.get('path',''),root=kind=='workspace_batch_download'),'directory':obj.get('directory') is True}
-                            if kind=='workspace_batch_download':
-                                items=obj.get('items')
-                                if not isinstance(items,list) or not 1<=len(items)<=500:raise core.SyncError('下载数量无效')
-                                request['items']=[{'path':ws.path(x['path']),'directory':x.get('directory') is True} for x in items]
-                            config=ws.seal(console,ep)
+                            request['item_id']=item_id
+                        if kind=='workspace_batch_download':
+                            items=obj.get('items')
+                            if not isinstance(items,list) or not 1<=len(items)<=500:raise core.SyncError('下载数量无效')
+                            request['items']=[{'path':ws.path(x['path']),'directory':x.get('directory') is True} for x in items]
+                        config=ws.seal(console,ep)
                         token=secrets.token_urlsafe(32)
                         with download_lock:
                             now=time.monotonic()

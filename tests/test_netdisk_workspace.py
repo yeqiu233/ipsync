@@ -1,0 +1,159 @@
+"""Provider-independent integration of native cloud storage with the file workspace."""
+import io
+import threading
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import base64
+import netdisk as nd
+import netdisk_upload
+import storage_manager as sm
+import file_workspace as ws
+
+class WorkspaceNetdiskTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name);(self.root/'unified-files').mkdir();(self.root/'local-tables').mkdir()
+        self.console=SimpleNamespace(data=self.root,lock=threading.RLock(),file_write_lock=threading.RLock(),stop=threading.Event())
+        self.addCleanup(self.console.stop.set)
+        self.ident=nd.manage(self.console,{'action':'save','config':{'provider':'quark','root':'0','label':'Test','credential':'__pus=test-secret'}})['entry']['id']
+        self.scope={'service':'netdisk','profile_id':self.ident}
+        self.local={'service':'local','profile_id':'unified-files'}
+        self.entries={};self.counter=0
+        def put(path,raw):
+            self.counter+=1;self.entries[path]={'id':str(self.counter),'raw':raw}
+        self.put=put;put('folder',None);put('folder/a.txt',b'abc')
+        def listing(client,path):
+            return [{'path':q,'name':q.rsplit('/',1)[-1],'id':value['id'],'directory':value['raw'] is None,
+                     'size':len(value['raw']) if value['raw'] is not None else None,'modified':'2026-12-28T00:00:00+00:00'}
+                    for q,value in self.entries.items() if q.rpartition('/')[0]==path]
+        def mkdir(client,path):
+            if path in self.entries:nd.fail('already exists')
+            put(path,None)
+        def mutate(client,action,path,item_id,target=None):
+            if self.entries[path]['id']!=item_id:nd.fail('id changed')
+            items=[q for q in self.entries if q==path or q.startswith(path+'/')]
+            if action=='delete':
+                for q in items:del self.entries[q]
+            else:
+                if target in self.entries:nd.fail('collision')
+                for q in items:self.entries[target+q[len(path):]]=self.entries.pop(q)
+            return {'submitted':True}
+        def download(client,path,item_id=None):
+            row=self.entries[path]
+            self.assertEqual(row['id'],item_id)
+            payload=sm.DownloadPayload();payload.file.write(row['raw'])
+            return payload.finish(),path.rsplit('/',1)[-1]
+        def upload(client,path,file,size,**kwargs):
+            if path in self.entries:nd.fail('collision')
+            file.seek(0);raw=file.read();self.assertEqual(len(raw),size);put(path,raw)
+            kwargs.get('progress',lambda n:None)(size);return {'submitted':True}
+        for target,name,side in [(nd.Client,'list',listing),(nd.Client,'mkdir',mkdir),(nd.Client,'mutate',mutate),(nd.Client,'download',download),(netdisk_upload,'upload',upload)]:
+            p=patch.object(target,name,side);p.start();self.addCleanup(p.stop)
+    def call(self,action,p='',**kw):
+        return sm.handle(self.console,{**self.scope,'action':action,'path':p,**kw},stream_download=True)
+    def wait(self,job):
+        workspace=ws.instance(self.console)
+        for _ in range(150):
+            with workspace.db() as db:state=workspace.get(job['id'],db)
+            if state['state'] in ('success','error','interrupted','cancelled'):
+                self.assertEqual(state['state'],'success',state.get('message'));return state
+            time.sleep(.04)
+        self.fail('transfer timed out')
+    def test_read_edit_create_download_preview_and_properties(self):
+        raw=self.call('read','folder/a.txt')
+        self.assertEqual(raw['text'],'abc')
+        self.call('save','folder/a.txt',confirm=True,version=raw['version'],text='changed',encoding='utf-8')
+        self.assertEqual(self.entries['folder/a.txt']['raw'],b'changed')
+        self.assertEqual(set(self.entries),{'folder','folder/a.txt'})
+        self.call('create','folder/new.txt',confirm=True,text='new content')
+        self.assertEqual(self.entries['folder/new.txt']['raw'],b'new content')
+        prop=self.call('properties','folder',calculate=True)
+        self.assertEqual(prop['files'],2)
+        payload,name=self.call('download','folder',directory=True)
+        try:
+            self.assertEqual(name,'folder.zip')
+            with zipfile.ZipFile(payload.file) as z:self.assertEqual(z.read('folder/a.txt'),b'changed')
+        finally:payload.close()
+        payload,name=self.call('workspace_batch_download','folder',items=[{'path':'folder/a.txt','directory':False},{'path':'folder/new.txt','directory':False}])
+        try:
+            with zipfile.ZipFile(payload.file) as z:self.assertEqual(z.read('new.txt'),b'new content')
+        finally:payload.close()
+        with self.assertRaises(nd.core.SyncError):self.call('save','folder/a.txt',confirm=True,version=raw['version'],text='stale')
+        self.put('image.png',b'\x89PNG\r\n\x1a\n123456789')
+        result,kind=sm.image_preview(self.console,{**self.scope,'path':'image.png'})
+        try:self.assertEqual(kind,'image/png')
+        finally:result.close()
+    def test_queue_upload_copy_archive_and_hash(self):
+        self.call('ensure_dir','folder/sub',confirm=True)
+        data=b'contents'
+        job=self.call('workspace_enqueue','folder/sub/new.txt',kind='upload',size=len(data),confirm=True)
+        self.call('workspace_upload_chunk',id=job['id'],offset=0,content=base64.b64encode(data).decode())
+        self.call('workspace_upload_finish',id=job['id']);self.wait(job)
+        self.assertEqual(self.entries['folder/sub/new.txt']['raw'],data)
+        job=self.call('workspace_enqueue','copied',kind='copy',source={**self.scope,'path':'folder'},directory=True,confirm=True)
+        self.wait(job)
+        self.assertEqual(self.entries['copied/sub/new.txt']['raw'],data)
+        self.assertIn('folder/a.txt',self.entries)
+        job=self.call('workspace_enqueue','copied.zip',kind='compress',source_path='copied',directory=True,confirm=True)
+        self.wait(job)
+        with zipfile.ZipFile(io.BytesIO(self.entries['copied.zip']['raw'])) as z:self.assertEqual(z.read('copied/sub/new.txt'),data)
+        job=self.call('workspace_enqueue','restored',kind='extract',source_path='copied.zip',confirm=True)
+        self.wait(job)
+        self.assertEqual(self.entries['restored/copied/sub/new.txt']['raw'],data)
+        result=self.call('workspace_hash','folder/a.txt')
+        self.assertEqual(result['sha256'],nd.core.digest(b'abc'))
+    def test_recycle_restore_and_direct_delete(self):
+        selected=[{'path':'folder/a.txt','directory':False,'item_id':self.entries['folder/a.txt']['id']}]
+        plan=self.call('workspace_delete_plan',items=selected)
+        self.call('workspace_recycle',items=selected,token=plan['token'],confirm=True)
+        self.assertNotIn('folder/a.txt',self.entries)
+        result=self.call('workspace_recycle_list',page=1,page_size=20)
+        item=result['items'][0]
+        self.call('workspace_restore',id=item['id'],confirm=True)
+        self.assertEqual(self.entries['folder/a.txt']['raw'],b'abc')
+        plan=self.call('workspace_delete_plan',items=selected,permanent=True)
+        self.call('workspace_delete_permanent',items=selected,token=plan['token'],confirm=True,permanent_confirm=True)
+        self.assertNotIn('folder/a.txt',self.entries)
+    def test_share_media_and_editor(self):
+        import share_links,media_preview,editor_bridge
+        shares=share_links.Shares(self.console)
+        link=shares.manage({**self.scope,'action':'create','path':'folder/a.txt','directory':False,'minutes':10})
+        self.assertNotIn('test-secret',str(link))
+        status,payload,kind,name=shares.serve(link['token'],'download=1')
+        try:self.assertEqual(status,200);self.assertEqual(payload.file.read(),b'abc')
+        finally:payload.close()
+        self.put('sample.mp3',b'0123456789')
+        with media_preview.open_media(self.console,self.scope,'sample.mp3','bytes=2-5') as response:
+            status,length,content_range,chunks,seekable=response
+            self.assertEqual((status,length,content_range,b''.join(chunks)),(206,4,'bytes 2-5/10',b'2345'))
+        bridge=editor_bridge.Bridge(self.console)
+        info=bridge.start({**self.scope,'kind':'text','path':'folder/a.txt'})
+        session=bridge.get(info['session'])
+        bridge.save(session,b'editor text')
+        self.assertEqual(bridge.read(session),b'editor text')
+        with ws.adapter(self.console,self.scope) as storage:storage.client.cfg['credential']='__pus=rotated'
+        self.assertEqual(bridge.read(session),b'editor text')
+        nd.manage(self.console,{'action':'save','id':self.ident,'config':{'credential':'__pus=different'}})
+        with self.assertRaises(nd.core.SyncError):bridge.read(session)
+        with self.assertRaises(nd.core.SyncError):shares.serve(link['token'],'download=1')
+    def test_cross_storage_move_and_revision(self):
+        st=self.call('stat','folder/a.txt',netdisk_transfer=True,item_id=self.entries['folder/a.txt']['id'])
+        self.call('move','folder/a.txt',item_id=self.entries['folder/a.txt']['id'],target='to-local.txt',destination=self.local,version=st['version'],confirm=True)
+        self.assertNotIn('folder/a.txt',self.entries)
+        self.assertEqual((self.root/'unified-files'/'to-local.txt').read_bytes(),b'abc')
+        st=sm.handle(self.console,{**self.local,'action':'stat','path':'to-local.txt','netdisk_transfer':True})
+        sm.handle(self.console,{**self.local,'action':'move','path':'to-local.txt','target':'returned.txt','destination':self.scope,'version':st['version'],'confirm':True})
+        self.assertEqual(self.entries['returned.txt']['raw'],b'abc')
+        self.assertFalse((self.root/'unified-files'/'to-local.txt').exists())
+        old=ws.seal(self.console,self.scope)
+        with ws.adapter(self.console,self.scope) as storage:storage.client.cfg['credential']='__pus=rotated'
+        self.assertEqual(old,ws.seal(self.console,self.scope))
+        nd.manage(self.console,{'action':'save','id':self.ident,'config':{'credential':'__pus=different'}})
+        self.assertNotEqual(old,ws.seal(self.console,self.scope))
+
+if __name__=='__main__':unittest.main()

@@ -143,6 +143,7 @@ def children(storage,p):
 
 
 def entry(storage,p):
+    if storage.kind=='netdisk':return storage.entry(p)
     if storage.kind=='local':
         q=storage.locate(p)
         return {'path':p,'directory':q.is_dir(),'size':q.stat().st_size,'modified':q.stat().st_mtime_ns} if q.exists() else None
@@ -162,6 +163,7 @@ def ensure_directory(storage,p):
 
 def fingerprint(storage,e):
     if not e:return None
+    if storage.kind=='netdisk':return ['netdisk',e['id'],e.get('size'),e.get('modified')]
     if storage.kind=='github' and e.get('sha'):return ['sha',e['sha']]
     if storage.kind=='webdav' and e.get('etag') and not e['etag'].startswith('W/'):return ['etag',e['etag']]
     if e.get('size') is not None and e.get('modified') is not None:return ['stat',e['size'],e['modified']]

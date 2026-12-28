@@ -455,6 +455,9 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
         guard()
         with storage.client.session.put(core.source_url(c['url'],p),headers=headers,data=reader,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as r:
             if r.status_code not in (200,201,204):fail('WebDAV 上传失败 HTTP '+str(r.status_code))
+    elif storage.kind=='netdisk':
+        if found:fail('网盘目标已存在，不允许自动覆盖')
+        guard();storage.stream_create(p,stream,size,stop=stop or (lambda:False),progress=lambda n:report('正在上传网盘',n,size))
     else:
         if size>GITHUB_LIMIT:fail('GitHub 单文件最多 100 MiB，请选择 WebDAV、本地或 VPS')
         core.check_file_memory(size,multiplier=5)
