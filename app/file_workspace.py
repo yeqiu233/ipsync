@@ -160,6 +160,26 @@ def verify_namespace(storage,p):
     import unified_sync as u
     safety.portable_key(p)
     parts=p.split('/')
+    if storage.kind=='server':
+        # A manual single-path operation only needs to validate its destination
+        # namespace, not recursively inventory every sibling. Include all names
+        # in collision checks, but do not follow or reject unrelated links.
+        for i,part in enumerate(parts):
+            parent='/'.join(parts[:i]);q='/'.join(parts[:i+1])
+            key=safety.portable_key(q);found=None
+            for name,kind in storage.remote.namespace_entries(parent):
+                if name==part:
+                    if kind not in ('dir','file'):fail('目标路径是链接或特殊文件：'+q)
+                    found=kind
+                    continue
+                if '/' in name:continue
+                other_path=(parent+'/' if parent else '')+name
+                try:other=safety.portable_key(other_path)
+                except core.SyncError:continue
+                if other==key:fail('目标存在跨平台同名冲突：'+other_path)
+            if found is None:break # Remaining descendants cannot exist.
+            if i<len(parts)-1 and found!='dir':fail('目标父路径不是普通目录：'+q)
+        return
     for i in range(1,len(parts)+1):
         q='/'.join(parts[:i]);parent=q.rpartition('/')[0]
         if parent and not stream.entry(storage,parent):continue
@@ -999,7 +1019,11 @@ class Workspace:
                 fail('当前协议未提供可靠容量接口')
             if action=='workspace_rename_batch':
                 if not native(storage) and storage.kind!='webdav':fail('此存储不支持批量重命名')
-                collect=dav_manual_rows if storage.kind=='webdav' else rows
+                if storage.kind=='server':
+                    # Like a single native SFTP rename, batch rename changes
+                    # directory entries atomically without traversing children.
+                    def collect(storage,p,directory):return storage.remote.entry_token(p,directory)
+                else:collect=dav_manual_rows if storage.kind=='webdav' else rows
                 items=obj.get('items')
                 if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=500:fail('请确认重命名计划')
                 plans=[];seen=set()
