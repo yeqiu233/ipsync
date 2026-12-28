@@ -14,7 +14,8 @@ const resolve=(mode,after='')=>fmResolvePlayback(scope,'video.mp4','/relay',mode
 with sync_playwright() as p:
     browser=p.chromium.launch()
     page=browser.new_page()
-    page.set_content('<html><body></body></html>')
+    page.route('https://fixture.example/**',lambda route:route.fulfill(status=200,content_type='text/html',body='<html><body></body></html>'))
+    page.goto('https://fixture.example/')
     page.add_script_tag(content=helpers+source[start:end])
     assert page.evaluate("resolve('auto')")=={'key':'openlist','url':'https://dav.example/p/video.mp4?sign=x'}
     assert page.evaluate('calls')==['direct','openlist']
