@@ -239,3 +239,64 @@ class ConnectionIdentityTests(unittest.TestCase):
         a={'host':'example','username':'root','label':'a','group':'x'}
         self.assertEqual(connection_seal(a),connection_seal({**a,'label':'b','group':'y'}))
         self.assertNotEqual(connection_seal(a),connection_seal({**a,'host':'other'}))
+
+class ManualSFTPPoolTests(unittest.TestCase):
+    def setUp(self):
+        import server_storage as ss
+        from unittest.mock import patch
+        self.ss=ss;self.opened=[]
+        opened=self.opened
+        class FakeRemote:
+            def __init__(self,cfg,data):
+                self.cfg=cfg;self.closed=threading.Event();self.root_checks=0;self.error=None
+            def __enter__(self):opened.append(self);return self
+            def __exit__(self,*_):self.closed.set()
+            def reusable(self):return not self.closed.is_set()
+            def validate_root(self):
+                self.root_checks+=1
+                if self.error:raise self.error
+        self.patch=patch.object(ss,'Remote',FakeRemote)
+        self.patch.start();self.addCleanup(self.patch.stop)
+        self.pool=ss.ManualRemotePool(idle_seconds=5,max_idle=2)
+        self.addCleanup(self.pool.clear,True)
+        self.cfg={'protocol':'sftp','host':'server','root':'/root','fingerprint':'trusted','password':'example'}
+
+    def test_sequential_reuse_exclusive_lease_and_config_key(self):
+        with self.pool.borrow(self.cfg,None) as first:pass
+        with self.pool.borrow(self.cfg,None) as second:
+            self.assertIs(first,second)
+            self.assertEqual(first.root_checks,1)
+            # A concurrent/nested lease must never share the live SFTP channel.
+            with self.pool.borrow(self.cfg,None) as third:self.assertIsNot(first,third)
+        self.assertEqual(len(self.opened),2)
+        with self.pool.borrow({**self.cfg,'fingerprint':'other'},None) as changed:
+            self.assertNotIn(changed,[first,third])
+        self.assertEqual(len(self.opened),3)
+        self.pool.clear()
+        self.assertTrue(all(remote.closed.is_set() for remote in self.opened))
+
+    def test_failed_write_is_not_retried_and_invalid_root_not_reused(self):
+        with self.assertRaisesRegex(RuntimeError,'write failed'):
+            with self.pool.borrow(self.cfg,None) as remote:
+                raise RuntimeError('write failed')
+        self.assertEqual(len(self.opened),1)
+        self.assertTrue(remote.closed.is_set())
+        with self.pool.borrow(self.cfg,None) as stale:pass
+        stale.error=OSError('connection dropped')
+        with self.pool.borrow(self.cfg,None) as fresh:self.assertIsNot(stale,fresh)
+        self.assertTrue(stale.closed.is_set())
+        fresh.error=self.ss.core.SyncError('root changed')
+        with self.assertRaisesRegex(self.ss.core.SyncError,'root changed'):
+            with self.pool.borrow(self.cfg,None):self.fail('root failure must not allow operations')
+        self.assertTrue(fresh.closed.is_set())
+        self.assertEqual(len(self.opened),3)
+
+    def test_idle_expiration_and_profile_change_during_lease(self):
+        self.pool.idle_seconds=.05
+        with self.pool.borrow(self.cfg,None) as remote:pass
+        self.assertTrue(remote.closed.wait(2))
+        with self.pool.borrow(self.cfg,None) as active:
+            self.pool.clear()
+            self.assertFalse(active.closed.is_set())
+        self.assertTrue(active.closed.is_set())
+        self.assertFalse(self.pool.idle)

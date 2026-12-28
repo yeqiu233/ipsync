@@ -2,6 +2,7 @@
 import base64
 import contextlib
 import concurrent.futures
+import errno
 import hashlib
 import json
 import os
@@ -99,7 +100,7 @@ def adapter(console,ep):
     import unified_sync as u
     cfg=configuration(console,ep)
     if ep['service']=='local':return u.Local(console.data,ep['profile_id'])
-    return sm.ManagedStorage(ep['service'],cfg,console.data,max_bytes=float('inf'))
+    return sm.manual_storage(console,ep['service'],cfg)
 
 def guarded_path(storage,p):
     if storage.kind=='local':
@@ -166,6 +167,16 @@ def verify_namespace(storage,p):
         # in collision checks, but do not follow or reject unrelated links.
         for i,part in enumerate(parts):
             parent='/'.join(parts[:i]);q='/'.join(parts[:i+1])
+            # Existing ancestors are not being created or renamed. Check the
+            # exact directory using LSTAT and scan names only at the new
+            # destination (or the first missing ancestor).
+            if storage.remote.sftp and i<len(parts)-1:
+                try:v=storage.remote.conn.lstat(storage.remote.absolute(q))
+                except OSError as exc:
+                    if exc.errno!=errno.ENOENT:raise
+                else:
+                    if not stat.S_ISDIR(v.st_mode):fail('目标父路径不是普通目录：'+q)
+                    continue
             key=safety.portable_key(q);found=None
             for name,kind in storage.remote.namespace_entries(parent):
                 if name==part:
