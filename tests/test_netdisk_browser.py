@@ -207,8 +207,8 @@ def main():
                     cards=editor.locator('.unifiedEndpointForm')
                     for side in (0,1):
                         end=cards.nth(side)
-                        end.get_by_label('存储类型').select_option('netdisk')
-                        connection=end.get_by_label('已配置连接')
+                        end.locator('select').nth(0).select_option('netdisk')
+                        connection=end.locator('select').nth(1)
                         assert connection.locator('option:checked').inner_text()=='夸克网盘'
                         end.get_by_role('button',name='浏览',exact=True).click()
                         picker=page.locator('dialog[open].sharedFilePicker')
