@@ -121,6 +121,28 @@ def rename(storage,p,q,directory):
     elif native(storage):storage.remote.rename_entry(p,q,directory)
     else:fail('此存储不支持安全无覆盖移动')
 
+def dav_trash_move(storage,p,q,directory):
+    """Rename within the same parent. Never emulate MOVE with COPY + DELETE."""
+    import storage_manager as sm
+    if p.rpartition('/')[0]!=q.rpartition('/')[0]:fail('回收路径异常')
+    src=sm.dav_delete_entry(storage,p)
+    if not src or src['directory']!=directory:fail('移动前源项目已变化')
+    if sm.dav_delete_entry(storage,q) is not None:fail('目标已存在，禁止覆盖')
+    c=storage.cfg
+    headers={'Destination':core.source_url(c['url'],q),'Overwrite':'F'}
+    if sm.dav_strong_etag(src.get('etag')):headers['If-Match']=src['etag']
+    elif sm.dav_http_date(src.get('modified')):headers['If-Unmodified-Since']=sm.dav_http_date(src['modified'])
+    with storage.client.session.request('MOVE',core.source_url(c['url'],p),headers=headers,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False,stream=True) as r:
+        status=r.status_code
+    old=sm.dav_delete_entry(storage,p);new=sm.dav_delete_entry(storage,q)
+    if old is not None and new is None:
+        raise DavMoveRejected('WebDAV 移动失败 HTTP '+str(status)+'，原项目仍在。请检查重命名权限和 MOVE 支持')
+    if old is not None or not new or new['directory']!=directory or (not directory and src.get('size')!=new.get('size')):
+        fail('WebDAV 移动结果不明确，请检查原目录及回收站')
+    if status not in (200,201,204):fail('WebDAV 移动返回 HTTP '+str(status)+'，请核对回收站与原位置')
+
+class DavMoveRejected(core.SyncError):pass
+
 def rows(storage,p,directory,stop=lambda:False,internal_root=None):
     import unified_stream as stream
     import unified_sync as u
@@ -836,10 +858,13 @@ class Workspace:
     def recycle_action(self,obj,ep,storage):
         import unified_stream as stream
         action=obj['action']
-        if not native(storage):fail('回收站暂支持本地与SFTP，其他协议不会自动永久删除')
+        dav=storage.kind=='webdav'
+        if not native(storage) and not dav:fail('当前存储不支持回收站')
+        move=dav_trash_move if dav else rename
         self.guard(ep,storage)
         if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent'):
             permanent=action=='workspace_delete_permanent' or action=='workspace_delete_plan' and obj.get('permanent') is True
+            if dav and permanent:fail('WebDAV 彻底删除须单独核对版本')
             items=obj.get('items')
             if not isinstance(items,list) or not 1<=len(items)<=500:fail('请选择1至500个项目')
             selected=[];snapshots={};total=0;count=0
@@ -886,7 +911,14 @@ class Workspace:
                 self.guard(ep,storage)
                 if fingerprint(rows(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
                 with self.db() as db:db.execute('INSERT INTO recycle VALUES(?,?)',(ident,canonical(record)))
-                rename(storage,p,q,x['directory'])
+                try:move(storage,p,q,x['directory'])
+                except DavMoveRejected:
+                    with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(ident,))
+                    raise
+                if dav:
+                    moved=rows(storage,q,x['directory'],internal_root=q)
+                    if len(moved)!=x['count']:fail('回收项目数量异常，请核对回收站')
+                    record['trash_snapshot']=fingerprint(moved)
                 record['state']='recycled'
                 with self.db() as db:db.execute('UPDATE recycle SET payload=? WHERE id=?',(canonical(record),ident))
             return {'ok':True,'count':count}
@@ -894,6 +926,29 @@ class Workspace:
         if not row:fail('回收记录不存在')
         record=json.loads(row[0])
         if record['scope']!=ep or record['seal']!=seal(self.console,ep) or obj.get('confirm') is not True:fail('回收位置已变化或未确认')
+        if dav:
+            import storage_manager as sm
+            original=path(record['path'])
+            expected=(original.rpartition('/')[0]+'/' if '/' in original else '')+PREFIX+'trash-'+record['id']
+            if record['trash']!=expected or not re.fullmatch('[0-9a-f]{32}',record['id']):fail('回收路径异常')
+            def verify_trash():
+                current=rows(storage,expected,record['directory'],internal_root=expected)
+                if fingerprint(current)!=record.get('trash_snapshot'):fail('回收内容已变化，禁止清理')
+            if action=='workspace_restore':
+                if record['state'] not in ('recycled','moving'):fail('回收状态异常，请核对')
+                verify_namespace(storage,original)
+                move(storage,expected,original,record['directory'])
+            elif action=='workspace_purge' and record['state']=='recycled':
+                verify_trash()
+                if record['directory']:
+                    sm.remove_dav_tree(storage,expected,None,verify_locked=verify_trash)
+                else:
+                    snap=sm.dav_delete_metadata_snapshot(storage,expected) or sm.dav_delete_snapshot(storage,expected)
+                    verify_trash()
+                    sm.dav_delete_file(storage,expected,{'version':snap['version'],'confirm':True,'allow_compat_delete':True,'allow_fast_compat_delete':True})
+            else:fail('回收状态异常，请核对')
+            with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
+            return {'ok':True,'count':record['count']}
         if action=='workspace_purge':
             if record['state'] not in ('recycled','purging'):fail('回收状态异常，请手工核对')
             expected=(record['path'].rpartition('/')[0]+'/' if '/' in record['path'] else '')+PREFIX+'trash-'+record['id']
@@ -1012,7 +1067,7 @@ class Workspace:
                 if table=='tasks':
                     event_where=' WHERE id IN (SELECT id FROM tasks'+where+')' if where else ''
                     result.update(tasks=[self.public(x) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
-                else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','purge_plan')} for x in raw]
+                else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','trash_snapshot','purge_plan')} for x in raw]
                 return result
         if action=='workspace_reconcile':return self.reconcile(obj)
         if action=='workspace_sentinel_list':return self.sentinel_list()

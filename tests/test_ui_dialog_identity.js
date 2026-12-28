@@ -487,7 +487,7 @@ async function transferCenterRegression(){
 transferCenterRegression().catch(e=>{console.error(e);process.exitCode=1;});
 
 async function fastDeleteRegression(){
- const start=ui.indexOf('async function fmDelete(permanent=false)'),end=ui.indexOf("on('fmReload',fmReload)",start);
+ const start=ui.indexOf('async function fmDelete()'),end=ui.indexOf("on('fmReload',fmReload)",start);
  const selected=[{name:'大文件.zip',path:'百度/大文件.zip',directory:false},{name:'旧文件.zip',path:'百度/旧文件.zip',directory:false},{name:'强版本.zip',path:'百度/强版本.zip',directory:false}];
  const calls=[],messages=[],prompts=[],notices=[];
  let confirm=false;
@@ -503,13 +503,13 @@ async function fastDeleteRegression(){
  const fmDelete=new Function('fmState','fmChosen','fmDeleteTargets','fmSupportsRecycle','fmWorking','fmCall','fmMessage','uiConfirm','fmLoad','notice','fmRenderRows',ui.slice(start,end)+'\nreturn fmDelete;')(
   {scope:{service:'webdav'},folder:'百度',ready:true,busy:false},()=>selected,x=>x,()=>false,fn=>fn(),fmCall,msg=>messages.push(msg),
   async(msg,options)=>{prompts.push({msg,options});return confirm;},async()=>{},msg=>notices.push(msg),()=>{});
- await fmDelete(true);
+ await fmDelete();
  assert.equal(calls.filter(x=>x.action==='delete').length,0);
  assert.ok(calls.every(x=>x.fast_delete_check===true&&x.delete_check===true));
  assert.equal(prompts[0].options.confirmText,'彻底删除');
  assert.ok(prompts[0].msg.includes('彻底删除 3 个文件？')&&prompts[0].msg.includes('无法确认内容是否被替换'));
  assert.ok(!prompts[0].msg.includes('ETag')&&!prompts[0].msg.includes('AList')&&!prompts[0].msg.includes('0 个文件夹'));
- confirm=true;await fmDelete(true);
+ confirm=true;await fmDelete();
  assert.equal(prompts.length,2,'one ordinary confirmation for each deletion attempt');
  const deletes=calls.filter(x=>x.action==='delete');
  assert.equal(deletes.length,3);

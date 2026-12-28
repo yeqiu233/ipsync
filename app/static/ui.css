@@ -3805,3 +3805,26 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.externalEditorBody{display:f
 }
 
 .fmTransferDateFields[hidden],.fmTransferDateField[hidden],.fmTransferFilters>[hidden]{display:none!important}
+
+/* File and directory favorites */
+.fmTable .fmFavoriteCell{width:52px;text-align:center;white-space:nowrap}
+button.fmFavoriteStar{display:inline-grid;place-items:center;flex:none;width:30px;height:30px;min-height:0;padding:0;border:0;border-radius:8px;background:transparent;box-shadow:none;font-size:20px;line-height:1;color:#9399a6;cursor:pointer}
+button.fmFavoriteStar[aria-pressed=true]{color:#e5a014}
+button.fmFavoriteStar:hover,button.fmFavoriteOpen:hover{background:var(--soft)}
+.fmCards:is([data-mode=xl],[data-mode=large],[data-mode=medium]) .fmFavoriteStar{position:absolute;right:2px;top:1px}
+.fmCard .fmFavoriteStar{width:24px;height:24px;font-size:17px}
+dialog.fmFavoritesDialog,dialog.fmDeleteDialog{--dialog-default-width:570px;--dialog-default-height:430px}
+dialog.fmFavoritesDialog .externalEditorBody,dialog.fmDeleteDialog .externalEditorBody{display:flex;flex-direction:column;align-items:stretch;gap:6px;overflow:auto}
+.fmFavoriteHeading{font-size:13px;color:var(--muted);margin:9px 0 2px}
+.fmFavoriteRow{display:flex;align-items:center;gap:8px;padding:3px 7px 3px 2px;border-bottom:1px solid var(--line)}
+button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start;gap:12px;text-align:left;min-width:0;flex:1;padding:8px;background:transparent;color:var(--text);border:none;box-shadow:none}
+.fmFavoriteOpen>span:last-child{display:grid;gap:4px;min-width:0}
+.fmFavoriteOpen :is(strong,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fmFavoriteOpen small{font-weight:400}
+.fmFavoriteEmpty{text-align:center;margin:auto;padding:20px}
+.fmDeletePaths{overflow-wrap:anywhere;white-space:pre-wrap;max-height:140px;overflow:auto;flex:none;padding:10px 12px;background:var(--surface2);border-radius:8px}
+.fmDeleteChoice{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:12px;cursor:pointer}
+.fmDeleteChoice:has(:checked){border-color:var(--accent);background:var(--soft)}
+.fmDeleteChoice input[type=radio]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--accent)}
+.fmDeleteChoice span{display:grid;gap:3px}
+.fmDeleteDialog .fmDeleteHint{white-space:pre-line;overflow-wrap:anywhere}

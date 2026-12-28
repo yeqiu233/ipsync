@@ -418,7 +418,7 @@ def dav_delete_file(storage,p,obj):
             raise core.SyncError('WebDAV 文件删除失败 HTTP 500：'+'；'.join(x for x in details if x))
     raise core.SyncError('WebDAV 文件删除失败 HTTP '+str(status)+'，请检查删除权限、锁定或文件变化后重试')
 
-def remove_dav_tree(storage,p,snapshot,allow_unlocked=False):
+def remove_dav_tree(storage,p,snapshot,allow_unlocked=False,*,verify_locked=None):
     # Depth-infinity exclusive lock prevents newly added files from being lost.
     payload=b'<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>'
     with dav_request(storage,'LOCK',p,headers={'Depth':'infinity','Timeout':'Second-600','Content-Type':'application/xml'},data=payload) as r:
@@ -438,7 +438,8 @@ def remove_dav_tree(storage,p,snapshot,allow_unlocked=False):
             locks=ET.fromstring(lock_info).findall('.//{DAV:}activelock')
             if not any(x.findtext('{DAV:}depth','').lower()=='infinity' and x.find('{DAV:}lockscope/{DAV:}exclusive') is not None and x.findtext('{DAV:}locktoken/{DAV:}href')==token[1:-1] for x in locks): raise ValueError()
         except (ValueError,ET.ParseError): raise core.SyncError('WebDAV 未确认递归独占锁，保留源目录') from None
-        if manifest(tree(storage,p))!=manifest(snapshot): raise core.SyncError('源目录在传输期间发生变化')
+        if verify_locked is not None:verify_locked()
+        elif manifest(tree(storage,p))!=manifest(snapshot): raise core.SyncError('源目录在传输期间发生变化')
         with dav_request(storage,'DELETE',p,headers={'If':'('+token+')'}) as r:
             if r.status_code not in (200,204): raise core.SyncError('目录删除未确认 HTTP '+str(r.status_code))
         if find_entry(storage,p): raise core.SyncError('源目录仍存在')
