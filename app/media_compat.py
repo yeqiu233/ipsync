@@ -112,7 +112,7 @@ class Previews:
         return j
 
     def public(self,ident,j):
-        return dict(id=ident,state=j['state'],message=j['message'],path='/api/storage/compatible/'+ident if j['state']=='ready' else '')
+        return dict(id=ident,state=j['state'],message=j['message'],streaming=bool(j.get('streaming')),path='/api/storage/compatible/'+ident if j['state']=='ready' else '')
 
     def manage(self,obj,owner):
         action=obj.get('action')
@@ -148,7 +148,18 @@ class Previews:
             binary=executable(self.console.data,True)
             if not binary:raise core.SyncError('FFmpeg 组件未安装')
             if cancel():raise core.SyncError('兼容播放已取消')
-            status('正在读取原视频（兼容模式最多2 GiB）…')
+            if scope['service']=='netdisk':
+                with sm.manual_storage(self.console,'netdisk',cfg,max_bytes=float('inf')) as storage:
+                    row=storage.entry(path)
+                    if not row or row['directory'] or type(row.get('size')) is not int:raise core.SyncError('网盘视频不存在或大小无效')
+                if row['size']>LIMIT:
+                    # Large movies are not downloaded to a staging file. The
+                    # browser opens a live transcoding stream backed by Range.
+                    with self.lock:
+                        j.update(state='ready',message='大文件流式兼容播放 · 正在启动解码（暂不支持任意拖动）',streaming=True,
+                                 source_scope=scope,source_path=path,source_cfg=cfg,source_row=row,binary=binary,fmt=fmt,expires=time.monotonic()+TTL)
+                    return
+            status('正在读取原视频准备兼容解码…')
             with (sm.manual_storage(self.console,scope['service'],cfg,max_bytes=LIMIT) if scope['service']=='netdisk' else sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=LIMIT)) as storage,source.open('xb') as out:
                 def write(chunk):
                     if cancel():raise core.SyncError('兼容播放已取消')
@@ -173,14 +184,38 @@ class Previews:
                 self.clean()
 
     @contextlib.contextmanager
-    def open(self,ident,owner,range_value):
+    def open(self,ident,owner,range_value,head=False):
         with self.lock:
             j=self.find(ident,owner)
             if j['state']!='ready':raise core.SyncError('兼容视频尚未准备完成')
+            streaming=j.get('streaming',False)
+            generation=None
+            if streaming and not head:
+                if j['readers']>=2:raise core.SyncError('流式兼容连接正在切换，请稍后重试')
+                # Browsers can abandon a preload GET and immediately open a
+                # new one. Replace the obsolete decoder instead of rejecting
+                # the new media request or retaining two live FFmpeg jobs.
+                generation=j.get('stream_generation',0)+1;j['stream_generation']=generation
             j['readers']+=1
             j['expires']=time.monotonic()+TTL
         try:
-            with (Path(j['temp'].name)/'video.webm').open('rb') as f:
-                yield media.file_response(f,os.fstat(f.fileno()).st_size,media.parse_range(range_value))
+            if streaming:
+                if head:yield (200,None,None,(),False);return
+                r=media.parse_range(range_value)
+                if r is not None and r[0]!=0:raise core.SyncError('大文件流式兼容播放暂不支持字节跳转，请使用原画或外部播放器')
+                import media_live
+                def cancel():
+                    if j['cancel'].is_set() or self.console.stop.is_set() or j.get('stream_generation')!=generation:return True
+                    return False
+                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel) as chunks:
+                    def live_chunks():
+                        for chunk in chunks:
+                            if cancel():return
+                            j['expires']=time.monotonic()+TTL
+                            yield chunk
+                    yield (200,None,None,live_chunks(),False)
+            else:
+                with (Path(j['temp'].name)/'video.webm').open('rb') as f:
+                    yield media.file_response(f,os.fstat(f.fileno()).st_size,media.parse_range(range_value))
         finally:
             with self.lock:j['readers']-=1;self.clean()

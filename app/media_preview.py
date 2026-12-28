@@ -7,6 +7,8 @@ import main as core
 import storage_manager as sm
 import webdav_read
 
+NETDISK_RANGE_WINDOW=32*1024**2
+
 TYPES = {
     'mp4':'video/mp4','m4v':'video/mp4','webm':'video/webm','ogv':'video/ogg',
     'mov':'video/quicktime','mkv':'video/x-matroska','avi':'video/x-msvideo',
@@ -81,21 +83,26 @@ def header_int(response,key):
 
 
 @contextmanager
-def netdisk_media(storage,path,r,head=False):
+def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False):
     """Read only requested bytes from the native provider, no temp spool."""
-    row=storage.entry(path)
+    row=storage.entry(path,stop=stop)
     if not row or row['directory'] or type(row.get('size')) is not int or row['size']<0:
         raise core.SyncError('网盘媒体文件不存在或大小无效')
+    if expected is not None and not storage._same_row(row,expected):raise core.SyncError('网盘媒体文件已变化，请重新打开')
     total=row['size']
     span=bounds(r,total) if r is not None else (0,total-1)
     if span is None:
         yield (416,0,f'bytes */{total}',(),True);return
     a,b=span;count=max(0,b-a+1)
+    if r is not None:
+        # Avoid requesting several GB in a single upstream Range. Browser
+        # clients can request the following contiguous range as needed.
+        b=min(b,a+NETDISK_RANGE_WINDOW-1);count=b-a+1
     if head or not total:
         # HEAD answers from provider file metadata, not a multi-GB media body.
         yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,(),True);return
     range_header=f'bytes={a}-{b}' if r is not None else None
-    with storage.client.open_download_response(row,range_header) as (response,_):
+    with storage.client.open_download_response(row,range_header,stop=stop) as (response,_):
         status=response.status_code
         if status not in (200,206):raise core.SyncError(f'网盘媒体读取失败 HTTP {status}，请检查授权、权限或限速')
         mime=response.headers.get('Content-Type','').split(';')[0].strip().lower()
@@ -121,6 +128,7 @@ def netdisk_media(storage,path,r,head=False):
         def chunks():
             remaining=count
             for chunk in response.iter_content(128*1024):
+                if stop():raise core.SyncError('网盘媒体读取已取消')
                 if not chunk:continue
                 if not remaining:break
                 data=chunk[:remaining];remaining-=len(data);yield data
@@ -129,7 +137,7 @@ def netdisk_media(storage,path,r,head=False):
         yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,chunks(),status==206 or response.headers.get('Accept-Ranges','').lower()=='bytes')
 
 @contextmanager
-def open_media(console,obj,path,range_value,frozen_cfg=None,head=False):
+def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=None,stop=lambda:False):
     r=parse_range(range_value)
     service=obj['service']; cfg=frozen_cfg if frozen_cfg is not None else sm.saved(console,obj,service)
     if service=='server' and frozen_cfg is not None and (not cfg.get('public_links') or sm.saved(console,obj,service)!=cfg):raise core.SyncError('服务器外链播放授权已失效')
@@ -148,7 +156,7 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False):
                 yield file_response(f,total,r)
             return
         if service=='netdisk':
-            with netdisk_media(storage,path,r,head=head) as result:yield result
+            with netdisk_media(storage,path,r,head=head,expected=expected,stop=stop) as result:yield result
             return
         if service in ('github','server'):
             payload=sm.download_payload(storage,path)
