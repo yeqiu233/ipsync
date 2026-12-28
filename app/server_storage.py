@@ -349,6 +349,24 @@ class Remote:
     def list(self,p):
         self.verify(p,directory=True)
         return self._list(p)
+    def namespace_entries(self,p):
+        """List immediate names (including special entries) without following links."""
+        self.verify(p,directory=True)
+        absolute=self.absolute(p)
+        if self.sftp:
+            def kind(v):
+                mode=v.st_mode or 0
+                return 'dir' if stat.S_ISDIR(mode) else 'file' if stat.S_ISREG(mode) else 'special'
+            items=[(v.filename,kind(v)) for v in self.conn.listdir_attr(absolute)]
+        else:
+            items=[]
+            for name,facts in self.conn.mlsd(absolute):
+                kind=facts.get('type','').lower()
+                if kind in ('cdir','pdir'):continue
+                items.append((name,kind if kind in ('dir','file') and 'symlink' not in str(facts).lower() else 'special'))
+        if len(items)>10000:raise core.SyncError('目录条目超过10000项，请缩小范围')
+        return [(name,kind) for name,kind in items if name not in ('.','..')]
+
     def strict_list(self,p):
         # Never silently omit links, special files or invalid names in a cross-storage move.
         rows=self.list(p)
