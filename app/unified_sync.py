@@ -36,7 +36,7 @@ LIMIT = 128 * 1024 * 1024
 MAX_ENTRIES = 1000
 MODES = ('archive', 'oneway', 'twoway')
 MODE_LABELS = {'archive':'压缩上传', 'oneway':'单向同步', 'twoway':'双向同步'}
-SERVICES = ('local', 'server', 'github', 'webdav')
+SERVICES = ('local', 'server', 'github', 'webdav', 'netdisk')
 MIGRATION_FIELDS = {'name','mode','a','b','selections','archive_mode','directory','interval','initial','mirror','enabled','group','plan_source','plan','archive_options','extra_targets','sync_options','extra_peers'}
 
 
@@ -163,7 +163,14 @@ def ensure_directory(storage,p):
 
 def fingerprint(storage,e):
     if not e:return None
-    if storage.kind=='netdisk':return ['netdisk',e['id'],e.get('size'),e.get('modified')]
+    if storage.kind=='netdisk':
+        # Only trustworthy metadata is eligible for incremental scans. The
+        # periodic full scan and every write/delete still hash actual bytes.
+        value=e.get('modified')
+        if not isinstance(value,str) or type(e.get('size')) is not int:return None
+        try:datetime.fromisoformat(value.replace('Z','+00:00'))
+        except ValueError:return None
+        return ['netdisk',e['id'],e['size'],value]
     if storage.kind=='github' and e.get('sha'):return ['sha',e['sha']]
     if storage.kind=='webdav' and e.get('etag') and not e['etag'].startswith('W/'):return ['etag',e['etag']]
     if e.get('size') is not None and e.get('modified') is not None:return ['stat',e['size'],e['modified']]
@@ -311,7 +318,7 @@ def picker_operation(storage,path,obj):
         if storage.kind=='local':storage.locate(path).rmdir()
         elif storage.kind=='server':storage.remote.remove_entry(path,True)
         elif storage.kind=='github':err('GitHub 不支持空目录')
-        else:err('WebDAV 空目录删除请使用文件管理')
+        else:err('WebDAV / 网盘目录删除请使用文件管理')
         return {'ok':True}
     if action=='create':
         if obj.get('confirm') is not True:err('请确认新建文件')
@@ -455,6 +462,13 @@ class Manager:
             if service=='server':
                 if ident not in hosts:err('请先迁移万物同源引用的服务器连接')
                 return hosts[ident]
+            if service=='netdisk':
+                from netdisk_storage import revision
+                try:settings=sm.saved(self.console,ep,service)
+                except core.SyncError:err('请先迁移万物同源引用的网盘连接')
+                if not ep.get('netdisk_revision') or ep['netdisk_revision']!=revision(settings):
+                    err('网盘连接未迁移或授权已变更，不能继承原同步路径；请先迁移对应网盘连接')
+                return settings
             settings=dict(profiles.get(cfg,service,ident))
             if service=='github':
                 for key in ('owner','repo'):
@@ -521,20 +535,43 @@ class Manager:
             if service=='github':
                 for k in ('owner','repo','branch'):
                     if obj.get(k):ep[k]=obj[k]
+            if service=='netdisk' and obj.get('netdisk_revision'):
+                ep['netdisk_revision']=obj['netdisk_revision']
             cfg=self.saved_endpoint(ep,service)
             if service=='github':
                 for k in ('owner','repo','branch'):ep[k]=cfg[k]
+            elif service=='netdisk':
+                import netdisk
+                from netdisk_storage import revision
+                if netdisk.legacy_baidu(cfg) or not netdisk.public(ident,cfg)['has_credential']:err('网盘需要重新授权')
+                bound=revision(cfg)
+                if ep.get('netdisk_revision',bound)!=bound:err('网盘连接已变更，请重新核对并新建任务')
+                ep.update(netdisk_revision=bound,netdisk_provider=cfg['provider'])
+                if ep['path']:
+                    sync_safety.portable_key(ep['path'])
+                    if unified_stream.excluded(ep['path'],[]):err('禁止选择网盘保护或临时恢复路径')
         return ep
 
     def open(self,ep,archive=False):
         if ep['service']=='local':return Local(self.console.data,ep['profile_id'])
-        return sm.ManagedStorage(ep['service'],sm.saved(self.console,ep,ep['service']),self.console.data,max_bytes=(archive_backup.GITHUB_LIMIT if ep['service']=='github' else float('inf')) if archive else LIMIT)
+        cfg=sm.saved(self.console,ep,ep['service'])
+        if ep['service']=='netdisk':
+            from netdisk_storage import revision
+            if not ep.get('netdisk_revision') or ep['netdisk_revision']!=revision(cfg):
+                err('网盘连接已变更或尚未绑定，禁止使用原同步任务；请核对网盘后新建任务')
+            storage=sm.manual_storage(self.console,'netdisk',cfg,max_bytes=float('inf') if archive else LIMIT)
+            storage.bound_revision=ep['netdisk_revision'];return storage
+        return sm.ManagedStorage(ep['service'],cfg,self.console.data,max_bytes=(archive_backup.GITHUB_LIMIT if ep['service']=='github' else float('inf')) if archive else LIMIT)
 
     def same(self,a,b,ae,be):
         if a.kind==b.kind=='local':
             p,q=a.locate(ae['path']),b.locate(be['path'])
             return p==q or p.is_relative_to(q) or q.is_relative_to(p)
         if 'local' in (a.kind,b.kind):return False
+        if a.kind==b.kind=='netdisk':
+            # Different saved credentials can alias the same cloud namespace.
+            if a.cfg['provider']==b.cfg['provider'] and a.ident!=b.ident:return True
+            return a.ident==b.ident and overlaps(sync_safety.portable_key(ae['path']),sync_safety.portable_key(be['path']))
         return sm.same_scope(a,b) and overlaps(ae['path'],be['path'])
 
     def job_endpoints(self,j):
@@ -545,6 +582,9 @@ class Manager:
         if service=='local':
             root=local_roots(self.console.data)[e['profile_id']]
             return ('local',),(root/p).resolve().as_posix()
+        if service=='netdisk':
+            # Keep unrelated jobs editable even if an old connection was removed.
+            return ('netdisk',e['profile_id']),sync_safety.portable_key(p)
         c=self.saved_endpoint(e,service)
         if service=='server':
             # Treat different logins on the same host as a shared filesystem.
@@ -560,6 +600,10 @@ class Manager:
     def parallel_safe(self,a,b):
         try:
             ae=self.job_endpoints(a);be=self.job_endpoints(b)
+            # Native netdisk credentials can alias the same account; serialize
+            # cloud jobs even on different configured roots to avoid collisions
+            # and simultaneous rotation of login tokens.
+            if any(x['service']=='netdisk' for x in ae) and any(x['service']=='netdisk' for x in be):return False
             # Local paths and VPS aliases are not provably disjoint across protocols.
             if any(x['service']=='local' for x in ae+be):return False
             if a['a']['service']!='server' or b['a']['service']!='server':return False
@@ -715,6 +759,27 @@ class Manager:
             result['sync_options']=protection.applicable_options(result['sync_options'],cap)
             for ep in (a,b):
                 if unified_stream.excluded(ep['path'],[]):err('不能选择同步临时或历史保护目录')
+        # Same profile non-overlapping paths are supported, as are different
+        # providers. Distinct profiles of the same provider cannot prove an
+        # account boundary across arbitrary cookie/token/root-ID aliases.
+        ends=[a,b,*result.get('extra_targets',[]),*result.get('extra_peers',[])]
+        cloud=[ep for ep in ends if ep['service']=='netdisk']
+        for i,ep in enumerate(cloud):
+            for other in cloud[:i]:
+                if ep['netdisk_provider']==other['netdisk_provider'] and ep['profile_id']!=other['profile_id']:
+                    err('暂不能在同一任务关联同一网盘服务商的不同连接，无法可靠核对账号是否重叠；可通过本地目录分任务中转')
+                if self.endpoint_conflict(ep,other):err('网盘源和目标路径重复或重叠')
+        if cloud:
+            if mode=='archive':
+                # Same-provider multi-target adapter sessions may rotate credentials;
+                # keep serial, while retaining full streaming archive verification.
+                result['archive_options']['target_workers']=1
+                if a['service']=='netdisk':result['archive_options']['fast_check']=False
+                for path in [x['path'] for x in selections]:
+                    if unified_stream.excluded(path,[]):err('不能选择恢复副本或同步内部路径')
+            else:
+                # Provider directory deletes are recursive, not conditional-on-empty.
+                result['sync_options']['group_directory_delete']=False
         if group is not None:result['group']=group
         return result
 
@@ -968,13 +1033,16 @@ class Manager:
         if action=='browse':
             ep=self.endpoint(obj.get('endpoint'))
             with self.open(ep) as storage:
-                return {'entries':storage.list(ep['path']) if storage.kind=='local' else children(storage,ep['path'])}
+                rows=storage.list(ep['path']) if storage.kind=='local' else children(storage,ep['path'])
+                if storage.kind=='netdisk':rows=[e for e in rows if not unified_stream.excluded(e['path'],[])]
+                return {'entries':rows}
         if action=='file':
             ep=self.endpoint(obj.get('endpoint'))
             operation=obj.get('operation')
             if not isinstance(operation,dict):err('文件操作无效')
             path=sm.path(operation.get('path',''))
             kind=operation.get('action')
+            if ep['service']=='netdisk' and unified_stream.excluded(path,[]):err('禁止操作网盘同步内部或恢复路径')
             with self.console.file_write_lock,self.open(ep) as storage:
                 return picker_operation(storage,path,operation)
         if action=='list':
@@ -1038,6 +1106,13 @@ class Manager:
                 if ident in self.busy:err('任务执行中，请稍后修改')
                 old=self.jobs.get(ident)
                 if obj.get('id') and not old:err('任务不存在')
+                if old:
+                    # An ordinary edit must never silently redirect an existing
+                    # task to a newly authorized account under the same profile ID.
+                    previous={ep['profile_id']:ep.get('netdisk_revision') for ep in self.job_endpoints(old) if ep['service']=='netdisk'}
+                    for ep in self.job_endpoints(j):
+                        if ep['service']=='netdisk' and ep['profile_id'] in previous and previous[ep['profile_id']]!=ep['netdisk_revision']:
+                            err('原任务绑定的网盘已变更，请重新核对网盘连接并新建任务')
                 if not old and len(self.jobs)>=50:err('最多50个万物同源任务')
                 for other_id,other in self.jobs.items():
                     if other_id==ident:continue
@@ -1138,11 +1213,21 @@ class Manager:
 
     def execute(self,j,resolution):
         with (nullcontext() if j.get('_archive_parallel') else self.console.file_write_lock), ExitStack() as stack:
+            cloud_stores={}
             def connect(ep):
+                # Within one run, use one client per saved netdisk connection.
+                # In particular, Baidu refresh-token rotation must not race a
+                # second client still holding the old refresh token.
+                ident=ep['profile_id'] if ep['service']=='netdisk' else None
+                if ident is not None and ident in cloud_stores:
+                    storage=cloud_stores[ident];storage.check_binding();return storage
                 archive=j['mode']=='archive';options=j.get('archive_options',{})
                 attempts=options.get('retries',2)+1 if archive and options.get('reconnect',True) else 1
                 for attempt in range(attempts):
-                    try:return stack.enter_context(self.open(ep,archive))
+                    try:
+                        storage=stack.enter_context(self.open(ep,archive))
+                        if ident is not None:cloud_stores[ident]=storage
+                        return storage
                     except Exception:
                         if attempt+1==attempts:raise
                         time.sleep(min(8,2**attempt))

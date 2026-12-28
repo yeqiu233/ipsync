@@ -31,7 +31,7 @@ def fail(msg):
 def excluded(rel,patterns):
     if not rel:return False
     parts=rel.split('/')
-    if any(p.startswith(('.ipsync-sync-','.ipsync-archive-','.ipsync-restore-','.ipsync-media-preview-')) for p in parts):return True
+    if any(p.casefold().startswith(('.ipsync-','ipsync-恢复-','ipsync-解压暂存-','ipsync-移动恢复-','ipsync-copy-temp-','ipsync-delete-temp-','ipsync-move-backup-')) for p in parts):return True
     for i in range(1,len(parts)+1):
         prefix='/'.join(parts[:i])
         if any(fnmatch.fnmatchcase(prefix,p.rstrip('/')) or fnmatch.fnmatchcase(parts[i-1],p.rstrip('/')) for p in patterns):return True
@@ -79,6 +79,9 @@ def stable(storage,e,seconds):
     elif isinstance(value,str):
         try:
             if re.fullmatch(r'\d{14}(?:\.\d+)?',value):value=datetime.strptime(value[:14],'%Y%m%d%H%M%S').replace(tzinfo=timezone.utc).timestamp()
+            elif storage.kind=='netdisk':
+                stamp=datetime.fromisoformat(value.replace('Z','+00:00'))
+                value=stamp.timestamp()
             else:
                 from email.utils import parsedate_to_datetime
                 value=parsedate_to_datetime(value).timestamp()
@@ -125,6 +128,9 @@ def snapshot(storage,root,directory,allow_missing,cache,full,patterns,seconds,st
         if not stable(storage,e,seconds):
             deferred.add(rel);return
         key=token(storage,e);old=cache.get(rel)
+        # Missing or invalid cloud mtime yields no cache key. With valid
+        # metadata, scan incrementally; periodic full scans and write/delete
+        # preflights independently verify the actual SHA-256 contents.
         if not full and rel not in dirty and key is not None and isinstance(old,list) and len(old)==2 and old[0]==key:
             h=old[1]
         else:h=digest(storage,p,stop)
@@ -462,9 +468,16 @@ def put(source,p,target,q,h,previous,job,stop):
             with target.client.session.put(core.source_url(c['url'],q),headers=headers,data=reader,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as response:
                 if response.status_code not in (200,201,204):fail('WebDAV 同步写入失败 HTTP '+str(response.status_code))
         elif target.kind=='netdisk':
-            if previous is not None:fail('网盘目标已存在，不允许自动覆盖')
-            expected(target,q,None,stop);before_write(job,stop)
-            target.stream_create(q,spool,size,stop=stop,progress=lambda n:report(job,'正在上传网盘',q,n,size))
+            expected(target,q,previous,stop);before_write(job,stop)
+            started=time.monotonic();rate=protection.settings(job)['upload_kib']
+            def progress(n):
+                throttle(started,n,rate,stop)
+                report(job,'正在上传网盘',q,n,size)
+            guard=lambda:before_write(job,stop)
+            if previous is None:
+                guard();target.stream_create(q,spool,size,stop=stop,progress=progress)
+            else:
+                target.stream_replace(q,spool,size,h,previous,stop=stop,progress=progress,guard=guard)
         else:
             if size>backup.GITHUB_LIMIT:fail('GitHub 单文件超过100 MiB')
             core.check_file_memory(size,multiplier=5)
@@ -491,6 +504,13 @@ def remove(storage,p,previous,stop):
         if raw is None:return
         if core.digest(raw)!=previous:fail('删除前目标已变化')
         storage.apply(p,None,version,delete=True)
+    elif storage.kind=='netdisk':
+        # Only a positively identified ordinary file may be propagated.
+        # Never use a recursive provider DELETE for an apparently empty folder.
+        row=storage.entry(p,stop=stop)
+        if not row or row['directory']:fail('删除前网盘项目已变化')
+        expected(storage,p,previous,stop)
+        storage.remove_entry(p,row['id'],expected=row)
     else:
         expected(storage,p,previous,stop)
         if storage.kind=='local':storage.locate(p).unlink()

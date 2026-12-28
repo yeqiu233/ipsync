@@ -7,7 +7,7 @@ start=source.index('let fmPagerNode=null;')
 end=source.index('async function fmProperties',start)
 helpers=r"""
 const root=document.querySelector('.fmWorkspace'),$=id=>root.querySelector('[id="'+id+'"]');
-const fmLayoutKey='fm.files.1',fmPagerState={size:20},ssh=null;
+const fmLayoutKey='fm.files.1',fmPagerState={size:20};let ssh=null;
 const fmViewModes={xl:'超大图标',large:'大图标',medium:'中图标',small:'小图标',list:'列表',details:'详细信息',tiles:'平铺',content:'内容'};
 let prefs={};function uiPreference(k,v){return prefs[k]??v;}function uiRemember(k,v){prefs[k]=v;}
 function el(t,v,c){const n=document.createElement(t);if(v!==undefined)n.textContent=v;if(c)n.className=c;return n;}
@@ -58,7 +58,8 @@ with sync_playwright() as p:
     delete=source[source.index('async function fmDelete()'):source.index("on('fmReload',fmReload)")]
     page.add_script_tag(content="""
     const uiLayoutHash=()=>1,fail=e=>{throw e;},notice=()=>{},fmWorking=fn=>fn(),fmLoad=async()=>{},fmSupportsRecycle=()=>true,fmDeleteTargets=x=>x;
-    const operations=[];
+    const operations=[],confirmations=[];let confirmResult=true;
+    async function uiConfirm(message,options){confirmations.push({message,options});return confirmResult;}
     async function fmCall(action,scope,obj){
       operations.push({action,...obj});
       return {count:1,bytes:10,large:false,token:obj.permanent?'permanent':'recycle'};
@@ -89,4 +90,48 @@ with sync_playwright() as p:
         last=page.evaluate('operations.at(-1)')
         assert last['action']==('workspace_delete_permanent' if permanent else 'workspace_recycle')
         assert last['token']==('permanent' if permanent else 'recycle')
+    # The production delete dialog exposes rm -rf only for the currently
+    # attached SSH host. It neither pre-scans nor changes the default radio.
+    page.evaluate('''() => {
+      operations.length=0;
+      fmState.scope={service:'server',profile_id:'host'};
+      ssh={rmrfProfile:'host',rmrfPlan:async (scope,items)=>{
+        operations.push({action:'rmrf_plan',scope,items});
+        return {token:'ssh-once',count:items.length,items:items.map(e=>({path:'/srv/'+e.path,directory:e.directory}))};
+      },rmrfDelete:async (scope,token)=>{operations.push({action:'rmrf_delete',scope,token});return {count:1};}};
+      window.task=fmDelete();
+    }''')
+    dlg=page.locator('dialog[open].fmDeleteDialog')
+    assert dlg.locator('input').count()==3 and dlg.locator('input').first.is_checked()
+    assert page.evaluate('operations.length')==0
+    dlg.locator('[data-rmrf] input').check()
+    dlg.get_by_text('/srv/a.png',exact=False).wait_for()
+    assert page.evaluate('operations.map(x=>x.action)')==['rmrf_plan']
+    dlg.get_by_role('button',name='rm -rf 删除',exact=True).click()
+    page.evaluate('window.task')
+    assert page.evaluate('operations.map(x=>x.action)')==['rmrf_plan','rmrf_delete']
+    assert page.evaluate('operations.at(-1).token')=='ssh-once'
+    assert '/srv/a.png' in page.evaluate('confirmations.at(-1).message')
+    # Cancel after choosing the command mode: a plan is not an execution.
+    page.evaluate('()=>{operations.length=0;confirmResult=false;window.task=fmDelete()}')
+    dlg=page.locator('dialog[open].fmDeleteDialog')
+    dlg.locator('[data-rmrf] input').check()
+    dlg.get_by_role('button',name='rm -rf 删除',exact=True).click()
+    page.evaluate('window.task')
+    assert page.evaluate('operations.map(x=>x.action)')==['rmrf_plan']
+    # Ordinary recycle remains the default, with an explicit preflight to
+    # avoid locking the server before the user can select the command mode.
+    page.evaluate('()=>{operations.length=0;window.task=fmDelete()}')
+    dlg=page.locator('dialog[open].fmDeleteDialog')
+    assert dlg.locator('input').first.is_checked()
+    dlg.get_by_role('button',name='检查所选项目',exact=True).click()
+    dlg.get_by_role('button',name='移入回收站',exact=True).click()
+    page.evaluate('window.task')
+    assert page.evaluate('operations.map(x=>x.action)')==['workspace_delete_plan','workspace_recycle']
+    # A different server scope cannot invoke the current SSH session.
+    page.evaluate("()=>{fmState.scope.profile_id='other';window.task=fmDelete()}")
+    dlg=page.locator('dialog[open].fmDeleteDialog')
+    assert dlg.locator('input').count()==2
+    page.keyboard.press('Escape')
+    page.evaluate('window.task')
     browser.close()

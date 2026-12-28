@@ -1926,7 +1926,7 @@ consoleBootStep('概览折叠状态',setupOverviewCollapse);
 consoleBootStep('概览布局',()=>selectOverviewPage(sessionRead('overviewGroup'),false));
 for(const id of ['tasks','dnsTasks','statusList','dnsStatusList']){const node=$(id);new MutationObserver(()=>consoleBootStep('任务分页',()=>paginateRendered(node))).observe(node,{childList:true});}
 on('clearHistory',async()=>{const name=historyName,kind=historyKind;if(!name||!(await uiConfirm('确定清空「'+name+'」的全部历史记录？不会删除同步文件、任务状态或日志。',{"title":"清空历史记录","confirmText":"清空历史","tone":"danger"})))return;const b=$('clearHistory');b.disabled=true;try{++historyRequest;const r=await api('/api/history/clear',{name,kind,confirm:true});notice('已清空 '+r.removed+' 条历史记录。');if(historyName===name&&historyKind===kind&&!$('historyPanel').hidden)await showHistory(name,1,false,kind);}finally{b.disabled=false;}});
-on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='netdisk'){await loadNetdisks();return;}if(key==='advanced'){renderSystemPreferences();return;}if(key==='layout'){renderSpacingPreferences();return;}if(key==='help'){await window.ipHelp?.reloadSettings();renderHelpPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;if(activeSetting==='help')return helpFoldToolbar(expanded);setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}if(activeSetting==='help'){return helpFoldAll(i===0);}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
+on('systemOverviewRefresh',async()=>{selectOverviewPage('overview');await refresh();});on('systemQualityTab',async()=>{selectOverviewPage('quality');await loadQuality();});on('settingsOverviewRefresh',async()=>{const key=activeSetting;await ensureSaved();if(key==='netdisk'){await loadNetdisks(true);return;}if(key==='advanced'){renderSystemPreferences();return;}if(key==='layout'){renderSpacingPreferences();return;}if(key==='help'){await window.ipHelp?.reloadSettings();renderHelpPreferences();return;}if(key==='editor'){if(!editorPageReady)await editorSettings();else {notice('编辑器配置已加载；为保留未保存的 Office 表单，不自动覆盖。');}}else if(key==='server'){if(typeof loadServers==='function')await loadServers();}else if(key==='update'){if(typeof refreshSystemUpdate==='function')await refreshSystemUpdate();}else {await load();} });on('settingsActionsToggle',()=>{const expanded=$('settingsPageActions').hidden;if(activeSetting==='help')return helpFoldToolbar(expanded);setModuleExpanded('settingsActionsToggle','settingsPageActions',expanded);uiRemember('panel.settings.'+activeSetting,expanded);});on('settingsSaveAction',ensureSaved);for(const [i,id] of ['settingsPrimaryAction','settingsSecondaryAction'].entries())on(id,()=>{if(activeSetting==='advanced'){systemPreferenceSections.forEach(fn=>fn(i===0));return;}if(activeSetting==='help'){return helpFoldAll(i===0);}const target=settingActionTarget(activeSetting,i);if(!target||target.disabled){notice('当前操作不可用。');return;}target.click();});for(const tab of document.querySelectorAll('[data-log-category]'))tab.addEventListener('click',()=>{
   const next=tab.dataset.logCategory;
   if(next==='unified'&&logCategory==='unified'){logUnifiedExpanded=!logUnifiedExpanded;drawLogs();return;}
   logCategory=next;logUnifiedExpanded=next==='unified';
@@ -3855,7 +3855,6 @@ function sshMenu(x,y,item){
  add('刷新',fmReload);
  add('高级搜索',fmAdvancedSearch);
  add('我的收藏',fmShowFavorites);
- if(['local','netdisk'].includes(fmState.scope?.service))add('存储容量',async()=>{const r=await fmCall('workspace_capacity',fmState.scope,{path:fmState.folder});notice('总容量 '+fmFormatSize(r.total)+' · 剩余 '+fmFormatSize(r.free));});
  if(item){
   divider();
   add(chosen.length>1?'删除（'+chosen.length+' 项）':'删除',()=>fmDelete(),true);
@@ -4098,8 +4097,14 @@ async function fmTransfer(action){const item=fmChosen()[0];if(!item||fmState.bus
 async function fmDelete(){
  const selected=fmChosen();if(!selected.length||fmState.busy||!fmState.ready)return;
  const scope={...fmState.scope},items=fmDeleteTargets(selected),canRecycle=fmSupportsRecycle(scope);
+ const canRmrf=scope.service==='server'&&ssh?.rmrfProfile===scope.profile_id&&typeof ssh.rmrfPlan==='function'&&typeof ssh.rmrfDelete==='function';
  const values=items.map(e=>({path:e.path,directory:!!e.directory,...(scope.service==='netdisk'?{item_id:e.id}:{})})),paths=items.map(e=>e.path+(e.directory?'/':'')).join('\n');
  async function prepare(destroy){
+  if(destroy==='rmrf'){
+   if(!canRmrf)throw Error('当前存储不支持 SSH 命令式删除');
+   const plan=await ssh.rmrfPlan(scope,values);
+   return {plan,hint:'核验 '+plan.count+' 个目标。通过当前 SSH 主机执行 rm -rf，跳过回收站、无法恢复；目录包括其隐藏子项，不跨子挂载点。\n'+plan.items.map(e=>e.path+(e.directory?'/':'')).join('\n')};
+  }
   if(canRecycle&&(!destroy||scope.service!=='webdav')){
    const plan=await fmCall('workspace_delete_plan',scope,{items:values,permanent:destroy});
    const amount=plan.bytes_known===false?'':(' · '+fmFormatSize(plan.bytes));
@@ -4118,11 +4123,15 @@ async function fmDelete(){
    return await uiConfirm('当前存储不支持回收站。\n'+paths+'\n'+result.hint,{title:'确认彻底删除',confirmText:'彻底删除',tone:'danger'})?{...result,destroy:true}:null;
   }
   const {d,body,footer}=editorModal('删除','已选 '+items.length+' 项',false,'fmDeleteDialog');
-  const hint=el('small','','muted fmDeleteHint'),ok=button('移入回收站',()=>{if(!ok.disabled&&ready){answer=ready;d.close();}},'primary');
-  let revision=0,ready=null,answer=null;
-  async function select(destroy){
-   const current=++revision;ready=null;ok.disabled=true;ok.textContent=destroy?(scope.service==='netdisk'?'直接删除':'彻底删除'):'移入回收站';ok.className=destroy?'danger':'primary';
-   hint.textContent='正在检查所选项目…';hint.setAttribute('data-state','pending');hint.classList.remove('errorText');
+  const hint=el('small','','muted fmDeleteHint'),ok=button('移入回收站',()=>{if(ok.disabled)return;if(ready){answer=ready;d.close();}else if(deferred)select(chosenMode,false);},'primary');
+  let revision=0,ready=null,answer=null,chosenMode=false,deferred=false;
+  async function select(destroy,defer=canRmrf&&destroy!=='rmrf'){
+   const current=++revision;chosenMode=destroy;deferred=false;ready=null;ok.disabled=true;ok.textContent=destroy==='rmrf'?'rm -rf 删除':destroy?(scope.service==='netdisk'?'直接删除':'彻底删除'):'移入回收站';ok.className=destroy?'danger':'primary';
+   hint.classList.remove('errorText');
+   // In an SSH file pane, waiting for the default recursive plan would hold
+   // the storage lock before a user could choose the fast command mode.
+   if(defer){deferred=true;hint.textContent='点击“检查所选项目”后核对数量及容量，再确认'+(destroy?'彻底删除。':'移入回收站。');hint.setAttribute('data-state','ready');ok.textContent='检查所选项目';ok.disabled=false;return;}
+   hint.textContent='正在检查所选项目…';hint.setAttribute('data-state','pending');
    try{
     const result=await prepare(destroy);
     if(!d.open||current!==revision)return;
@@ -4130,8 +4139,10 @@ async function fmDelete(){
    }catch(e){if(d.open&&current===revision){hint.setAttribute('data-state','error');hint.classList.add('errorText');hint.textContent=e.message;}}
   }
   const selection=el('section',undefined,'fmDeleteSelection'),choices=el('div',undefined,'fmDeleteChoices');selection.append(el('strong','所选项目 · '+items.length+' 项'),el('div',paths,'fmDeletePaths'));body.append(selection,el('p','删除方式','fmDeleteSectionLabel'),choices);choices.setAttribute('role','radiogroup');choices.setAttribute('aria-label','删除方式');
-  for(const [destroy,title,description] of [[false,'移入回收站','可从回收站恢复到原位置'],[true,scope.service==='netdisk'?'直接删除':'彻底删除',scope.service==='netdisk'?'跳过 IP Sync 回收站，网盘服务商决定能否恢复':'跳过回收站，无法恢复']]){
-   const label=el('label',undefined,'fmDeleteChoice'),radio=el('input'),info=el('span');label.setAttribute('data-delete-mode',destroy?'permanent':'recycle');
+  const modes=[[false,'移入回收站','可从回收站恢复到原位置'],[true,scope.service==='netdisk'?'直接删除':'彻底删除',scope.service==='netdisk'?'跳过 IP Sync 回收站，网盘服务商决定能否恢复':'跳过回收站，无法恢复']];
+  if(canRmrf)modes.push(['rmrf','rm -rf 删除（SSH 命令）','远程命令递归删除，不进入回收站，无法恢复']);
+  for(const [destroy,title,description] of modes){
+   const label=el('label',undefined,'fmDeleteChoice'),radio=el('input'),info=el('span');label.setAttribute('data-delete-mode',destroy?'permanent':'recycle');if(destroy==='rmrf'){label.dataset.rmrf='true';label.style.gridColumn='1/-1';}
    radio.type='radio';radio.name='fmDeleteMode';radio.checked=!destroy;radio.onchange=()=>{if(radio.checked)select(destroy);};
    info.append(el('strong',title),el('small',description,'muted'));label.append(radio,info);choices.append(label);
   }
@@ -4141,6 +4152,15 @@ async function fmDelete(){
  await fmWorking(async()=>{
   const choice=await choose();if(!choice)return;
   const {destroy,plan,stats}=choice;
+  if(destroy==='rmrf'){
+   if(!canRmrf||!plan)return;
+   const targets=plan.items.map(e=>e.path+(e.directory?'/':'')).join('\n');
+   if(!await uiConfirm('在当前 SSH 主机执行 rm -rf，永久删除以下目标？\n'+targets+'\n目录包含其隐藏子项；不跨子挂载点；删除无法恢复。',{title:'确认 rm -rf 删除',confirmText:'执行 rm -rf',tone:'danger',fileOperation:true}))return;
+   fmMessage('正在远程执行 rm -rf，请勿重复删除…');
+   try{const result=await ssh.rmrfDelete(scope,plan.token);await fmLoad(fmState.folder);notice('命令式删除成功 '+result.count+' 项');}
+   catch(e){try{await fmLoad(fmState.folder);}catch(_){}throw e;}
+   return;
+  }
   if(plan){
    const label=destroy?(scope.service==='netdisk'?'直接删除':'彻底删除'):'移入回收站';
    if(plan.large&&!await uiConfirm((plan.native_recursive&&plan.contains_directories?'网盘将按原生操作处理所选文件夹的当前全部内容，不逐个统计数量和容量。\n再次确认':'本次超过批量保护阈值，再次确认')+label+' '+plan.count+' 项？',{title:'批量删除保护',confirmText:label,tone:'danger'}))return;
