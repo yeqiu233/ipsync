@@ -4012,11 +4012,11 @@ async function fmDelete(permanent=false){
  }
  await fmWorking(async()=>{
   const stats=[];for(const [i,e] of items.entries()){fmMessage('正在检查 '+(i+1)+'/'+items.length+' · '+e.name+'…');stats.push(await fmCall('stat',scope,{path:e.path,directory:!!e.directory,native_move:scope.service==='server'&&!e.directory,stream_tree:scope.service==='server'&&!!e.directory,delete_check:scope.service==='webdav'&&!e.directory,fast_delete_check:scope.service==='webdav'&&!e.directory}));}
-  const folders=items.filter(e=>e.directory).length,files=items.length-folders,compat=stats.some(x=>x.webdav_compat_delete===true),fastCompat=stats.some(x=>x.webdav_fast_compat_delete===true);
+  const folders=items.filter(e=>e.directory).length,files=items.length-folders,compat=stats.some(x=>x.webdav_compat_delete===true),fastCompat=stats.some(x=>x.webdav_fast_compat_delete===true),nativeFallback=stats.some(x=>x.webdav_native_delete_candidate===true);
   const selection=[files?files+' 个文件':'',folders?folders+' 个文件夹':''].filter(Boolean).join('、');
-  const warning=fastCompat?'\n部分文件仅核对文件属性，无法确认内容是否被替换。请确保没有其他客户端同时修改。':compat?'\n请确保没有其他客户端同时修改这些文件。':'';
+  const warning=(fastCompat?'\n部分文件仅核对文件属性，无法确认内容是否被替换。':'')+(nativeFallback?'\n服务端删除异常时可能使用同一账户的网页删除接口，无法锁定文件版本。':'')+(compat||nativeFallback?'请确保没有其他客户端同时修改。':'');
   if(!await uiConfirm('彻底删除 '+selection+'？\n'+items.map(e=>e.path+(e.directory?'/':'')).join('\n')+'\n'+(folders?'所选文件夹及其子项也将删除，':'')+'此操作不可撤销。'+(scope.service==='webdav'&&folders?'\n如果无法安全删除文件夹，将停止操作。':'')+warning,{title:'确认彻底删除',confirmText:'彻底删除',tone:'danger'}))return;
-  let ok=0,errors=[];for(let i=0;i<items.length;i++){const e=items[i];try{fmMessage('正在删除 '+(i+1)+'/'+items.length+' · '+e.name+'…');await fmCall('delete',scope,{path:e.path,directory:!!e.directory,version:stats[i].version,confirm:true,allow_unlocked_delete:false,allow_compat_delete:stats[i].webdav_compat_delete===true,allow_fast_compat_delete:stats[i].webdav_fast_compat_delete===true});ok++;}catch(err){errors.push(e.name+'：'+err.message);}}
+  let ok=0,errors=[];for(let i=0;i<items.length;i++){const e=items[i];try{fmMessage('正在删除 '+(i+1)+'/'+items.length+' · '+e.name+'…');await fmCall('delete',scope,{path:e.path,directory:!!e.directory,version:stats[i].version,confirm:true,allow_unlocked_delete:false,allow_compat_delete:stats[i].webdav_compat_delete===true,allow_fast_compat_delete:stats[i].webdav_fast_compat_delete===true,allow_native_delete:stats[i].webdav_native_delete_candidate===true});ok++;}catch(err){errors.push(e.name+'：'+err.message);}}
   fmMessage('正在刷新文件列表…');await fmLoad(fmState.folder);notice('删除成功 '+ok+'/'+items.length+(errors.length?'；'+errors.join('；'):''),!!errors.length);
  });fmRenderRows();
 }
