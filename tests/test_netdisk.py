@@ -81,6 +81,35 @@ class NetdiskTests(unittest.TestCase):
         self.assertEqual(result['fields'],{'access_token':'access-example','refresh_token':'refresh-example'})
         self.assertNotIn('access-example',str(nd.connections(self.console)))
 
+    def test_openlist_independent_web_cookie(self):
+        initial={'provider':'baidu','root':'/','auth_mode':'openlist','refresh_token':'initial-refresh'}
+        with patch.object(nd.requests.Session,'request',return_value=Response({'access_token':'access-example','refresh_token':'refresh-example'})):
+            ident=nd.manage(self.console,{'action':'save','config':initial})['entry']['id']
+        self.assertFalse(nd.public(ident,nd.saved(self.console,ident))['has_cookie'])
+        with self.assertRaises(nd.core.SyncError):self.call(ident,'reveal_credentials',kind='cookie',confirm=True)
+        with self.assertRaises(nd.core.SyncError):self.call(ident,'save_web_cookie',cookie='BDUSS=web-secret')
+        with self.assertRaises(nd.core.SyncError):self.call(ident,'save_web_cookie',cookie='access-example',confirm=True)
+        with patch.object(nd.requests.Session,'request') as request:
+            result=self.call(ident,'save_web_cookie',cookie='BDUSS=web-secret; STOKEN=web-value',confirm=True)
+            self.assertTrue(result['entry']['has_cookie'])
+            self.assertNotIn('web-secret',str(result));self.assertNotIn('web-secret',str(nd.connections(self.console)))
+            self.assertEqual(self.call(ident,'reveal_credentials',kind='token',confirm=True)['fields'],{'access_token':'access-example','refresh_token':'refresh-example'})
+            self.assertEqual(self.call(ident,'reveal_credentials',kind='cookie',confirm=True)['fields'],{'cookie':'BDUSS=web-secret; STOKEN=web-value'})
+            self.call(ident,'save',config={'label':'重命名'})
+            self.assertTrue(nd.public(ident,nd.saved(self.console,ident))['has_cookie'])
+            request.assert_not_called()
+        with patch.object(nd.requests.Session,'request',return_value=Response({'errno':0,'total':2048,'used':512})) as request:
+            self.call(ident,'quota');self.assertNotIn('Cookie',request.call_args.kwargs['headers'])
+        with patch.object(nd.requests.Session,'request',return_value=Response({'access_token':'new-access','refresh_token':'new-refresh'})) as request:
+            self.call(ident,'refresh_token');self.assertNotIn('web-secret',str(request.call_args))
+        self.assertTrue(nd.public(ident,nd.saved(self.console,ident))['has_cookie'])
+        self.call(ident,'save_web_cookie',clear=True,confirm=True)
+        self.assertFalse(nd.public(ident,nd.saved(self.console,ident))['has_cookie'])
+        self.assertEqual(nd.saved(self.console,ident)['credential'],'new-access')
+        self.call(ident,'save_web_cookie',cookie='BDUSS=second-secret',confirm=True)
+        with patch.object(nd.requests.Session,'request',return_value=Response({'access_token':'other-access','refresh_token':'other-refresh'})):
+            self.call(ident,'save',config={'refresh_token':'different-account-refresh'})
+        self.assertFalse(nd.public(ident,nd.saved(self.console,ident))['has_cookie'])
     def test_baidu_root_list_create_rename_move_delete(self):
         ident=self.save('baidu',root='/apps/test')
         calls=[]
@@ -324,7 +353,7 @@ class NetdiskHTTPTests(unittest.TestCase):
                     self.assertNotIn('private-token',listed.text)
                     scope={'service':'netdisk','profile_id':ident}
                     row={'path':'a.txt','name':'a.txt','id':'101','directory':False,'size':3,'modified':None}
-                    with patch.object(nd.Client,'list',return_value=[row]),patch.object(nd.Client,'mkdir') as mkdir,patch.object(nd.Client,'mutate',return_value={'submitted':True}) as mutate:
+                    with patch.object(nd.Client,'list',return_value=[row]),patch.object(nd.Client,'mkdir') as mkdir,patch.object(nd.Client,'mutate',return_value={'submitted':True}) as mutate,patch.object(nd.Client,'download',download):
                         r=session.post(storage_url,json={**scope,'action':'list','path':''})
                         self.assertEqual(r.json()['entries'],[row])
                         r=session.post(storage_url,json={**scope,'action':'mkdir','path':'folder','confirm':True})
@@ -335,9 +364,14 @@ class NetdiskHTTPTests(unittest.TestCase):
                             mutate.assert_called_with(action,'a.txt','101','next')
                         r=session.post(storage_url,json={**scope,'action':'properties','path':'a.txt','item_id':'101'})
                         self.assertEqual(r.json()['service'],'netdisk')
-                        for unsupported in ('create','upload','copy','workspace_enqueue','read','save','stat','download'):
-                            r=session.post(storage_url,json={**scope,'action':unsupported,'path':'a.txt'})
+                        for invalid in ('create','upload','copy','workspace_enqueue','save','reveal_credentials','save_web_cookie'):
+                            r=session.post(storage_url,json={**scope,'action':invalid,'path':'a.txt'})
                             self.assertEqual(r.status_code,400,r.text)
+                        r=session.post(storage_url,json={**scope,'action':'read','path':'a.txt'})
+                        self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['text'],'abc')
+                        r=session.post(storage_url,json={**scope,'action':'stat','path':'a.txt','item_id':'101'})
+                        self.assertEqual(r.status_code,200,r.text)
+                        self.assertTrue(r.json()['version'].startswith('native-workspace:'))
                         r=session.post(storage_url,json={**scope,'action':'move','path':'a.txt','item_id':'101','target':'dest/a.txt','destination':{'service':'local'},'confirm':True})
                         self.assertEqual(r.status_code,400)
                     direct=session.post(url+'/api/netdisk',json={'action':'download','id':ident,'path':'a.txt','item_id':'101'})

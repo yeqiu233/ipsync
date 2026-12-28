@@ -68,7 +68,7 @@ def public(ident,cfg):
     legacy=legacy_baidu(cfg);online=openlist_baidu(cfg)
     return {'id':ident,'provider':cfg['provider'],'label':cfg['label'],'root':cfg['root'],
             'authorization':'openlist' if online else 'cookie','has_credential':(bool(cfg.get('refresh_token')) if online else bool(cfg.get('credential'))) and not legacy,
-            'needs_reauth':legacy,'has_user_agent':bool(cfg.get('user_agent')),
+            'has_cookie':not legacy and bool(cfg.get('web_cookie') if online else cfg.get('credential')),'needs_reauth':legacy,'has_user_agent':bool(cfg.get('user_agent')),
             'has_refresh':online and bool(cfg.get('refresh_token')),
             'openlist_region':cfg.get('openlist_region','global') if online else 'global'}
 
@@ -108,9 +108,11 @@ def validate(obj,prev):
         same=openlist_baidu(prev) and prev.get('openlist_region')==region
         refresh=opaque_token(entered or (prev.get('refresh_token','') if same else ''),'Refresh Token')
         keep=same and not entered
-        return {'provider':provider,'label':label.strip(),'root':root,'auth_mode':'openlist','openlist_region':region,
+        result={'provider':provider,'label':label.strip(),'root':root,'auth_mode':'openlist','openlist_region':region,
                 'credential':prev.get('credential','') if keep else '', 'refresh_token':refresh,
                 'expires_at':prev.get('expires_at',0) if keep else 0}
+        if keep and prev.get('web_cookie'):result['web_cookie']=prev['web_cookie']
+        return result
     entered=secret(obj.get('credential',''),'网页 Cookie',32768)
     credential=entered or ('' if legacy_baidu(prev) or openlist_baidu(prev) else prev.get('credential',''))
     if not credential:fail('请先登录网盘，或手动填写网页 Cookie')
@@ -492,13 +494,28 @@ def manage(console,obj):
                 if ident is not None and ident not in all_cfg:fail('网盘连接不存在')
                 if ident is None and len(all_cfg)>=50:fail('最多50个网盘连接')
                 ident=ident or secrets.token_hex(10);prev=all_cfg.get(ident,{})
-                cfg=validate(obj.get('config'),prev)
+                cfg=validate(obj.get('config'),prev);cfg['workspace_revision']=secrets.token_hex(16)
             if openlist_baidu(cfg) and not cfg['credential']:
                 with Client(cfg) as c:cfg=c.refresh_openlist()
             with console.lock:
                 all_cfg=records(console);all_cfg[ident]=cfg;persist(console,all_cfg)
         return {'ok':True,'entry':public(ident,cfg)}
     ident=obj.get('id',obj.get('profile_id'));cfg=saved(console,ident)
+    if action=='save_web_cookie':
+        if obj.get('confirm') is not True:fail('请确认保存或清除网页 Cookie')
+        if 'clear' in obj and type(obj['clear']) is not bool:fail('清除标记无效')
+        with storage_locks.acquire(console,('netdisk',cfg)),console.lock:
+            cfg=saved(console,ident)
+            if not openlist_baidu(cfg):fail('只有百度 OpenList 连接可单独保存网页 Cookie')
+            if obj.get('clear') is True:
+                cfg.pop('web_cookie',None)
+            else:
+                value=secret(obj.get('cookie'),'网页 Cookie',32768)
+                if not re.search(r'(?:^|;\s*)(?:BDUSS(?:_BFESS)?|STOKEN(?:_BFESS)?)=[^;]+',value):
+                    fail('请输入百度网盘网页登录 Cookie，而不是开放平台 Access Token')
+                cfg['web_cookie']=value
+            all_cfg=records(console);all_cfg[ident]=cfg;persist(console,all_cfg)
+        return {'ok':True,'entry':public(ident,cfg)}
     if action=='reveal_credentials':
         if obj.get('confirm') is not True:fail('请确认查看登录凭据')
         with storage_locks.acquire(console,('netdisk',cfg)):
@@ -506,14 +523,18 @@ def manage(console,obj):
             if legacy_baidu(cfg):fail('旧版百度应用令牌需重新授权')
             # Only the selected connection's currently saved credentials.
             # Passwords are never stored; OAuth tokens are not Cookies.
+            online=openlist_baidu(cfg)
+            kind=obj.get('kind','token' if online else 'cookie')
+            if kind not in ('token','cookie'):fail('凭据类型无效')
             fields={}
-            if openlist_baidu(cfg):
+            if kind=='token' and online:
                 if cfg.get('credential'):fields['access_token']=cfg['credential']
                 if cfg.get('refresh_token'):fields['refresh_token']=cfg['refresh_token']
-            elif cfg.get('credential'):
-                fields['cookie']=cfg['credential']
-                if cfg.get('user_agent'):fields['user_agent']=cfg['user_agent']
-            if not fields:fail('此连接尚未保存登录凭据')
+            elif kind=='cookie':
+                cookie=cfg.get('web_cookie') if online else cfg.get('credential')
+                if cookie:fields['cookie']=cookie
+                if not online and cfg.get('user_agent'):fields['user_agent']=cfg['user_agent']
+            if not fields:fail('此连接尚未保存该类型登录凭据')
             return {'provider':cfg['provider'],'authorization':'openlist' if openlist_baidu(cfg) else 'cookie','fields':fields}
     if action=='remove_connection':
         if obj.get('confirm') is not True:fail('请确认移除连接')
@@ -541,4 +562,6 @@ def manage(console,obj):
                 with console.lock:
                     all_cfg=records(console)
                     if all_cfg.get(ident)==cfg:
+                        from netdisk_storage import revision
+                        c.cfg['workspace_revision']=revision(cfg)
                         all_cfg[ident]=c.cfg;persist(console,all_cfg)

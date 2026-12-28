@@ -94,8 +94,12 @@ class Bridge:
     def storage(self,s):
         # A changed connection must not silently redirect an existing edit session.
         cfg=sm.saved(self.console,s['scope'],s['scope']['service'])
-        if cfg!=s['cfg']: raise core.SyncError('存储连接配置已变化，请重新打开文件')
-        return sm.ManagedStorage(s['scope']['service'],cfg,self.console.data,max_bytes=s['cap'])
+        if s['scope']['service']=='netdisk':
+            from netdisk_storage import revision
+            changed=revision(cfg)!=revision(s['cfg'])
+        else:changed=cfg!=s['cfg']
+        if changed:raise core.SyncError('存储连接配置已变化，请重新打开文件')
+        return sm.manual_storage(self.console,s['scope']['service'],cfg,max_bytes=s['cap'])
     def start(self,obj):
         import file_workspace as ws
         kind=obj.get('kind'); p=ws.path(obj.get('path','')); ext=Path(p).suffix.lower()
@@ -105,9 +109,9 @@ class Bridge:
         if kind in ('code','text') and ext not in TEXT and Path(p).name.lower() not in ('.env','dockerfile','makefile','.gitignore','.dockerignore'): raise core.SyncError('不支持的文本格式')
         if kind not in ('office','monaco','code','text'): raise core.SyncError('未知编辑器')
         scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
-        if scope.get('service') not in ('github','webdav','server'): raise core.SyncError('存储连接无效')
+        if scope.get('service') not in ('github','webdav','server','netdisk'): raise core.SyncError('存储连接无效')
         cfg=sm.saved(self.console,scope,scope['service']);cap=float('inf')
-        with self.lock,storage_locks.acquire(self.console,(scope['service'],cfg)),sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=cap) as storage:
+        with self.lock,storage_locks.acquire(self.console,(scope['service'],cfg)),sm.manual_storage(self.console,scope['service'],cfg,max_bytes=cap) as storage:
             for k,v in list(self.sessions.items()):
                 if v['expires']<time.monotonic(): self.sessions.pop(k,None)
             if len(self.sessions)>=32:

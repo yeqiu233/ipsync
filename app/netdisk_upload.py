@@ -1,0 +1,357 @@
+"""Native content uploads for personal netdisks.
+
+No credential crosses to a provider other than its own documented endpoints.
+Destination names are checked afresh before each commit; never retry writes
+after ambiguous responses. All callers should hold the connection lock.
+Protocols: Baidu official OpenAPI and conventional web multipart upload;
+OpenList Cloud189 and Quark multipart drivers.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import mimetypes
+import re
+import secrets
+import time
+import uuid
+from email.utils import formatdate
+from urllib.parse import quote, quote_plus, unquote, urlsplit
+from xml.sax.saxutils import escape
+
+import requests
+import netdisk as nd
+
+MIB=1024*1024
+MAX_PART=64*MIB
+MAX_RESPONSE=MIB
+OSS_UA='aliyun-sdk-js/6.6.1 Chrome 98.0.4758.80 on Windows 10 64-bit'
+PCS='https://d.pcs.baidu.com/rest/2.0/pcs/superfile2'
+
+
+def _fail(message):
+    nd.fail(message)
+
+
+def _check(stop):
+    if stop():_fail('操作已取消')
+
+
+def _read(file,n):
+    data=file.read(n)
+    if not isinstance(data,bytes) or len(data)!=n:
+        _fail('上传源文件大小已变化')
+    return data
+
+
+def _hashes(file,size,part,stop):
+    file.seek(0)
+    md5=hashlib.md5();sha1=hashlib.sha1();first=hashlib.md5();blocks=[]
+    remain=size
+    while remain:
+        _check(stop)
+        data=_read(file,min(remain,part))
+        if not blocks:first.update(data[:256*1024])
+        md5.update(data);sha1.update(data)
+        blocks.append(hashlib.md5(data).hexdigest())
+        remain-=len(data)
+    if file.read(1):_fail('上传源文件大小已变化')
+    file.seek(0)
+    return md5.hexdigest(),sha1.hexdigest(),first.hexdigest(),blocks
+
+
+def _dict(obj,label='网盘响应'):
+    if not isinstance(obj,dict):_fail(label+'格式异常')
+    return obj
+
+
+def _string(obj,label,limit=4096):
+    if not isinstance(obj,str) or not obj or len(obj)>limit or any(ord(c)<32 or ord(c)==127 for c in obj):
+        _fail(label+'格式异常')
+    return obj
+
+
+def _transport(method,url,*,domains,headers=None,params=None,data=None,files=None,want_json=False,stop=lambda:False):
+    """Isolated transport: no implicit account cookies or redirect forwarding."""
+    _check(stop)
+    url=nd.check_url(url,domains)
+    if urlsplit(url).fragment:_fail('网盘上传地址无效')
+    try:
+        with requests.Session() as session:
+            # Do not obtain an ambient netrc account for provider storage URLs.
+            session.trust_env=False
+            with session.request(method,url,headers=headers or {},params=params,data=data,files=files,
+                                 timeout=(10,120),allow_redirects=False,stream=True) as response:
+                if not 200<=response.status_code<300:
+                    _fail('网盘分片请求失败 HTTP '+str(response.status_code))
+                if not want_json:return dict(response.headers)
+                raw=bytearray()
+                for chunk in response.iter_content(65536):
+                    raw.extend(chunk)
+                    if len(raw)>MAX_RESPONSE:_fail('网盘上传响应过大')
+                try:result=json.loads(raw)
+                except (ValueError,UnicodeError):_fail('网盘上传接口未返回 JSON')
+                return _dict(result)
+    except requests.RequestException as exc:
+        _fail('网盘上传连接失败：'+type(exc).__name__)
+
+
+def _fresh_target(client,path,expected):
+    client.cache.clear()
+    actual=client.check_target(path)
+    if actual!=expected:_fail('上传目标目录已改变，请刷新并重试')
+
+
+def _baidu(client,path,file,size,target,stop,progress):
+    if not size:_fail('百度网盘不支持上传空文件，请填写内容后再保存')
+    parent,name,remote=target
+    part=4*MIB
+    if size>2048*part and client.online:
+        info=client.request('GET','https://pan.baidu.com/rest/2.0/xpan/nas',params={'method':'uinfo'})
+        vip=nd.number(info.get('vip_type'),0)
+        part={1:16*MIB,2:32*MIB}.get(vip,part)
+    if size>2048*part:_fail('当前百度上传方式最多支持 2048 个分片，请拆分大文件')
+    md5,_,first,blocks=_hashes(file,size,part,stop)
+    form={'path':client.absolute(path),'size':size,'isdir':0,'rtype':0,
+          'block_list':json.dumps(blocks,separators=(',',':'))}
+    if not client.online:form['target_path']=remote.rstrip('/')+'/'
+    _check(stop)
+    _fresh_target(client,path,target)
+    preform={**form,'autoinit':1}
+    if client.online:preform.update({'content-md5':md5,'slice-md5':first})
+    pre=client.baidu('POST','precreate',data=preform)
+    kind=nd.number(pre.get('return_type'))
+    if kind==2:
+        # Provider-side data deduplication only, after hashing actual bytes.
+        progress(size)
+        return
+    if kind!=1:_fail('百度网盘预上传未准备完成')
+    upload_id=_string(pre.get('uploadid'),'百度上传标识')
+    needed=pre.get('block_list')
+    if not isinstance(needed,list):_fail('百度网盘未返回待上传分片')
+    indexes=[]
+    for x in needed:
+        i=nd.number(x)
+        if type(x) not in (str,int) or isinstance(x,bool) or i is None or i<0 or i>=len(blocks) or i in indexes:
+            _fail('百度网盘返回异常的分片编号')
+        indexes.append(i)
+    sent=size-sum(min(part,size-i*part) for i in indexes)
+    progress(sent)
+    for i in indexes:
+        _check(stop)
+        file.seek(i*part)
+        payload=_read(file,min(part,size-i*part))
+        if hashlib.md5(payload).hexdigest()!=blocks[i]:_fail('上传源文件内容已变化')
+        params={'method':'upload','type':'tmpfile','path':form['path'],'uploadid':upload_id,'partseq':i}
+        headers={}
+        if client.online:
+            params['access_token']=client.cfg['credential']
+        else:
+            params.update(app_id=250528)
+            headers={'Cookie':client.cfg['credential'],'Referer':'https://pan.baidu.com/','Origin':'https://pan.baidu.com',
+                     'User-Agent':client.cfg.get('user_agent') or 'Mozilla/5.0'}
+        result=_transport('POST',PCS,domains=('d.pcs.baidu.com',),headers=headers,params=params,
+                          files={'file':(name,payload,'application/octet-stream')},want_json=True,stop=stop)
+        if nd.number(result.get('errno'),0)!=0 or nd.number(result.get('error_code'),0)!=0 or result.get('md5')!=blocks[i]:
+            _fail('百度网盘分片上传校验失败')
+        sent+=len(payload);progress(sent)
+    _check(stop)
+    _fresh_target(client,path,target)
+    client.baidu('POST','create',data={**form,'uploadid':upload_id})
+
+
+def _tianyi_portal(client,url,stop):
+    headers={'Cookie':client.cfg['credential'],'Referer':'https://cloud.189.cn/',
+             'Accept':'application/json;charset=UTF-8','User-Agent':client.cfg.get('user_agent') or 'Mozilla/5.0'}
+    result=_transport('GET',url,domains=('cloud.189.cn',),headers=headers,params={'noCache':str(time.time_ns())},want_json=True,stop=stop)
+    if nd.number(result.get('res_code'),0)!=0 or result.get('errorCode') not in (None,'',0,'0'):
+        _fail('天翼网盘上传授权无效，请更新登录态')
+    return result
+
+
+def _tianyi_sign(uri,form,session_key,pub_key,pk_id):
+    # Standard AES/PKCS#7 and RSA PKCS#1 v1.5, as used by the provider's
+    # upload API. No password is involved; use the authorized sessionKey.
+    try:
+        from cryptography.hazmat.primitives import padding,serialization
+        from cryptography.hazmat.primitives.asymmetric import padding as rsa_padding,rsa
+        from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
+    except ImportError:_fail('缺少 cryptography 依赖，无法使用天翼网盘分片上传')
+    secret=secrets.token_hex(12)
+    query='&'.join(str(k)+'='+str(v) for k,v in form.items()).encode('utf-8')
+    pad=padding.PKCS7(128).padder()
+    padded=pad.update(query)+pad.finalize()
+    aes=Cipher(algorithms.AES(secret[:16].encode()),modes.ECB()).encryptor()
+    params=(aes.update(padded)+aes.finalize()).hex()
+    now=str(time.time_ns()//1_000_000)
+    signature=hmac.new(secret.encode(),f'SessionKey={session_key}&Operate=GET&RequestURI={uri}&Date={now}&params={params}'.encode(),hashlib.sha1).hexdigest()
+    try:
+        key=serialization.load_der_public_key(base64.b64decode(pub_key,validate=True))
+        if not isinstance(key,rsa.RSAPublicKey) or key.key_size<1024 or key.key_size>8192:raise ValueError()
+        encrypted=base64.b64encode(key.encrypt(secret.encode(),rsa_padding.PKCS1v15())).decode()
+    except (TypeError,ValueError):_fail('天翼网盘上传公钥无效')
+    headers={'Accept':'application/json;charset=UTF-8','SessionKey':session_key,'Signature':signature,
+             'X-Request-Date':now,'X-Request-ID':str(uuid.uuid4()),'EncryptionText':encrypted,'PkId':pk_id}
+    return params,headers
+
+
+def _tianyi_upload_headers(raw):
+    if not isinstance(raw,str) or len(raw)>16384:_fail('天翼网盘上传签名响应无效')
+    decoded=unquote(raw)
+    out={};seen=set()
+    for item in decoded.split('&'):
+        k,sep,v=item.partition('=')
+        low=k.lower()
+        if not sep or low in seen or not re.fullmatch(r'[A-Za-z0-9-]{1,128}',k) or any(ord(c)<32 or ord(c)==127 for c in v):
+            _fail('天翼网盘上传请求头无效')
+        # Provider-scoped signed headers only, not cookies, Host, routing or
+        # proxy settings. Do not trust a response to change the HTTP framing.
+        if low not in ('authorization','content-md5','content-type','date','cache-control') and not low.startswith(('x-cloud189-','x-amz-','x-oss-','x-ctyun-')):
+            _fail('天翼网盘返回了不支持的上传请求头')
+        out[k]=v;seen.add(low)
+    if not out:_fail('天翼网盘上传请求头缺失')
+    return out
+
+
+def _tianyi(client,path,file,size,target,stop,progress):
+    parent,name,remote=target
+    part=10*MIB
+    if size>part*10000:_fail('天翼网盘文件分片数量过大')
+    md5,_,_,blocks=_hashes(file,size,part,stop)
+    slice_md5=hashlib.md5('\n'.join(x.upper() for x in blocks).encode()).hexdigest() if size>part else md5
+    session_key=_string(_tianyi_portal(client,'https://cloud.189.cn/v2/getUserBriefInfo.action',stop).get('sessionKey'),'天翼上传会话')
+    key=_tianyi_portal(client,'https://cloud.189.cn/api/security/generateRsaKey.action',stop)
+    pub_key=_string(key.get('pubKey'),'天翼上传公钥',16384)
+    pk_id=_string(key.get('pkId'),'天翼上传公钥标识')
+    def api(action,form):
+        _check(stop)
+        uri='/person/'+action
+        params,headers=_tianyi_sign(uri,form,session_key,pub_key,pk_id)
+        result=_transport('GET','https://upload.cloud.189.cn'+uri,domains=('upload.cloud.189.cn',),headers=headers,
+                          params={'params':params},want_json=True,stop=stop)
+        if result.get('code')!='SUCCESS':_fail('天翼网盘上传接口失败（'+nd.code_text(result.get('code','unknown'))+'）')
+        return result
+    _fresh_target(client,path,target)
+    pre=_dict(api('initMultiUpload',{'parentFolderId':remote,'fileName':quote_plus(name),'fileSize':size,'sliceSize':part,
+                                    'fileMd5':md5,'sliceMd5':slice_md5}).get('data'),'天翼预上传')
+    upload_id=_string(pre.get('uploadFileId'),'天翼上传标识')
+    exists=nd.number(pre.get('fileDataExists'),0)
+    if exists!=1:
+        for i,digest in enumerate(blocks,1):
+            _check(stop)
+            payload=_read(file,min(part,size-(i-1)*part))
+            if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
+            part_info=str(i)+'-'+base64.b64encode(bytes.fromhex(digest)).decode()
+            response=api('getMultiUploadUrls',{'partInfo':part_info,'uploadFileId':upload_id})
+            upload=_dict(_dict(response.get('uploadUrls'),'天翼分片地址').get('partNumber_'+str(i)),'天翼分片')
+            url=_string(upload.get('requestURL'),'天翼分片地址',16384)
+            headers=_tianyi_upload_headers(upload.get('requestHeader'))
+            _transport('PUT',url,domains=('189.cn','ctyun.cn','ctyuncdn.cn'),headers=headers,data=payload,stop=stop)
+            progress(min(i*part,size))
+    _check(stop)
+    _fresh_target(client,path,target)
+    api('commitMultiUploadFile',{'uploadFileId':upload_id,'fileMd5':md5,'sliceMd5':slice_md5,'lazyCheck':1,'opertype':3})
+    progress(size)
+
+
+def _quark_oss(pre):
+    bucket=_string(pre.get('bucket'),'夸克上传存储桶')
+    key=_string(pre.get('obj_key'),'夸克上传对象')
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]',bucket) or not re.fullmatch(r'[A-Za-z0-9._/-]{1,1024}',key) or any(x in ('','.','..') for x in key.split('/')):
+        _fail('夸克上传对象地址异常')
+    raw=_string(pre.get('upload_url'),'夸克上传地址')
+    try:
+        u=urlsplit(raw)
+        if u.scheme not in ('http','https') or u.username or u.password or u.port not in (None,80,443) or u.path not in ('','/') or u.query or u.fragment or not u.hostname:
+            raise ValueError()
+        host=u.hostname
+    except ValueError:_fail('夸克上传地址异常')
+    if host!='aliyuncs.com' and not host.endswith('.aliyuncs.com'):_fail('夸克上传地址不受信任')
+    return 'https://'+bucket+'.'+host+'/'+quote(key,safe='/'),'/'+bucket+'/'+key
+
+
+def _quark(client,path,file,size,target,stop,progress):
+    parent,name,remote=target
+    # Bound the number of hash-loop reads independently of provider chunks.
+    if size>MAX_PART*10000:_fail('夸克网盘文件分片数量过大')
+    md5,sha1,_,_=_hashes(file,size,4*MIB,stop)
+    mime=mimetypes.guess_type(name)[0] or 'application/octet-stream'
+    now=time.time_ns()//1_000_000
+    _check(stop)
+    _fresh_target(client,path,target)
+    reply=client.quark('POST','file/upload/pre',json_data={'ccp_hash_update':True,'dir_name':'','file_name':name,
+        'format_type':mime,'l_created_at':now,'l_updated_at':now,'pdir_fid':remote,'size':size,'same_path_reuse':False})
+    pre=_dict(reply.get('data'),'夸克预上传')
+    task_id=_string(pre.get('task_id'),'夸克任务标识')
+    _check(stop)
+    result=_dict(client.quark('POST','file/update/hash',json_data={'md5':md5,'sha1':sha1,'task_id':task_id}).get('data'),'夸克文件哈希')
+    if result.get('finish') is True:
+        progress(size);return
+    if not size:_fail('夸克网盘本次上传不支持空文件')
+    part=nd.number(_dict(reply.get('metadata'),'夸克上传参数').get('part_size'))
+    if part is None or part<1 or part>MAX_PART or (size+part-1)//part>10000:_fail('夸克网盘返回无效分片大小')
+    # Recalculate each bounded provider chunk, and compare before sending.
+    md5_check,sha1_check,_,blocks=_hashes(file,size,part,stop)
+    if md5_check!=md5 or sha1_check!=sha1:_fail('上传源文件内容已变化')
+    base,canonical=_quark_oss(pre)
+    upload_id=_string(pre.get('upload_id'),'夸克上传标识')
+    if not re.fullmatch(r'[A-Za-z0-9._~+/=-]+',upload_id):_fail('夸克上传标识无效')
+    auth_info=_string(pre.get('auth_info'),'夸克上传认证')
+    def auth(meta):
+        _check(stop)
+        result=_dict(client.quark('POST','file/upload/auth',json_data={'auth_info':auth_info,'auth_meta':meta,'task_id':task_id}).get('data'),'夸克签名')
+        return _string(result.get('auth_key'),'夸克上传签名')
+    etags=[]
+    for i,digest in enumerate(blocks,1):
+        _check(stop)
+        payload=_read(file,min(part,size-(i-1)*part))
+        if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
+        date=formatdate(usegmt=True)
+        meta=f'PUT\n\n{mime}\n{date}\nx-oss-date:{date}\nx-oss-user-agent:{OSS_UA}\n{canonical}?partNumber={i}&uploadId={upload_id}'
+        headers={'Authorization':auth(meta),'Content-Type':mime,'Referer':'https://pan.quark.cn/',
+                 'x-oss-date':date,'x-oss-user-agent':OSS_UA}
+        result=_transport('PUT',base,domains=('aliyuncs.com',),headers=headers,params={'partNumber':i,'uploadId':upload_id},data=payload,stop=stop)
+        etag=next((v for k,v in result.items() if k.lower()=='etag'),None)
+        if not isinstance(etag,str) or not re.fullmatch(r'(?:[A-Fa-f0-9]{32}|"[A-Fa-f0-9]{32}")',etag):_fail('夸克网盘分片返回校验标识异常')
+        etags.append(etag);progress(min(i*part,size))
+    _check(stop)
+    _fresh_target(client,path,target)
+    body=('<?xml version="1.0" encoding="UTF-8"?>\n<CompleteMultipartUpload>\n'+
+          ''.join(f'<Part>\n<PartNumber>{i}</PartNumber>\n<ETag>{escape(etag)}</ETag>\n</Part>\n' for i,etag in enumerate(etags,1))+'</CompleteMultipartUpload>').encode()
+    content_md5=base64.b64encode(hashlib.md5(body).digest()).decode()
+    callback=_dict(pre.get('callback'),'夸克上传回调')
+    # OSS, rather than this server, invokes the callback. Restrict it to the
+    # fields returned by Quark, never use it as a local HTTP destination.
+    callback={'callbackUrl':_string(callback.get('callbackUrl'),'夸克上传回调地址',8192),
+              'callbackBody':_string(callback.get('callbackBody'),'夸克上传回调内容',8192)}
+    cb=base64.b64encode(json.dumps(callback,separators=(',',':'),ensure_ascii=False).encode()).decode()
+    date=formatdate(usegmt=True)
+    meta=f'POST\n{content_md5}\napplication/xml\n{date}\nx-oss-callback:{cb}\nx-oss-date:{date}\nx-oss-user-agent:{OSS_UA}\n{canonical}?uploadId={upload_id}'
+    headers={'Authorization':auth(meta),'Content-MD5':content_md5,'Content-Type':'application/xml','Referer':'https://pan.quark.cn/',
+             'x-oss-callback':cb,'x-oss-date':date,'x-oss-user-agent':OSS_UA}
+    _transport('POST',base,domains=('aliyuncs.com',),headers=headers,params={'uploadId':upload_id},data=body,stop=stop)
+    _check(stop)
+    client.quark('POST','file/upload/finish',json_data={'obj_key':pre['obj_key'],'task_id':task_id})
+
+
+def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
+    """Upload a seekable binary stream of known size, progress in cumulative bytes.
+
+    The caller must validate visible destination after commit (and before a
+    copy/move source deletion). Underlying APIs can be eventually consistent.
+    """
+    if type(size) is not int or size<0:_fail('上传文件大小无效')
+    _check(stop)
+    try:
+        file.seek(0,2)
+        if file.tell()!=size:_fail('上传源文件大小不匹配')
+        file.seek(0)
+    except (AttributeError,TypeError,OSError):_fail('上传源必须是可定位文件')
+    client.cache.clear()
+    target=client.check_target(path)
+    action={'baidu':_baidu,'tianyi':_tianyi,'quark':_quark}.get(client.provider)
+    if not action:_fail('当前网盘不支持上传')
+    try:action(client,path,file,size,target,stop,progress)
+    finally:client.cache.clear()
+    progress(size)
+    return {'submitted':True}

@@ -1,0 +1,189 @@
+"""Protocol fixture tests: no real accounts, remote files, or network writes."""
+import base64
+import hashlib
+import hmac
+import io
+import json
+import unittest
+from unittest.mock import Mock,patch
+from urllib.parse import parse_qs,quote
+
+import netdisk as nd
+import netdisk_upload as upload
+
+
+class FixtureClient:
+    def __init__(self,provider,online=False):
+        self.provider=provider
+        self.online=online
+        self.cfg={'credential':'secret-access-token' if online else 'cookie=secret','root':'/root','user_agent':'fixture'}
+        self.cache={'old':1}
+        self.check_target=Mock(return_value=('folder','example.txt','/root/folder' if provider=='baidu' else 'folder-ID'))
+        self.baidu=Mock()
+        self.quark=Mock()
+    def absolute(self,path):return '/root/'+path
+
+
+class UploadTests(unittest.TestCase):
+    path='folder/example.txt'
+    data=b'abcd'
+
+    def test_baidu_modes_multipart_and_fail_closed(self):
+        for online in (False,True):
+            with self.subTest(online=online):
+                client=FixtureClient('baidu',online)
+                client.baidu.side_effect=[{'return_type':1,'uploadid':'session-123','block_list':[0]},{}]
+                events=[]
+                with patch.object(upload,'_transport',return_value={'md5':hashlib.md5(self.data).hexdigest()}) as tx:
+                    out=upload.upload(client,self.path,io.BytesIO(self.data),len(self.data),progress=events.append)
+                self.assertEqual(out,{'submitted':True})
+                self.assertEqual(events[-1],len(self.data))
+                self.assertEqual(client.cache,{})
+                self.assertEqual(client.baidu.call_count,2)
+                pre=client.baidu.call_args_list[0]
+                commit=client.baidu.call_args_list[-1]
+                self.assertEqual(pre.args,('POST','precreate'))
+                self.assertEqual(commit.args,('POST','create'))
+                for call in (pre,commit):
+                    form=call.kwargs['data']
+                    self.assertEqual(form['rtype'],0)
+                    self.assertEqual(form['path'],'/root/folder/example.txt')
+                    self.assertEqual(json.loads(form['block_list']),[hashlib.md5(self.data).hexdigest()])
+                self.assertEqual(pre.kwargs['data']['autoinit'],1)
+                self.assertEqual(commit.kwargs['data']['uploadid'],'session-123')
+                self.assertEqual(tx.call_args.args,('POST',upload.PCS))
+                self.assertEqual(tx.call_args.kwargs['files']['file'],('example.txt',self.data,'application/octet-stream'))
+                self.assertEqual(tx.call_args.kwargs['params']['partseq'],0)
+                if online:
+                    self.assertEqual(tx.call_args.kwargs['params']['access_token'],'secret-access-token')
+                    self.assertNotIn('Cookie',tx.call_args.kwargs['headers'])
+                    self.assertEqual(pre.kwargs['data']['content-md5'],hashlib.md5(self.data).hexdigest())
+                else:
+                    self.assertEqual(tx.call_args.kwargs['headers']['Cookie'],'cookie=secret')
+                    self.assertNotIn('access_token',tx.call_args.kwargs['params'])
+                    self.assertEqual(pre.kwargs['data']['target_path'],'/root/folder/')
+                self.assertGreaterEqual(client.check_target.call_count,3)
+        client=FixtureClient('baidu',True)
+        client.baidu.return_value={'return_type':1,'uploadid':'session-123','block_list':[0]}
+        with patch.object(upload,'_transport',return_value={'md5':'incorrect'}):
+            with self.assertRaisesRegex(nd.core.SyncError,'分片上传校验失败'):
+                upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+        self.assertEqual(client.baidu.call_count,1)
+
+    def test_baidu_empty_rapid_cancel_duplicate_and_size_mismatch(self):
+        client=FixtureClient('baidu',True)
+        with self.assertRaisesRegex(nd.core.SyncError,'空文件'):
+            upload.upload(client,self.path,io.BytesIO(),0)
+        with self.assertRaisesRegex(nd.core.SyncError,'大小不匹配'):
+            upload.upload(client,self.path,io.BytesIO(self.data),5)
+        with self.assertRaisesRegex(nd.core.SyncError,'取消'):
+            upload.upload(client,self.path,io.BytesIO(self.data),4,stop=lambda:True)
+        self.assertEqual(client.baidu.call_count,0)
+        client.check_target.side_effect=nd.core.SyncError('目标已存在，不允许覆盖')
+        with self.assertRaisesRegex(nd.core.SyncError,'不允许覆盖'):
+            upload.upload(client,self.path,io.BytesIO(self.data),4)
+        self.assertEqual(client.baidu.call_count,0)
+        client.check_target.side_effect=None
+        client.baidu.return_value={'return_type':2}
+        with patch.object(upload,'_transport') as tx:
+            self.assertEqual(upload.upload(client,self.path,io.BytesIO(self.data),4),{'submitted':True})
+            tx.assert_not_called()
+
+    def test_tianyi_signatures_actual_multipart_data(self):
+        from cryptography.hazmat.primitives import serialization,padding
+        from cryptography.hazmat.primitives.asymmetric import rsa,padding as rsa_padding
+        from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        public=base64.b64encode(key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)).decode()
+        client=FixtureClient('tianyi')
+        client.check_target.return_value=('folder','你好.txt','folder-ID')
+        calls=[]
+        def transport(method,url,**kw):
+            calls.append((method,url,kw))
+            if url.endswith('getUserBriefInfo.action'):
+                self.assertEqual(kw['headers']['Cookie'],'cookie=secret')
+                return {'sessionKey':'session-secret'}
+            if url.endswith('generateRsaKey.action'):
+                return {'pubKey':public,'pkId':'pk-ID'}
+            if method=='PUT':
+                self.assertEqual(url,'https://hb.upload.cloud.189.cn/obj')
+                self.assertEqual(kw['headers'],{'Content-MD5':'abcd==','Date':'Mon, 01 Jan 2024 00:00:00 GMT'})
+                self.assertEqual(kw['data'],self.data)
+                return {}
+            headers=kw['headers'];params=kw['params']['params']
+            self.assertNotIn('Cookie',headers)
+            self.assertEqual(headers['SessionKey'],'session-secret')
+            self.assertEqual(headers['PkId'],'pk-ID')
+            secret=key.decrypt(base64.b64decode(headers['EncryptionText']),rsa_padding.PKCS1v15())
+            decrypt=Cipher(algorithms.AES(secret[:16]),modes.ECB()).decryptor()
+            padded=decrypt.update(bytes.fromhex(params))+decrypt.finalize()
+            unpad=padding.PKCS7(128).unpadder()
+            query=unpad.update(padded)+unpad.finalize()
+            raw={k:v for k,v in (item.split('=',1) for item in query.decode().split('&'))}
+            uri='/person/'+url.rsplit('/',1)[-1]
+            expect=hmac.new(secret,f'SessionKey=session-secret&Operate=GET&RequestURI={uri}&Date={headers["X-Request-Date"]}&params={params}'.encode(),hashlib.sha1).hexdigest()
+            self.assertEqual(headers['Signature'],expect)
+            digest=hashlib.md5(self.data).hexdigest()
+            if uri.endswith('initMultiUpload'):
+                self.assertEqual(raw,{'parentFolderId':'folder-ID','fileName':quote('你好.txt'),'fileSize':'4','sliceSize':str(10*upload.MIB),'fileMd5':digest,'sliceMd5':digest})
+                return {'code':'SUCCESS','data':{'uploadFileId':'upload-ID','fileDataExists':0}}
+            if uri.endswith('getMultiUploadUrls'):
+                self.assertEqual(raw,{'partInfo':'1-'+base64.b64encode(bytes.fromhex(digest)).decode(),'uploadFileId':'upload-ID'})
+                return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://hb.upload.cloud.189.cn/obj','requestHeader':quote('Content-MD5=abcd==&Date=Mon, 01 Jan 2024 00:00:00 GMT')}}}
+            self.assertEqual(raw,{'uploadFileId':'upload-ID','fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1','opertype':'3'})
+            self.assertTrue(uri.endswith('commitMultiUploadFile'))
+            return {'code':'SUCCESS'}
+        with patch.object(upload,'_transport',side_effect=transport):
+            self.assertEqual(upload.upload(client,'folder/你好.txt',io.BytesIO(self.data),4),{'submitted':True})
+        self.assertEqual(len(calls),6)
+        self.assertEqual([x[0] for x in calls],['GET','GET','GET','GET','PUT','GET'])
+        for bad in ('Cookie=private','Host=evil.example','X-Cloud189-Date=valid%0d%0aevil'):
+            with self.assertRaises(nd.core.SyncError):upload._tianyi_upload_headers(bad)
+
+    def test_quark_signatures_two_parts_and_finish(self):
+        client=FixtureClient('quark')
+        pre={'task_id':'task','obj_key':'folder/key','upload_url':'http://oss-cn-test.aliyuncs.com',
+             'bucket':'my-bucket','upload_id':'upload123','auth_info':'auth',
+             'callback':{'callbackUrl':'https://drive.quark.cn/callback','callbackBody':'fixture'}}
+        client.quark.side_effect=[{'data':pre,'metadata':{'part_size':2}}, {'data':{'finish':False}},
+                                  {'data':{'auth_key':'auth1'}},{'data':{'auth_key':'auth2'}},{'data':{'auth_key':'auth3'}},{}]
+        etags=[hashlib.md5(self.data[:2]).hexdigest(),hashlib.md5(self.data[2:]).hexdigest()]
+        with patch.object(upload,'_transport',side_effect=[{'ETag':'"'+etags[0]+'"'},{'ETag':'"'+etags[1]+'"'},{}]) as tx:
+            self.assertEqual(upload.upload(client,self.path,io.BytesIO(self.data),4),{'submitted':True})
+        steps=[x.args[1] for x in client.quark.call_args_list]
+        self.assertEqual(steps,['file/upload/pre','file/update/hash','file/upload/auth','file/upload/auth','file/upload/auth','file/upload/finish'])
+        self.assertFalse(client.quark.call_args_list[0].kwargs['json_data']['same_path_reuse'])
+        self.assertEqual(client.quark.call_args_list[1].kwargs['json_data'],{'md5':hashlib.md5(self.data).hexdigest(),'sha1':hashlib.sha1(self.data).hexdigest(),'task_id':'task'})
+        for i,call in enumerate(tx.call_args_list[:2],1):
+            self.assertEqual(call.args,('PUT','https://my-bucket.oss-cn-test.aliyuncs.com/folder/key'))
+            self.assertEqual(call.kwargs['data'],self.data[(i-1)*2:i*2])
+            self.assertEqual(call.kwargs['params'],{'partNumber':i,'uploadId':'upload123'})
+            self.assertNotIn('Cookie',call.kwargs['headers'])
+            meta=client.quark.call_args_list[i+1].kwargs['json_data']['auth_meta']
+            self.assertTrue(meta.endswith(f'/my-bucket/folder/key?partNumber={i}&uploadId=upload123'))
+        commit=tx.call_args_list[-1]
+        self.assertEqual(commit.args[0],'POST')
+        body=commit.kwargs['data']
+        for etag in etags:self.assertIn(etag.encode(),body)
+        self.assertEqual(commit.kwargs['headers']['Content-MD5'],base64.b64encode(hashlib.md5(body).digest()).decode())
+        cb=json.loads(base64.b64decode(commit.kwargs['headers']['x-oss-callback']))
+        self.assertEqual(cb,pre['callback'])
+        self.assertEqual(client.quark.call_args_list[-1].kwargs['json_data'],{'obj_key':'folder/key','task_id':'task'})
+        for bad in ('http://127.0.0.1','https://evil.example','https://aliyuncs.com.evil.example','https://foo.aliyuncs.com:1234','https://foo.aliyuncs.com/x'):
+            with self.assertRaises(nd.core.SyncError):upload._quark_oss({**pre,'upload_url':bad})
+
+    def test_transport_no_redirect_or_untrusted_host(self):
+        session=Mock();response=Mock(status_code=302)
+        response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+        session.__enter__=Mock(return_value=session);session.__exit__=Mock(return_value=False)
+        session.request.return_value=response
+        with patch.object(upload.requests,'Session',return_value=session):
+            with self.assertRaisesRegex(nd.core.SyncError,'HTTP 302'):
+                upload._transport('PUT','https://trusted.aliyuncs.com/key',domains=('aliyuncs.com',),data=b'file')
+            self.assertFalse(session.request.call_args.kwargs['allow_redirects'])
+            self.assertFalse(session.trust_env)
+            with self.assertRaises(nd.core.SyncError):
+                upload._transport('PUT','https://evil.example/key',domains=('aliyuncs.com',),data=b'file')
+            self.assertEqual(session.request.call_count,1)
+
+if __name__=='__main__':unittest.main()
