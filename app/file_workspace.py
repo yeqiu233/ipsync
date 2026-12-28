@@ -203,6 +203,19 @@ def verify_namespace(storage,p):
             if found is None:break # Remaining descendants cannot exist.
             if i<len(parts)-1 and found!='dir':fail('目标父路径不是普通目录：'+q)
         return
+    if storage.kind=='netdisk':
+        storage.client.cache.clear();parent=''
+        for part in parts:
+            q=(parent+'/' if parent else '')+part;key=safety.portable_key(q);found=None
+            for e in storage.client.list(parent):
+                if e['path']==q:found=e;continue
+                try:other=safety.portable_key(e['path'])
+                except core.SyncError:continue
+                if other==key:fail('目标存在跨平台同名冲突：'+e['path'])
+            if found is None:break
+            if q!=p and not found['directory']:fail('目标父路径不是目录：'+q)
+            parent=q
+        return
     for i in range(1,len(parts)+1):
         q='/'.join(parts[:i]);parent=q.rpartition('/')[0]
         if parent and not stream.entry(storage,parent):continue
@@ -222,7 +235,8 @@ def read_progress(storage,p,write,report,stop,stage):
     def add(chunk):
         nonlocal done
         write(chunk);done+=len(chunk);report(stage,done,total)
-    stream.stream(storage,p,add,stop)
+    if storage.kind=='netdisk':storage.stream_read(p,add,expected=e,stop=stop)
+    else:stream.stream(storage,p,add,stop)
     report(stage,done,done)
 
 def file_hashes(storage,p,report,stop):
@@ -313,35 +327,47 @@ def extract_remote(storage,body,record,target,selection,root,report,stop,guard,o
     import unified_stream as stream
     import sync_safety
     kind='zip' if record['path'].lower().endswith('.zip') else 'tar'
-    # Unlike native staging, remote directory publication is not atomic.
-    backup.verify_archive(body,kind,stop,report,tar_mode='r:')
+    netdisk=storage.kind=='netdisk'
+    # Netdisk restores publish a staged directory only after all selected
+    # member streams have been read and verified (ZIP CRC and sized TAR).
+    # Partial extraction must still validate the unselected archive members.
+    if not netdisk or selection:backup.verify_archive(body,kind,stop,report,tar_mode='r:')
     with restore.opened_manifest(body,record,stop) as (kind,archive,all_rows):
         if any(row['type'] not in ('file','dir') for row in all_rows.values()):fail('当前存储不支持恢复链接或特殊文件')
         if len(all_rows)>sm.ARCHIVE_ITEMS:fail('解压超过2000项')
-        rows=restore.select_rows(all_rows,selection)
-        dirs={n for n,row in rows.items() if row['type']=='dir'}
-        files={n for n,row in rows.items() if row['type']=='file'}
+        members=restore.select_rows(all_rows,selection)
+        dirs={n for n,row in members.items() if row['type']=='dir'}
+        files={n for n,row in members.items() if row['type']=='file'}
         sync_safety.validate_names([(files,dirs)])
-        for n in rows:
+        for n in members:
             path(target+'/'+n)
-            if storage.kind=='github' and rows[n]['size']>backup.GITHUB_LIMIT:fail('GitHub 单文件最多100 MiB')
+            if storage.kind=='github' and members[n]['size']>backup.GITHUB_LIMIT:fail('GitHub 单文件最多100 MiB')
         guard(target)
         if stream.entry(storage,target):fail('目标已存在，禁止覆盖')
-        on_write();on_members(0,len(files))
+        publish_target=target
+        if netdisk:
+            # Stage under a unique ordinary sibling. On cancellation/error it
+            # can be inspected from the provider itself, never overwrite a
+            # user's existing path and never delete an uncertain result.
+            target=u.join(target.rpartition('/')[0],'IPSync-解压暂存-'+secrets.token_hex(12))
+            guard(target)
+            if stream.entry(storage,target):fail('解压暂存目录已存在')
+        on_write();on_members(0,len(files));verified={};stage_id=None
         try:
             if storage.kind!='github':
                 for n in ['',*sorted(dirs,key=lambda x:(x.count('/'),x))]:
                     q=target+'/'+n if n else target
                     report('创建解压目录',0,None);guard(q)
                     sm.operate(storage,{'action':'mkdir','path':q,'confirm':True})
+                    if netdisk and not n:stage_id=(storage.entry(q,fresh=False) or {}).get('id')
             else:
                 for n in ['',*sorted(dirs)]:
                     prefix=n+'/' if n else ''
-                    if not any(q.startswith(prefix) and q!=n for q in rows):
+                    if not any(q.startswith(prefix) and q!=n for q in members):
                         q=target+'/'+prefix+'.gitkeep'
                         report('创建空目录标记',0,None);guard(q);sm.create(storage,q,b'')
-            total=sum(rows[n]['size'] for n in files);done=0;completed=0
-            for n,row in rows.items():
+            total=sum(members[n]['size'] for n in files);done=0;completed=0
+            for n,row in members.items():
                 if n not in files:continue
                 q=target+'/'+n;guard(q)
                 if stream.entry(storage,q):fail('解压目标已存在：'+q)
@@ -355,12 +381,28 @@ def extract_remote(storage,body,record,target,selection,root,report,stop,guard,o
                             if not chunk:break
                             size+=len(chunk);checked.write(chunk);h.update(chunk);report('解压归档成员 · '+n,done+size,total)
                     if size!=row['size']:fail('归档成员长度不匹配')
-                    if stream.entry(storage,q):fail('解压目标已出现：'+q)
+                    if not netdisk and stream.entry(storage,q):fail('解压目标已出现：'+q)
                     def member_progress(stage,nbytes=0,maximum=None,*args):report(stage+' · '+n,nbytes,maximum,*args)
-                    backup.upload(storage,q,temp,h.hexdigest(),'timestamp',member_progress,guard=lambda:guard(q),stop=stop)
+                    outcome=backup.upload(storage,q,temp,h.hexdigest(),'timestamp',member_progress,guard=lambda:guard(q),stop=stop)
+                    if netdisk:
+                        if outcome!='uploaded':fail('网盘暂存目录出现未知文件，停止发布')
+                        row=storage.entry(q,fresh=False)
+                        if not row or row['directory'] or row['size']!=size:fail('网盘暂存文件未确认')
+                        verified[n]={k:row.get(k) for k in ('id','size','modified')}
                 done+=size;completed+=1;on_members(completed,len(files));report('已解压并校验 · '+n,done,total)
+            if netdisk:
+                # Verification of every uploaded member happened in upload().
+                # Recheck structure before publishing the whole completed tree.
+                snapshot=rows(storage,target,True,stop)
+                actual={e['path'][len(target):].lstrip('/'):e for e in snapshot if e['path']!=target}
+                stage_row=next((e for e in snapshot if e['path']==target),None)
+                if not stage_id or not stage_row or stage_row['id']!=stage_id or set(actual)!=files|dirs or any(actual[n]['directory']!=(n in dirs) or n in files and any(actual[n].get(k)!=v for k,v in verified[n].items()) for n in actual):fail('暂存目录结构或已校验文件发生变化')
+                guard(publish_target)
+                if stream.entry(storage,publish_target):fail('解压目标已出现，禁止覆盖')
+                report('发布已校验的解压目录',total,total)
+                storage.rename_entry(target,publish_target,True,expected={'id':stage_id,'directory':True})
         except Exception as exc:
-            fail(core.safe_error(exc)+'；原压缩包保留，目标可能有部分文件：'+target)
+            fail(core.safe_error(exc)+'；原压缩包保留，'+('已完成部分留在暂存目录：' if netdisk else '目标可能有部分文件：')+target)
 
 def transfer_version(storage,p,directory,item_id=None):
     import unified_stream as stream
@@ -654,6 +696,12 @@ class Workspace:
                                 if len(running)>=4:break
                                 job=json.loads(raw);endpoints={fingerprint(job['scope'])}
                                 if job.get('source'):endpoints.add(fingerprint(job['source']))
+                                # Aliased accounts of one netdisk provider share the
+                                # physical lock; don't occupy a worker waiting for it.
+                                for ep in [job['scope']]+([job['source']] if job.get('source') else []):
+                                    if ep.get('service')=='netdisk':
+                                        try:endpoints.add('provider:'+configuration(self.console,ep)['provider'])
+                                        except core.SyncError:pass # The worker reports invalid/removed saved connection.
                                 if occupied & endpoints:continue
                                 job.update(state='running',started=time.time(),message='正在检查源和目标');self.save(job,db);self.event(job,db)
                                 # Workers wait for the database transaction to commit.
@@ -877,9 +925,12 @@ class Workspace:
         eligible=[(ident,record) for ident,record in records if record.get('state') in ('recycled','purging')]
         token=fingerprint([(ident,fingerprint(record)) for ident,record in records])
         total=len(records);skipped=total-len(eligible)
+        netdisk_count=sum(record.get('scope',{}).get('service')=='netdisk' for _,record in eligible)
+        recursive=any(record.get('scope',{}).get('service')=='netdisk' and record.get('native_recursive') is True and record.get('directory') is True for _,record in eligible)
         if obj['action']=='workspace_recycle_clear_plan':
-            return {'token':token,'total':total,'count':len(eligible),'skipped':skipped}
+            return {'token':token,'total':total,'count':len(eligible),'skipped':skipped,'netdisk_count':netdisk_count,'native_recursive':recursive}
         if obj.get('confirm') is not True or obj.get('token')!=token:fail('回收站清理计划已变化，请刷新后重新确认')
+        if recursive and obj.get('native_recursive_confirm') is not True:fail('请确认原生清理将删除网盘回收文件夹的当前全部内容')
         cleared=0;failed=0;errors=[]
         for ident,record in eligible:
             if self.console.stop.is_set():break
@@ -889,7 +940,7 @@ class Workspace:
                     with self.db() as db:
                         live=db.execute('SELECT payload FROM recycle WHERE id=?',(ident,)).fetchone()
                     if not live or fingerprint(json.loads(live[0]))!=fingerprint(record):fail('回收记录已变化，请重新确认')
-                    self.recycle_action({'action':'workspace_purge','id':ident,'confirm':True},ep,storage)
+                    self.recycle_action({'action':'workspace_purge','id':ident,'confirm':True,'native_recursive_confirm':obj.get('native_recursive_confirm') is True},ep,storage)
                     cleared+=1
             except Exception as exc:
                 failed+=1
@@ -897,10 +948,95 @@ class Workspace:
         with self.db() as db:remaining=db.execute('SELECT count(*) FROM recycle').fetchone()[0]
         return {'total':total,'cleared':cleared,'failed':failed,'skipped':skipped,'unprocessed':len(eligible)-cleared-failed,'remaining':remaining,'errors':errors}
 
+    @staticmethod
+    def netdisk_meta(row):
+        return {k:row.get(k) for k in ('id','directory','size','modified')}
+
+    def netdisk_protect_recovery(self,ep,directories):
+        # Preserve known recovery objects without recursively enumerating
+        # ordinary children. Provider-native directory operations include
+        # the selected directory's current contents.
+        if not directories:return
+        def nested(q):return isinstance(q,str) and any(q.startswith(p+'/') for p in directories)
+        with self.db() as db:
+            for raw, in db.execute('SELECT payload FROM recycle'):
+                record=json.loads(raw)
+                if record.get('scope')==ep and nested(record.get('trash')):fail('所选目录包含 IP Sync 回收记录，请先恢复或清理该记录')
+            for raw, in db.execute("SELECT payload FROM tasks WHERE state!='success'"):
+                record=json.loads(raw)
+                if record.get('scope')==ep and nested(record.get('stage')):fail('所选目录包含未完成的传输恢复暂存，请先核对传输中心')
+
+    def netdisk_delete(self,obj,ep,storage):
+        action=obj['action'];permanent=action=='workspace_delete_permanent' or action=='workspace_delete_plan' and obj.get('permanent') is True
+        items=obj.get('items')
+        if not isinstance(items,list) or not 1<=len(items)<=500:fail('请选择1至500个项目')
+        selected=[];seen=set()
+        for item in items:
+            if not isinstance(item,dict) or type(item.get('directory')) is not bool or not isinstance(item.get('item_id'),str) or not item['item_id']:fail('网盘删除项目格式无效，请刷新并重新选择')
+            p=guarded_path(storage,path(item.get('path')))
+            if p in seen:fail('删除项目重复或重叠')
+            seen.add(p);selected.append({'path':p,'directory':item['directory'],'item_id':item['item_id'],'count':1})
+        if any(p.startswith(q+'/') for p in seen for q in seen if p!=q):fail('删除项目重复或重叠')
+        dirs=[x['path'] for x in selected if x['directory']]
+        self.netdisk_protect_recovery(ep,dirs)
+        live=storage.entry_many([x['path'] for x in selected]);total=0
+        for x in selected:
+            row=live[x['path']]
+            if not row or row.get('id')!=x['item_id'] or row.get('directory')!=x['directory']:fail('网盘项目已变化，请刷新并重新选择')
+            x['source_meta']=self.netdisk_meta(row)
+            if not x['directory']:total+=row.get('size') or 0
+        count=len(selected);connection_seal=seal(self.console,ep)
+        token=fingerprint([ep,connection_seal,'netdisk-native-top-level-v1',permanent,selected])
+        large=count>=100 or total>=10*1024**3 or bool(permanent and dirs)
+        if action=='workspace_delete_plan':
+            return {'token':token,'count':count,'bytes':total,'items':[{k:v for k,v in x.items() if k!='source_meta'} for x in selected],'large':large,
+                    'native_recursive':True,'contains_directories':bool(dirs),'bytes_known':not dirs}
+        if obj.get('confirm') is not True or obj.get('token')!=token:fail('网盘删除计划已变化，请刷新并重新确认')
+        if dirs and obj.get('native_recursive_confirm') is not True:fail('请确认网盘原生操作将处理文件夹当前全部内容')
+        if large and obj.get('large_confirm') is not True:fail('大批量删除须再次确认')
+        if permanent and obj.get('permanent_confirm') is not True:fail('直接删除须明确确认')
+        done=0
+        try:
+            for x in selected:
+                p=x['path'];meta=x['source_meta']
+                if permanent:storage.remove_entry(p,x['item_id'],expected=meta)
+                else:
+                    ident=secrets.token_hex(16);q=(p.rpartition('/')[0]+'/' if '/' in p else '')+PREFIX+'trash-'+ident
+                    record={**x,'id':ident,'scope':ep,'seal':connection_seal,'trash':q,'time':time.time(),'state':'moving','native_recursive':True}
+                    with self.db() as db:db.execute('INSERT INTO recycle VALUES(?,?)',(ident,canonical(record)))
+                    moved=storage.rename_entry(p,q,x['directory'],expected=meta)
+                    if not moved or moved.get('id')!=x['item_id'] or moved.get('directory')!=x['directory']:fail('回收项目身份未确认，请核对回收站')
+                    record.update(state='recycled',trash_meta=self.netdisk_meta(moved))
+                    with self.db() as db:db.execute('UPDATE recycle SET payload=? WHERE id=?',(canonical(record),ident))
+                done+=1
+        except Exception as exc:
+            fail(('已确认直接删除 ' if permanent else '已确认移入回收站 ')+str(done)+' 项；未确认项目请刷新核对，网盘恢复规则由服务商决定；'+core.safe_error(exc))
+        return {'ok':True,'count':done,'native_recursive':True,'provider_recovery':permanent}
+
+    def netdisk_recovery(self,obj,ep,storage,record):
+        action=obj['action'];original=path(record['path']);ident=record['id']
+        expected=(original.rpartition('/')[0]+'/' if '/' in original else '')+PREFIX+'trash-'+ident
+        if record['trash']!=expected or not re.fullmatch('[0-9a-f]{32}',ident):fail('回收路径异常')
+        identity={'id':record['item_id'],'directory':record['directory']}
+        if action=='workspace_restore':
+            if record['state'] not in ('recycled','moving'):fail('回收状态异常，请核对')
+            verify_namespace(storage,original)
+            storage.rename_entry(expected,original,record['directory'],expected=identity)
+        elif action=='workspace_purge' and record['state']=='recycled':
+            if record['directory'] and obj.get('native_recursive_confirm') is not True:fail('请确认直接删除网盘回收文件夹当前全部内容')
+            self.netdisk_protect_recovery(ep,[expected] if record['directory'] else [])
+            meta=record.get('trash_meta')
+            if not isinstance(meta,dict) or any(meta.get(k)!=v for k,v in identity.items()):fail('回收项目身份未确认，请核对')
+            storage.remove_entry(expected,record['item_id'],expected=meta)
+        else:fail('回收状态异常，请核对')
+        with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(ident,))
+        return {'ok':True,'count':record['count'],'native_recursive':True,'provider_recovery':action=='workspace_purge'}
+
     def recycle_action(self,obj,ep,storage):
         import unified_stream as stream
         action=obj['action']
         dav=storage.kind=='webdav';netdisk=storage.kind=='netdisk'
+        if netdisk and action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent'):return self.netdisk_delete(obj,ep,storage)
         if not native(storage) and not dav and not netdisk:fail('当前存储不支持回收站')
         move=dav_trash_move if dav else rename
         collect=dav_manual_rows if dav else rows
@@ -971,6 +1107,7 @@ class Workspace:
         if not row:fail('回收记录不存在')
         record=json.loads(row[0])
         if record['scope']!=ep or record['seal']!=seal(self.console,ep) or obj.get('confirm') is not True:fail('回收位置已变化或未确认')
+        if netdisk and record.get('native_recursive') is True:return self.netdisk_recovery(obj,ep,storage,record)
         if dav or netdisk:
             import storage_manager as sm
             original=path(record['path'])
@@ -1118,7 +1255,7 @@ class Workspace:
                 if table=='tasks':
                     event_where=' WHERE id IN (SELECT id FROM tasks'+where+')' if where else ''
                     result.update(tasks=[self.public(x) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
-                else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','trash_snapshot','purge_plan')} for x in raw]
+                else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','trash_snapshot','purge_plan','source_meta','trash_meta')} for x in raw]
                 return result
         if action=='workspace_reconcile':return self.reconcile(obj)
         if action in ('workspace_sentinel','workspace_sentinel_list'):fail('文件工作区已移除存储哨兵，请刷新页面')

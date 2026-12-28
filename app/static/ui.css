@@ -4020,3 +4020,122 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 #netdiskTool .netdiskPager[hidden]{display:none}
 .netdiskPagerActions{display:flex;align-items:center;gap:6px;white-space:nowrap}
 #netdiskTool .netdiskPagerActions button{min-height:24px;height:auto;padding:2px 7px;font-size:11px}
+
+
+/* Branded refresh action, visually matched with the add button. */
+#netdiskTool .netdiskPageHeading .netdiskRefreshAction{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding-inline:9px;white-space:nowrap;color:var(--accent);font-weight:650;border-color:color-mix(in srgb,var(--accent) 30%,var(--line));background:color-mix(in srgb,var(--accent) 7%,var(--surface));box-shadow:none;min-width:92px}
+#netdiskTool .netdiskRefreshAction svg{width:15px;height:15px;flex:none}
+#netdiskTool .netdiskRefreshAction:not(:disabled):hover{background:color-mix(in srgb,var(--accent) 15%,var(--surface));border-color:var(--accent)}
+#netdiskTool .netdiskRefreshAction[aria-busy="true"]{opacity:.85;cursor:progress}
+#netdiskTool .netdiskRefreshAction[aria-busy="true"] svg{animation:netdiskRefreshSpin 1.1s linear infinite}
+@keyframes netdiskRefreshSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#netdiskTool .netdiskRefreshAction[aria-busy="true"] svg{animation:none}}
+
+.netdiskCookieGuide{margin:6px 0 10px;padding-inline-start:18px;display:grid;gap:5px;font-size:12px;color:var(--muted);line-height:1.5}
+
+/* File workspace — compact history and consistent operation dialogs. */
+dialog.fmTransferCenterDialog{--dialog-default-width:960px;--dialog-default-height:650px}
+dialog.windowedDialog.fmTransferCenterDialog[open]>.externalEditorBody{padding:12px 16px!important;gap:9px!important;align-items:stretch}
+.fmTransferCenterDialog .fmTransferFilters{padding:9px 10px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;gap:7px}
+.fmTransferCenterDialog .fmTransferFilterRow>input,.fmTransferCenterDialog .fmTransferFilterRow>select,.fmTransferCenterDialog .fmTransferDateField>input{height:34px;min-height:34px;padding:5px 9px;border-radius:7px;font-size:calc(12px * var(--system-font-scale,1))}
+.fmTransferCenterDialog .fmTransferSummary{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.fmTransferStateChip,.fmTransferTaskStatus{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;width:max-content;max-width:100%;padding:3px 8px;border-radius:999px;background:var(--surface2);color:var(--muted);font-size:calc(11px * var(--system-font-scale,1));font-weight:600;line-height:1.45;white-space:nowrap}
+:is(.fmTransferStateChip,.fmTransferTaskStatus)[data-task-state=success]{color:var(--good);background:var(--goodBg)}
+:is(.fmTransferStateChip,.fmTransferTaskStatus)[data-task-state]:is([data-task-state=running],[data-task-state=receiving],[data-task-state=queued]){color:var(--accent);background:var(--soft)}
+:is(.fmTransferStateChip,.fmTransferTaskStatus):is([data-task-state=error],[data-task-state=interrupted]){color:var(--bad);background:var(--badBg)}
+:is(.fmTransferStateChip,.fmTransferTaskStatus):is([data-task-state=paused],[data-task-state=pausing],[data-task-state=cancelling]){color:var(--warn);background:var(--warnBg)}
+.fmTransferCenterDialog .fmTransferResults{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;align-items:start;gap:7px;padding:1px 2px 2px 1px}
+.fmTransferCenterDialog .fmTransferResults>.fmShareRow{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;align-items:start;justify-items:stretch;gap:6px;width:100%;height:auto!important;min-height:0!important;max-height:none!important;padding:9px 12px;margin:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.fmTransferCenterDialog .fmTransferResults>.fmShareRow>:is(div,p){min-width:0;max-width:100%;margin:0}
+.fmTransferTaskHead{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0}
+.fmTransferTaskTitle{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}
+.fmTransferTaskKind{flex:none;display:inline-flex;padding:3px 7px;border-radius:7px;background:var(--soft);color:var(--accent);font-size:calc(11px * var(--system-font-scale,1));font-weight:700;white-space:nowrap}
+.fmTransferTaskTitle strong{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.35;font-size:calc(14px * var(--system-font-scale,1));font-weight:650;color:var(--text)}
+.fmTransferTaskMessage{line-height:1.45;font-size:calc(12px * var(--system-font-scale,1));color:var(--text);overflow-wrap:anywhere}
+.fmTransferResults>.fmShareRow:is([data-task-state=error],[data-task-state=interrupted]) .fmTransferTaskMessage{color:var(--bad)}
+.fmTransferTaskMeta{display:flex;align-items:baseline;gap:3px 16px;flex-wrap:wrap;min-width:0}
+.fmTransferTaskMeta small{display:inline-block!important;font-size:calc(11px * var(--system-font-scale,1));line-height:1.35;overflow-wrap:anywhere;min-width:0}
+.fmTransferResults>.fmShareRow>.fmTaskProgress{width:100%;margin:0;gap:4px;min-width:0}
+.fmTransferResults>.fmShareRow .fmTaskProgress>small{font-size:calc(11px * var(--system-font-scale,1));line-height:1.4}
+.fmTransferResults>.fmShareRow .fmTaskProgress>progress{height:7px;border-radius:6px;width:100%;accent-color:var(--accent)}
+.fmTransferResults>.fmShareRow[data-task-state=success] .fmTaskProgress>progress{accent-color:var(--good)}
+.fmTransferResults>.fmShareRow[data-task-state=error] .fmTaskProgress>progress{accent-color:var(--bad)}
+.fmTransferTaskActions{display:flex;justify-content:flex-end!important;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;width:100%}
+.fmTransferCenterDialog .fmTransferTaskActions button,.fmTransferCenterDialog .fmTransferPager button,.fmTransferCenterDialog .fmTransferFooterTools button{min-height:29px;height:auto;max-width:100%;padding:4px 10px;font-size:calc(11px * var(--system-font-scale,1));line-height:1.35;border-radius:7px}
+.fmTransferEmpty{display:grid;place-items:center;gap:5px;padding:24px 12px;margin:2px;border:1px dashed var(--line);border-radius:10px;text-align:center;color:var(--muted)}
+.fmTransferEmpty strong{color:var(--text);font-size:calc(13px * var(--system-font-scale,1))}
+.fmTransferCenterDialog>.externalEditorFoot{display:flex!important;justify-content:space-between!important;align-items:center;gap:8px!important;padding:9px 16px!important;background:var(--surface2);border-top:1px solid var(--line)}
+.fmTransferPager,.fmTransferFooterTools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.fmTransferPager>span{font-size:calc(11px * var(--system-font-scale,1));white-space:nowrap}
+.fmTransferFooterTools{justify-content:flex-end}
+:is(.fmTransferCenterDialog,.fmArchiveProgressDialog) .fmArchiveStageTrack{gap:4px}
+:is(.fmTransferCenterDialog,.fmArchiveProgressDialog) .fmArchiveStageTrack>span{border:1px solid var(--line);border-radius:6px;padding:3px 4px;background:var(--surface2);color:var(--muted);font-weight:500;font-size:calc(11px * var(--system-font-scale,1));line-height:1.35}
+:is(.fmTransferCenterDialog,.fmArchiveProgressDialog) .fmArchiveStageTrack>.fmArchiveStageDone{border-color:var(--good);background:var(--goodBg);color:var(--good)}
+:is(.fmTransferCenterDialog,.fmArchiveProgressDialog) .fmArchiveStageTrack>.fmArchiveStageCurrent{border-color:var(--accent);background:var(--soft);color:var(--accent);font-weight:650}
+.fmArchiveProgressDialog .fmTaskProgress>progress{height:11px}
+/* Shared file-operation sheet sizing; title close remains the safe cancellation control. */
+dialog.fmDecisionDialog{--dialog-default-width:min(520px,calc(100vw - 24px));--dialog-default-height:var(--fm-decision-height,250px)}
+dialog.windowedDialog.fmDecisionDialog[open]:not(.dialogSized),:root[data-system-dialog-mode=fixed] dialog.windowedDialog.fmDecisionDialog[open]:not(.dialogSized){width:min(520px,calc(100vw - 24px))!important;height:min(var(--fm-decision-height,250px),calc(var(--dialog-vh,100dvh) - 24px))!important;min-height:0!important}
+dialog.fmDecisionDialog .decisionHead{padding:12px 16px;gap:10px;border-bottom:1px solid var(--line)}
+dialog.fmDecisionDialog .decisionIcon{width:36px;height:36px;border-radius:10px}
+dialog.fmDecisionDialog .decisionIcon svg{width:20px;height:20px}
+dialog.fmDecisionDialog .decisionHeading small{margin:0;font-size:calc(10px * var(--system-font-scale,1))}
+dialog.fmDecisionDialog .decisionHeading h2{font-size:calc(16px * var(--system-font-scale,1))}
+dialog.fmDecisionDialog .decisionBody{padding:12px 16px;min-height:0}
+dialog.fmDecisionDialog .decisionMessage{padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);color:var(--text);line-height:1.55;font-size:calc(13px * var(--system-font-scale,1))}
+dialog.fmDecisionDialog[data-tone=danger] .decisionMessage{background:var(--badBg);border-color:var(--bad);color:var(--bad)}
+dialog.fmDecisionDialog[data-tone=warning] .decisionMessage{background:var(--warnBg);border-color:var(--warn);color:var(--warn)}
+dialog.fmDecisionDialog .decisionBody input{height:38px;border-radius:8px}
+dialog.fmDecisionDialog .decisionActions{padding:9px 16px;gap:8px}
+dialog.fmDecisionDialog .decisionActions>button{min-height:34px;padding:5px 16px}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmTransferCenterDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorHead{padding:12px 16px!important;gap:8px;align-items:center;border-bottom:1px solid var(--line)}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmTransferCenterDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorHead h2{font-size:calc(16px * var(--system-font-scale,1));line-height:1.35;margin:0}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmTransferCenterDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorHead p{font-size:calc(11px * var(--system-font-scale,1));margin:3px 0 0;line-height:1.45;overflow-wrap:anywhere}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorBody{padding:12px 16px!important;gap:9px;align-content:start;justify-content:flex-start;min-width:0;min-height:0;overflow:auto}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorFoot{padding:9px 16px!important;justify-content:flex-end;gap:6px;background:var(--surface2);border-top:1px solid var(--line)}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmArchiveProgressDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorFoot>button{min-height:34px;padding:5px 12px;font-size:calc(12px * var(--system-font-scale,1));border-radius:8px}
+.fmDeleteDialog{--dialog-default-width:600px;--dialog-default-height:395px}
+.fmDeleteSelection{display:grid;gap:6px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);min-width:0;flex:none}
+.fmDeleteSelection>strong,.fmDeleteSectionLabel{font-size:calc(12px * var(--system-font-scale,1));font-weight:650;line-height:1.35;color:var(--text);margin:0}
+.fmDeleteSelection .fmDeletePaths{padding:0;max-height:92px;font-size:calc(12px * var(--system-font-scale,1));line-height:1.45;color:var(--muted);border-radius:0;background:none;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere}
+.fmDeleteChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;min-width:0;flex:none}
+.fmDeleteChoice{padding:10px;gap:8px;align-items:flex-start;min-width:0;line-height:1.4}
+.fmDeleteChoice input[type=radio]{flex:none;margin:2px 0 0}
+.fmDeleteChoice strong{font-size:calc(13px * var(--system-font-scale,1));font-weight:650}
+.fmDeleteChoice small{font-size:calc(11px * var(--system-font-scale,1));line-height:1.45;overflow-wrap:anywhere}
+.fmDeleteChoice[data-delete-mode=permanent]:has(:checked){background:var(--badBg);border-color:var(--bad);color:var(--bad)}
+.fmDeleteChoice[data-delete-mode=permanent] input[type=radio]{accent-color:var(--bad)}
+.fmDeleteDialog .fmDeleteHint{display:block;padding:9px 11px;border-radius:8px;background:var(--surface2);color:var(--muted);line-height:1.45;font-size:calc(12px * var(--system-font-scale,1));white-space:pre-line;overflow-wrap:anywhere;flex:none}
+.fmDeleteDialog .fmDeleteHint[data-state=danger],.fmDeleteDialog .fmDeleteHint[data-state=error]{background:var(--badBg);color:var(--bad)}
+.fmDeleteDialog .fmDeleteHint[data-state=ready]{background:var(--goodBg);color:var(--good)}
+.fmArchiveProgressDialog .fmArchiveTarget,.fmUploadTarget{border:1px solid var(--line);border-radius:8px;background:var(--surface2);padding:8px 10px;color:var(--text);overflow-wrap:anywhere;font-size:calc(12px * var(--system-font-scale,1))}
+.fmArchiveProgressDialog .fmTransferTaskStatus{align-self:flex-start}
+.fmHashDialog .externalEditorBody{display:flex;flex-direction:column;gap:8px}
+.fmArchiveCatalogDialog .externalEditorBody>label.check{padding:7px 9px;border:1px solid var(--line);border-radius:7px;overflow-wrap:anywhere;min-width:0}
+.fmLocalMoveDialog .fmExchangeList{height:clamp(150px,32dvh,300px);min-height:100px}
+:is(.fmExchangeDialog,.fmLocalMoveDialog) .fmExchangePane{padding:9px;gap:6px;border-radius:9px}
+.fmUploadDialog .fmTransferHead,.fmUploadDialog .fmTransferFoot{padding:10px 16px!important;gap:7px}
+.fmUploadDialog .fmTransferHead h2{font-size:calc(16px * var(--system-font-scale,1))}
+.fmUploadDialog .fmTransferBody{padding:12px 16px!important;gap:9px;min-width:0;min-height:0}
+.fmUploadDialog .fmUploadZone{padding:14px 10px;gap:7px;border:1px dashed var(--accent);background:var(--soft);border-radius:10px}
+.fmUploadDialog .fmUploadGlyph{font-size:30px;line-height:1.2;color:var(--accent)}
+.fmUploadDialog .fmUploadZone>strong{font-size:calc(14px * var(--system-font-scale,1))}
+.fmUploadDialog .fmUploadZone>small{font-size:calc(11px * var(--system-font-scale,1))}
+.fmUploadDialog .fmUploadZone button,.fmUploadDialog .fmTransferFoot button{min-height:34px;padding:5px 11px;font-size:calc(12px * var(--system-font-scale,1));border-radius:7px}
+.fmUploadDialog .fmTransferList{min-height:64px;max-height:clamp(90px,30dvh,220px)}
+.fmUploadDialog .fmTransferEntry{padding:6px 9px;gap:7px;font-size:calc(12px * var(--system-font-scale,1));overflow-wrap:anywhere}
+.fmRecycleCenterDialog .fmShareRow{padding:9px 11px;gap:7px;min-width:0;align-items:center}
+.fmRecycleCenterDialog .fmShareRow>div{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+@media(max-width:680px){
+ dialog.windowedDialog.fmTransferCenterDialog[open]>.externalEditorBody{padding:8px!important;gap:6px!important}
+ .fmTransferCenterDialog .fmTransferFilters{padding:7px;gap:5px}
+ .fmTransferCenterDialog .fmTransferResults>.fmShareRow{padding:8px;gap:5px}
+ .fmTransferTaskHead{align-items:flex-start;gap:5px}.fmTransferTaskTitle{flex-wrap:wrap;gap:4px}.fmTransferTaskTitle strong{flex:1 1 100%}
+ .fmTransferTaskMeta{gap:3px 8px}.fmTransferTaskActions{justify-content:flex-start!important}
+ .fmTransferCenterDialog>.externalEditorFoot{padding:8px!important;gap:5px!important}.fmTransferPager,.fmTransferFooterTools{justify-content:center;flex:1 1 100%}
+ .fmTransferFooterTools button{flex:1 1 auto}
+ .fmDeleteChoices{grid-template-columns:minmax(0,1fr)}.fmDeleteChoice{padding:9px}
+ dialog.fmDecisionDialog .decisionHead,dialog.fmDecisionDialog .decisionBody,dialog.fmDecisionDialog .decisionActions{padding:10px 12px}
+ .fmRecycleCenterDialog .fmShareRow{flex-wrap:wrap}.fmRecycleCenterDialog .fmShareRow>div{flex-basis:100%}
+ .fmUploadDialog .fmUploadZone button{flex:1 1 auto}
+}

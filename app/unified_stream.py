@@ -94,6 +94,9 @@ def stream(storage,p,write,stop):
         nonlocal n
         if stop():fail('服务正在停止')
         n+=len(data);write(data)
+    if storage.kind=='netdisk':
+        storage.stream_read(p,add,expected=before,stop=stop)
+        return before
     if storage.kind=='server' and storage.remote.sftp:
         with storage.remote.conn.open(storage.remote.absolute(p),'rb') as f:
             if hasattr(f,'prefetch'):f.prefetch(file_size=before.get('size'),max_concurrent_requests=32)

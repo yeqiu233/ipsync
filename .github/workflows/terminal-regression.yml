@@ -20,6 +20,7 @@ on:
       - 'tests/test_netdisk.py'
       - 'tests/test_netdisk_upload.py'
       - 'tests/test_netdisk_workspace.py'
+      - 'tests/test_netdisk_streaming.py'
       - 'app/file_workspace.py'
       - 'app/storage_manager.py'
       - 'app/webdav_read.py'
@@ -58,4 +59,5 @@ jobs:
       - run: PYTHONPATH=app python -m unittest discover -s tests -p 'test_netdisk.py' -v
       - run: PYTHONPATH=app python tests/test_netdisk_upload.py
       - run: PYTHONPATH=app python tests/test_netdisk_workspace.py
+      - run: PYTHONPATH=app python tests/test_netdisk_streaming.py
       - run: PYTHONPATH=app python -m unittest discover -s tests -p 'test_netdisk_auth.py' -v

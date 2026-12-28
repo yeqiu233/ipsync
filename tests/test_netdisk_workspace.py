@@ -23,11 +23,12 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         self.ident=nd.manage(self.console,{'action':'save','config':{'provider':'quark','root':'0','label':'Test','credential':'__pus=test-secret'}})['entry']['id']
         self.scope={'service':'netdisk','profile_id':self.ident}
         self.local={'service':'local','profile_id':'unified-files'}
-        self.entries={};self.counter=0
+        self.entries={};self.counter=0;self.list_calls=[];self.mutation_calls=[]
         def put(path,raw):
             self.counter+=1;self.entries[path]={'id':str(self.counter),'raw':raw}
         self.put=put;put('folder',None);put('folder/a.txt',b'abc')
         def listing(client,path):
+            self.list_calls.append(path)
             return [{'path':q,'name':q.rsplit('/',1)[-1],'id':value['id'],'directory':value['raw'] is None,
                      'size':len(value['raw']) if value['raw'] is not None else None,'modified':'2026-12-28T00:00:00+00:00'}
                     for q,value in self.entries.items() if q.rpartition('/')[0]==path]
@@ -35,6 +36,7 @@ class WorkspaceNetdiskTests(unittest.TestCase):
             if path in self.entries:nd.fail('already exists')
             put(path,None)
         def mutate(client,action,path,item_id,target=None):
+            self.mutation_calls.append((action,path,item_id,target))
             if self.entries[path]['id']!=item_id:nd.fail('id changed')
             items=[q for q in self.entries if q==path or q.startswith(path+'/')]
             if action=='delete':
@@ -48,11 +50,16 @@ class WorkspaceNetdiskTests(unittest.TestCase):
             self.assertEqual(row['id'],item_id)
             payload=sm.DownloadPayload();payload.file.write(row['raw'])
             return payload.finish(),path.rsplit('/',1)[-1]
+        def stream_download(client,row,write,limit=float('inf'),*,stop=lambda:False):
+            e=self.entries[row['path']];self.assertEqual(e['id'],row['id'])
+            self.assertLessEqual(len(e['raw']),limit)
+            if stop():nd.fail('任务已暂停或取消')
+            write(e['raw']);return len(e['raw'])
         def upload(client,path,file,size,**kwargs):
             if path in self.entries:nd.fail('collision')
             file.seek(0);raw=file.read();self.assertEqual(len(raw),size);put(path,raw)
             kwargs.get('progress',lambda n:None)(size);return {'submitted':True}
-        for target,name,side in [(nd.Client,'list',listing),(nd.Client,'mkdir',mkdir),(nd.Client,'mutate',mutate),(nd.Client,'download',download),(netdisk_upload,'upload',upload)]:
+        for target,name,side in [(nd.Client,'list',listing),(nd.Client,'mkdir',mkdir),(nd.Client,'mutate',mutate),(nd.Client,'download',download),(nd.Client,'stream_download',stream_download),(netdisk_upload,'upload',upload)]:
             p=patch.object(target,name,side);p.start();self.addCleanup(p.stop)
     def call(self,action,p='',**kw):
         return sm.handle(self.console,{**self.scope,'action':action,'path':p,**kw},stream_download=True)
@@ -119,6 +126,74 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         plan=self.call('workspace_delete_plan',items=selected,permanent=True)
         self.call('workspace_delete_permanent',items=selected,token=plan['token'],confirm=True,permanent_confirm=True)
         self.assertNotIn('folder/a.txt',self.entries)
+    def test_native_folder_delete_is_top_level_and_fast(self):
+        for i in range(40):
+            self.put('folder/sub'+str(i),None);self.put('folder/sub'+str(i)+'/a.txt',b'abc')
+        self.list_calls.clear()
+        with ws.adapter(self.console,self.scope) as storage:legacy=ws.rows(storage,'folder',True)
+        legacy_calls=len(self.list_calls)
+        self.assertEqual(len(legacy),82);self.assertGreaterEqual(legacy_calls,42)
+        selected=[{'path':'folder','directory':True,'item_id':self.entries['folder']['id']}]
+        self.list_calls.clear();self.mutation_calls.clear()
+        plan=self.call('workspace_delete_plan',items=selected,permanent=True)
+        self.assertTrue(plan['native_recursive']);self.assertTrue(plan['contains_directories']);self.assertFalse(plan['bytes_known'])
+        self.assertEqual(plan['count'],1);self.assertEqual(self.list_calls,['']);self.assertTrue(plan['large'])
+        result=self.call('workspace_delete_permanent',items=selected,token=plan['token'],confirm=True,permanent_confirm=True,large_confirm=True,native_recursive_confirm=True)
+        self.assertEqual(result['count'],1);self.assertTrue(result['provider_recovery']);self.assertFalse(self.entries)
+        self.assertEqual(self.mutation_calls,[('delete','folder',selected[0]['item_id'],None)])
+        self.assertTrue(all(p=='' for p in self.list_calls),self.list_calls)
+        self.assertLessEqual(len(self.list_calls),6)
+        self.assertLess(len(self.list_calls),legacy_calls)
+        print(f'native delete fixture: {legacy_calls} recursive listings vs {len(self.list_calls)} top-level listings + 1 native mutation')
+
+    def test_native_recycle_restores_only_same_identity(self):
+        self.put('folder/sub',None);self.put('folder/sub/data',b'bytes')
+        chosen={'path':'folder','directory':True,'item_id':self.entries['folder']['id']}
+        plan=self.call('workspace_delete_plan',items=[chosen]);self.mutation_calls.clear()
+        with self.assertRaises(nd.core.SyncError):self.call('workspace_recycle',items=[chosen],token=plan['token'],confirm=True)
+        self.assertFalse(self.mutation_calls)
+        self.list_calls.clear()
+        self.call('workspace_recycle',items=[chosen],token=plan['token'],confirm=True,native_recursive_confirm=True)
+        record=self.call('workspace_recycle_list')['items'][0];trash=record['trash']
+        self.assertTrue(record['native_recursive']);self.assertEqual(record['count'],1)
+        self.assertEqual(self.mutation_calls,[('rename','folder',chosen['item_id'],trash)])
+        self.assertTrue(all(p=='' for p in self.list_calls),self.list_calls)
+        self.assertEqual(self.entries[trash+'/sub/data']['raw'],b'bytes')
+        saved=self.entries[trash].copy();self.put(trash,None);self.mutation_calls.clear()
+        with self.assertRaises(nd.core.SyncError):self.call('workspace_restore',id=record['id'],confirm=True)
+        with self.assertRaises(nd.core.SyncError):self.call('workspace_purge',id=record['id'],confirm=True,native_recursive_confirm=True)
+        self.assertFalse(self.mutation_calls);self.assertIn(trash,self.entries)
+        self.entries[trash]=saved
+        self.call('workspace_restore',id=record['id'],confirm=True)
+        self.assertEqual(self.entries['folder/sub/data']['raw'],b'bytes')
+        self.assertFalse(self.call('workspace_recycle_list')['items'])
+
+    def test_native_plan_rejects_changed_id_and_nested_recovery(self):
+        selected=[{'path':'folder/a.txt','directory':False,'item_id':self.entries['folder/a.txt']['id']}]
+        plan=self.call('workspace_delete_plan',items=selected,permanent=True)
+        self.put('folder/a.txt',b'abc');self.mutation_calls.clear()
+        with self.assertRaises(nd.core.SyncError):self.call('workspace_delete_permanent',items=selected,token=plan['token'],confirm=True,permanent_confirm=True)
+        self.assertFalse(self.mutation_calls)
+        with self.assertRaises(nd.core.SyncError):self.call('workspace_delete_plan',items=[{'path':'folder/a.txt','directory':False}])
+        selected[0]['item_id']=self.entries['folder/a.txt']['id'];plan=self.call('workspace_delete_plan',items=selected)
+        self.call('workspace_recycle',items=selected,token=plan['token'],confirm=True)
+        with self.assertRaises(nd.core.SyncError):self.call('workspace_delete_plan',items=[{'path':'folder','directory':True,'item_id':self.entries['folder']['id']}])
+        self.assertIn('folder',self.entries)
+
+    def test_native_purge_requires_recursive_confirmation(self):
+        selected=[{'path':'folder','directory':True,'item_id':self.entries['folder']['id']}]
+        plan=self.call('workspace_delete_plan',items=selected)
+        self.call('workspace_recycle',items=selected,token=plan['token'],confirm=True,native_recursive_confirm=True)
+        record=self.call('workspace_recycle_list')['items'][0];self.mutation_calls.clear()
+        with self.assertRaises(nd.core.SyncError):self.call('workspace_purge',id=record['id'],confirm=True)
+        plan=self.call('workspace_recycle_clear_plan')
+        self.assertEqual(plan['netdisk_count'],1);self.assertTrue(plan['native_recursive'])
+        with self.assertRaises(nd.core.SyncError):self.call('workspace_recycle_clear',token=plan['token'],confirm=True)
+        self.list_calls.clear()
+        result=self.call('workspace_recycle_clear',token=plan['token'],confirm=True,native_recursive_confirm=True)
+        self.assertEqual(result['cleared'],1);self.assertFalse(self.entries)
+        self.assertEqual(self.mutation_calls,[('delete',record['trash'],selected[0]['item_id'],None)])
+        self.assertTrue(all(p=='' for p in self.list_calls))
     def test_share_media_and_editor(self):
         import share_links,media_preview,editor_bridge
         shares=share_links.Shares(self.console)

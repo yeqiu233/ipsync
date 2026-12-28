@@ -89,8 +89,9 @@ class NetdiskTests(unittest.TestCase):
         with self.assertRaises(nd.core.SyncError):self.call(ident,'reveal_credentials',kind='cookie',confirm=True)
         with self.assertRaises(nd.core.SyncError):self.call(ident,'save_web_cookie',cookie='BDUSS=web-secret')
         with self.assertRaises(nd.core.SyncError):self.call(ident,'save_web_cookie',cookie='access-example',confirm=True)
-        with patch.object(nd.requests.Session,'request') as request:
-            result=self.call(ident,'save_web_cookie',cookie='BDUSS=web-secret; STOKEN=web-value',confirm=True)
+        with patch.object(nd.Client,'quota',return_value={'total_bytes':2048,'used_bytes':512,'free_bytes':1536}) as verify,patch.object(nd.requests.Session,'request') as request:
+            result=self.call(ident,'save_web_cookie',cookie='Cookie: BDUSS=web-secret; STOKEN=web-value',confirm=True)
+            verify.assert_called_once()
             self.assertTrue(result['entry']['has_cookie'])
             self.assertNotIn('web-secret',str(result));self.assertNotIn('web-secret',str(nd.connections(self.console)))
             self.assertEqual(self.call(ident,'reveal_credentials',kind='token',confirm=True)['fields'],{'access_token':'access-example','refresh_token':'refresh-example'})
@@ -106,7 +107,8 @@ class NetdiskTests(unittest.TestCase):
         self.call(ident,'save_web_cookie',clear=True,confirm=True)
         self.assertFalse(nd.public(ident,nd.saved(self.console,ident))['has_cookie'])
         self.assertEqual(nd.saved(self.console,ident)['credential'],'new-access')
-        self.call(ident,'save_web_cookie',cookie='BDUSS=second-secret',confirm=True)
+        with patch.object(nd.Client,'quota',return_value={'total_bytes':2048,'used_bytes':512,'free_bytes':1536}):
+            self.call(ident,'save_web_cookie',cookie='BDUSS=second-secret',confirm=True)
         with patch.object(nd.requests.Session,'request',return_value=Response({'access_token':'other-access','refresh_token':'other-refresh'})):
             self.call(ident,'save',config={'refresh_token':'different-account-refresh'})
         self.assertFalse(nd.public(ident,nd.saved(self.console,ident))['has_cookie'])
@@ -199,10 +201,10 @@ class NetdiskTests(unittest.TestCase):
             with self.assertRaises(nd.core.SyncError):nd.check_url(url,('quark.cn',))
         with nd.Client(nd.saved(self.console,ident)) as c:
             row={'id':'f1','name':'a.txt','size':3,'directory':False}
-            with patch.object(c,'lookup',return_value=row),patch.object(c,'download_link',return_value='https://drive.quark.cn/download'),patch.object(nd.requests,'get',return_value=Response(b'',302,headers={'Location':'https://evil.test/x'})) as get:
+            with patch.object(c,'lookup',return_value=row),patch.object(c,'download_link',return_value='https://drive.quark.cn/download'),patch.object(nd.requests.Session,'get',return_value=Response(b'',302,headers={'Location':'https://evil.test/x'})) as get:
                 with self.assertRaises(nd.core.SyncError):c.download('a.txt')
                 self.assertEqual(get.call_count,1)
-            with patch.object(c,'lookup',return_value=row),patch.object(c,'download_link',return_value='https://bucket.aliyuncs.com/file'),patch.object(nd.requests,'get',return_value=Response(b'abc')) as get:
+            with patch.object(c,'lookup',return_value=row),patch.object(c,'download_link',return_value='https://bucket.aliyuncs.com/file'),patch.object(nd.requests.Session,'get',return_value=Response(b'abc')) as get:
                 result,name=c.download('a.txt')
                 try:self.assertEqual(result.file.read(),b'abc');self.assertEqual(name,'a.txt');self.assertNotIn('Cookie',get.call_args.kwargs['headers'])
                 finally:result.close()
@@ -325,6 +327,10 @@ class NetdiskHTTPTests(unittest.TestCase):
                 self.assertEqual((p,item_id),('a.txt','101'))
                 payload=sm.DownloadPayload();payload.file.write(b'abc')
                 return payload.finish(),'a.txt'
+            def stream_download(client,row,write,limit=float('inf'),*,stop=lambda:False):
+                self.assertEqual((row['path'],row['id']),('a.txt','101'))
+                self.assertGreaterEqual(limit,3);self.assertFalse(stop())
+                write(b'abc');return 3
             try:
                 with requests.Session() as session:
                     session.trust_env=False;session.headers['X-Sync-Console']='1'
@@ -353,7 +359,7 @@ class NetdiskHTTPTests(unittest.TestCase):
                     self.assertNotIn('private-token',listed.text)
                     scope={'service':'netdisk','profile_id':ident}
                     row={'path':'a.txt','name':'a.txt','id':'101','directory':False,'size':3,'modified':None}
-                    with patch.object(nd.Client,'list',return_value=[row]),patch.object(nd.Client,'mkdir') as mkdir,patch.object(nd.Client,'mutate',return_value={'submitted':True}) as mutate,patch.object(nd.Client,'download',download):
+                    with patch.object(nd.Client,'list',return_value=[row]),patch.object(nd.Client,'mkdir') as mkdir,patch.object(nd.Client,'mutate',return_value={'submitted':True}) as mutate,patch.object(nd.Client,'download',download),patch.object(nd.Client,'stream_download',stream_download):
                         r=session.post(storage_url,json={**scope,'action':'list','path':''})
                         self.assertEqual(r.json()['entries'],[row])
                         r=session.post(storage_url,json={**scope,'action':'mkdir','path':'folder','confirm':True})

@@ -30,7 +30,7 @@ function netdiskViewCredentials(x,kind=x.authorization==='openlist'?'token':'coo
  const list=el('div',undefined,'netdiskCredentialFields'),status=el('p','','muted');status.setAttribute('role','status');
  let current=null,loading=false,generation=0;
  const secure=()=>{if(location.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(location.hostname))throw Error('远程设置或查看凭据请先启用 HTTPS');};
- const hiddenMessage=()=>!token&&!hasCookie?'尚未保存网页 Cookie，请先在百度官网登录同一账号并粘贴 Cookie。':'凭据已隐藏，点击下方按钮按需读取。';
+ const hiddenMessage=()=>!token&&!hasCookie?'尚未保存网页 Cookie。请在官方页面登录同一账号，再粘贴 Cookie。':'凭据已隐藏，点击下方按钮按需读取。';
  const clear=()=>{generation++;current=null;for(const input of list.querySelectorAll('textarea,input'))input.value='';list.replaceChildren();status.textContent=hiddenMessage();reveal.textContent='显示凭据';};
  const reveal=button('显示凭据',async()=>{
   if(loading)return;
@@ -54,13 +54,13 @@ function netdiskViewCredentials(x,kind=x.authorization==='openlist'?'token':'coo
   finally{loading=false;updateButtons();}
  },'primary');
  const input=el('input');input.type='password';input.autocomplete='new-password';input.spellcheck=false;input.placeholder='从百度官网请求中复制完整 Cookie';
- const saveBtn=button('保存 Cookie',()=>saveCookie(false)),removeBtn=button('清除 Cookie',()=>saveCookie(true),'danger');
+ const saveBtn=button('验证并保存 Cookie',()=>saveCookie(false)),removeBtn=button('清除 Cookie',()=>saveCookie(true),'danger');
  function updateButtons(){reveal.disabled=loading||(!token&&!hasCookie);input.disabled=loading;saveBtn.disabled=loading||!input.value.trim();removeBtn.disabled=loading||!hasCookie;}
  async function saveCookie(remove){
   if(loading||!optional||(!remove&&!input.value.trim()))return;secure();
   if(remove&&!await uiConfirm('仅清除单独保存的网页 Cookie，保留 OpenList 授权。',{title:'清除 Cookie',confirmText:'清除',tone:'warning'}))return;
   if(!d.open||loading)return;
-  clear();loading=true;updateButtons();
+  clear();loading=true;updateButtons();status.textContent=remove?'正在清除 Cookie…':'正在向百度官网验证登录态…';
   try{
    const result=await netdiskCall('save_web_cookie',{id:x.id,confirm:true,...(remove?{clear:true}:{cookie:input.value.trim()})});
    hasCookie=!!result.entry?.has_cookie;x.has_cookie=hasCookie;input.value='';
@@ -73,7 +73,9 @@ function netdiskViewCredentials(x,kind=x.authorization==='openlist'?'token':'coo
  if(optional){
   const box=el('section',undefined,'netdiskCredentialField'),label=el('label',undefined,'field'),buttons=el('div',undefined,'netdiskCredentialFieldHead'),link=el('a','打开百度网盘官网');
   link.href='https://pan.baidu.com/';link.target='_blank';link.rel='noopener noreferrer';label.append(el('span','补充网页 Cookie'),input);buttons.append(saveBtn,removeBtn);
-  box.append(link,label,buttons,el('small','不会更改 OpenList 令牌；请勿填写其他账号 Cookie。','muted'));body.append(box);
+  const guide=el('ol',undefined,'netdiskCookieGuide');
+  for(const t of ['在百度官网登录同一账号，手机扫码或账号密码均由百度页面完成。','按 F12 打开网络（Network），刷新网盘页面并选择 pan.baidu.com 的请求。','复制请求标头中的 Cookie 值（也可连同 Cookie: 前缀复制），回到这里验证并保存。'])guide.append(el('li',t));
+  box.append(link,guide,label,buttons,el('small','官方网页不会将 Cookie 自动交给第三方。不会更改 OpenList 令牌，也不会将 Cookie 发送给 OpenList；请仅填写同一账号。','muted'));body.append(box);
   input.addEventListener('input',updateButtons);
  }
  footer.append(button('关闭',()=>d.close()),reveal);status.textContent=hiddenMessage();updateButtons();
@@ -121,7 +123,8 @@ function renderNetdiskPage(force=false){
  const pageCount=Math.max(1,Math.ceil(netdiskEntries.length/netdiskPageSize));
  netdiskPage=Math.max(0,Math.min(netdiskPage,pageCount-1));
  const start=netdiskPage*netdiskPageSize,entries=netdiskEntries.slice(start,start+netdiskPageSize);
- $('netdiskRefreshAll').disabled=!entries.some(x=>x.has_credential&&!x.needs_reauth);
+ const refreshAll=$('netdiskRefreshAll'),canRefresh=entries.some(x=>x.has_credential&&!x.needs_reauth);
+ refreshAll.disabled=!canRefresh;refreshAll.setAttribute('aria-busy','false');refreshAll.querySelector('span').textContent='刷新容量';
  pager.hidden=!netdiskEntries.length;
  $('netdiskPageInfo').textContent=netdiskEntries.length?'显示 '+(start+1)+'–'+(start+entries.length)+' / '+netdiskEntries.length+' 个连接':'';
  $('netdiskPageNumber').textContent=(netdiskPage+1)+' / '+pageCount;
@@ -184,7 +187,8 @@ function renderNetdiskPage(force=false){
  }
  // Don't block rendering or the settings navigation while providers respond.
  async function worker(){while(gen===netdiskGeneration&&queue.length)await queue.shift()();}
- void Promise.all([worker(),worker()]);
+ if(force&&queue.length){refreshAll.disabled=true;refreshAll.setAttribute('aria-busy','true');refreshAll.querySelector('span').textContent='刷新中';}
+ void Promise.all([worker(),worker()]).finally(()=>{if(gen===netdiskGeneration){refreshAll.disabled=!canRefresh;refreshAll.setAttribute('aria-busy','false');refreshAll.querySelector('span').textContent='刷新容量';}});
  netdiskFitGrid();
 }
 function netdiskQR(content){
