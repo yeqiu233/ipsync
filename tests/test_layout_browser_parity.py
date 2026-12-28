@@ -849,7 +849,7 @@ def check_transfer_center_filters(page):
           window.uiRemember=()=>{};window.uiPreference=(key,fallback)=>fallback;
           window.uiWindowLayoutsLoaded=true;window.uiWindowLayoutsReady=Promise.resolve();
           window.uiTextareaWatch=new Map();window.uiScanTextareas=window.updateMobileDialogViewport=()=>{};
-          window.fmSentinelCenter=window.fmResumePicker=window.notice=()=>{};
+          window.fmResumePicker=window.notice=()=>{};
           window.uiConfirm=async()=>true;window.fail=e=>{throw e;};
           const ago=n=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-n);return d;};
           window.oldDay=ago(40);window.taskRequests=[];

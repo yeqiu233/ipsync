@@ -295,17 +295,96 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.manager.spool(j['id']).read_bytes(),b'abc')
         self.manager.append({'id':j['id'],'offset':3,'content':base64.b64encode(b'def').decode()})
         self.assertEqual(self.manager.spool(j['id']).read_bytes(),b'abcdef')
-    def test_marker_pending_repair_and_mismatch(self):
-        from unittest.mock import patch
-        from main import SyncError
-        with patch.object(self.storage,'apply',side_effect=SyncError('failed')):
-            with self.assertRaises(SyncError):self.manager.marker({'enroll':True,'confirm':True},self.ep,self.storage)
-        with self.assertRaises(SyncError):self.manager.guard(self.ep,self.storage)
-        self.assertTrue(self.manager.marker({'enroll':True,'confirm':True},self.ep,self.storage)['healthy'])
+    def legacy_marker(self,ep):
+        # Simulate an upgrade from a version with a registered but missing marker.
+        marker={"path":ws.PREFIX+'guard',"digest":'0'*64,"seal":'obsolete',"scope":ep}
+        with self.manager.db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS markers(scope TEXT PRIMARY KEY,payload TEXT NOT NULL)')
+            db.execute('INSERT INTO markers VALUES(?,?)',(ws.fingerprint(ep),ws.canonical(marker)))
+
+    def test_old_workspace_marker_does_not_block_local_operations(self):
+        import storage_manager as sm
+        self.console.file_workspace=self.manager
+        self.legacy_marker(self.ep)
+        def call(action,**kw):return sm.handle(self.console,{**self.ep,'action':action,**kw})
+        call('mkdir',path='folder',confirm=True)
         marker=self.storage.locate(ws.PREFIX+'guard')
-        marker.write_bytes(b'x'*64)
-        with self.assertRaises(SyncError):self.manager.marker({'enroll':True,'confirm':True,'repair':True},self.ep,self.storage)
-        self.assertEqual(marker.read_bytes(),b'x'*64)
+        marker.write_bytes(b'old invalid marker')
+        call('create',path='folder/a.txt',confirm=True)
+        with self.assertRaises(ws.core.SyncError):call('create',path='folder/a.txt',confirm=True)
+        items=[{'path':'folder/a.txt','directory':False}]
+        plan=call('workspace_delete_plan',items=items)
+        call('workspace_recycle',items=items,token=plan['token'],confirm=True)
+        self.assertFalse(self.storage.locate('folder/a.txt').exists())
+        record=call('workspace_recycle_list')['items'][0]
+        call('workspace_restore',id=record['id'],confirm=True)
+        self.assertTrue(self.storage.locate('folder/a.txt').exists())
+        items=[{'path':'folder','directory':True}]
+        plan=call('workspace_delete_plan',items=items,permanent=True)
+        with self.assertRaises(ws.core.SyncError):
+            call('workspace_delete_permanent',items=items,token=plan['token'],confirm=True)
+        call('workspace_delete_permanent',items=items,token=plan['token'],confirm=True,permanent_confirm=True)
+        self.assertFalse(self.storage.locate('folder').exists())
+        self.assertEqual(marker.read_bytes(),b'old invalid marker')
+        self.assertNotIn(marker.name,[e['name'] for e in call('list',path='')['entries']])
+        with self.assertRaisesRegex(ws.core.SyncError,'已移除'):
+            call('workspace_sentinel',enroll=True,confirm=True)
+
+    def test_old_workspace_marker_does_not_block_sftp_panel_operations(self):
+        import os
+        import stat
+        from unittest.mock import patch
+        import storage_manager as sm
+        import server_storage as ss
+        import terminal_service as term
+        import terminal_jobs
+        root=Path(self.tmp.name)/'server-root';root.mkdir()
+        ep={'service':'server','profile_id':'test'}
+        cfg={'root':str(root),'protocol':'sftp','host':'example.test'}
+        self.console.file_workspace=self.manager
+        self.console.lock=threading.RLock()
+        self.legacy_marker(ep)
+
+        class FakeSFTP:
+            def close(self):pass
+            def normalize(self,p):return str(Path(p).resolve())
+            def lstat(self,p):return os.lstat(p)
+            def listdir_attr(self,p):
+                return [SimpleNamespace(filename=x.name,st_mode=v.st_mode,st_size=v.st_size,st_mtime=v.st_mtime)
+                        for x in Path(p).iterdir() for v in [x.lstat()]]
+            def mkdir(self,p):Path(p).mkdir()
+            def open(self,p,mode):return open(p,'xb' if mode=='wx' else mode)
+            def remove(self,p):Path(p).unlink()
+            def rmdir(self,p):Path(p).rmdir()
+            def rename(self,p,q):
+                if Path(q).exists():raise FileExistsError(q)
+                Path(p).rename(q)
+            def chmod(self,p,mode):os.chmod(p,mode)
+
+        def connect(remote):remote.conn=FakeSFTP();return remote
+        def call(action,**kw):return sm.handle(self.console,{**ep,'action':action,**kw})
+        with patch.object(ss,'saved',return_value=cfg),patch.object(ss.Remote,'__enter__',connect):
+            call('mkdir',path='folder',confirm=True)
+            call('create',path='folder/a.txt',confirm=True)
+            marker=root/(ws.PREFIX+'guard');marker.write_bytes(b'changed marker')
+            service=object.__new__(term.Terminals);service.console=self.console
+            session={'profile_id':ep['profile_id'],'connection_seal':terminal_jobs.connection_seal(cfg),'closed':False}
+            previous=stat.S_IMODE((root/'folder/a.txt').stat().st_mode)
+            service.file_operation(session,{'action':'chmod','path':'folder/a.txt','mode':0o600,'previous':previous,'confirm':True},lambda:True)
+            items=[{'path':'folder/a.txt','directory':False}]
+            plan=call('workspace_delete_plan',items=items)
+            call('workspace_recycle',items=items,token=plan['token'],confirm=True)
+            self.assertFalse((root/'folder/a.txt').exists())
+            record=call('workspace_recycle_list')['items'][0]
+            call('workspace_restore',id=record['id'],confirm=True)
+            self.assertTrue((root/'folder/a.txt').is_file())
+            items=[{'path':'folder','directory':True}]
+            plan=call('workspace_delete_plan',items=items,permanent=True)
+            call('workspace_delete_permanent',items=items,token=plan['token'],confirm=True,permanent_confirm=True)
+            self.assertFalse((root/'folder').exists())
+            self.assertEqual(marker.read_bytes(),b'changed marker')
+            self.assertNotIn(marker.name,[e['name'] for e in call('list',path='')['entries']])
+
     def test_dav_recycle_restore_conflict_and_move_failure(self):
         from unittest.mock import patch,Mock
         from urllib.parse import unquote,urlsplit

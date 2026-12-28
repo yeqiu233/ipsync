@@ -355,18 +355,15 @@ class Terminals:
         import file_workspace as ws
         import storage_manager as sm
         action=obj['action']
-        ep={'service':'server','profile_id':s['profile_id']}
         with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
         if terminal_jobs.connection_seal(cfg)!=s['connection_seal']:raise core.SyncError('主机配置已变化，请重新连接')
         with storage_locks.acquire(self.console,('server',cfg)),sm.ManagedStorage('server',cfg,self.console.data,max_bytes=float('inf')) as storage:
             with self.console.lock:
                 if terminal_jobs.connection_seal(servers.saved(self.console.data,s['profile_id']))!=s['connection_seal']:raise core.SyncError('主机配置已变化，请重新连接')
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
-            if action in ('chmod','permissions_batch'):
-                ws.instance(self.console).guard(ep,storage)
             remote=storage.remote
             if action=='permissions_batch':
-                return self.permissions_batch(s,obj,valid,remote,lambda:ws.instance(self.console).guard(ep,storage))
+                return self.permissions_batch(s,obj,valid,remote)
             if action in ('permissions','chmod','properties'):
                 path=ws.path(obj.get('path'))
                 if not isinstance(path,str) or not path:raise core.SyncError('请选择文件或目录')
@@ -389,7 +386,6 @@ class Terminals:
                         for a,old in reversed(targets):
                             try:
                                 if s['closed'] or not valid():raise core.SyncError('会话已关闭')
-                                ws.instance(self.console).guard(ep,storage)
                                 now=remote.conn.lstat(a)
                                 if now.st_mode!=old.st_mode or remote.conn.normalize(a)!=a:raise core.SyncError('路径已变化')
                                 remote.conn.chmod(a,value);changed+=1
@@ -398,7 +394,7 @@ class Terminals:
                     remote.conn.chmod(absolute,value);mode=stat.S_IMODE(remote.conn.lstat(absolute).st_mode)
                 return {'mode':mode,'uid':info.st_uid,'gid':info.st_gid}
 
-    def permissions_batch(self,s,obj,valid,remote,guard=lambda:None):
+    def permissions_batch(self,s,obj,valid,remote):
         items=obj.get('items');mode=obj.get('mode');uid=obj.get('uid');gid=obj.get('gid')
         if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=200:raise core.SyncError('请确认1至200个权限修改对象')
         if mode is None and uid is None and gid is None:raise core.SyncError('没有修改项目')
@@ -422,7 +418,7 @@ class Terminals:
         for item in plans:
             if s['closed'] or not valid():raise core.SyncError('会话已结束，已完成 '+str(len(changed))+' 项')
             try:
-                absolute=inspect(item);guard()
+                absolute=inspect(item)
                 if uid is not None:remote.conn.chown(absolute,uid,gid)
                 if mode is not None:remote.conn.chmod(absolute,mode)
                 changed.append(item['path'])

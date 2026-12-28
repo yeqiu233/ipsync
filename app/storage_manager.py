@@ -1072,7 +1072,6 @@ def handle(console,obj,stream_download=False):
         if action in ('download','preview_download') and stream_download:return download_payload(storage,p,obj.get('directory') is True),p.rsplit('/',1)[-1]+('.zip' if obj.get('directory') is True else '')
         if action not in ('properties','stat','read','save','mkdir','ensure_dir','create'):raise core.SyncError('本地存储请使用传输中心或回收站操作')
         with ws.scope_lock(console,ep):
-            ws.instance(console).guard(ep,storage)
             if action in ('mkdir','create','ensure_dir'):ws.verify_namespace(storage,p)
             return operate(storage,obj)
     for key in ('path','target'):
@@ -1100,7 +1099,6 @@ def handle(console,obj,stream_download=False):
             dest_cfg=saved(console,dest,dest_service)
         with storage_locks.acquire(console,(service,cfg),(dest_service,dest_cfg)), ManagedStorage(service,cfg,console.data,max_bytes=limit_for(service,cfg)) as source, ManagedStorage(dest_service,dest_cfg,console.data,max_bytes=limit_for(dest_service,dest_cfg)) as destination:
             if saved(console,obj,service)!=cfg or saved(console,dest,dest_service)!=dest_cfg:raise core.SyncError('存储配置已变化')
-            ws.instance(console).guard(ws.scope(obj),source);ws.instance(console).guard(ws.scope(dest),destination)
             ws.verify_namespace(destination,obj['target'])
             return (transfer_tree if obj.get('directory') is True else transfer)(source,destination,obj)
     cfg=saved(console,obj,service)
@@ -1122,7 +1120,5 @@ def handle(console,obj,stream_download=False):
             return download_payload(storage,p,directory,limit),p.rsplit('/',1)[-1]+('.zip' if directory else '')
     with storage_locks.acquire(console,(service,cfg)), ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
         if saved(console,obj,service)!=cfg:raise core.SyncError('存储配置已变化')
-        if action in ('save','mkdir','ensure_dir','create','upload','delete','copy','move','compress','extract'):
-            ws.instance(console).guard(ws.scope(obj),storage)
         if action in ('mkdir','create','upload','copy','move','compress','extract'):ws.verify_namespace(storage,obj.get('target',obj.get('path','')))
         return operate(storage,obj)

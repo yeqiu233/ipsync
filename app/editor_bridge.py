@@ -139,7 +139,6 @@ class Bridge:
         with storage_locks.acquire(self.console,(s['scope']['service'],s['cfg'])),self.storage(s) as storage:
             import file_workspace as ws
             ws.path(s['path'])
-            ws.instance(self.console).guard(ws.scope(s['scope']),storage)
             old,v=storage.read(s['path'])
             if core.digest(old)!=s['digest'] or v!=s['version']: raise core.SyncError('远程文件已变化，已拒绝覆盖，请保存本地副本')
             if old!=raw: storage.apply(s['path'],raw,v)
