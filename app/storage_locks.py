@@ -56,6 +56,10 @@ def keys(service,cfg):
     if service=='server':
         # Include aliases under the same configured host even across user/port.
         return ('server:'+str(cfg['host']).strip().lower().rstrip('.'),)
+    if service=='netdisk':
+        # Different providers never address the same storage namespace. Keep
+        # same-provider aliases serialized even when cookies or roots differ.
+        return ('netdisk:'+str(cfg.get('provider','unknown')),)
     # Conservative shared keys across local roots, WebDAV roots and GitHub repos.
     return (service,)
 

@@ -874,6 +874,15 @@ def check_transfer_center_filters(page):
         results=d.locator(".fmTransferResults")
         rows=results.locator(".fmShareRow")
         assert rows.count()==30 and query.is_visible() and mode.is_visible()
+        assert rows.locator('.fmTransferTaskStatus').count()==30
+        first=rows.first
+        bar=first.locator('progress')
+        assert bar.count()==1
+        card_box=first.bounding_box();bar_box=bar.bounding_box()
+        assert bar_box['width']>=card_box['width']-34,(width,card_box,bar_box)
+        assert first.evaluate('r=>r.scrollWidth<=r.clientWidth+2')
+        if width>900:assert card_box['height']<210,card_box
+
         assert not d.locator(".fmTransferDateFields").is_visible()
         assert d.locator(".fmTransferFilters").evaluate("e=>e.scrollWidth<=e.clientWidth+2")
         assert results.evaluate("e=>e.scrollHeight>e.clientHeight")

@@ -27,6 +27,7 @@ ROOTS={'baidu':'/','tianyi':'-11','quark':'0'}
 MAX_ENTRIES=20000
 MAX_JSON=8*1024*1024
 MIN_FREE=128*1024*1024
+DOWNLOAD_CHUNK=128*1024
 OPENLIST_ENDPOINTS={
     'global':'https://api.oplist.org/baiduyun/renewapi',
     'china':'https://api-cn.oplist.org/baiduyun/renewapi',
@@ -178,10 +179,13 @@ def check_url(url,domains):
 class Client:
     def __init__(self,cfg):
         if legacy_baidu(cfg):fail('旧版百度应用令牌需要重新授权，请选择 OpenList 公共授权或网页登录 Cookie')
-        self.cfg=dict(cfg);self.provider=cfg['provider'];self.session=requests.Session();self.cache={};self._bdstoken=None;self.online=openlist_baidu(cfg)
+        self.cfg=dict(cfg);self.provider=cfg['provider'];self.session=requests.Session();self._downloads=None;self._cancel_list=lambda:False;self.cache={};self._bdstoken=None;self.online=openlist_baidu(cfg)
         self.session.headers.update({'User-Agent':cfg.get('user_agent') or 'Mozilla/5.0','Accept':'application/json'})
     def __enter__(self):return self
-    def __exit__(self,*_):self.session.close()
+    def __exit__(self,*_):
+        try:self.session.close()
+        finally:
+            if self._downloads is not None:self._downloads.close()
 
     def refresh_openlist(self):
         if not self.online:fail('当前连接未启用 OpenList 公共授权')
@@ -306,6 +310,7 @@ class Client:
     def _list(self,parent,remote):
         all_rows=[];seen=set()
         for page in range(1,MAX_ENTRIES+1):
+            if self._cancel_list():fail('任务已暂停或取消')
             if self.provider=='baidu':
                 params={'dir':remote,'order':'name','desc':0}
                 params.update({'start':(page-1)*1000,'limit':1000,'web':'web'} if self.online else {'page':page,'num':1000,'showempty':0})
@@ -351,12 +356,14 @@ class Client:
         # Resolve every segment to an actual child of the configured root.
         a=''
         for name in p.split('/'):
+            if self._cancel_list():fail('任务已暂停或取消')
             row=next((e for e in self.list(a) if e['name']==name),None)
             if not row or not row['directory']:fail('网盘目录不存在：'+join(a,name))
             a=join(a,name)
         return self.cfg['root'].rstrip('/')+'/'+p if self.provider=='baidu' else row['id']
 
     def list(self,path):
+        if self._cancel_list():fail('任务已暂停或取消')
         p=relative(path,True)
         if p not in self.cache:self.cache[p]=self._list(p,self.directory(p))
         return self.cache[p]
@@ -451,34 +458,73 @@ class Client:
         if len(items)!=1:fail('夸克网盘未提供下载地址')
         return items[0].get('download_url')
 
-    def download(self,p,item_id=None):
-        import storage_manager as sm
-        row=self.lookup(p,item_id)
+    def stream_download(self,row,write,limit=float('inf'),*,stop=lambda:False):
+        """Deliver chunks directly to the caller, without a second local spool.
+
+        The caller supplies a row from the configured root and rechecks source
+        identity on completion. GETs use a separate reusable HTTP session, with
+        cookies cleared on each hop so no ambient CDN cookie is propagated.
+        """
+        def check():
+            if stop():fail('任务已暂停或取消')
+        check()
+        size=row.get('size')
+        if row.get('directory') or type(size) is not int or size<0:fail('请选择普通网盘文件')
+        if size>limit:fail('文件超过大小上限')
         domains={'baidu':('baidu.com','baidupcs.com'),'tianyi':('189.cn','ctyun.cn','ctyuncdn.cn'),'quark':('quark.cn','myquark.cn','alicdn.com','aliyuncs.com')}[self.provider]
         url=check_url(self.download_link(row),domains)
-        payload=sm.DownloadPayload()
+        if self._downloads is None:self._downloads=requests.Session()
+        session=self._downloads
         try:
             for _ in range(6):
-                host=urlsplit(url).hostname;headers={'User-Agent':'pan.baidu.com' if self.online else self.cfg.get('user_agent') or 'Mozilla/5.0'}
-                # Only send account cookies to a provider's own authenticated
-                # origin. Signed CDN links and redirects never get the cookie.
+                check()
+                host=urlsplit(url).hostname
+                headers={'User-Agent':'pan.baidu.com' if self.online else self.cfg.get('user_agent') or 'Mozilla/5.0',
+                         'Accept-Encoding':'identity'}
+                # Only explicit account credentials to the provider's own
+                # authenticated origin; never forward cookies to signed CDNs.
                 if self.provider=='baidu' and not self.online and (host in ('pan.baidu.com','pcs.baidu.com') or host.endswith('.pcs.baidu.com')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.baidu.com/')
                 if self.provider=='tianyi' and (host=='cloud.189.cn' or host.endswith('.cloud.189.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://cloud.189.cn/')
                 if self.provider=='quark' and (host=='quark.cn' or host.endswith('.quark.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.quark.cn/')
-                with requests.get(url,headers=headers,timeout=(10,60),allow_redirects=False,stream=True) as response:
+                session.cookies.clear()
+                with session.get(url,headers=headers,timeout=(10,60),allow_redirects=False,stream=True) as response:
+                    check()
                     if response.status_code in (301,302,303,307,308):
                         location=response.headers.get('Location')
                         if not location:fail('网盘下载重定向缺少目标')
                         url=check_url(urljoin(url,location),domains);continue
                     if response.status_code!=200:fail('网盘下载失败 HTTP '+str(response.status_code))
-                    size=row['size']
-                    if shutil.disk_usage(tempfile.gettempdir()).free<size+MIN_FREE:fail('临时磁盘空间不足')
-                    for chunk in response.iter_content(1024*1024):
-                        if payload.file.tell()+len(chunk)>size:fail('网盘下载响应大小与文件不符')
-                        payload.file.write(chunk)
-                    if payload.file.tell()!=size:fail('网盘下载不完整')
-                    return payload.finish(),row['name']
+                    content_length=response.headers.get('Content-Length')
+                    if content_length is not None and response.headers.get('Content-Encoding','identity').lower()=='identity':
+                        if number(content_length)!=size:fail('网盘下载响应大小与文件不符')
+                    total=0;chunks=iter(response.iter_content(DOWNLOAD_CHUNK))
+                    while True:
+                        check()
+                        try:chunk=next(chunks)
+                        except StopIteration:break
+                        check()
+                        if not chunk:continue
+                        total+=len(chunk)
+                        if total>size or total>limit:fail('网盘下载响应大小与文件不符')
+                        write(chunk)
+                    check()
+                    if total!=size:fail('网盘下载不完整')
+                    return total
             fail('网盘下载重定向过多')
+        except requests.RequestException as exc:
+            fail('网盘下载连接失败：'+type(exc).__name__)
+        finally:session.cookies.clear()
+
+    def download(self,p,item_id=None):
+        """Standalone downloadable payload; workspace reads stream directly."""
+        import storage_manager as sm
+        row=self.lookup(p,item_id)
+        if row.get('directory') or type(row.get('size')) is not int or row['size']<0:fail('请选择普通网盘文件')
+        if shutil.disk_usage(tempfile.gettempdir()).free<row['size']+MIN_FREE:fail('临时磁盘空间不足')
+        payload=sm.DownloadPayload()
+        try:
+            self.stream_download(row,payload.file.write)
+            return payload.finish(),row['name']
         except BaseException:
             payload.close();raise
 
@@ -504,17 +550,25 @@ def manage(console,obj):
     if action=='save_web_cookie':
         if obj.get('confirm') is not True:fail('请确认保存或清除网页 Cookie')
         if 'clear' in obj and type(obj['clear']) is not bool:fail('清除标记无效')
-        with storage_locks.acquire(console,('netdisk',cfg)),console.lock:
-            cfg=saved(console,ident)
+        with storage_locks.acquire(console,('netdisk',cfg)):
+            original=saved(console,ident);cfg=dict(original)
             if not openlist_baidu(cfg):fail('只有百度 OpenList 连接可单独保存网页 Cookie')
             if obj.get('clear') is True:
                 cfg.pop('web_cookie',None)
             else:
                 value=secret(obj.get('cookie'),'网页 Cookie',32768)
+                if value[:7].lower()=='cookie:':value=value[7:].strip()
                 if not re.search(r'(?:^|;\s*)(?:BDUSS(?:_BFESS)?|STOKEN(?:_BFESS)?)=[^;]+',value):
                     fail('请输入百度网盘网页登录 Cookie，而不是开放平台 Access Token')
+                # Verify only against Baidu's authenticated web endpoint. Do
+                # not send this independently supplied Cookie to OpenList.
+                web_cfg={'provider':'baidu','auth_mode':'cookie','root':cfg['root'],'label':cfg['label'],'credential':value}
+                with Client(web_cfg) as web:web.quota()
                 cfg['web_cookie']=value
-            all_cfg=records(console);all_cfg[ident]=cfg;persist(console,all_cfg)
+            with console.lock:
+                all_cfg=records(console)
+                if all_cfg.get(ident)!=original:fail('连接配置已变化，请重新操作')
+                all_cfg[ident]=cfg;persist(console,all_cfg)
         return {'ok':True,'entry':public(ident,cfg)}
     if action=='reveal_credentials':
         if obj.get('confirm') is not True:fail('请确认查看登录凭据')

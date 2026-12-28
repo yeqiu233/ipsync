@@ -125,7 +125,7 @@ def walk(storage,items,patterns=(),stop=lambda:False):
     import unified_sync as u
     for item in items:
         root=item['path']; base=root.rsplit('/',1)[-1]
-        e=u.entry(storage,root)
+        e=storage.entry(root,fresh=False) if storage.kind=='netdisk' else u.entry(storage,root)
         if not e or bool(e['directory'])!=item['directory']:fail('源路径不存在或类型变化：'+root)
         stack=[(root,base,e)]
         while stack:
@@ -134,7 +134,7 @@ def walk(storage,items,patterns=(),stop=lambda:False):
             if excluded(member,patterns):continue
             yield p,member,e
             if e['directory']:
-                rows=u.children(storage,p)
+                rows=storage.list(p,fresh=False) if storage.kind=='netdisk' else u.children(storage,p)
                 for child in reversed(sorted(rows,key=lambda x:x['path'])):
                     q=sm.path(child['path'])
                     if q.rpartition('/')[0]!=p:fail('目录路径越界')
@@ -184,6 +184,7 @@ def make_archive(storage,items,out,report,options=None):
         native_tar(storage,items,out,report,options)
         return
     count=0;total=0
+    if storage.kind=='netdisk':storage.client.cache.clear()
     entries=walk(storage,items,patterns,stop)
     maximum=options.get('_total')
     if options.get('_measure_progress'):
@@ -225,7 +226,7 @@ def make_archive(storage,items,out,report,options=None):
                     info.compress_type=zipfile.ZIP_DEFLATED
                 else:
                     info=zipfile.ZipInfo(name+('/' if e['directory'] else ''));info.compress_type=zipfile.ZIP_DEFLATED
-                if options.get('store_compressed') and name.lower().endswith(ARCHIVE_EXTENSIONS+('.pdf','.jpg','.jpeg','.png','.webp','.mp3','.mp4','.mkv','.7z','.rar','.gz','.bz2','.xz','.docx','.xlsx','.pptx')):
+                if options.get('store_compressed') and name.lower().endswith(ARCHIVE_EXTENSIONS+('.pdf','.jpg','.jpeg','.png','.webp','.heic','.avif','.mp3','.flac','.ape','.aac','.m4a','.ogg','.opus','.mp4','.mkv','.mov','.webm','.ts','.7z','.rar','.gz','.bz2','.xz','.docx','.xlsx','.pptx')):
                     info.compress_type=zipfile.ZIP_STORED
                 info._compresslevel=level
                 if e['directory']:archive.writestr(info,b'')
@@ -235,7 +236,8 @@ def make_archive(storage,items,out,report,options=None):
                             nonlocal total
                             if stop():fail('任务已暂停或取消')
                             dest.write(chunk);total+=len(chunk);report('流式压缩 · '+str(count+1)+' 项',total,maximum)
-                        stream_source(storage,p,add)
+                        if storage.kind=='netdisk':storage.stream_read(p,add,expected=e,stop=stop)
+                        else:stream_source(storage,p,add)
                 count+=1
                 report('流式压缩 · '+str(count)+' 项',total,maximum)
 

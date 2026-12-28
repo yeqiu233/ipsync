@@ -40,6 +40,10 @@ def main():
             assert any(x['path']==path and x['id']==item_id and not x['directory'] for x in files)
             payload=storage_manager.DownloadPayload();payload.file.write(b'abc')
             return payload.finish(),path.rsplit('/',1)[-1]
+        def stream_download(client,row,write,limit=float('inf'),*,stop=lambda:False):
+            assert any(x['path']==row['path'] and x['id']==row['id'] and not x['directory'] for x in files)
+            assert limit>=3 and not stop()
+            write(b'abc');return 3
         def login_start(flow):
             assert flow.provider=='quark'
             flow.state='waiting';flow.qr_content='https://su.quark.cn/4_eMHBJ?token=mock-challenge'
@@ -61,7 +65,7 @@ def main():
         def quota(client):
             return {'total_bytes':2*1024**4,'used_bytes':512*1024**3,'free_bytes':1536*1024**3,'checked_at':'2026-12-28T11:00:00+00:00'}
         try:
-            with patch.object(netdisk.Client,'quota',quota),patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk_auth.Flow,'start_password',password_start),patch.object(netdisk_auth.Flow,'submit_password',password_submit),patch.object(netdisk.Client,'refresh_openlist',openlist_refresh),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),patch.object(netdisk.Client,'download',download),sync_playwright() as p:
+            with patch.object(netdisk.Client,'quota',quota),patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk_auth.Flow,'start_password',password_start),patch.object(netdisk_auth.Flow,'submit_password',password_submit),patch.object(netdisk.Client,'refresh_openlist',openlist_refresh),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),patch.object(netdisk.Client,'download',download),patch.object(netdisk.Client,'stream_download',stream_download),sync_playwright() as p:
                 options={'args':['--no-sandbox','--disable-dev-shm-usage']}
                 if not Path(p.chromium.executable_path).exists() and Path('/usr/lib/chromium/chromium').exists():options['executable_path']='/usr/bin/chromium'
                 browser=p.chromium.launch(**options)
@@ -73,6 +77,8 @@ def main():
                     page.locator('#settingsNav').click()
                 page.locator('[data-setting="netdisk"]').click()
                 page.locator('#netdiskTool').wait_for(state='visible')
+                assert page.locator('#netdiskRefreshAll svg').count()==1
+                assert page.locator('#netdiskRefreshAll').inner_text()=='刷新容量'
                 page.wait_for_function("() => (document.body.dataset.spacingActive==='settingNetdisk')")
                 assert not layout_errors,layout_errors
                 assert page.locator('#settingsNavChildren [data-setting]').evaluate_all('a=>a.map(b=>b.dataset.setting)')[:3]==['webdav','netdisk','github']
@@ -204,7 +210,7 @@ def main():
                 assert cred.get_by_role('button',name='显示凭据',exact=True).is_disabled()
                 assert '尚未保存网页 Cookie' in cred.inner_text()
                 cred.get_by_label('补充网页 Cookie').fill('BDUSS=web-secret; STOKEN=web-token')
-                cred.get_by_role('button',name='保存 Cookie',exact=True).click()
+                cred.get_by_role('button',name='验证并保存 Cookie',exact=True).click()
                 cred.get_by_text('网页 Cookie 已保存，点击显示凭据即可查看。',exact=True).wait_for()
                 cred.get_by_role('button',name='显示凭据',exact=True).click()
                 cred.get_by_label('网页 Cookie',exact=True).wait_for()
