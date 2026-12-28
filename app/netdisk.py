@@ -1,9 +1,9 @@
 """Personal cloud-drive management, separate from WebDAV and sync jobs.
 
-All three providers use their authenticated website session endpoints.
-Users confirm a QR login from the provider's own website; the server
-retains the verified browser session only after explicit connection save. No provider passwords, CAPTCHA bypass, OAuth app credentials
-or third-party token services are used.
+Baidu can explicitly opt into OpenList's public authorization service and
+use Baidu's published file endpoints; website Cookie connections remain
+compatible. Tianyi and Quark use their own authenticated website endpoints.
+No CAPTCHA bypass or third-party service for website credentials.
 """
 import html
 import json
@@ -15,7 +15,7 @@ import time
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
 import main as core
@@ -27,6 +27,12 @@ ROOTS={'baidu':'/','tianyi':'-11','quark':'0'}
 MAX_ENTRIES=20000
 MAX_JSON=8*1024*1024
 MIN_FREE=128*1024*1024
+OPENLIST_ENDPOINTS={
+    'global':'https://api.oplist.org/baiduyun/renewapi',
+    'china':'https://api-cn.oplist.org/baiduyun/renewapi',
+}
+BAIDU_EXPIRED={111,-6,20016,20017}
+
 
 def fail(message):raise core.SyncError(message)
 
@@ -51,16 +57,20 @@ def saved(console,ident):
         if not isinstance(cfg,dict) or cfg.get('provider') not in PROVIDERS:fail('网盘连接不存在')
         return cfg
 
+def openlist_baidu(cfg):
+    return cfg.get('provider')=='baidu' and cfg.get('auth_mode')=='openlist'
+
 def legacy_baidu(cfg):
-    # V1.14.37 stored an OAuth access token. Never treat it as a Cookie,
-    # nor silently fall back to Open Platform after upgrading.
-    return cfg.get('provider')=='baidu' and cfg.get('auth_mode')!='cookie'
+    # Never send a pre-1.14.38 private application token to OpenList.
+    return cfg.get('provider')=='baidu' and cfg.get('auth_mode') not in ('cookie','openlist')
 
 def public(ident,cfg):
-    legacy=legacy_baidu(cfg)
+    legacy=legacy_baidu(cfg);online=openlist_baidu(cfg)
     return {'id':ident,'provider':cfg['provider'],'label':cfg['label'],'root':cfg['root'],
-            'authorization':'cookie','has_credential':bool(cfg.get('credential')) and not legacy,
-            'needs_reauth':legacy,'has_user_agent':bool(cfg.get('user_agent'))}
+            'authorization':'openlist' if online else 'cookie','has_credential':(bool(cfg.get('refresh_token')) if online else bool(cfg.get('credential'))) and not legacy,
+            'needs_reauth':legacy,'has_user_agent':bool(cfg.get('user_agent')),
+            'has_refresh':online and bool(cfg.get('refresh_token')),
+            'openlist_region':cfg.get('openlist_region','global') if online else 'global'}
 
 def connections(console):
     with console.lock:return [public(k,v) for k,v in records(console).items()]
@@ -68,6 +78,11 @@ def connections(console):
 def secret(value,label,maximum=16384):
     if not isinstance(value,str) or len(value)>maximum or any(ord(c)<32 or ord(c)==127 for c in value):fail(label+' 格式无效')
     return value.strip()
+
+def opaque_token(value,label):
+    value=secret(value,label,4096)
+    if not re.fullmatch(r'[A-Za-z0-9._~+/-]{8,4096}={0,2}',value):fail(label+' 格式无效，请复制完整令牌')
+    return value
 
 def validate(obj,prev):
     if not isinstance(obj,dict):fail('网盘配置无效')
@@ -82,8 +97,22 @@ def validate(obj,prev):
         root='/'+browse.directory(root)
     elif not re.fullmatch(r'-?[0-9]{1,25}' if provider=='tianyi' else r'[A-Za-z0-9_-]{1,128}',root):
         fail('网盘根目录 ID 无效')
+    # Existing API callers continue using website Cookie unless explicitly
+    # switching modes. Website credentials must never be sent to OpenList.
+    mode=obj.get('auth_mode','openlist' if openlist_baidu(prev) else 'cookie')
+    if mode not in ('cookie','openlist') or mode=='openlist' and provider!='baidu':fail('网盘授权方式无效')
+    if mode=='openlist':
+        region=obj.get('openlist_region',prev.get('openlist_region','global'))
+        if region not in OPENLIST_ENDPOINTS:fail('请选择 OpenList 授权区')
+        entered=secret(obj.get('refresh_token',''),'Refresh Token',4096)
+        same=openlist_baidu(prev) and prev.get('openlist_region')==region
+        refresh=opaque_token(entered or (prev.get('refresh_token','') if same else ''),'Refresh Token')
+        keep=same and not entered
+        return {'provider':provider,'label':label.strip(),'root':root,'auth_mode':'openlist','openlist_region':region,
+                'credential':prev.get('credential','') if keep else '', 'refresh_token':refresh,
+                'expires_at':prev.get('expires_at',0) if keep else 0}
     entered=secret(obj.get('credential',''),'网页 Cookie',32768)
-    credential=entered or ('' if legacy_baidu(prev) else prev.get('credential',''))
+    credential=entered or ('' if legacy_baidu(prev) or openlist_baidu(prev) else prev.get('credential',''))
     if not credential:fail('请先扫码登录网盘，或手动填写网页 Cookie')
     if not re.search(r'[^;=\s]+=[^;]*',credential):fail('请输入网页 Cookie 的完整值')
     if provider=='baidu' and not re.search(r'(?:^|;\s*)(?:BDUSS(?:_BFESS)?|STOKEN(?:_BFESS)?)=[^;]+',credential):
@@ -146,18 +175,43 @@ def check_url(url,domains):
 
 class Client:
     def __init__(self,cfg):
-        if legacy_baidu(cfg):fail('百度网盘已切换为网页登录，请编辑连接并重新导入 Cookie')
-        self.cfg=dict(cfg);self.provider=cfg['provider'];self.session=requests.Session();self.cache={};self._bdstoken=None
+        if legacy_baidu(cfg):fail('旧版百度应用令牌需要重新授权，请选择 OpenList 公共授权或网页登录 Cookie')
+        self.cfg=dict(cfg);self.provider=cfg['provider'];self.session=requests.Session();self.cache={};self._bdstoken=None;self.online=openlist_baidu(cfg)
         self.session.headers.update({'User-Agent':cfg.get('user_agent') or 'Mozilla/5.0','Accept':'application/json'})
     def __enter__(self):return self
     def __exit__(self,*_):self.session.close()
 
-    def request(self,method,url,params=None,data=None,json_data=None,auth=True):
+    def refresh_openlist(self):
+        if not self.online:fail('当前连接未启用 OpenList 公共授权')
+        endpoint=OPENLIST_ENDPOINTS.get(self.cfg.get('openlist_region'))
+        if not endpoint:fail('OpenList 授权区无效')
+        refresh=opaque_token(self.cfg.get('refresh_token',''),'Refresh Token')
+        # Fixed documented endpoint, used only after explicit opt-in.
+        result=self.request('GET',endpoint,params={'refresh_ui':refresh,'server_use':'true','driver_txt':'baiduyun_go'},auth=False)
+        try:
+            access=opaque_token(result.get('access_token',''),'Access Token')
+            rotated=opaque_token(result.get('refresh_token',''),'Refresh Token')
+        except core.SyncError:fail('OpenList 未返回有效令牌，请确认选择公共授权并重新获取 Refresh Token')
+        ttl=number(result.get('expires_in'),0)
+        self.cfg.update(credential=access,refresh_token=rotated,expires_at=time.time()+ttl if 0<ttl<366*86400 else 0)
+        self._bdstoken=None
+        return self.cfg
+
+    def request(self,method,url,params=None,data=None,json_data=None,auth=True,retried=False):
         headers={}
         params=dict(params or {})
         if auth and self.provider=='baidu':
-            headers={'Cookie':self.cfg['credential'],'Referer':'https://pan.baidu.com/','Origin':'https://pan.baidu.com'}
-            params.update(channel='chunlei',web=1,clienttype=0,app_id=250528)
+            if self.online:
+                check_url(url,('pan.baidu.com',))
+                if urlsplit(url).hostname!='pan.baidu.com' or not urlsplit(url).path.startswith('/rest/2.0/'):
+                    fail('百度公共授权仅允许开放文件接口')
+                expires=self.cfg.get('expires_at',0)
+                if not self.cfg.get('credential') or isinstance(expires,(float,int)) and 0<expires<=time.time()+60:
+                    self.refresh_openlist()
+                params['access_token']=self.cfg['credential']
+            else:
+                headers={'Cookie':self.cfg['credential'],'Referer':'https://pan.baidu.com/','Origin':'https://pan.baidu.com'}
+                params.update(channel='chunlei',web=1,clienttype=0,app_id=250528)
         elif auth and self.provider=='tianyi':
             headers={'Cookie':self.cfg['credential'],'Referer':'https://cloud.189.cn/','Accept':'application/json;charset=UTF-8'}
             params['noCache']=str(time.time_ns())
@@ -188,6 +242,12 @@ class Client:
         if not isinstance(result,dict):fail('网盘响应格式异常')
         if auth:
             code=result.get({'baidu':'errno','tianyi':'res_code','quark':'code'}[self.provider])
+            if self.online and number(code) in BAIDU_EXPIRED and not retried:
+                self.refresh_openlist()
+                if method=='GET':
+                    params.pop('access_token',None)
+                    return self.request(method,url,params=params,data=data,json_data=json_data,auth=True,retried=True)
+                fail('百度令牌已续期，请刷新目录后重新确认操作（未自动重试写入）')
             if number(code)!=0 or self.provider=='quark' and number(result.get('status'),200)>=400:
                 fail(PROVIDERS[self.provider]+' 接口失败（'+code_text(code if code is not None else result.get('errorCode','unknown'))+'）；请检查权限、登录状态和网盘限制')
         return result
@@ -203,6 +263,9 @@ class Client:
 
     def baidu(self,method,action,**kw):
         params=dict(kw.pop('params',{}))
+        if self.online:
+            params['method']=action
+            return self.request(method,'https://pan.baidu.com/rest/2.0/xpan/file',params=params,**kw)
         if method=='POST':params['bdstoken']=self.baidu_token()
         return self.request(method,'https://pan.baidu.com/api/'+action,params=params,**kw)
     def tianyi(self,method,action,**kw):
@@ -214,7 +277,9 @@ class Client:
         all_rows=[];seen=set()
         for page in range(1,MAX_ENTRIES+1):
             if self.provider=='baidu':
-                batch=obj_list(self.baidu('GET','list',params={'dir':remote,'page':page,'num':1000,'order':'name','desc':0,'showempty':0}).get('list'))
+                params={'dir':remote,'order':'name','desc':0}
+                params.update({'start':(page-1)*1000,'limit':1000,'web':'web'} if self.online else {'page':page,'num':1000,'showempty':0})
+                batch=obj_list(self.baidu('GET','list',params=params).get('list'))
                 rows=[]
                 for x in batch:
                     if number(x.get('isdir')) not in (0,1):fail('百度网盘返回无效文件类型')
@@ -231,7 +296,7 @@ class Client:
                 # Tianyi count may be page count or total depending on account.
                 end=not rows or (len(rows)<60 and number(x.get('count'),len(rows))<=len(all_rows)+len(rows))
             else:
-                x=self.quark('GET','file/sort',params={'pdir_fid':remote,'_page':page,'_size':100,'_fetch_total':1,'fetch_all_file':1,'_sort':'file_type:asc,file_name:asc'})
+                x=self.quark('GET','file/sort',params={'pdir_fid':remote,'_page':page,'_size':100,'_fetch_total':1,'fetch_all_file':1,'fetch_risk_file_name':1,'_sort':'file_type:asc,file_name:asc'})
                 data=x.get('data');meta=x.get('metadata')
                 if not isinstance(data,dict) or not isinstance(meta,dict):fail('夸克网盘未返回文件列表')
                 batch=obj_list(data.get('list'));rows=[]
@@ -282,7 +347,11 @@ class Client:
     def absolute(self,p):return self.cfg['root'].rstrip('/')+'/'+relative(p)
 
     def manager(self,operation,items):
-        result=self.baidu('POST','filemanager',params={'opera':operation,'async':2,'onnest':'fail'},data={'ondup':'fail','filelist':json.dumps(items,ensure_ascii=False,separators=(',',':'))})
+        form={'ondup':'fail','filelist':json.dumps(items,ensure_ascii=False,separators=(',',':'))}
+        params={'opera':operation}
+        if self.online:form['async']=0
+        else:params.update({'async':2,'onnest':'fail'})
+        result=self.baidu('POST','filemanager',params=params,data=form)
         for row in result.get('info') or []:
             if not isinstance(row,dict) or number(row.get('errno'),0)!=0:fail('百度网盘部分项目操作失败，请刷新核对')
         return result
@@ -329,6 +398,14 @@ class Client:
     def download_link(self,row):
         if row['directory']:fail('暂不支持网盘文件夹打包下载')
         if self.provider=='baidu':
+            if self.online:
+                result=self.request('GET','https://pan.baidu.com/rest/2.0/xpan/multimedia',params={'method':'filemetas','fsids':json.dumps([int(row['id'])]),'dlink':1})
+                items=obj_list(result.get('list'))
+                if len(items)!=1 or str(items[0].get('fs_id'))!=row['id'] or items[0].get('path')!=self.absolute(row['path']):
+                    fail('百度网盘未提供匹配文件的授权下载地址')
+                url=check_url(items[0].get('dlink'),('baidu.com','baidupcs.com'))
+                u=urlsplit(url);query=dict(parse_qsl(u.query,keep_blank_values=True));query['access_token']=self.cfg['credential']
+                return urlunsplit((u.scheme,u.netloc,u.path,urlencode(query),u.fragment))
             # Only use the normal website's authorized download link. Never
             # emulate another client or bypass membership/download limits.
             result=self.baidu('GET','filemetas',params={'target':json.dumps([self.absolute(row['path'])],ensure_ascii=False),'dlink':1})
@@ -352,10 +429,10 @@ class Client:
         payload=sm.DownloadPayload()
         try:
             for _ in range(6):
-                host=urlsplit(url).hostname;headers={'User-Agent':self.cfg.get('user_agent') or 'Mozilla/5.0'}
+                host=urlsplit(url).hostname;headers={'User-Agent':'pan.baidu.com' if self.online else self.cfg.get('user_agent') or 'Mozilla/5.0'}
                 # Only send account cookies to a provider's own authenticated
                 # origin. Signed CDN links and redirects never get the cookie.
-                if self.provider=='baidu' and (host in ('pan.baidu.com','pcs.baidu.com') or host.endswith('.pcs.baidu.com')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.baidu.com/')
+                if self.provider=='baidu' and not self.online and (host in ('pan.baidu.com','pcs.baidu.com') or host.endswith('.pcs.baidu.com')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.baidu.com/')
                 if self.provider=='tianyi' and (host=='cloud.189.cn' or host.endswith('.cloud.189.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://cloud.189.cn/')
                 if self.provider=='quark' and (host=='quark.cn' or host.endswith('.quark.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.quark.cn/')
                 with requests.get(url,headers=headers,timeout=(10,60),allow_redirects=False,stream=True) as response:
@@ -381,32 +458,37 @@ def manage(console,obj):
     if action=='save':
         ident=obj.get('id')
         if ident is not None and (not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident)):fail('网盘连接标识无效')
-        with console.lock:
-            all_cfg=records(console)
-            if ident is not None and ident not in all_cfg:fail('网盘连接不存在')
-            if ident is None and len(all_cfg)>=50:fail('最多50个网盘连接')
-            ident=ident or secrets.token_hex(10);cfg=validate(obj.get('config'),all_cfg.get(ident,{}));all_cfg[ident]=cfg
-            persist(console,all_cfg)
+        with storage_locks.acquire(console,('netdisk',{})):
+            with console.lock:
+                all_cfg=records(console)
+                if ident is not None and ident not in all_cfg:fail('网盘连接不存在')
+                if ident is None and len(all_cfg)>=50:fail('最多50个网盘连接')
+                ident=ident or secrets.token_hex(10);prev=all_cfg.get(ident,{})
+                cfg=validate(obj.get('config'),prev)
+            if openlist_baidu(cfg) and not cfg['credential']:
+                with Client(cfg) as c:cfg=c.refresh_openlist()
+            with console.lock:
+                all_cfg=records(console);all_cfg[ident]=cfg;persist(console,all_cfg)
         return {'ok':True,'entry':public(ident,cfg)}
     ident=obj.get('id',obj.get('profile_id'));cfg=saved(console,ident)
     if action=='remove_connection':
         if obj.get('confirm') is not True:fail('请确认移除连接')
-        with console.lock:
+        with storage_locks.acquire(console,('netdisk',cfg)),console.lock:
             all_cfg=records(console);all_cfg.pop(ident,None);persist(console,all_cfg)
         return {'ok':True}
-    if action=='refresh_token':fail('百度已取消开放平台令牌接入，请网页登录并重新导入 Cookie')
     with storage_locks.acquire(console,('netdisk',cfg)),Client(cfg) as c:
         with console.lock:
             if records(console).get(ident)!=cfg:fail('连接配置已变化，请重新操作')
         try:
-            if action=='test':return {'ok':True,'count':len(c.list('')),'entry':public(ident,cfg)}
+            if action=='refresh_token':c.refresh_openlist();return {'ok':True,'entry':public(ident,c.cfg)}
+            if action=='test':return {'ok':True,'count':len(c.list('')),'entry':public(ident,c.cfg)}
             if action=='list':return {'path':relative(obj.get('path',''),True),'entries':c.list(obj.get('path',''))}
             if action=='download':return c.download(obj.get('path'),obj.get('item_id'))
             if action not in ('mkdir','rename','move','delete') or obj.get('confirm') is not True:fail('请确认网盘文件操作')
             if action=='mkdir':c.mkdir(obj.get('path'));return {'submitted':True}
             return c.mutate(action,obj.get('path'),obj.get('item_id'),obj.get('target'))
         finally:
-            if c.cfg['credential']!=cfg['credential']:
+            if c.cfg!=cfg:
                 with console.lock:
                     all_cfg=records(console)
                     if all_cfg.get(ident)==cfg:

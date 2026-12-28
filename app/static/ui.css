@@ -3841,3 +3841,9 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .netdiskQrImage:empty{display:none}.netdiskQrImage{display:grid;place-items:center;background:#fff;border:1px solid #e4e6ec;border-radius:8px;padding:10px;margin:10px auto;width:210px;max-width:100%}
 .netdiskQrImage img,.netdiskQrImage svg{display:block;width:190px;max-width:100%;height:auto;aspect-ratio:1}
 .netdiskManualAuth{margin-top:12px;color:var(--muted)}.netdiskManualAuth summary{cursor:pointer;margin-bottom:8px}
+.netdiskOpenlistPanel{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:10px;margin:12px 0}
+.netdiskOpenlistPanel[hidden],.netdiskPasswordPanel[hidden],.netdiskQrPanel[hidden],.netdiskManualAuth[hidden],.netdiskDialog .field[hidden]{display:none}
+.netdiskLoginLink{justify-self:start;color:var(--accent);font-weight:600;text-decoration:underline}
+.netdiskPasswordPanel{display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:left;margin:12px 0}
+.netdiskPasswordPanel p{grid-column:1/-1;margin:0}
+@media(max-width:700px){.netdiskPasswordPanel{grid-template-columns:1fr}}

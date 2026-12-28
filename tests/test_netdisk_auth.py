@@ -91,6 +91,31 @@ class ProviderTests(unittest.TestCase):
     def test_tianyi(self):self.check_provider('tianyi')
     def test_quark(self):self.check_provider('quark')
 
+    def test_tianyi_password_flow_ciphertext_only(self):
+        f=auth.Flow('tianyi','owner',None);self.addCleanup(f.close);calls=[]
+        def service(method,url,**kw):
+            calls.append((method,url,kw))
+            if url.endswith('/loginUrl.action'):
+                return Resp(url,status=302,headers={'Location':'https://open.e.189.cn/api/logbox/separate/web/index.html?appId=cloud&lt=L&reqId=R'})
+            if url.endswith('/appConf.do'):return Resp(url,{'result':0,'data':{'appKey':'cloud','reqId':'R','returnUrl':'https://cloud.189.cn/main.action','paramId':'P','clientType':1,'isOauth2':False}})
+            if url.endswith('/encryptConf.do'):return Resp(url,{'result':0,'data':{'pubKey':'M'*216,'pre':'{RSA}'}})
+            if url.endswith('/loginSubmit.do'):
+                self.assertEqual(kw['data']['userName'],'{RSA}'+'ab'*128)
+                self.assertEqual(kw['data']['epd'],'{RSA}'+'cd'*128)
+                self.assertEqual(kw['data']['isOauth2'],'false')
+                self.assertEqual(kw['data']['returnUrl'],'https://cloud.189.cn/main.action')
+                f.s.cookies.set('SSON','secret-session',domain='cloud.189.cn',path='/',secure=True)
+                return Resp(url,{'result':0})
+            return Resp(url,b'html')
+        with patch.object(f.s,'request',side_effect=service),patch.object(nd.Client,'tianyi',return_value={'fileListAO':{}}):
+            f.start_password();self.assertEqual(f.public(True)['status'],'password')
+            self.assertEqual(f.public(True)['public_key'],'M'*216)
+            with self.assertRaises(nd.core.SyncError):f.submit_password({'username_cipher':'plain','password_cipher':'text'})
+            f.submit_password({'username_cipher':'ab'*128,'password_cipher':'cd'*128})
+            self.assertEqual(f.state,'ready');self.assertNotIn('secret-session',str(f.public(True)))
+            self.assertNotIn('public_key',f.public(True))
+            self.assertIn('secret-session',f.credential)
+
     def test_redirect_and_invalid_content_fail_closed(self):
         f=auth.Flow('quark','owner',None);self.addCleanup(f.close)
         for target in ('http://pan.quark.cn/','https://pan.quark.cn.evil.test/','https://127.0.0.1/','https://user@pan.quark.cn/','https://pan.quark.cn:444/'):
@@ -111,7 +136,7 @@ def fake_poll(f):
 class ManagerTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        self.console=SimpleNamespace(data=Path(self.tmp.name),lock=threading.RLock(),stop=threading.Event())
+        self.console=SimpleNamespace(data=Path(self.tmp.name),lock=threading.RLock(),file_write_lock=threading.RLock(),stop=threading.Event())
         self.addCleanup(self.console.stop.set);self.login=auth.Logins(self.console)
     def test_ownership_expiration_cancellation_and_consumption(self):
         with patch.object(auth.Flow,'start',fake_start),patch.object(auth.Flow,'poll',fake_poll):
