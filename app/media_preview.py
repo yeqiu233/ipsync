@@ -76,12 +76,60 @@ def file_response(f,total,r):
 def header_int(response,key):
     value=response.headers.get(key)
     if value is None: return None
-    if not re.fullmatch(r'\d{1,20}',value): raise core.SyncError('WebDAV 媒体响应长度无效')
+    if not re.fullmatch(r'\d{1,20}',value): raise core.SyncError('媒体响应长度无效')
     return int(value)
 
 
 @contextmanager
-def open_media(console,obj,path,range_value,frozen_cfg=None):
+def netdisk_media(storage,path,r,head=False):
+    """Read only requested bytes from the native provider, no temp spool."""
+    row=storage.entry(path)
+    if not row or row['directory'] or type(row.get('size')) is not int or row['size']<0:
+        raise core.SyncError('网盘媒体文件不存在或大小无效')
+    total=row['size']
+    span=bounds(r,total) if r is not None else (0,total-1)
+    if span is None:
+        yield (416,0,f'bytes */{total}',(),True);return
+    a,b=span;count=max(0,b-a+1)
+    if head or not total:
+        # HEAD answers from provider file metadata, not a multi-GB media body.
+        yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,(),True);return
+    range_header=f'bytes={a}-{b}' if r is not None else None
+    with storage.client.open_download_response(row,range_header) as (response,_):
+        status=response.status_code
+        if status not in (200,206):raise core.SyncError(f'网盘媒体读取失败 HTTP {status}，请检查授权、权限或限速')
+        mime=response.headers.get('Content-Type','').split(';')[0].strip().lower()
+        if mime in ('text/html','application/xhtml+xml','application/json') or response.headers.get('Content-Encoding','identity').lower()!='identity':
+            raise core.SyncError('网盘返回非媒体内容或压缩响应，请检查授权')
+        length=header_int(response,'Content-Length')
+        if status==206:
+            match=re.fullmatch(r'bytes (\d{1,20})-(\d{1,20})/(\d{1,20})',response.headers.get('Content-Range',''))
+            if r is None or not match:
+                raise core.SyncError('网盘媒体字节范围与请求不一致')
+            start,end,reported_total=map(int,match.groups())
+            # Some cloud CDNs cap the size of each response. Pass the actual
+            # valid sub-range through rather than claiming the entire request.
+            if start!=a or not a<=end<=b or reported_total!=total or length not in (None,end-start+1):
+                raise core.SyncError('网盘媒体字节范围与请求不一致')
+            b=end;count=b-a+1
+        elif length not in (None,total):
+            raise core.SyncError('网盘媒体响应大小与文件不符')
+        elif r is not None and a:
+            # No downloading gigabytes from the beginning just to seek.
+            # Show a clear failure if the provider does not support random access.
+            raise core.SyncError('当前网盘下载地址未支持所请求的字节范围，请尝试兼容播放')
+        def chunks():
+            remaining=count
+            for chunk in response.iter_content(128*1024):
+                if not chunk:continue
+                if not remaining:break
+                data=chunk[:remaining];remaining-=len(data);yield data
+                if not remaining:return
+            if remaining:raise core.SyncError('网盘媒体读取不完整')
+        yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,chunks(),status==206 or response.headers.get('Accept-Ranges','').lower()=='bytes')
+
+@contextmanager
+def open_media(console,obj,path,range_value,frozen_cfg=None,head=False):
     r=parse_range(range_value)
     service=obj['service']; cfg=frozen_cfg if frozen_cfg is not None else sm.saved(console,obj,service)
     if service=='server' and frozen_cfg is not None and (not cfg.get('public_links') or sm.saved(console,obj,service)!=cfg):raise core.SyncError('服务器外链播放授权已失效')
@@ -99,7 +147,10 @@ def open_media(console,obj,path,range_value,frozen_cfg=None):
                 total=f.stat().st_size
                 yield file_response(f,total,r)
             return
-        if service in ('github','server','netdisk'):
+        if service=='netdisk':
+            with netdisk_media(storage,path,r,head=head) as result:yield result
+            return
+        if service in ('github','server'):
             payload=sm.download_payload(storage,path)
             try:
                 total=payload.size

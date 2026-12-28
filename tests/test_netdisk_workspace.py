@@ -1,5 +1,6 @@
 """Provider-independent integration of native cloud storage with the file workspace."""
 import io
+from contextlib import contextmanager
 import threading
 import tempfile
 import time
@@ -203,7 +204,13 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         try:self.assertEqual(status,200);self.assertEqual(payload.file.read(),b'abc')
         finally:payload.close()
         self.put('sample.mp3',b'0123456789')
-        with media_preview.open_media(self.console,self.scope,'sample.mp3','bytes=2-5') as response:
+        @contextmanager
+        def provider_range(client,row,range_header=None,**kwargs):
+            self.assertEqual(range_header,'bytes=2-5')
+            self.assertEqual(row['path'],'sample.mp3')
+            response=SimpleNamespace(status_code=206,headers={'Content-Length':'4','Content-Range':'bytes 2-5/10'},iter_content=lambda n:iter([b'2345']))
+            yield response,'https://drive.quark.cn/object'
+        with patch.object(nd.Client,'open_download_response',provider_range),media_preview.open_media(self.console,self.scope,'sample.mp3','bytes=2-5') as response:
             status,length,content_range,chunks,seekable=response
             self.assertEqual((status,length,content_range,b''.join(chunks)),(206,4,'bytes 2-5/10',b'2345'))
         bridge=editor_bridge.Bridge(self.console)

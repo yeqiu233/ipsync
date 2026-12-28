@@ -1527,7 +1527,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.47'
+        server_version = 'SyncConsole/1.14.48'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1676,7 +1676,7 @@ def make_handler(console, username, password):
             started=False
             try:
                 obj,p,name,kind=media_preview.request_args(query)
-                with media_preview.open_media(console,obj,p,self.headers.get('Range'),frozen_cfg=frozen_cfg) as (status,length,content_range,chunks,seekable):
+                with media_preview.open_media(console,obj,p,self.headers.get('Range'),frozen_cfg=frozen_cfg,head=head) as (status,length,content_range,chunks,seekable):
                     self.send_response(status)
                     self.send_header('Content-Type',kind)
                     if length is not None: self.send_header('Content-Length',str(length))

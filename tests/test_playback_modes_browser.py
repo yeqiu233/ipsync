@@ -29,6 +29,14 @@ with sync_playwright() as p:
     page.evaluate("document.body.append(fmPlaybackSelect(true,()=>{}))")
     assert page.locator('select option').count()==4
     assert page.locator('select').input_value()=='auto'
+    # Native cloud storage can choose direct or relay, not OpenList proxy.
+    page.evaluate("document.body.replaceChildren(fmPlaybackSelect('netdisk',()=>{}))")
+    assert not page.locator('option[value=direct]').is_disabled()
+    assert page.locator('option[value=openlist]').is_disabled()
+    assert page.evaluate("calls=[];links.direct='https://disk.example/file?sign=x';fmResolvePlayback({service:'netdisk'},'v.mp4','/relay','auto')")=={'key':'direct','url':'https://disk.example/file?sign=x'}
+    assert page.evaluate('calls')==['direct']
+    assert page.evaluate("calls=[];links.direct=null;fmResolvePlayback({service:'netdisk'},'v.mp4','/relay','auto')")=={'key':'relay','url':'/relay'}
+    assert page.evaluate('calls')==['direct']
     page.add_style_tag(path=str(Path(__file__).resolve().parents[1]/'app/static/ui.css'))
     page.evaluate("""document.body.innerHTML='<dialog open class=\"externalEditorDialog fmMediaDialog fmVisualDialog\" style=\"height:400px;width:600px\"><div class=\"externalEditorBody fmVisualBody\"><strong>video.mp4</strong><div class=\"fmMediaStage video\"><video class=fmMediaPlayer></video></div><p class=fmMediaStatus>ready</p></div><footer class=\"externalEditorFoot fmVisualFooter\"></footer></dialog>';document.querySelector('footer').append(fmPlaybackSelect(true,()=>{}));""")
     stage=page.locator('.fmMediaStage.video')
