@@ -9,9 +9,9 @@ async function loadNetdisks(){
  if(!netdiskEntries.length){box.append(el('p','暂无网盘连接。添加一个已授权账号后，即可直接打开文件。','muted'));return;}
  for(const x of netdiskEntries){
   const row=el('div',undefined,'fmShareRow'),info=el('div'),actions=el('div',undefined,'actions');
-  info.append(el('strong',x.label),el('small',netdiskNames[x.provider]+' · 根目录 '+x.root+' · '+(x.has_credential?'已保存授权':'未授权'),'muted'));
-  actions.append(button('打开文件',()=>openNetdiskFiles(x.id),'primary'),button('测试连接',async()=>{const r=await netdiskCall('test',{id:x.id});notice('连接成功 · 根目录 '+r.count+' 项');}),button('编辑',()=>netdiskEdit(x)));
-  if(x.provider==='baidu'&&x.has_refresh&&x.has_client_secret)actions.append(button('刷新令牌',async()=>{await netdiskCall('refresh_token',{id:x.id});notice('Access Token 已更新');await loadNetdisks();}));
+  info.append(el('strong',x.label),el('small',netdiskNames[x.provider]+' · 根目录 '+x.root+' · '+(x.needs_reauth?'旧令牌需重新授权':x.has_credential?'已保存网页登录态':'未授权'),'muted'));
+  if(x.needs_reauth)actions.append(button('重新授权',()=>netdiskEdit(x),'primary'));
+  else actions.append(button('打开文件',()=>openNetdiskFiles(x.id),'primary'),button('测试连接',async()=>{const r=await netdiskCall('test',{id:x.id});notice('连接成功 · 根目录 '+r.count+' 项');}),button('更新授权 / 编辑',()=>netdiskEdit(x)));
   actions.append(button('移除连接',async()=>{if(!await uiConfirm('仅移除 IP Sync 中的连接配置，不删除网盘文件。',{title:'移除 '+x.label,confirmText:'移除',tone:'warning'}))return;await netdiskCall('remove_connection',{id:x.id,confirm:true});await loadNetdisks();}));
   row.append(info,actions);box.append(row);
  }
@@ -25,20 +25,24 @@ function netdiskEdit(existing=null){
  const provider=field('网盘类型','select'),label=field('连接名称','text',existing?.label||''),root=field('根目录 / 文件夹 ID','text',existing?.root||'/');
  for(const [v,t] of Object.entries(netdiskNames)){const o=el('option',t);o.value=v;provider.input.append(o);}
  provider.input.value=existing?.provider||'baidu';provider.input.disabled=!!existing;
- const credential=field('登录凭据','password','',existing?.has_credential?'已保存，留空不变':'');
- const refresh=field('Refresh Token（可选）','password','',existing?.has_refresh?'已保存，留空不变':'');
- const key=field('App Key / Client ID（可选）','text',existing?.client_id||''),secret=field('Secret Key（可选）','password','',existing?.has_client_secret?'已保存，留空不变':'');
- const tip=el('p','','muted'),link=el('a','打开授权或登录页面');link.target='_blank';link.rel='noopener noreferrer';
+ const credential=field('网页 Cookie','password','',existing?.has_credential?'已保存，留空不变':'登录后由授权助手自动填入');
+ credential.input.autocomplete='new-password';
+ const userAgent=el('input');userAgent.type='hidden';userAgent.dataset.netdiskUserAgent='1';
+ d.dataset.ipsyncAuthHelper='1';d.dataset.netdiskNonce=String(Date.now())+'-'+Math.random().toString(36).slice(2);
+ const tip=el('p','','muted'),status=el('p',existing?.needs_reauth?'旧版百度开放平台 Token 不再使用，请重新网页登录授权。':'','muted');
+ const link=el('a','打开网盘官网登录');link.target='_blank';link.rel='noopener noreferrer';
+ const helper=el('a','下载 Chrome / Edge 授权助手');helper.href='/api/netdisk/auth-helper.zip';helper.download='IPSync-Netdisk-Auth.zip';
+ const authActions=el('div',undefined,'netdiskAuthActions');authActions.append(link,helper);
  function update(reset=false){
-  const v=provider.input.value,baidu=v==='baidu';if(reset)root.input.value=netdiskRoots[v];
-  credential.wrap.firstChild.textContent=baidu?'Access Token':'网页 Cookie';
-  for(const x of [refresh,key,secret])x.wrap.hidden=!baidu;
-  tip.textContent=baidu?'在百度网盘开放平台取得 Access Token；如果有应用专属授权目录，请填写该目录。可选填 Refresh Token 与应用密钥以手动续期。':'先在网盘官网登录（如有验证请自行完成），从该站点文件列表请求的 Cookie 请求头复制完整值。网页接口可能随平台调整，失效时需重新登录更新 Cookie。';
-  link.href=baidu?'https://pan.baidu.com/union/':v==='tianyi'?'https://cloud.189.cn/':'https://pan.quark.cn/';
+  const v=provider.input.value;if(reset){d.dataset.netdiskNonce=String(Date.now())+'-'+Math.random().toString(36).slice(2);root.input.value=netdiskRoots[v];credential.input.value='';userAgent.value='';status.textContent='';}
+  credential.input.dataset.netdiskCookie=v;
+  tip.textContent='先在网盘官网用账号密码、扫码或验证码登录。首次解压并加载授权助手，返回此弹窗后点击浏览器扩展，确认当前 IP Sync 地址，再读取并填入登录态。也可以手动粘贴该网盘网页 Cookie。网页接口可能随服务商调整，授权失效时重新登录导入即可。';
+  link.href=v==='baidu'?'https://pan.baidu.com/':v==='tianyi'?'https://cloud.189.cn/':'https://pan.quark.cn/';
  }
  provider.input.onchange=()=>update(true);update();
- body.append(fields,tip,link);
- const ok=button('保存连接',async()=>{if(ok.disabled)return;ok.disabled=true;try{await netdiskCall('save',{id:existing?.id,config:{provider:provider.input.value,label:label.input.value||netdiskNames[provider.input.value],root:root.input.value,credential:credential.input.value,refresh_token:refresh.input.value,client_id:key.input.value,client_secret:secret.input.value}});d.close();await loadNetdisks();notice('网盘连接已保存，请测试连接');}finally{ok.disabled=false;}},'primary');
+ credential.input.addEventListener('input',()=>{status.textContent=credential.input.value?(userAgent.value?'已由授权助手填入网页登录态，保存后测试连接。':'已填写网页 Cookie，保存后测试连接。'):'';});
+ body.append(fields,userAgent,authActions,tip,status);
+ const ok=button('保存连接',async()=>{if(ok.disabled)return;ok.disabled=true;try{await netdiskCall('save',{id:existing?.id,config:{provider:provider.input.value,label:label.input.value||netdiskNames[provider.input.value],root:root.input.value,credential:credential.input.value,user_agent:userAgent.value}});d.close();await loadNetdisks();notice('网盘连接已保存，请测试连接');}finally{ok.disabled=false;}},'primary');
  footer.append(button('取消',()=>d.close()),ok);
 }
 async function openNetdiskFiles(preferred=null){

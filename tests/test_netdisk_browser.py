@@ -49,11 +49,23 @@ def main():
                 assert page.locator('#settingsNavChildren [data-setting]').evaluate_all('a=>a.map(b=>b.dataset.setting)')[:3]==['webdav','netdisk','github']
                 page.locator('#netdiskAdd').click()
                 dlg=page.locator('dialog[open].netdiskDialog')
-                dlg.get_by_text('登录凭据',exact=False)
-                dlg.locator('input[type=password]').first.fill('test-secret-token')
+                assert dlg.locator('input[data-netdisk-cookie]').get_attribute('data-netdisk-cookie')=='baidu'
+                assert dlg.locator('a[download]').get_attribute('href')=='/api/netdisk/auth-helper.zip'
+                assert dlg.locator('a[target=_blank]').get_attribute('href')=='https://pan.baidu.com/'
+                # Exercise the extension's real DOM bridge on the production form.
+                helper=(ROOT/'app/static/netdisk-auth-helper/popup.js').read_text(encoding='utf-8')
+                inspect=helper[helper.index('function inspectForm('):helper.index('function fillForm(')]
+                fill=helper[helper.index('function fillForm('):helper.index('function cookieHeader(')]
+                info=page.evaluate('()=>{'+inspect+';return inspectForm();}')
+                assert info['provider']=='baidu' and info['origin']==url
+                assert not page.evaluate('(info)=>{'+fill+';return fillForm({...info,nonce:"wrong"},"BDUSS=not-imported","Browser/1");}',info)
+                assert page.evaluate('(info)=>{'+fill+';return fillForm(info,"BDUSS=test-secret-token; STOKEN=test-session","Browser/1");}',info)
+                assert dlg.locator('input[type=password]').first.input_value()=='BDUSS=test-secret-token; STOKEN=test-session'
                 dlg.get_by_role('button',name='保存连接',exact=True).click()
                 page.locator('#netdiskConnections').get_by_text('百度网盘',exact=True).wait_for()
                 assert 'test-secret-token' not in page.locator('#netdiskConnections').inner_text()
+                saved=next(iter(netdisk.records(console).values()))
+                assert saved['auth_mode']=='cookie' and saved['user_agent']=='Browser/1'
                 page.locator('#netdiskConnections').get_by_role('button',name='打开文件',exact=True).click()
                 files_dlg=page.locator('dialog[open].netdiskFilesDialog');files_dlg.get_by_text('原文件.txt',exact=True).wait_for()
                 files_dlg.get_by_role('button',name='新建文件夹',exact=True).click()
