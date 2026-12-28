@@ -1,7 +1,7 @@
 """Temporary, user-confirmed QR login against the providers' own websites.
 
-No password collection, client-side credential exchange, third-party brokers,
-Open Platform applications or automatic CAPTCHA solving. HTTP cookies remain
+No stored passwords or automatic CAPTCHA solving. Tianyi passwords are
+encrypted in the browser with the official login public key. HTTP cookies remain
 on this IP Sync server and are persisted only on an explicit connection save.
 """
 import json
@@ -42,6 +42,9 @@ def token(value, maximum=4096):
         nd.fail('网盘登录未返回有效会话信息')
     return value
 
+
+def bool_text(value):
+    return 'true' if value is True else 'false' if value is False else str(value)
 
 def num(value):
     if type(value) is int:return value
@@ -84,12 +87,12 @@ class Flow:
         self.provider=provider;self.owner=owner;self.profile=profile
         self.ident=secrets.token_urlsafe(24);self.expires=time.monotonic()+TTL
         self.lock=threading.Lock();self.cancelled=threading.Event();self.state='starting'
-        self.image=None;self.qr_content=None;self.credential=None;self.next_poll=0
+        self.image=None;self.qr_content=None;self.credential=None;self.next_poll=0;self.password_key=None;self.password_prefix=''
         self.s=requests.Session()
         self.s.headers.update({'User-Agent':UA,'Accept':'application/json, text/plain, */*','Referer':HOME[provider]})
 
     def close(self):
-        self.s.close();self.image=None;self.qr_content=None;self.credential=None
+        self.s.close();self.image=None;self.qr_content=None;self.credential=None;self.password_key=None;self.password_prefix=''
         self.s.cookies.clear()
 
     def check(self):
@@ -175,29 +178,72 @@ class Flow:
             self.qr_token=token(obj(obj(j.get('data')).get('members')).get('token'))
             self.qr_content='https://su.quark.cn/4_eMHBJ?'+urlencode({'token':self.qr_token,'client_id':'532','ssb':'weblogin','v':'1.2','uc_param_str':'','uc_biz_str':'S:custom|OPT:SAREA@0|OPT:IMMERSIVE@1|OPT:BACK_BTN_STYLE@0'})
         else:
-            # Actual cloud.189.cn web login (not the desktop-client session API):
-            # loginUrl.action redirects to the official logbox page, which
-            # supplies appConf, then getUUID and image.do.
-            self.fetch('GET',HOME['tianyi']+'web/login.html',follow=True)
-            _,url=self.fetch('GET',HOME['tianyi']+'api/portal/loginUrl.action',params={
-                'redirectURL':HOME['tianyi']+'web/redirect.html','defaultSaveName':'3',
-                'defaultSaveNameCheck':'uncheck','browserId':uuid.uuid4().hex},follow=True)
-            if urlsplit(url).hostname!='open.e.189.cn':nd.fail('天翼云盘网页登录初始化失败')
-            q=parse_qs(urlsplit(url).query)
-            self.lt=token((q.get('lt') or [None])[0]);self.reqid=token((q.get('reqId') or [None])[0])
-            app=token((q.get('appId') or [None])[0])
-            self.tianyi_ref=url
-            headers={'lt':self.lt,'reqId':self.reqid,'Referer':url,'Origin':'https://open.e.189.cn'}
-            j=self.json('POST',TIANYI+'/appConf.do',data={'version':'2.0','appKey':app},headers=headers)
-            if num(j.get('result'))!=0:nd.fail('天翼云盘登录配置获取失败')
-            self.conf=obj(j.get('data'));app_key=token(self.conf.get('appKey'))
-            if app_key!=app:nd.fail('天翼云盘登录配置不匹配')
-            self.app_key=app_key
+            # The same official web login portal used by OpenList's 189
+            # web driver, followed by the website's QR-specific steps.
+            headers=self.tianyi_init('web/redirect.html')
+            app_key=self.app_key
             q=self.json('POST',TIANYI+'/getUUID.do',data={'appId':app_key},headers=headers)
             if num(q.get('result'))!=0:nd.fail('天翼云盘二维码获取失败')
             self.uuid=token(q.get('uuid'));self.encry=token(q.get('encryuuid'))
-            self.qr_image(TIANYI+'/image.do',params={'uuid':token(q.get('encodeuuid')),'REQID':token(self.conf.get('reqId',self.reqid))},headers={'Referer':url})
+            self.qr_image(TIANYI+'/image.do',params={'uuid':token(q.get('encodeuuid')),'REQID':token(self.conf.get('reqId',self.reqid))},headers={'Referer':self.tianyi_ref})
         self.check();self.state='waiting'
+
+    def tianyi_init(self,redirect_path):
+        # OpenList web-driver login route; the provider supplies all dynamic
+        # parameters rather than using a copied app secret or device identity.
+        _,url=self.fetch('GET',HOME['tianyi']+'api/portal/loginUrl.action',params={
+            'redirectURL':HOME['tianyi']+redirect_path,'defaultSaveName':'3',
+            'defaultSaveNameCheck':'uncheck','browserId':uuid.uuid4().hex},follow=True)
+        if urlsplit(url).hostname!='open.e.189.cn':nd.fail('天翼云盘网页登录初始化失败')
+        q=parse_qs(urlsplit(url).query)
+        self.lt=token((q.get('lt') or [None])[0]);self.reqid=token((q.get('reqId') or [None])[0])
+        app=token((q.get('appId') or [None])[0])
+        self.tianyi_ref=url
+        headers={'lt':self.lt,'reqId':self.reqid,'Referer':url,'Origin':'https://open.e.189.cn'}
+        j=self.json('POST',TIANYI+'/appConf.do',data={'version':'2.0','appKey':app},headers=headers)
+        if num(j.get('result'))!=0:nd.fail('天翼云盘登录配置获取失败')
+        self.conf=obj(j.get('data'));app_key=token(self.conf.get('appKey'))
+        if app_key!=app:nd.fail('天翼云盘登录配置不匹配')
+        self.app_key=app_key
+        return headers
+
+    def start_password(self):
+        if self.provider!='tianyi':nd.fail('仅天翼云盘支持此账号登录方式')
+        headers=self.tianyi_init('main.action')
+        j=self.json('POST','https://open.e.189.cn/api/logbox/config/encryptConf.do',data={'appId':self.app_key},headers=headers)
+        if num(j.get('result'))!=0:nd.fail('天翼云盘登录公钥获取失败')
+        data=obj(j.get('data'));key=token(data.get('pubKey'),4096)
+        if not re.fullmatch(r'[A-Za-z0-9+/=]{100,4096}',key):nd.fail('天翼云盘登录公钥格式异常')
+        prefix=data.get('pre','')
+        if not isinstance(prefix,str) or len(prefix)>64 or any(ord(c)<32 for c in prefix):nd.fail('天翼云盘登录配置异常')
+        self.password_key=key;self.password_prefix=prefix
+        self.check();self.state='password'
+
+    def submit_password(self,request):
+        if self.provider!='tianyi' or self.state!='password' or not self.password_key:nd.fail('请重新获取天翼账号登录配置')
+        # Browser encrypts PKCS#1 v1.5 with the provider's public key.
+        # The IP Sync backend receives only the ciphertext required by the
+        # provider, does not collect/store passwords, and never retries login.
+        def cipher(key):
+            value=request.get(key)
+            if not isinstance(value,str) or len(value)%2 or not re.fullmatch(r'[0-9a-fA-F]{128,2048}',value):
+                nd.fail('天翼账号登录加密数据格式异常')
+            return self.password_prefix+value
+        conf=self.conf
+        form={'version':'v2.0','apToken':'','appKey':self.app_key,'accountType':conf.get('accountType',''),
+              'pageKey':conf.get('pageKey',''),'userName':cipher('username_cipher'),'epd':cipher('password_cipher'),
+              'captchaType':'','validateCode':'','smsValidateCode':'','captchaToken':'',
+              'returnUrl':token(conf.get('returnUrl')),'mailSuffix':conf.get('mailSuffix',''),'dynamicCheck':'FALSE',
+              'clientType':str(conf.get('clientType',1)),'cb_SaveName':'3',
+              'isOauth2':bool_text(conf.get('isOauth2','')),'state':conf.get('state',''),'paramId':conf.get('paramId','')}
+        j=self.json('POST',TIANYI+'/loginSubmit.do',data=form,headers={
+            'lt':self.lt,'reqId':self.reqid,'Referer':self.tianyi_ref,'Origin':'https://open.e.189.cn'})
+        self.password_key=None;self.password_prefix=''
+        if num(j.get('result'))!=0:
+            nd.fail('天翼云盘未完成账号登录，请检查账号密码；如需验证码或设备验证，请改用扫码或官网 Cookie')
+        redirect=j.get('toUrl') or j.get('redirectUrl')
+        if redirect:self.fetch('GET',token(redirect),follow=True)
+        self.verify()
 
     def quark_params(self):
         return {'client_id':'532','v':'1.2','request_id':str(uuid.uuid4()),'uc_param_str':''}
@@ -239,13 +285,12 @@ class Flow:
             if status!=2000000:nd.fail('夸克扫码状态异常，请刷新二维码')
             ticket=token(obj(obj(j.get('data')).get('members')).get('service_ticket'))
             self.fetch('GET',HOME['quark']+'account/info',params={'st':ticket,'fr':'pc','platform':'pc'},follow=True)
-            self.fetch('GET',HOME['quark'],follow=True)
         else:
             conf=self.conf
             form={'appId':self.app_key,'encryuuid':self.encry,'uuid':self.uuid,
                   'date':datetime.now().strftime('%Y-%m-%d%H:%M:%S')+str(secrets.randbelow(24)),
                   'returnUrl':quote(token(conf.get('returnUrl')),safe=''),'clientType':'1','timeStamp':ms(),
-                  'cb_SaveName':'0','isOauth2':conf.get('isOauth2',''),'state':conf.get('state',''),'paramId':conf.get('paramId','')}
+                  'cb_SaveName':'0','isOauth2':bool_text(conf.get('isOauth2','')),'state':conf.get('state',''),'paramId':conf.get('paramId','')}
             j=self.json('POST',TIANYI+'/qrcodeLoginState.do',data=form,
                         headers={'REQID':token(conf.get('reqId',self.reqid)),'Referer':self.tianyi_ref,'Origin':'https://open.e.189.cn'})
             status=num(j.get('status'))
@@ -262,6 +307,7 @@ class Flow:
         result={'auth_id':self.ident,'provider':self.provider,'status':self.state,'expires_in':max(0,int(self.expires-time.monotonic()))}
         if with_qr and self.image:result['image_url']='/api/netdisk/login-qr/'+self.ident
         if with_qr and self.qr_content:result['qr_content']=self.qr_content
+        if with_qr and self.state=='password':result['public_key']=self.password_key
         return result
 
 
@@ -309,9 +355,10 @@ class Logins:
     def handle(self,owner,request):
         if not owner:nd.fail('请先使用 IP Sync 网页登录')
         action=request.get('action')
-        if action=='auth_start':
+        if action in ('auth_start','auth_password_start'):
             provider=request.get('provider');profile=request.get('id')
             if not isinstance(provider,str) or provider not in nd.PROVIDERS:nd.fail('请选择网盘类型')
+            if action=='auth_password_start' and provider!='tianyi':nd.fail('仅天翼云盘支持此账号登录方式')
             if profile is not None and nd.saved(self.console,profile)['provider']!=provider:nd.fail('网盘类型不匹配')
             with self.lock:
                 self.prune()
@@ -319,7 +366,9 @@ class Logins:
                 if len(self.flows)>=8:nd.fail('扫码会话过多，请稍后重试')
                 f=Flow(provider,owner,profile);self.flows[f.ident]=f;f.lock.acquire()
             try:
-                f.start();return f.public(True)
+                if action=='auth_password_start':f.start_password()
+                else:f.start()
+                return f.public(True)
             except requests.Timeout:
                 with self.lock:self.remove(f)
                 nd.fail('网盘登录请求超时，请重新扫码')
@@ -350,13 +399,22 @@ class Logins:
                         raise
                 f.check()
                 return f.public()
+            if action=='auth_password':
+                try:f.submit_password(request)
+                except requests.Timeout:
+                    with self.lock:self.remove(f)
+                    nd.fail('天翼登录请求超时，请重新登录')
+                except BaseException:
+                    with self.lock:self.remove(f)
+                    raise
+                f.check();return f.public()
             if action=='save':
                 config=request.get('config')
                 if f.state!='ready' or not f.credential or not isinstance(config,dict):nd.fail('请先完成扫码登录')
-                if f.provider!=config.get('provider') or f.profile!=request.get('id'):nd.fail('扫码登录与当前网盘配置不匹配')
+                if config.get('auth_mode','cookie')!='cookie' or f.provider!=config.get('provider') or f.profile!=request.get('id'):nd.fail('扫码登录与当前网盘配置不匹配')
                 with self.lock:
                     self.find(owner,f.ident)
-                    result=nd.manage(self.console,{**request,'config':{**config,'credential':f.credential,'user_agent':UA}})
+                    result=nd.manage(self.console,{**request,'config':{**config,'auth_mode':'cookie','credential':f.credential,'user_agent':UA}})
                     self.remove(f)
                     return result
             nd.fail('网盘登录操作无效')

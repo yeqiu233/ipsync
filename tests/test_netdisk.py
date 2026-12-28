@@ -144,8 +144,8 @@ class NetdiskTests(unittest.TestCase):
         self.assertTrue(result['needs_reauth']);self.assertFalse(result['has_credential'])
         self.assertNotIn('legacy-token',str(result));self.assertNotIn('old-secret',str(result))
         with patch.object(nd.requests.Session,'request') as request:
-            with self.assertRaisesRegex(nd.core.SyncError,'重新导入 Cookie'):self.call(ident,'list',path='')
-            with self.assertRaisesRegex(nd.core.SyncError,'取消开放平台'):self.call(ident,'refresh_token')
+            with self.assertRaisesRegex(nd.core.SyncError,'重新授权'):self.call(ident,'list',path='')
+            with self.assertRaisesRegex(nd.core.SyncError,'重新授权'):self.call(ident,'refresh_token')
             request.assert_not_called()
         with self.assertRaises(nd.core.SyncError):self.call(ident,'save',config={'provider':'baidu','root':'/','label':'old','credential':''})
         self.call(ident,'save',config={'provider':'baidu','root':'/','label':'old','credential':'BDUSS=web-session; STOKEN=web-token','user_agent':'Browser/1'})
@@ -154,6 +154,75 @@ class NetdiskTests(unittest.TestCase):
         self.assertEqual(cfg['user_agent'],'Browser/1')
         self.assertFalse(any(k in cfg for k in ('refresh_token','client_id','client_secret')))
         self.assertFalse(nd.connections(self.console)[0]['needs_reauth'])
+
+    def test_openlist_public_authorization_refresh_and_file_operations(self):
+        calls=[];refresh_count=0;expire_once=False
+        def request(method,url,**kw):
+            nonlocal refresh_count,expire_once
+            calls.append((method,url,kw))
+            assert kw['allow_redirects'] is False
+            params=kw['params']
+            if url==nd.OPENLIST_ENDPOINTS['global']:
+                refresh_count+=1
+                self.assertEqual(params,{'refresh_ui':'initial-refresh' if refresh_count==1 else 'renewed-refresh-'+str(refresh_count-1),'server_use':'true','driver_txt':'baiduyun_go'})
+                self.assertNotIn('Cookie',kw['headers'])
+                return Response({'access_token':'public-access-'+str(refresh_count),'refresh_token':'renewed-refresh-'+str(refresh_count)})
+            self.assertTrue(url.startswith('https://pan.baidu.com/rest/2.0/'))
+            self.assertEqual(params['access_token'],'public-access-'+str(refresh_count))
+            self.assertNotIn('Cookie',kw['headers']);self.assertNotIn('refresh_ui',params)
+            if expire_once:
+                expire_once=False;return Response({'errno':111})
+            if params['method']=='list':
+                self.assertIn('start',params);self.assertIn('limit',params)
+                return Response({'errno':0,'list':[{'server_filename':'a.txt','path':'/a.txt','fs_id':123,'isdir':0,'size':3}]})
+            if params['method']=='filemetas':
+                return Response({'errno':0,'list':[{'path':'/a.txt','fs_id':123,'dlink':'https://d.pcs.baidu.com/f?sign=signed'}]})
+            return Response({'errno':0,'info':[{'errno':0}]})
+        with patch.object(nd.requests.Session,'request',side_effect=request):
+            result=nd.manage(self.console,{'action':'save','config':{'provider':'baidu','root':'/','label':'public','auth_mode':'openlist','openlist_region':'global','refresh_token':'initial-refresh'}})
+            ident=result['entry']['id'];self.assertEqual(result['entry']['authorization'],'openlist')
+            self.assertNotIn('public-access',str(result));self.assertNotIn('renewed-refresh',str(result))
+            self.assertEqual(nd.saved(self.console,ident)['refresh_token'],'renewed-refresh-1')
+            expire_once=True
+            rows=self.call(ident,'list',path='')['entries']
+            self.assertEqual(rows[0]['id'],'123');self.assertEqual(refresh_count,2)
+            self.assertEqual(nd.saved(self.console,ident)['refresh_token'],'renewed-refresh-2')
+            self.call(ident,'mkdir',path='folder',confirm=True)
+            self.assertEqual(calls[-1][2]['params']['method'],'create')
+            self.call(ident,'rename',path='a.txt',item_id='123',target='b.txt',confirm=True)
+            self.assertEqual(calls[-1][2]['params']['method'],'filemanager')
+            self.assertEqual(calls[-1][2]['data']['async'],0)
+            with nd.Client(nd.saved(self.console,ident)) as c:
+                url=c.download_link(rows[0]);self.assertIn('access_token=public-access-2',url)
+                # A rejected write renews credentials, but is never retried.
+                expire_once=True
+                with self.assertRaisesRegex(nd.core.SyncError,'未自动重试'):
+                    c.manager('delete',['/a.txt'])
+                self.assertEqual(refresh_count,3)
+                self.assertEqual([i[2]['params'].get('method') for i in calls[-2:]],['filemanager',None])
+            self.assertNotIn('public-access',str(nd.connections(self.console)))
+
+    def test_openlist_mode_requires_explicit_new_refresh_and_preserves_old(self):
+        ident=self.save('baidu')
+        before=nd.saved(self.console,ident)
+        with patch.object(nd.requests.Session,'request') as request:
+            with self.assertRaises(nd.core.SyncError):
+                self.call(ident,'save',config={'provider':'baidu','label':'new','auth_mode':'openlist','refresh_token':''})
+            with self.assertRaises(nd.core.SyncError):
+                self.call(ident,'save',config={'provider':'baidu','label':'new','auth_mode':'openlist','refresh_token':'BDUSS=bad-cookie'})
+            request.assert_not_called()
+        self.assertEqual(nd.saved(self.console,ident),before)
+        with patch.object(nd.requests.Session,'request',return_value=Response({'text':'secret error'})):
+            with self.assertRaisesRegex(nd.core.SyncError,'未返回有效令牌'):
+                self.call(ident,'save',config={'provider':'baidu','label':'new','auth_mode':'openlist','refresh_token':'new-refresh'})
+        self.assertEqual(nd.saved(self.console,ident),before)
+        with patch.object(nd.requests.Session,'request',return_value=Response({'access_token':'new-access','refresh_token':'rotated-refresh'})):
+            self.call(ident,'save',config={'provider':'baidu','label':'new','auth_mode':'openlist','refresh_token':'new-refresh'})
+        updated=nd.saved(self.console,ident);self.assertEqual(updated['auth_mode'],'openlist')
+        with patch.object(nd.requests.Session,'request') as request:
+            self.call(ident,'save',config={'provider':'baidu','label':'renamed','auth_mode':'openlist','refresh_token':''})
+            request.assert_not_called()
+        self.assertEqual(nd.saved(self.console,ident)['refresh_token'],'rotated-refresh')
 
     def test_baidu_download_uses_normal_web_metadata_and_does_not_append_token(self):
         ident=self.save('baidu')
