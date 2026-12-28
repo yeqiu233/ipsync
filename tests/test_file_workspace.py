@@ -306,6 +306,54 @@ class WorkspaceTests(unittest.TestCase):
         marker.write_bytes(b'x'*64)
         with self.assertRaises(SyncError):self.manager.marker({'enroll':True,'confirm':True,'repair':True},self.ep,self.storage)
         self.assertEqual(marker.read_bytes(),b'x'*64)
+    def test_dav_recycle_restore_conflict_and_move_failure(self):
+        from unittest.mock import patch,Mock
+        from urllib.parse import unquote,urlsplit
+        import storage_manager as sm
+        ep={'service':'webdav','profile_id':'test'}
+        storage=SimpleNamespace(kind='webdav',cfg={'url':'http://192.168.1.1:5244/dav','verify_ssl':True,'timeout':5},client=SimpleNamespace(session=Mock()))
+        name='目录/测试文件.zip'
+        entries={name:dict(path=name,name='测试文件.zip',size=42,directory=False,etag='"v1"')}
+        items=[dict(path=name,directory=False)]
+        def entry(storage,p):return entries.get(p)
+        def children(storage,p):return [e for k,e in entries.items() if k.rpartition('/')[0]==p]
+        def request(method,url,**kw):
+            self.assertEqual(method,'MOVE')
+            self.assertEqual(kw['headers']['Overwrite'],'F')
+            self.assertEqual(kw['headers']['If-Match'],'"v1"')
+            self.assertFalse(kw['allow_redirects'])
+            src=unquote(urlsplit(url).path)[5:]
+            dest=unquote(urlsplit(kw['headers']['Destination']).path)[5:]
+            self.assertNotIn(dest,entries)
+            entries[dest]=dict(entries.pop(src),path=dest,name=dest.split('/')[-1])
+            return SimpleResponse(201)
+        class SimpleResponse:
+            def __init__(self,status):self.status_code=status
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+        def run(action,**kw):return self.manager.recycle_action(dict(action=action,confirm=True,**kw),ep,storage)
+        with patch.object(ws,'seal',return_value='s'),patch.object(sm,'dav_delete_entry',side_effect=entry),patch.object(sm,'children',side_effect=children):
+            plan=run('workspace_delete_plan',items=items)
+            storage.client.session.request.return_value=SimpleResponse(405)
+            with self.assertRaisesRegex(ws.core.SyncError,'405'):run('workspace_recycle',items=items,token=plan['token'])
+            self.assertIn(name,entries)
+            self.assertEqual(self.manager.handle({'action':'workspace_recycle_list'})['total'],0)
+            storage.client.session.request.side_effect=request
+            run('workspace_recycle',items=items,token=plan['token'])
+            record=self.manager.handle({'action':'workspace_recycle_list'})['items'][0]
+            self.assertNotIn(name,entries)
+            self.assertTrue(ws.internal_name(next(iter(entries)).split('/')[-1]))
+            entries[name]=dict(entries[record['trash']],path=name)
+            with self.assertRaisesRegex(ws.core.SyncError,'禁止覆盖'):run('workspace_restore',id=record['id'])
+            entries.pop(name)
+            entries[record['trash']]['size']=50
+            with self.assertRaisesRegex(ws.core.SyncError,'禁止清理'):run('workspace_purge',id=record['id'])
+            entries[record['trash']]['size']=42
+            run('workspace_restore',id=record['id'])
+            self.assertEqual(list(entries),[name])
+            self.assertEqual(self.manager.handle({'action':'workspace_recycle_list'})['total'],0)
+            with self.assertRaises(ws.core.SyncError):run('workspace_delete_permanent',items=items,token=plan['token'],permanent_confirm=True)
+
     def test_recycle_purge_keeps_original_and_other_files(self):
         self.storage.mkdir('folder')
         self.storage.locate('folder/a').write_bytes(b'a')

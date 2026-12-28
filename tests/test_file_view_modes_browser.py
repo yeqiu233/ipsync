@@ -54,4 +54,39 @@ with sync_playwright() as p:
     page.locator('#fmView').click()
     page.get_by_role('menuitemradio',name='预览窗格',exact=False).click()
     assert page.get_by_role('button',name='打开完整图片').is_visible()
+    modal=source[source.index('function editorModal('):source.index('function editorField(')]
+    delete=source[source.index('async function fmDelete()'):source.index("on('fmReload',fmReload)")]
+    page.add_script_tag(content="""
+    const uiLayoutHash=()=>1,fail=e=>{throw e;},notice=()=>{},fmWorking=fn=>fn(),fmLoad=async()=>{},fmSupportsRecycle=()=>true,fmDeleteTargets=x=>x;
+    const operations=[];
+    async function fmCall(action,scope,obj){
+      operations.push({action,...obj});
+      return {count:1,bytes:10,large:false,token:obj.permanent?'permanent':'recycle'};
+    }
+    """+modal+delete)
+    star=page.locator('#fmRows .fmFavoriteStar').first
+    assert star.get_attribute('aria-pressed')=='false'
+    page.evaluate("prefs['fm.folderFavorites']=[{scope:fmState.scope,path:'old/folder'}]")
+    star.click()
+    assert star.get_attribute('aria-pressed')=='true'
+    page.evaluate('fmShowFavorites()')
+    assert page.locator('dialog .fmFavoriteRow').count()==2
+    page.locator('dialog .fmFavoriteStar').first.click()
+    assert page.locator('dialog .fmFavoriteRow').count()==1
+    page.locator('dialog .fmFavoriteStar').click()
+    assert star.get_attribute('aria-pressed')=='false'
+    page.keyboard.press('Escape')
+    page.evaluate('fmShowFavorites()')
+    assert page.locator('dialog[open] .fmFavoriteRow').count()==0
+    page.keyboard.press('Escape')
+    for permanent in (False,True):
+        page.evaluate('()=>{window.task=fmDelete()}')
+        dlg=page.locator('dialog[open].fmDeleteDialog')
+        assert dlg.locator('input').first.is_checked()
+        if permanent:dlg.locator('input').last.check()
+        dlg.locator('footer button').click()
+        page.evaluate('window.task')
+        last=page.evaluate('operations.at(-1)')
+        assert last['action']==('workspace_delete_permanent' if permanent else 'workspace_recycle')
+        assert last['token']==('permanent' if permanent else 'recycle')
     browser.close()
