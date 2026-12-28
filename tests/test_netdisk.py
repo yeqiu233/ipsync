@@ -201,10 +201,10 @@ class NetdiskTests(unittest.TestCase):
             with self.assertRaises(nd.core.SyncError):nd.check_url(url,('quark.cn',))
         with nd.Client(nd.saved(self.console,ident)) as c:
             row={'id':'f1','name':'a.txt','size':3,'directory':False}
-            with patch.object(c,'lookup',return_value=row),patch.object(c,'download_link',return_value='https://drive.quark.cn/download'),patch.object(nd.requests.Session,'get',return_value=Response(b'',302,headers={'Location':'https://evil.test/x'})) as get:
+            with patch.object(c,'lookup',return_value=row),patch.object(c,'download_link',return_value='https://drive.quark.cn/download'),patch.object(nd.ndl.Transport,'get',return_value=Response(b'',302,headers={'Location':'https://127.0.0.1/x'})) as get:
                 with self.assertRaises(nd.core.SyncError):c.download('a.txt')
                 self.assertEqual(get.call_count,1)
-            with patch.object(c,'lookup',return_value=row),patch.object(c,'download_link',return_value='https://bucket.aliyuncs.com/file'),patch.object(nd.requests.Session,'get',return_value=Response(b'abc')) as get:
+            with patch.object(c,'lookup',return_value=row),patch.object(c,'download_link',return_value='https://bucket.aliyuncs.com/file'),patch.object(nd.ndl.Transport,'get',return_value=Response(b'abc')) as get:
                 result,name=c.download('a.txt')
                 try:self.assertEqual(result.file.read(),b'abc');self.assertEqual(name,'a.txt');self.assertNotIn('Cookie',get.call_args.kwargs['headers'])
                 finally:result.close()

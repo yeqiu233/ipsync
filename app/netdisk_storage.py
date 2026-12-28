@@ -138,9 +138,10 @@ class NetdiskStorage:
                 row=next((r for r in self.client.list(parent) if r['name']==name),None)
             if not self._same_row(row,expected):nd.fail('网盘源文件已变化')
         return self._stream_row(p,row,write,limit,stop)
-    def read(self,p,missing=False):
+    def read(self,p,missing=False,*,item_id=None):
         p=nd.relative(p)
         row=self.entry(p)
+        if item_id is not None and (not row or row['id']!=item_id):nd.fail('网盘项目已变化，请刷新')
         if row is None and missing:return None,None
         if not row or row['directory']:nd.fail('网盘文件不存在或不是普通文件')
         if row['size']>self.max_bytes:nd.fail('文件超过大小上限')

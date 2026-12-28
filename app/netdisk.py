@@ -19,6 +19,8 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
+import urllib3
+import netdisk_download as ndl
 import main as core
 import file_browser as browse
 import storage_locks
@@ -34,6 +36,14 @@ OPENLIST_ENDPOINTS={
     'china':'https://api-cn.oplist.org/baiduyun/renewapi',
 }
 BAIDU_EXPIRED={111,-6,20016,20017}
+DOWNLOAD_SUFFIXES={'baidu':('baidu.com','baidupcs.com'),'tianyi':('189.cn','ctyun.cn','ctyuncdn.cn','ctyunxs.cn'),'quark':('quark.cn','myquark.cn','alicdn.com','aliyuncs.com')}
+# OpenList issue #2159 shows the first exact S3 endpoint in issued download
+# links; other Cloud189 clients document the second. Do not trust unrelated
+# telecomjs.com or wuxi.cn subdomains.
+DOWNLOAD_EXACT={'tianyi':('cloudcube.telecomjs.com','cloudcube.wuxi.cn')}
+ACCOUNT_URL_FIELDS={'accesstoken','refreshtoken','authorization','cookie','credential','bduss','bdussbfess','stoken','stokenbfess','bdstoken',
+                    'ssotoken','session','sessionid','sessionkey','authtoken','logintoken','usertoken','password','passwd'}
+
 
 
 def fail(message):raise core.SyncError(message)
@@ -169,13 +179,49 @@ def entry(parent,name,ident,directory,size,modified):
     return {'path':join(parent,name),'name':name,'id':ident,'directory':directory,'size':None if directory else size,'modified':modified}
 
 def check_url(url,domains):
-    if isinstance(url,str) and url.startswith('//'):url='https:'+url
-    try:
-        u=urlsplit(url)
-        if u.scheme!='https' or u.username or u.password or u.port not in (None,443) or not u.hostname:raise ValueError()
-        if not any(u.hostname==d or u.hostname.endswith('.'+d) for d in domains):raise ValueError()
-    except (ValueError,TypeError):fail('网盘返回了不受信任的下载地址')
-    return url
+    # Also used for fixed API and upload targets: never accept an unknown
+    # host or HTTP scheme here. Dynamic download redirects have a separate,
+    # narrowly scoped pinned transport below.
+    return ndl.destination(url,domains)[0]
+
+
+def account_query_name(value):
+    for _ in range(6):
+        decoded=unquote(value)
+        if decoded==value:break
+        value=decoded
+    return re.sub(r'[^a-z0-9]','',value.lower())
+
+
+def url_secrets(cfg,url,*,block_generic=False):
+    # Only inspect, never rewrite file-specific signed query parameters.
+    decoded=url
+    variants=[url]
+    for _ in range(6):
+        changed=unquote(decoded)
+        if changed==decoded:break
+        variants.append(changed);decoded=changed
+    query=urlsplit(url).query
+    pairs=parse_qsl(query,keep_blank_values=True)
+    for key,_ in pairs:
+        name=account_query_name(key)
+        if name in ACCOUNT_URL_FIELDS or block_generic and name=='token':return True
+    for name in ('credential','refresh_token','web_cookie'):
+        value=cfg.get(name,'')
+        if not isinstance(value,str) or not value:continue
+        secrets_=[value]
+        # Compare complete saved account tokens plus cookie values (never
+        # short common cookie flag values). Account values may be nested-
+        # percent-encoded in a provider's redirect query or path.
+        if name!='refresh_token':
+            cookie_values=[part.partition('=')[2].strip() for part in value.split(';') if '=' in part]
+            secrets_ += [v for v in cookie_values if len(v)>=4]
+            # Short flags must not accidentally block every URL containing
+            # a digit, but the exact value in a query field can be a secret.
+            if any(v and len(v)<4 and any(v==qv for _,qv in pairs) for v in cookie_values):return True
+        for secret_ in secrets_:
+            if secret_ and any(secret_ in candidate for candidate in variants):return True
+    return False
 
 class Client:
     def __init__(self,cfg):
@@ -441,9 +487,18 @@ class Client:
                 items=obj_list(result.get('list'))
                 if len(items)!=1 or str(items[0].get('fs_id'))!=row['id'] or items[0].get('path')!=self.absolute(row['path']):
                     fail('百度网盘未提供匹配文件的授权下载地址')
-                url=check_url(items[0].get('dlink'),('baidu.com','baidupcs.com'))
-                u=urlsplit(url);query=dict(parse_qsl(u.query,keep_blank_values=True));query['access_token']=self.cfg['credential']
-                return urlunsplit((u.scheme,u.netloc,u.path,urlencode(query),u.fragment))
+                raw=items[0].get('dlink')
+                url,host,_=ndl.destination(raw,self.download_domains())
+                if not self._auth_download_host(host):
+                    ndl.fail_url(host,'百度授权令牌仅可发送至百度下载服务')
+                u=urlsplit(url)
+                # Preserve the original signed query octets and order. Never
+                # add an Access Token to external storage/CDN domains.
+                existing=[v for k,v in parse_qsl(u.query,keep_blank_values=True) if account_query_name(k)=='accesstoken']
+                if existing and existing!=[self.cfg['credential']]:ndl.fail_url(host,'下载地址带有异常授权令牌')
+                if existing:return url
+                query=u.query+('&' if u.query else '')+urlencode({'access_token':self.cfg['credential']})
+                return urlunsplit((u.scheme,u.netloc,u.path,query,''))
             # Only use the normal website's authorized download link. Never
             # emulate another client or bypass membership/download limits.
             result=self.baidu('GET','filemetas',params={'target':json.dumps([self.absolute(row['path'])],ensure_ascii=False),'dlink':1})
@@ -453,90 +508,103 @@ class Client:
             return check_url(items[0].get('dlink'),('baidu.com','baidupcs.com'))
         if self.provider=='tianyi':
             result=self.request('GET','https://cloud.189.cn/api/portal/getFileInfo.action',params={'fileId':row['id']})
+            if result.get('fileId') is not None and str(result['fileId'])!=row['id']:fail('天翼未返回匹配文件的下载地址')
             return result.get('downloadUrl') or result.get('fileDownloadUrl')
         result=self.quark('POST','file/download',json_data={'fids':[row['id']]})
         items=obj_list(result.get('data'))
-        if len(items)!=1:fail('夸克网盘未提供下载地址')
+        if len(items)!=1 or items[0].get('fid') is not None and str(items[0]['fid'])!=row['id']:fail('夸克网盘未提供匹配文件的下载地址')
         return items[0].get('download_url')
 
     def download_domains(self):
-        return {'baidu':('baidu.com','baidupcs.com'),'tianyi':('189.cn','ctyun.cn','ctyuncdn.cn'),'quark':('quark.cn','myquark.cn','alicdn.com','aliyuncs.com')}[self.provider]
+        return DOWNLOAD_SUFFIXES[self.provider]
+
+    def _auth_download_host(self,host):
+        if self.provider=='baidu':
+            return host=='pan.baidu.com' or ndl.matches(host,('pcs.baidu.com',)) or self.online and ndl.matches(host,('baidupcs.com',))
+        if self.provider=='tianyi':return ndl.matches(host,('cloud.189.cn',))
+        return ndl.matches(host,('quark.cn',))
+
+    def _download_destination(self,url,redirect=False):
+        return ndl.destination(url,self.download_domains(),DOWNLOAD_EXACT.get(self.provider,()),
+                               redirect=redirect,upgrade_http=self.provider=='tianyi')
 
     @contextmanager
     def open_download_response(self,row,range_header=None,*,stop=lambda:False,timeout=(10,60)):
-        """Open a provider GET without buffering; keep byte ranges on redirects."""
+        """Open a pinned provider GET without buffering; retain byte ranges on redirects."""
         def check():
             if stop():fail('任务已暂停或取消')
         check()
         size=row.get('size')
         if row.get('directory') or type(size) is not int or size<0:fail('请选择普通网盘文件')
-        domains=self.download_domains()
-        url=check_url(self.download_link(row),domains)
-        if self._downloads is None:self._downloads=requests.Session()
-        session=self._downloads
+        url,host,known=self._download_destination(self.download_link(row))
+        if self._downloads is None:self._downloads=ndl.Transport()
+        transport=self._downloads
+        # A provider-authenticated chain starts only at an allowlisted origin;
+        # once it reaches a signed CDN, never reintroduce account headers,
+        # even if a later hop points back to a provider-owned hostname.
+        crossed=False;seen=set()
         try:
             for _ in range(6):
                 check()
-                host=urlsplit(url).hostname
-                headers={'User-Agent':'pan.baidu.com' if self.online else self.cfg.get('user_agent') or 'Mozilla/5.0',
+                if url in seen:ndl.fail_url(host,'下载重定向循环')
+                seen.add(url)
+                auth=self._auth_download_host(host) and not crossed
+                if not auth:crossed=True
+                if not auth and url_secrets(self.cfg,url,block_generic=not known):
+                    ndl.fail_url(None,'禁止向 CDN 转发账号级授权')
+                headers={'User-Agent':'pan.baidu.com' if self.online else (self.cfg.get('user_agent') if known else None) or 'Mozilla/5.0',
                          'Accept-Encoding':'identity'}
                 if range_header:headers['Range']=range_header
-                # Only explicit account credentials to the provider's own
-                # authenticated origin; never forward cookies to signed CDNs.
-                if self.provider=='baidu' and not self.online and (host in ('pan.baidu.com','pcs.baidu.com') or host.endswith('.pcs.baidu.com')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.baidu.com/')
-                if self.provider=='tianyi' and (host=='cloud.189.cn' or host.endswith('.cloud.189.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://cloud.189.cn/')
-                if self.provider=='quark' and (host=='quark.cn' or host.endswith('.quark.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.quark.cn/')
-                session.cookies.clear()
-                with session.get(url,headers=headers,timeout=timeout,allow_redirects=False,stream=True) as response:
+                if auth and not self.online:
+                    origin={'baidu':'https://pan.baidu.com/','tianyi':'https://cloud.189.cn/','quark':'https://pan.quark.cn/'}[self.provider]
+                    headers.update(Cookie=self.cfg['credential'],Referer=origin)
+                with transport.get(url,headers=headers,timeout=timeout) as response:
                     check()
                     if response.status_code in (301,302,303,307,308):
                         location=response.headers.get('Location')
-                        if not location:fail('网盘下载重定向缺少目标')
-                        url=check_url(urljoin(url,location),domains);continue
+                        if not location:ndl.fail_url(host,'下载重定向缺少目标')
+                        ndl.clean_url_input(location)
+                        url,host,known=self._download_destination(urljoin(url,location),redirect=True)
+                        continue
                     yield response,url
                     return
-            fail('网盘下载重定向过多')
-        except requests.RequestException as exc:
-            fail('网盘下载连接失败：'+type(exc).__name__)
-        finally:session.cookies.clear()
+            ndl.fail_url(host,'下载重定向过多')
+        except (requests.RequestException,urllib3.exceptions.HTTPError) as exc:
+            fail('网盘下载连接失败（域名：'+ndl.host_hint(host)+'；'+type(exc).__name__+'）')
 
-    def browser_safe_url(self,url):
-        """Reject URLs that could expose saved account-wide authentication."""
-        url=check_url(url,self.download_domains());u=urlsplit(url)
-        if u.fragment:return False
-        decoded=unquote(unquote(url))
-        blocked={'access_token','accesstoken','refresh_token','refreshtoken','authorization','cookie','credential','bduss','stoken','ssotoken','sso_token','session','sessionid','auth_token','authtoken','token','password','passwd'}
-        for key,value in parse_qsl(u.query,keep_blank_values=True):
-            if key.lower().replace('-','_') in blocked:return False
-        for name in ('credential','refresh_token','web_cookie'):
-            v=self.cfg.get(name,'')
-            if not isinstance(v,str) or not v:continue
-            if v in decoded:return False
-            if name!='refresh_token':
-                for part in v.split(';'):
-                    val=part.partition('=')[2].strip()
-                    if len(val)>=4 and val in decoded:return False
-        return True
+    def browser_safe_url(self,url,*,from_provider_chain=False):
+        """Only expose existing file capabilities, never account credentials."""
+        try:
+            ndl.destination(url,self.download_domains(),DOWNLOAD_EXACT.get(self.provider,()),redirect=False)
+        except core.SyncError:return False
+        return not url_secrets(self.cfg,url,block_generic=True)
 
     def browser_download_url(self,row):
-        """Try an existing, file-specific provider URL with a cookie-free probe.
+        """Try an original file capability only with a cookie-free pinned probe.
 
-        A URL requiring access tokens, account cookies, custom headers, or
-        returning anything other than the requested verified byte is not a
-        browser direct link. Never return account credentials to the player.
+        Provider requirements for actual account credentials, custom headers,
+        unavailable Range, or access limits are never bypassed. Such files use
+        the authenticated range proxy instead.
         """
         size=row.get('size')
         if row.get('directory') or type(size) is not int or size<=0:return None
         with self.open_download_response(row,'bytes=0-0',timeout=(5,8)) as (response,url):
-            if response.status_code not in (200,206) or not self.browser_safe_url(url):return None
-        # A fresh session, generic browser UA, no provider cookies / Referer.
-        with requests.Session() as anonymous:
-            with anonymous.get(url,headers={'Range':'bytes=0-0','Accept-Encoding':'identity','User-Agent':'Mozilla/5.0'},timeout=(5,8),allow_redirects=False,stream=True) as response:
+            if response.status_code not in (200,206) or not self.browser_safe_url(url,from_provider_chain=True):return None
+        # Independent transport: no provider cookies, Referer, custom UA, or
+        # follow-up redirects. An allowed Range proves browser-shaped access
+        # at the exact final URL, without downloading the file.
+        with ndl.Transport() as anonymous:
+            with anonymous.get(url,headers={'Range':'bytes=0-0','Accept-Encoding':'identity','User-Agent':'Mozilla/5.0'},timeout=(5,8)) as response:
                 if (response.status_code!=206 or response.headers.get('Content-Range')!=f'bytes 0-0/{size}'
                     or response.headers.get('Content-Length') not in (None,'1')
                     or response.headers.get('Content-Encoding','identity').lower()!='identity'
                     or response.headers.get('Content-Type','').split(';')[0].lower().strip() in ('text/html','application/xhtml+xml','application/json')):
                     return None
+                # Check that the promised byte is actually available; don't
+                # return a direct URL on headers-only/empty error responses.
+                chunks=iter(response.iter_content(1))
+                first=next((chunk for chunk in chunks if chunk),b'')
+                if len(first)!=1 or any(chunk for chunk in chunks):return None
         return url
 
     def stream_download(self,row,write,limit=float('inf'),*,stop=lambda:False):

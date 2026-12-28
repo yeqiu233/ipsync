@@ -18,6 +18,7 @@ import main as core
 import storage_manager as sm
 import monaco_install
 import editor_assets
+import file_manage as fm
 import yaml
 import markdown_preview
 
@@ -118,7 +119,7 @@ class Bridge:
                 for k,v in list(self.sessions.items()):
                     if v.get('finished_at'): self.sessions.pop(k,None)
             if len(self.sessions)>=32: raise core.SyncError('编辑会话过多，请关闭不再使用的会话')
-            raw,version=storage.read(p)
+            raw,version=fm.selected_read(storage,p,obj)
             if scope['service']=='webdav' and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)): raise core.SyncError('WebDAV 未提供强 ETag，无法安全回传')
             if kind!='office': self.decode(raw)
             token=secrets.token_urlsafe(32)

@@ -800,15 +800,19 @@ def direct_media_url(console,obj):
     mode=obj.get('mode','direct')
     if mode not in ('direct','openlist'):raise core.SyncError('无效媒体线路')
     if ep['service']=='netdisk':
-        if mode!='direct':return {'url':None}
+        if mode!='direct':return {'url':None,'reason':'原生网盘不是 OpenList 连接'}
         from netdisk_storage import revision
         try:
             with manual_storage(console,'netdisk',cfg,max_bytes=float('inf')) as storage:
                 row=storage.entry(p)
-                direct=storage.client.browser_download_url(row) if row and not row['directory'] else None
-            if revision(ws.configuration(console,ep))!=revision(cfg):return {'url':None}
-            return {'url':direct}
-        except Exception:return {'url':None}
+                if not row or row['directory'] or (obj.get('item_id') is not None and row.get('id')!=obj['item_id']):
+                    return {'url':None,'reason':'网盘项目已变化，请刷新'}
+                direct=storage.client.browser_download_url(row)
+            if revision(ws.configuration(console,ep))!=revision(cfg):return {'url':None,'reason':'存储连接已变化，请刷新'}
+            return {'url':direct} if direct else {'url':None,'reason':'服务商未提供不需要账户凭据的浏览器直链'}
+        except core.SyncError as exc:
+            return {'url':None,'reason':core.safe_error(exc)}
+        except Exception:return {'url':None,'reason':'无法获取可由浏览器直接访问的网盘链接'}
     try:
         if mode=='openlist':direct=webdav_read.openlist_proxy_url(cfg,p)
         else:
@@ -827,18 +831,25 @@ def image_preview(console,obj):
     adapter=ws.adapter(console,ep) if ep['service']=='local' else manual_storage(console,ep['service'],cfg,max_bytes=limit) if ep['service']=='netdisk' else ManagedStorage(ep['service'],cfg,console.data,max_bytes=limit)
     with adapter as storage:
         storage._workspace_data=console.data;ws.guarded_path(storage,p)
-        result=download_payload(storage,p,False,limit)
+        result=download_payload(storage,p,False,limit,item_id=obj.get('item_id'))
         try:
+            if ep['service']=='netdisk':
+                from netdisk_storage import revision
+                if revision(ws.configuration(console,ep))!=revision(cfg):raise core.SyncError('存储连接已变化，请重新打开图片')
             kind=image_preview_type(p,result.file.read(256));result.file.seek(0)
             return result,kind
         except BaseException:
             result.close();raise
 
-def download_payload(storage,p,directory=False,limit=float('inf')):
+def download_payload(storage,p,directory=False,limit=float('inf'),*,item_id=None):
     result=DownloadPayload()
     try:
         if not directory:
-            stream_file(storage,p,result.file.write,limit)
+            if storage.kind=='netdisk' and item_id is not None:
+                row=storage.entry(p)
+                if not row or row.get('id')!=item_id or row.get('directory'):raise core.SyncError('网盘项目已变化，请刷新')
+                storage.stream_read(p,result.file.write,limit,expected=row)
+            else:stream_file(storage,p,result.file.write,limit)
         else:
             entry=find_entry(storage,p)
             if not entry or not entry['directory']:raise core.SyncError('文件夹不存在')
@@ -971,7 +982,7 @@ def archive_operation(storage,p,obj):
 def operate(storage, obj):
     action = obj.get('action')
     p = path(obj.get('path',''))
-    if storage.kind=='webdav' and action=='stat' and obj.get('manual_dav') is True:
+    if action=='stat' and obj.get('manual_dav') is True and storage.kind=='webdav':
         if obj.get('directory') is True and obj.get('cross_move') is True:
             return {'version':dav_content_manifest(tree(storage,p)),'size':None}
         if obj.get('directory') is True and obj.get('delete_check') is True:
@@ -996,7 +1007,7 @@ def operate(storage, obj):
         if action in ('copy','move'): return transfer_tree(storage,storage,obj)
         raise core.SyncError('当前操作不支持文件夹')
     if action=='office_preview':
-        raw,_=storage.read(p)
+        raw,_=fm.selected_read(storage,p,obj)
         ext=Path(p).suffix.lower()
         if ext in fm.EXCEL:
             result=fm.describe(raw,p,obj.get('sheet',0),1,100);result['editable']=False;return result
@@ -1114,6 +1125,8 @@ def handle(console,obj,stream_download=False):
     import file_workspace as ws
     if isinstance(action,str) and action.startswith('workspace_'):return ws.instance(console).handle(obj)
     service=obj.get('service')
+    if action=='preview_download' and (obj.get('directory') is True or Path(obj.get('path','')).suffix.lower() not in {'.pdf',*IMAGE_PREVIEW_TYPES}):
+        raise core.SyncError('不支持此预览格式')
     if action=='stat' and (obj.get('netdisk_transfer') is True or service=='netdisk'):
         return ws.netdisk_stat(console,obj)
     if 'destination' in obj and (service=='netdisk' or (isinstance(obj['destination'],dict) and obj['destination'].get('service')=='netdisk')):
@@ -1173,7 +1186,14 @@ def handle(console,obj,stream_download=False):
                 if not directory:return storage.client.download(p,obj['item_id'])
                 if (storage.entry(p) or {}).get('id')!=obj['item_id']:raise core.SyncError('网盘目录已变化，请刷新')
             limit=core.webdav_download_limit(cfg) if service=='webdav' and action=='download' else float('inf')
-            return download_payload(storage,p,directory,limit),p.rsplit('/',1)[-1]+('.zip' if directory else '')
+            result=download_payload(storage,p,directory,limit,item_id=obj.get('item_id'))
+            if service=='netdisk' and action=='preview_download':
+                from netdisk_storage import revision
+                try:
+                    if revision(saved(console,obj,service))!=revision(cfg):raise core.SyncError('存储连接已变化，请重新打开文件')
+                except BaseException:
+                    result.close();raise
+            return result,p.rsplit('/',1)[-1]+('.zip' if directory else '')
     with storage_locks.acquire(console,(service,cfg)), manual_storage(console,service,cfg,max_bytes=cap) as storage:
         if saved(console,obj,service)!=cfg:raise core.SyncError('存储配置已变化')
         if action in ('mkdir','create','upload','copy','move','compress','extract'):ws.verify_namespace(storage,obj.get('target',obj.get('path','')))

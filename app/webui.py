@@ -1527,7 +1527,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.49'
+        server_version = 'SyncConsole/1.14.50'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1711,9 +1711,11 @@ def make_handler(console, username, password):
             ident=path.rsplit('/',1)[-1];started=False
             try:
                 if not re.fullmatch(r'[A-Za-z0-9_-]{43}',ident) or urlsplit(self.path).query:raise core.SyncError('播放地址无效')
-                with compatible_media.open(ident,self.session_id() or 'basic-auth',self.headers.get('Range'),head=head) as (status,length,content_range,chunks,seekable):
+                owner=self.session_id() or 'basic-auth'
+                mime=compatible_media.content_type(ident,owner)
+                with compatible_media.open(ident,owner,self.headers.get('Range'),head=head) as (status,length,content_range,chunks,seekable):
                     self.send_response(status)
-                    self.send_header('Content-Type','video/webm')
+                    self.send_header('Content-Type',mime)
                     if length is not None:self.send_header('Content-Length',str(length))
                     else:self.send_header('Connection','close');self.close_connection=True
                     if seekable:self.send_header('Accept-Ranges','bytes')
@@ -1760,7 +1762,7 @@ def make_handler(console, username, password):
                 if not isinstance(token,str): raise core.SyncError('播放地址无效')
                 with media_lock: media_links.pop(token,None)
                 return {'ok':True}
-            if action!='create' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','minutes'}:
+            if action!='create' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id','minutes'}:
                 raise core.SyncError('媒体请求参数无效')
             seconds=share_links.duration(obj)
             args={k:v for k,v in obj.items() if k not in ('action','minutes')}
