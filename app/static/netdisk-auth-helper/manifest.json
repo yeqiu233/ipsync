@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "IP Sync 网盘授权助手",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "在用户主动确认时，将已登录网盘的网页会话填入当前 IP Sync 网盘配置。无后台采集、无外部传输。",
   "permissions": ["activeTab", "scripting", "cookies"],
   "optional_host_permissions": [

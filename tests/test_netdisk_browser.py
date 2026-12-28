@@ -58,6 +58,32 @@ def main():
                 fill=helper[helper.index('function fillForm('):helper.index('function cookieHeader(')]
                 info=page.evaluate('()=>{'+inspect+';return inspectForm();}')
                 assert info['provider']=='baidu' and info['origin']==url
+                # Load the real popup markup and script in Chromium with mocked
+                # extension APIs. Disabled controls must become usable after
+                # asynchronous detection without requiring a checkbox click.
+                popup=ctx.new_page()
+                popup_html=(ROOT/'app/static/netdisk-auth-helper/popup.html').read_text(encoding='utf-8')
+                popup.set_content(popup_html.replace('<script src="popup.js"></script>',''))
+                popup.evaluate("""info=>{
+                    window.popupCalls=[];
+                    window.mockChrome={
+                        tabs:{query:async()=>[{id:7,url:info.origin+'/'}],
+                              create:async input=>window.popupCalls.push(['login',input.url])},
+                        scripting:{executeScript:async()=>[{result:info}]},
+                        permissions:{request:async input=>{window.popupCalls.push(['permission',input.origins]);return false;}}
+                    };
+                }""",info)
+                popup.add_script_tag(content='const chrome=window.mockChrome;\n'+helper)
+                popup.locator('#login').click(timeout=3000)
+                assert popup.evaluate('window.popupCalls')==[['login','https://pan.baidu.com/']]
+                assert popup.locator('#import').is_disabled()
+                popup.locator('#agree').check(timeout=3000)
+                popup.locator('#import').click(timeout=3000)
+                assert popup.locator('#status').get_attribute('role')=='status'
+                popup.get_by_text('未授权读取该网盘登录态',exact=True).wait_for()
+                assert popup.locator('#import').is_disabled()
+                assert popup.evaluate('window.popupCalls')[1]==['permission',['https://pan.baidu.com/*']]
+                popup.close()
                 assert not page.evaluate('(info)=>{'+fill+';return fillForm({...info,nonce:"wrong"},"BDUSS=not-imported","Browser/1");}',info)
                 assert page.evaluate('(info)=>{'+fill+';return fillForm(info,"BDUSS=test-secret-token; STOKEN=test-session","Browser/1");}',info)
                 assert dlg.locator('input[type=password]').first.input_value()=='BDUSS=test-secret-token; STOKEN=test-session'
