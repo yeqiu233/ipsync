@@ -15,6 +15,7 @@ on:
       - 'tests/test_storage_locks.py'
       - 'app/server_storage.py'
       - 'app/netdisk.py'
+      - 'app/netdisk_download.py'
       - 'app/netdisk_storage.py'
       - 'app/netdisk_upload.py'
       - 'app/netdisk_auth.py'

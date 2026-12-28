@@ -74,7 +74,7 @@ def source_bridge(console,scope,path,cfg,row,stop):
 
 
 @contextmanager
-def transcode(console,scope,path,cfg,row,binary,fmt,cancel):
+def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False):
     stopped=threading.Event()
     stop=lambda: stopped.is_set() or cancel()
     # The forced demuxer excludes playlists and does not enable MOV external
@@ -83,10 +83,15 @@ def transcode(console,scope,path,cfg,row,binary,fmt,cancel):
         cmd=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','http,tcp',
              '-rw_timeout','60000000','-f',fmt]
         if fmt=='mov':cmd+=['-enable_drefs','0']
-        cmd+=['-i',url,'-map','0:v:0','-map','0:a:0?','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
-              '-vf',"scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-              '-c:v','libvpx','-deadline','realtime','-cpu-used','6','-b:v','1800k','-pix_fmt','yuv420p','-threads','2',
-              '-c:a','libopus','-b:a','96k','-ac','2','-f','webm','-live','1','-cluster_time_limit','1000','-flush_packets','1','pipe:1']
+        cmd+=['-i',url]
+        if audio:
+            cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
+                  '-c:a','libopus','-b:a','160k','-ac','2','-f','ogg','-flush_packets','1','pipe:1']
+        else:
+            cmd+=['-map','0:v:0','-map','0:a:0?','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
+                  '-vf',"scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                  '-c:v','libvpx','-deadline','realtime','-cpu-used','6','-b:v','1800k','-pix_fmt','yuv420p','-threads','2',
+                  '-c:a','libopus','-b:a','96k','-ac','2','-f','webm','-live','1','-cluster_time_limit','1000','-flush_packets','1','pipe:1']
         with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
             started=time.monotonic();ready=threading.Event()
             def kill():
@@ -106,7 +111,7 @@ def transcode(console,scope,path,cfg,row,binary,fmt,cancel):
                     if not stop() and proc.wait()!=0:raise core.SyncError('网盘流式兼容解码失败，请检查文件编码或网盘 Range 支持')
                 iterator=iter(chunks())
                 first=next(iterator,None)
-                if not first:raise core.SyncError('网盘流式兼容解码未返回视频，请检查文件编码或网盘 Range 支持')
+                if not first:raise core.SyncError('网盘流式兼容解码未返回媒体，请检查文件编码或网盘 Range 支持')
                 ready.set()
                 def body():
                     yield first

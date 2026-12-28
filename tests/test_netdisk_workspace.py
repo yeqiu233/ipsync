@@ -223,6 +223,85 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         nd.manage(self.console,{'action':'save','id':self.ident,'config':{'credential':'__pus=different'}})
         with self.assertRaises(nd.core.SyncError):bridge.read(session)
         with self.assertRaises(nd.core.SyncError):shares.serve(link['token'],'download=1')
+    def test_table_editor_and_readonly_document_preview(self):
+        from openpyxl import Workbook, load_workbook
+        self.put('rows.csv',b'a,b\r\n1,2\r\n')
+        csv_id=self.entries['rows.csv']['id']
+        result=self.call('read','rows.csv',item_id=csv_id)
+        self.assertEqual(result['text'],'a,b\r\n1,2\r\n')
+        # Grid editor submits original serialized CSV and original encoding.
+        self.call('save','rows.csv',item_id=csv_id,version=result['version'],text='a,b\r\n1,3\r\n',encoding=result['encoding'],confirm=True)
+        self.assertEqual(self.entries['rows.csv']['raw'],b'a,b\r\n1,3\r\n')
+        wb=Workbook();ws1=wb.active;ws1['A1']='original';ws1['B1']='=SUM(1,2)';ws2=wb.create_sheet('second');ws2['A1']='keep'
+        out=io.BytesIO();wb.save(out);wb.close();self.put('grid.xlsx',out.getvalue())
+        grid_id=self.entries['grid.xlsx']['id']
+        result=self.call('read','grid.xlsx',item_id=grid_id)
+        self.assertEqual(result['rows'][0][:2],['original','=SUM(1,2)'])
+        self.assertEqual(result['sheets'],['Sheet','second'])
+        self.assertTrue(result['editable'])
+        summary=self.call('office_preview','grid.xlsx',item_id=grid_id,sheet=1)
+        self.assertEqual(summary['rows'][0][0],'keep');self.assertFalse(summary['editable'])
+        self.call('save','grid.xlsx',item_id=grid_id,version=result['version'],changes=[{'sheet':0,'row':1,'col':1,'value':'edited'},{'sheet':1,'row':1,'col':1,'value':'second edit'}],confirm=True)
+        wb=load_workbook(io.BytesIO(self.entries['grid.xlsx']['raw']))
+        try:self.assertEqual((wb.worksheets[0]['A1'].value,wb.worksheets[0]['B1'].value,wb.worksheets[1]['A1'].value),('edited','=SUM(1,2)','second edit'))
+        finally:wb.close()
+        doc=io.BytesIO()
+        with zipfile.ZipFile(doc,'w') as z:z.writestr('word/document.xml','<p><t>云盘文档</t></p>')
+        self.put('word.docx',doc.getvalue())
+        self.assertEqual(self.call('office_preview','word.docx',item_id=self.entries['word.docx']['id'])['text'],'云盘文档')
+        self.put('book.pdf',b'%PDF-1.4\n% mock provider body')
+        payload,name=self.call('preview_download','book.pdf',item_id=self.entries['book.pdf']['id'])
+        try:self.assertEqual((name,payload.file.read()),('book.pdf',b'%PDF-1.4\n% mock provider body'))
+        finally:payload.close()
+
+    def test_editor_preview_identity_and_account_version(self):
+        import editor_bridge
+        old=self.entries['folder/a.txt']['id']
+        result=self.call('read','folder/a.txt',item_id=old)
+        self.put('folder/a.txt',b'abc')
+        replacement=self.entries['folder/a.txt']['id']
+        bridge=editor_bridge.Bridge(self.console)
+        for action in (lambda:self.call('read','folder/a.txt',item_id=old),
+                       lambda:self.call('save','folder/a.txt',version=result['version'],text='bad',confirm=True),
+                       lambda:bridge.start({**self.scope,'kind':'text','path':'folder/a.txt','item_id':old})):
+            with self.assertRaises(nd.core.SyncError):action()
+        result=self.call('read','folder/a.txt',item_id=replacement)
+        with ws.adapter(self.console,self.scope) as adapter:adapter.client.cfg['credential']='__pus=automatic-refresh'
+        # Automatic credential refresh may not invalidate an editor version.
+        self.assertEqual(self.call('read','folder/a.txt',item_id=replacement)['version'],result['version'])
+        nd.manage(self.console,{'action':'save','id':self.ident,'config':{'credential':'__pus=new-account'}})
+        with self.assertRaises(nd.core.SyncError):self.call('save','folder/a.txt',version=result['version'],text='bad',confirm=True)
+        self.assertEqual(self.entries['folder/a.txt']['raw'],b'abc')
+        for path,raw in (('book.pdf',b'%PDF-1.4'),('image.png',b'\x89PNG\r\n\x1a\n')):
+            self.put(path,raw);item_id=self.entries[path]['id'];self.put(path,raw)
+            with self.assertRaises(nd.core.SyncError):self.call('preview_download',path,item_id=item_id)
+            if path.endswith('.png'):
+                with self.assertRaises(nd.core.SyncError):sm.image_preview(self.console,{**self.scope,'path':path,'item_id':item_id})
+                with patch.object(nd.Client,'browser_download_url',return_value='https://cdn.example/secret') as direct:
+                    self.assertIsNone(sm.direct_media_url(self.console,{**self.scope,'path':path,'item_id':item_id})['url'])
+                    direct.assert_not_called()
+
+    def test_onlyoffice_native_editor_callback(self):
+        import editor_bridge as eb
+        self.put('deck.pptx',b'original')
+        bridge=eb.Bridge(self.console);bridge.configure({'office_url':'https://docs.example','sync_url':'https://sync.example','secret':'long-test-secret-key'})
+        token=bridge.handle({**self.scope,'action':'start','kind':'office','path':'deck.pptx','item_id':self.entries['deck.pptx']['id']})['session']
+        session=bridge.get(token,'office');config=bridge.office_config(session,token)
+        self.assertEqual(config['config']['documentType'],'slide')
+        self.assertNotIn('__pus',str(config));self.assertEqual(bridge.office_read(session),b'original')
+        obj={'key':session['key'],'status':6,'url':'https://docs.example/cache/result.pptx'}
+        auth='Bearer '+eb.sign({'payload':obj},'long-test-secret-key')
+        with patch.object(eb.requests,'get') as get:
+            response=get.return_value.__enter__.return_value;response.status_code=200;response.iter_content.return_value=[b'edited']
+            self.assertEqual(bridge.callback(token,obj,auth),{'error':0})
+            self.assertEqual(self.entries['deck.pptx']['raw'],b'edited')
+            self.assertEqual(bridge.office_read(session),b'edited')
+            # Same-path, same-bytes replacement must reject an Office callback.
+            self.put('deck.pptx',b'edited')
+            response.iter_content.return_value=[b'overwrite']
+            self.assertEqual(bridge.callback(token,obj,auth),{'error':1})
+            self.assertEqual(self.entries['deck.pptx']['raw'],b'edited')
+
     def test_cross_storage_move_and_revision(self):
         st=self.call('stat','folder/a.txt',netdisk_transfer=True,item_id=self.entries['folder/a.txt']['id'])
         self.call('move','folder/a.txt',item_id=self.entries['folder/a.txt']['id'],target='to-local.txt',destination=self.local,version=st['version'],confirm=True)

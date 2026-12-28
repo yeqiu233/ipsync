@@ -16,13 +16,13 @@ TYPES = {
     'm2ts':'video/mp2t','mts':'video/mp2t','3gp':'video/3gpp','3g2':'video/3gpp2','asf':'video/x-ms-asf','vob':'video/mpeg','rm':'application/vnd.rn-realmedia','rmvb':'application/vnd.rn-realmedia','f4v':'video/mp4','mpe':'video/mpeg',
     'mp3':'audio/mpeg','m4a':'audio/mp4','aac':'audio/aac','wav':'audio/wav',
     'ogg':'audio/ogg','opus':'audio/ogg','flac':'audio/flac','wma':'audio/x-ms-wma',
-    'aif':'audio/aiff','aiff':'audio/aiff',
+    'aif':'audio/aiff','aiff':'audio/aiff','ape':'audio/x-ape','alac':'audio/mp4','m4b':'audio/mp4','mka':'audio/x-matroska','ac3':'audio/ac3','dts':'audio/vnd.dts','amr':'audio/amr',
 }
 
 
 def request_args(query):
     values = parse_qs(query, keep_blank_values=True, max_num_fields=8)
-    if set(values)-{'service','profile_id','owner','repo','branch','path','download'} or any(len(v)!=1 for v in values.values()):
+    if set(values)-{'service','profile_id','owner','repo','branch','path','download','item_id'} or any(len(v)!=1 for v in values.values()):
         raise core.SyncError('媒体请求参数无效')
     obj = {k:v[0] for k,v in values.items()}
     if obj.get('service') not in ('webdav','github','server','netdisk') or obj.get('download','0') not in ('0','1'):
@@ -83,11 +83,12 @@ def header_int(response,key):
 
 
 @contextmanager
-def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False):
+def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False,item_id=None):
     """Read only requested bytes from the native provider, no temp spool."""
     row=storage.entry(path,stop=stop)
     if not row or row['directory'] or type(row.get('size')) is not int or row['size']<0:
         raise core.SyncError('网盘媒体文件不存在或大小无效')
+    if item_id is not None and row.get('id')!=item_id:raise core.SyncError('网盘文件已变化，请刷新文件列表')
     if expected is not None and not storage._same_row(row,expected):raise core.SyncError('网盘媒体文件已变化，请重新打开')
     total=row['size']
     span=bounds(r,total) if r is not None else (0,total-1)
@@ -156,7 +157,7 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
                 yield file_response(f,total,r)
             return
         if service=='netdisk':
-            with netdisk_media(storage,path,r,head=head,expected=expected,stop=stop) as result:yield result
+            with netdisk_media(storage,path,r,head=head,expected=expected,stop=stop,item_id=obj.get('item_id')) as result:yield result
             return
         if service in ('github','server'):
             payload=sm.download_payload(storage,path)

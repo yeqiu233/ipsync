@@ -208,20 +208,35 @@ class Storage:
         if actual!=(None if delete else raw): raise core.SyncError('文件操作结果校验失败，请重新读取确认')
 
 
+def edit_version(storage,raw,version):
+    # For native cloud storage, the adapter version includes the provider file
+    # ID and content hash. Bind it to the selected account revision as well.
+    if getattr(storage,'kind',None)=='netdisk':
+        from netdisk_storage import revision
+        return core.digest((storage.cfg['_profile_id']+'\0'+revision(storage.cfg)+'\0'+version).encode())
+    return core.digest(raw)
+
+
+def selected_read(storage,path,obj):
+    if getattr(storage,'kind',None)=='netdisk':
+        return storage.read(path,item_id=obj.get('item_id'))
+    return storage.read(path)
+
+
 def operate(storage,obj):
     path=filename(obj.get('path','')); action=obj.get('action')
     if action=='stat':
-        raw,_=storage.read(path); return {'version':core.digest(raw),'size':len(raw),'path':path}
+        raw,version=selected_read(storage,path,obj); return {'version':edit_version(storage,raw,version),'size':len(raw),'path':path}
     if action=='read':
-        raw,_=storage.read(path); return {**describe(raw,path,obj.get('sheet',0),obj.get('start',1),obj.get('limit',ROWS)),'version':core.digest(raw),'path':path}
+        raw,version=selected_read(storage,path,obj); return {**describe(raw,path,obj.get('sheet',0),obj.get('start',1),obj.get('limit',ROWS)),'version':edit_version(storage,raw,version),'path':path}
     if action not in ('create','save','delete') or obj.get('confirm') is not True: raise core.SyncError('文件操作未经确认')
     if action=='create':
         raw,version=storage.read(path,True)
         if raw is not None: raise core.SyncError('文件已存在，请重新选择名称')
         storage.apply(path,new_file(path,obj),version,create=True)
     else:
-        raw,version=storage.read(path)
-        if obj.get('version')!=core.digest(raw): raise core.SyncError('文件已被修改，请重新打开后再操作')
+        raw,version=selected_read(storage,path,obj)
+        if obj.get('version')!=edit_version(storage,raw,version): raise core.SyncError('文件已被修改，请重新打开后再操作')
         if action=='delete': storage.apply(path,None,version,delete=True)
         else:
             ext=Path(path).suffix.lower(); payload=encode_text(obj,obj.get('encoding','utf-8')) if ext in TEXT else change_sheet(raw,path,obj)

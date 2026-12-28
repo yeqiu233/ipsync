@@ -79,7 +79,7 @@ class StreamTests(unittest.TestCase):
         self.list_calls.clear()
         out=io.BytesIO()
         response=Response(length=3,generator=lambda _:iter((b'a',b'bc')))
-        with patch.object(nd.requests.Session,'get',return_value=response) as get,patch.object(sm,'DownloadPayload',side_effect=AssertionError('unexpected spool')):
+        with patch.object(nd.ndl.Transport,'get',return_value=response) as get,patch.object(sm,'DownloadPayload',side_effect=AssertionError('unexpected spool')):
             self.assertEqual(self.storage.stream_read(self.path,out.write,expected=row),3)
         self.assertEqual(out.getvalue(),b'abc')
         # One fresh containing folder before, complete path after, not two
@@ -105,14 +105,14 @@ class StreamTests(unittest.TestCase):
     def test_read_rejects_changed_source_and_uses_snapshot_only_as_hint(self):
         self.snapshot();row=self.storage.entry(self.path,fresh=False)
         self.file_id='replacement'
-        with patch.object(nd.requests.Session,'get') as get:
+        with patch.object(nd.ndl.Transport,'get') as get:
             with self.assertRaisesRegex(nd.core.SyncError,'源文件已变化'):
                 self.storage.stream_read(self.path,lambda _:None,expected=row)
             get.assert_not_called()
         self.file_id='file1'
         row=self.snapshot()
         def write(chunk):self.modified+=1000
-        with patch.object(nd.requests.Session,'get',return_value=Response(length=3,generator=lambda _:iter((b'abc',)))):
+        with patch.object(nd.ndl.Transport,'get',return_value=Response(length=3,generator=lambda _:iter((b'abc',)))):
             with self.assertRaisesRegex(nd.core.SyncError,'读取期间发生变化'):
                 self.storage.stream_read(self.path,write,expected=row)
 
@@ -133,7 +133,7 @@ class StreamTests(unittest.TestCase):
         response=Response(length=self.size,generator=generate)
         tracemalloc.start()
         try:
-            with patch.object(nd.requests.Session,'get',return_value=response),patch.object(sm,'DownloadPayload',side_effect=AssertionError('unexpected spool')):
+            with patch.object(nd.ndl.Transport,'get',return_value=response),patch.object(sm,'DownloadPayload',side_effect=AssertionError('unexpected spool')):
                 self.assertEqual(self.storage.stream_read(self.path,add,expected=row),self.size)
             _,peak=tracemalloc.get_traced_memory()
         finally:tracemalloc.stop()
@@ -142,7 +142,7 @@ class StreamTests(unittest.TestCase):
         print(f'stream memory fixture: {self.size/(1024*1024):.0f} MiB streamed; peak Python allocations {peak/(1024*1024):.2f} MiB')
         count=0;chunks.clear()
         row=self.snapshot();response=Response(length=self.size,generator=generate)
-        with patch.object(nd.requests.Session,'get',return_value=response):
+        with patch.object(nd.ndl.Transport,'get',return_value=response):
             with self.assertRaisesRegex(nd.core.SyncError,'暂停或取消'):
                 self.storage.stream_read(self.path,add,expected=row,stop=lambda:count>0)
         self.assertEqual(count,nd.DOWNLOAD_CHUNK)
@@ -154,24 +154,26 @@ class StreamTests(unittest.TestCase):
         for response in (Response(length=2,generator=lambda _:iter((b'ab',))),
                          Response(generator=lambda _:iter((b'ab',))),
                          Response(generator=lambda _:iter((b'abcd',)))):
-            with patch.object(nd.requests.Session,'get',return_value=response):
+            with patch.object(nd.ndl.Transport,'get',return_value=response):
                 with self.assertRaises(nd.core.SyncError):
                     self.storage.stream_read(self.path,lambda _:None,expected=row)
-        # A reused provider-download session must not leak Set-Cookie received
-        # from the provider to an object-storage link or following request.
+        # The pinned transport has no ambient cookie jar. After a real CDN
+        # redirect the provider Cookie must not be reintroduced, even when a
+        # later hop returns to a provider-owned hostname.
         c=self.storage.client;calls=[]
         def get(url,**kw):
-            self.assertEqual(list(c._downloads.cookies),[])
+            self.assertFalse(hasattr(c._downloads,'cookies'))
             calls.append((url,kw))
-            c._downloads.cookies.set('ambient','do-not-send')
             if len(calls)==1:return Response(status=302,headers={'Location':'https://bucket.aliyuncs.com/object'})
+            if len(calls)==2:return Response(status=302,headers={'Location':'https://drive.quark.cn/final'})
             return Response(length=3,generator=lambda _:iter((b'abc',)))
-        with patch.object(c,'download_link',return_value='https://drive.quark.cn/d'),patch.object(nd.requests.Session,'get',side_effect=get):
+        with patch.object(c,'download_link',return_value='https://drive.quark.cn/d'),patch.object(nd.ndl.Transport,'get',side_effect=get):
             self.assertEqual(c.stream_download(row,lambda _:None),3)
             self.assertEqual(c.stream_download(row,lambda _:None),3)
         self.assertIn('Cookie',calls[0][1]['headers']);self.assertNotIn('Cookie',calls[1][1]['headers'])
-        self.assertTrue(all(x[1]['allow_redirects'] is False and x[1]['headers']['Accept-Encoding']=='identity' for x in calls))
-        self.assertEqual(list(c._downloads.cookies),[])
+        self.assertNotIn('Cookie',calls[2][1]['headers']);self.assertIn('Cookie',calls[3][1]['headers'])
+        self.assertTrue(all(x[1]['headers']['Accept-Encoding']=='identity' for x in calls))
+        self.assertFalse(hasattr(c._downloads,'cookies'))
 
     def test_expected_mutation_rejects_same_id_changed_metadata(self):
         row=self.storage.entry(self.path)

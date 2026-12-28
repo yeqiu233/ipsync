@@ -4,6 +4,11 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 import subprocess
 import struct
+import base64
+import io
+from openpyxl import Workbook
+from urllib.parse import unquote
+import json
 import media_compat
 import imageio_ffmpeg
 import media_preview
@@ -47,10 +52,12 @@ def main():
             assert any(x['path']==path and x['id']==item_id and not x['directory'] for x in files)
             payload=storage_manager.DownloadPayload();payload.file.write(b'abc')
             return payload.finish(),path.rsplit('/',1)[-1]
+        fixture_bytes={}
         def stream_download(client,row,write,limit=float('inf'),*,stop=lambda:False):
             assert any(x['path']==row['path'] and x['id']==row['id'] and not x['directory'] for x in files)
-            assert limit>=3 and not stop()
-            write(b'abc');return 3
+            raw=fixture_bytes.get(row['id'],b'abc')
+            assert limit>=len(raw) and not stop()
+            write(raw);return len(raw)
         def login_start(flow):
             assert flow.provider=='quark'
             flow.state='waiting';flow.qr_content='https://su.quark.cn/4_eMHBJ?token=mock-challenge'
@@ -231,6 +238,89 @@ def main():
                 files.remove(bigrow)
                 win.locator('[data-fm-id=fmReload]').click()
                 win.get_by_text('大文件.mp4',exact=True).wait_for(state='hidden')
+                # Same native workspace opens images, ordinary audio, and
+                # browser-incompatible WMA through the shared media routes.
+                wav=data/'tone.wav';wma=data/'tone.wma'
+                for target,codec in ((wav,'pcm_s16le'),(wma,'wmav2')):
+                    subprocess.run([binary,'-hide_banner','-loglevel','error','-f','lavfi','-i',
+                                    'sine=frequency=440:sample_rate=44100','-t','2','-c:a',codec,str(target)],check=True,timeout=30)
+                # A valid 1x1 PNG fixture, not an external photo.
+                image_bytes=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7S0AAAAASUVORK5CYII=')
+                fixture_bytes.update({'903':wav.read_bytes(),'904':wma.read_bytes(),'905':image_bytes})
+                preview_rows=[{'id':i,'name':n,'path':n,'directory':False,'size':len(fixture_bytes[i]),'modified':None} for i,n in [('903','测试音频.wav'),('904','兼容音频.wma'),('905','测试图片.png')]]
+                files.extend(preview_rows)
+                @contextmanager
+                def audio_range(client,row,range_header=None,**kw):
+                    raw=fixture_bytes[row['id']];size=len(raw)
+                    a,b=media_preview.bounds(media_preview.parse_range(range_header),size) if range_header else (0,size-1)
+                    data_slice=raw[a:b+1]
+                    mime=media_preview.TYPES[row['name'].rsplit('.',1)[-1]]
+                    headers={'Content-Type':mime,'Content-Length':str(len(data_slice)),'Accept-Ranges':'bytes'}
+                    if range_header:headers['Content-Range']=f'bytes {a}-{b}/{size}'
+                    yield SimpleNamespace(status_code=206 if range_header else 200,headers=headers,iter_content=lambda n:iter([data_slice])),'https://drive.quark.cn/file'
+                with patch.object(netdisk.Client,'browser_download_url',return_value=None),patch.object(netdisk.Client,'open_download_response',audio_range),patch.object(media_compat,'executable',return_value=binary):
+                    win.locator('[data-fm-id=fmReload]').click()
+                    win.get_by_text('测试图片.png',exact=True).click()
+                    photo=page.locator('dialog[open].fmImageDialog')
+                    page.wait_for_function("()=>document.querySelector('dialog[open].fmImageDialog img')?.naturalWidth===1",timeout=10000)
+                    photo.locator('.fmMediaStatus').filter(has_text='IP Sync 中转').wait_for()
+                    photo.evaluate('d=>d.close()')
+                    page.evaluate("localStorage.setItem('ipsync.mediaPlaybackMode','relay')")
+                    win.get_by_text('测试音频.wav',exact=True).click()
+                    music=page.locator('dialog[open].fmAudioQueueDialog');audio=music.locator('audio')
+                    page.wait_for_function("()=>document.querySelector('dialog[open].fmAudioQueueDialog audio')?.readyState>=1",timeout=15000)
+                    assert music.locator('option[value=direct]').is_enabled()
+                    assert music.locator('option[value=openlist]').is_disabled()
+                    audio.evaluate('a=>{a.currentTime=1}')
+                    page.wait_for_function("()=>{const a=document.querySelector('dialog[open].fmAudioQueueDialog audio');return a&&!a.seeking&&Math.abs(a.currentTime-1)<.1}")
+                    music.evaluate('d=>d.close()')
+                    win.get_by_text('兼容音频.wma',exact=True).click()
+                    music=page.locator('dialog[open].fmAudioQueueDialog')
+                    music.get_by_role('button',name='兼容播放',exact=True).click()
+                    page.wait_for_function("()=>document.querySelector('dialog[open].fmAudioQueueDialog audio')?.getAttribute('src')?.startsWith('/api/storage/compatible/')",timeout=20000)
+                    audio=music.locator('audio')
+                    audio.evaluate('a=>{a.muted=true;a.play().catch(()=>{})}')
+                    page.wait_for_function("()=>{const a=document.querySelector('dialog[open].fmAudioQueueDialog audio');return a&&a.readyState>=2&&a.currentTime>.1}",timeout=20000)
+                    music.locator('.fmMediaStatus').filter(has_text='兼容播放').wait_for()
+                    music.evaluate('d=>d.close()')
+                    page.evaluate("localStorage.removeItem('ipsync.mediaPlaybackMode')")
+                for preview_row in preview_rows:files.remove(preview_row)
+                win.locator('[data-fm-id=fmReload]').click()
+                win.get_by_text('兼容音频.wma',exact=True).wait_for(state='hidden')
+                # Actual native file-manager table dialogs, not a generic text
+                # download; PDF uses the same preview route and scoped bytes.
+                book=Workbook();book.active.title='清单';book.active.append(['名称','数量']);book.active.append(['测试',2]);book.create_sheet('公式')['A1']='=1+2'
+                buf=io.BytesIO();book.save(buf)
+                # Valid PDF with a blank page and an explicit cross-reference table.
+                pdf_data=bytearray(b'%PDF-1.4\n');offsets=[]
+                for i,obj in enumerate((b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>',b'<< /Length 0 >>\nstream\nendstream'),1):
+                    offsets.append(len(pdf_data));pdf_data.extend(str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n')
+                xref=len(pdf_data);pdf_data.extend(b'xref\n0 5\n0000000000 65535 f \n'+b''.join(f'{off:010d} 00000 n \n'.encode() for off in offsets)+f'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode())
+                fixture_bytes.update({'906':'名称,数量\n测试,2\n'.encode(),'907':buf.getvalue(),'908':bytes(pdf_data)})
+                doc_rows=[{'id':i,'name':n,'path':n,'directory':False,'size':len(fixture_bytes[i]),'modified':None} for i,n in [('906','测试表格.csv'),('907','测试工作簿.xlsx'),('908','测试PDF.pdf')]]
+                files.extend(doc_rows)
+                win.locator('[data-fm-id=fmReload]').click()
+                for name in ('测试表格.csv','测试工作簿.xlsx'):
+                    win.get_by_text(name,exact=True).click()
+                    table=page.locator('dialog[open].fileEditorDialog')
+                    table.locator('input[data-cell][aria-label="A1"]').wait_for()
+                    assert table.locator('input[data-cell][aria-label="A1"]').input_value()=='名称'
+                    assert not table.locator('input[data-cell][aria-label="B2"]').get_attribute('readonly')
+                    if name.endswith('.xlsx'):
+                        table.get_by_role('button',name='公式',exact=True).click()
+                        page.wait_for_function("()=>document.querySelector('dialog[open].fileEditorDialog input[data-cell][aria-label=A1]')?.value==='=1+2'")
+                    table.evaluate('d=>d.close()')
+                scope=page.evaluate('window.fmState.scope')
+                result=ctx.request.post(url+'/api/storage/files',data={**scope,'action':'preview_download','path':'测试PDF.pdf','item_id':'908'},headers={'X-Sync-Console':'1'})
+                assert result.ok and result.body()==fixture_bytes['908']
+                with page.expect_popup() as pdf:
+                    win.get_by_text('测试PDF.pdf',exact=True).click()
+                pop=pdf.value;pop.wait_for_url('**/editor/preview#**')
+                assert json.loads(unquote(pop.url.split('#',1)[1]))['item_id']=='908'
+                pop.close()
+                for doc_row in doc_rows:files.remove(doc_row)
+                win.locator('[data-fm-id=fmReload]').click()
+                win.get_by_text('测试PDF.pdf',exact=True).wait_for(state='hidden')
                 win.get_by_text('原文件.txt',exact=True).click(button='right')
                 menu=page.locator('.fmContextMenu')
                 menu.wait_for()

@@ -33,6 +33,13 @@ with sync_playwright() as p:
     page.evaluate("document.body.replaceChildren(fmPlaybackSelect('netdisk',()=>{}))")
     assert not page.locator('option[value=direct]').is_disabled()
     assert page.locator('option[value=openlist]').is_disabled()
+    # A mixed music queue must not keep an unavailable OpenList route
+    # when moving from a WebDAV track to a native account.
+    page.evaluate("localStorage.setItem('ipsync.mediaPlaybackMode','openlist');fmPlaybackSetService(document.querySelector('select'),'webdav')")
+    assert page.locator('select').input_value()=='openlist'
+    page.evaluate("fmPlaybackSetService(document.querySelector('select'),'netdisk')")
+    assert page.locator('select').input_value()=='auto'
+    page.evaluate("localStorage.removeItem('ipsync.mediaPlaybackMode')")
     assert page.evaluate("calls=[];links.direct='https://disk.example/file?sign=x';fmResolvePlayback({service:'netdisk'},'v.mp4','/relay','auto')")=={'key':'direct','url':'https://disk.example/file?sign=x'}
     assert page.evaluate('calls')==['direct']
     assert page.evaluate("calls=[];links.direct=null;fmResolvePlayback({service:'netdisk'},'v.mp4','/relay','auto')")=={'key':'relay','url':'/relay'}
