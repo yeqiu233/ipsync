@@ -58,8 +58,10 @@ def main():
             assert client.cfg['refresh_token']=='mock-refresh-token'
             client.cfg.update(credential='mock-access-token',refresh_token='rotated-refresh-token',expires_at=0)
             return client.cfg
+        def quota(client):
+            return {'total_bytes':2*1024**4,'used_bytes':512*1024**3,'free_bytes':1536*1024**3,'checked_at':'2026-12-28T11:00:00+00:00'}
         try:
-            with patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk_auth.Flow,'start_password',password_start),patch.object(netdisk_auth.Flow,'submit_password',password_submit),patch.object(netdisk.Client,'refresh_openlist',openlist_refresh),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),patch.object(netdisk.Client,'download',download),sync_playwright() as p:
+            with patch.object(netdisk.Client,'quota',quota),patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk_auth.Flow,'start_password',password_start),patch.object(netdisk_auth.Flow,'submit_password',password_submit),patch.object(netdisk.Client,'refresh_openlist',openlist_refresh),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),patch.object(netdisk.Client,'download',download),sync_playwright() as p:
                 options={'args':['--no-sandbox','--disable-dev-shm-usage']}
                 if not Path(p.chromium.executable_path).exists() and Path('/usr/lib/chromium/chromium').exists():options['executable_path']='/usr/bin/chromium'
                 browser=p.chromium.launch(**options)
@@ -82,21 +84,21 @@ def main():
                 # discards the server-side temporary state before a new login.
                 assert dlg.locator('.netdiskOpenlistPanel').is_visible()
                 assert dlg.locator('.netdiskOpenlistPanel a').get_attribute('href').startswith('https://api.oplist.org/#')
-                dlg.locator('.netdiskForm select').first.select_option('quark')
+                dlg.get_by_role('button',name='夸克网盘',exact=True).click()
                 dlg.get_by_role('button',name='扫码登录',exact=True).click()
                 dlg.locator('.netdiskQrImage svg path').wait_for(state='attached')
                 assert dlg.get_by_role('button',name='保存连接',exact=True).is_disabled()
                 dlg.get_by_role('button',name='取消登录',exact=True).click()
                 dlg.get_by_text('已取消登录。',exact=True).wait_for()
-                dlg.locator('.netdiskForm select').first.select_option('baidu')
+                dlg.get_by_role('button',name='百度网盘',exact=True).click()
                 assert not dlg.get_by_role('button',name='扫码登录',exact=True).is_visible()
                 dlg.locator('.netdiskForm select').nth(1).select_option('cookie')
                 assert not dlg.get_by_role('button',name='扫码登录',exact=True).is_visible()
                 assert dlg.locator('.netdiskManualAuth input').is_visible()
-                dlg.locator('.netdiskForm select').first.select_option('tianyi')
+                dlg.get_by_role('button',name='天翼云盘',exact=True).click()
                 assert not dlg.get_by_role('button',name='扫码登录',exact=True).is_visible()
                 assert dlg.locator('.netdiskPasswordPanel').is_visible()
-                dlg.locator('.netdiskForm select').first.select_option('quark')
+                dlg.get_by_role('button',name='夸克网盘',exact=True).click()
                 dlg.get_by_role('button',name='扫码登录',exact=True).click()
                 dlg.locator('.netdiskQrImage svg path').wait_for(state='attached')
                 dlg.get_by_text('登录已确认，网盘连接验证成功。请保存连接。',exact=True).wait_for()
@@ -104,6 +106,21 @@ def main():
                 dlg.get_by_role('button',name='保存连接',exact=True).click()
                 page.locator('#netdiskConnections').get_by_text('夸克网盘',exact=True).wait_for()
                 assert 'test-secret-token' not in page.locator('#netdiskConnections').inner_text()
+                card=page.locator('.netdiskConnectionCard[data-provider=quark]')
+                card.get_by_text('512 GB',exact=True).wait_for()
+                assert card.locator('progress').evaluate('p=>p.value')==25
+                assert '2 TB' in card.inner_text() and '1.5 TB' in card.inner_text()
+                card.get_by_role('button',name='查看 Cookie',exact=True).click()
+                cred=page.locator('dialog[open].netdiskCredentialDialog')
+                assert not cred.locator('textarea').count()
+                cred.get_by_role('button',name='显示凭据',exact=True).click()
+                cookie=cred.get_by_label('网页 Cookie',exact=True)
+                cookie.wait_for()
+                assert cookie.input_value()=='__pus=test-secret-token'
+                cred.get_by_role('button',name='隐藏凭据',exact=True).click()
+                assert not cred.locator('textarea').count()
+                cred.get_by_role('button',name='关闭',exact=True).last.click()
+                assert 'test-secret-token' not in card.inner_text()
                 saved=next(iter(netdisk.records(console).values()))
                 assert saved['auth_mode']=='cookie' and saved['user_agent']==netdisk_auth.UA
                 # The settings shortcut now opens the real file-manager window,
@@ -163,12 +180,20 @@ def main():
                 entry=next(x for x in netdisk.records(console).values() if x['label']=='百度公共授权')
                 assert entry['auth_mode']=='openlist' and entry['refresh_token']=='rotated-refresh-token'
                 assert 'mock-access-token' not in page.locator('#netdiskConnections').inner_text()
+                card=page.locator('.netdiskConnectionCard[data-provider=baidu]')
+                card.get_by_role('button',name='查看令牌',exact=True).click()
+                cred=page.locator('dialog[open].netdiskCredentialDialog')
+                cred.get_by_role('button',name='显示凭据',exact=True).click()
+                cred.get_by_label('Access Token',exact=True).wait_for()
+                assert cred.get_by_label('Access Token',exact=True).input_value()=='mock-access-token'
+                assert cred.get_by_label('Refresh Token',exact=True).input_value()=='rotated-refresh-token'
+                assert not cred.get_by_label('网页 Cookie',exact=True).count()
+                cred.get_by_role('button',name='关闭',exact=True).last.click()
                 # Real JSEncrypt browser entry point; only RSA ciphertext
                 # reaches the server, not the account or password.
                 page.locator('#netdiskAdd').click()
                 dlg=page.locator('dialog[open].netdiskDialog')
-                dlg.locator('.netdiskForm select').first.select_option('tianyi')
-                dlg.get_by_role('button',name='账号密码登录',exact=True).click()
+                dlg.get_by_role('button',name='天翼云盘',exact=True).click()
                 dlg.locator('.netdiskPasswordPanel input').first.fill('test-plain-account')
                 dlg.locator('.netdiskPasswordPanel input').nth(1).fill('test-plain-password')
                 dlg.get_by_role('button',name='登录并获取登录态',exact=True).click()
@@ -178,6 +203,12 @@ def main():
                 dlg.get_by_role('button',name='保存连接',exact=True).click()
                 page.locator('#netdiskConnections').get_by_text('天翼云盘',exact=True).wait_for()
                 assert not any('test-plain' in str(x) for x in netdisk.records(console).values())
+                assert page.locator('.netdiskConnectionCard').count()==3
+                page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard img')].every(i=>i.complete&&i.naturalWidth>0)")
+                page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard progress')].every(p=>p.value===25)")
+                page.set_viewport_size({'width':390,'height':845})
+                page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard')].every(c=>c.getBoundingClientRect().width<=390)")
+                page.set_viewport_size({'width':1280,'height':850})
                 page.locator('[data-view="filesView"]').click()
                 page.locator('#fmNetdisk').wait_for(state='visible')
                 page.locator('#fmNetdisk').click()

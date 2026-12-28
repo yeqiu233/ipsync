@@ -39,6 +39,48 @@ class NetdiskTests(unittest.TestCase):
         with self.assertRaises(nd.core.SyncError):self.call(ident,'remove_connection')
         self.call(ident,'remove_connection',confirm=True)
         self.assertFalse(nd.connections(self.console))
+    def test_provider_capacity_and_explicit_credentials(self):
+        cases=[
+            ('baidu','https://pan.baidu.com/api/quota',{'errno':0,'total':2048,'used':512}),
+            ('tianyi','https://cloud.189.cn/api/portal/getUserSizeInfo.action',{'res_code':0,'cloudCapacityInfo':{'totalSize':'2048','usedSize':'512'}}),
+            ('quark','https://drive.quark.cn/1/clouddrive/member',{'status':200,'code':0,'data':{'total_capacity':2048,'use_capacity':512}}),
+        ]
+        for provider,url,payload in cases:
+            with self.subTest(provider=provider):
+                ident=self.save(provider,user_agent='Browser/1')
+                with patch.object(nd.requests.Session,'request',return_value=Response(payload)) as request:
+                    quota=self.call(ident,'quota')
+                    self.assertEqual((quota['total_bytes'],quota['used_bytes'],quota['free_bytes']),(2048,512,1536))
+                    self.assertTrue(quota['checked_at'])
+                    args,kw=request.call_args
+                    self.assertEqual(args,('GET',url));self.assertFalse(kw['allow_redirects'])
+                    self.assertEqual(kw['timeout'],(5,12))
+                    self.assertIn('Cookie',kw['headers'])
+                with patch.object(nd.requests.Session,'request') as request:
+                    with self.assertRaises(nd.core.SyncError):self.call(ident,'reveal_credentials')
+                    result=self.call(ident,'reveal_credentials',confirm=True)
+                    self.assertEqual(result['authorization'],'cookie')
+                    self.assertEqual(result['fields']['cookie'],nd.saved(self.console,ident)['credential'])
+                    self.assertEqual(result['fields']['user_agent'],'Browser/1')
+                    request.assert_not_called()
+        ident=self.save('baidu')
+        for value in (None,'1.5',-1,True,0,9007199254740992):
+            with patch.object(nd.requests.Session,'request',return_value=Response({'errno':0,'total':value,'used':512})):
+                with self.assertRaises(nd.core.SyncError):self.call(ident,'quota')
+        with patch.object(nd.requests.Session,'request',return_value=Response({'errno':0,'total':500,'used':512})):
+            self.assertEqual(self.call(ident,'quota')['free_bytes'],0)
+        with patch.object(nd.requests.Session,'request',return_value=Response({'access_token':'access-example','refresh_token':'refresh-example'})):
+            result=nd.manage(self.console,{'action':'save','config':{'provider':'baidu','root':'/','label':'public','auth_mode':'openlist','refresh_token':'initial-refresh'}})
+            ident=result['entry']['id']
+        with patch.object(nd.requests.Session,'request',return_value=Response({'errno':0,'total':2048,'used':512})) as request:
+            self.assertEqual(self.call(ident,'quota')['total_bytes'],2048)
+            self.assertEqual(request.call_args.kwargs['params']['access_token'],'access-example')
+            self.assertNotIn('Cookie',request.call_args.kwargs['headers'])
+        result=self.call(ident,'reveal_credentials',confirm=True)
+        self.assertEqual(result['authorization'],'openlist')
+        self.assertEqual(result['fields'],{'access_token':'access-example','refresh_token':'refresh-example'})
+        self.assertNotIn('access-example',str(nd.connections(self.console)))
+
     def test_baidu_root_list_create_rename_move_delete(self):
         ident=self.save('baidu',root='/apps/test')
         calls=[]
@@ -262,6 +304,19 @@ class NetdiskHTTPTests(unittest.TestCase):
                     self.assertEqual(saved.status_code,200,saved.text);ident=saved.json()['entry']['id']
                     result=session.post(url+'/api/netdisk',json={'action':'connections'})
                     self.assertNotIn('private-token',result.text)
+                    reveal={'action':'reveal_credentials','id':ident,'confirm':True}
+                    r=session.post(url+'/api/netdisk',json={**reveal,'confirm':False})
+                    self.assertEqual(r.status_code,400)
+                    r=session.post(url+'/api/netdisk',json=reveal)
+                    self.assertEqual(r.status_code,200,r.text)
+                    self.assertIn('no-store',r.headers['Cache-Control'])
+                    self.assertEqual(r.json()['fields']['cookie'],'BDUSS=private-token; STOKEN=opaque')
+                    r=session.post(url+'/api/netdisk',json=reveal,headers={'Sec-Fetch-Site':'cross-site'})
+                    self.assertEqual(r.status_code,403)
+                    with requests.Session() as other:
+                        other.trust_env=False;other.headers['X-Sync-Console']='1'
+                        r=other.post(url+'/api/netdisk',json=reveal,auth=('admin','test-password-long'))
+                        self.assertEqual(r.status_code,403)
                     storage_url=url+'/api/storage/files'
                     listed=session.post(storage_url,json={'action':'connections'})
                     self.assertEqual(listed.status_code,200,listed.text)
