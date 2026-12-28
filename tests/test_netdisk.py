@@ -24,7 +24,7 @@ class NetdiskTests(unittest.TestCase):
         self.console=SimpleNamespace(data=Path(self.tmp.name),lock=threading.RLock(),file_write_lock=threading.RLock())
     def save(self,provider,root=None,credential=None,**extra):
         cfg={'provider':provider,'root':root or nd.ROOTS[provider],'label':provider,
-             'credential':credential or ('access-secret' if provider=='baidu' else '__session=secret; other=value'),**extra}
+             'credential':credential or ('BDUSS=access-secret; STOKEN=opaque' if provider=='baidu' else '__session=secret; other=value'),**extra}
         return nd.manage(self.console,{'action':'save','config':cfg})['entry']['id']
     def call(self,ident,action,**kw):
         return nd.manage(self.console,dict(id=ident,action=action,**kw))
@@ -34,7 +34,7 @@ class NetdiskTests(unittest.TestCase):
         self.assertNotIn('access-secret',str(public));self.assertNotIn('refresh-secret',str(public));self.assertNotIn('app-secret',str(public))
         self.assertTrue(public['entries'][0]['has_credential'])
         self.call(ident,'save',config={'provider':'baidu','label':'new','credential':'','root':'/apps/test'})
-        self.assertEqual(nd.saved(self.console,ident)['credential'],'access-secret')
+        self.assertEqual(nd.saved(self.console,ident)['credential'],'BDUSS=access-secret; STOKEN=opaque')
         with self.assertRaises(nd.core.SyncError):self.call(ident,'save',config={'provider':'quark','credential':'__s=x'})
         with self.assertRaises(nd.core.SyncError):self.call(ident,'remove_connection')
         self.call(ident,'remove_connection',confirm=True)
@@ -46,11 +46,17 @@ class NetdiskTests(unittest.TestCase):
             return {'server_filename':name,'path':path+'/'+name,'fs_id':fsid,'isdir':int(directory),'size':0 if directory else 3,'server_mtime':1700000000}
         def request(method,url,**kw):
             calls.append((method,url,kw))
-            self.assertEqual(kw['params']['access_token'],'access-secret')
+            self.assertIn('BDUSS=access-secret',kw['headers']['Cookie'])
+            self.assertNotIn('access_token',kw['params'])
+            self.assertIn('/api/',url)
             self.assertFalse(kw['allow_redirects'])
             params=kw['params']
-            if params['method']=='list':
+            if url.endswith('/api/gettemplatevariable'):
+                return Response({'errno':0,'result':{'bdstoken':'session-csrf-token'}})
+            if url.endswith('/api/list'):
+                self.assertEqual(params['page'],1)
                 return Response({'errno':0,'list':[file('a.txt',123,False),file('dest',456,True)] if params['dir']=='/apps/test' else []})
+            self.assertEqual(params['bdstoken'],'session-csrf-token')
             return Response({'errno':0,'info':[{'errno':0}]})
         with patch.object(nd.requests.Session,'request',side_effect=request):
             rows=self.call(ident,'list',path='')['entries']
@@ -67,7 +73,7 @@ class NetdiskTests(unittest.TestCase):
             n=len(calls)
             for changes in ({'confirm':False},{'item_id':'999'},{'path':'../outside'}):
                 with self.assertRaises(nd.core.SyncError):self.call(ident,'delete',**({'path':'a.txt','item_id':'123','confirm':True}|changes))
-            self.assertTrue(all(x[2]['params']['method']=='list' for x in calls[n:]))
+            self.assertTrue(all(x[1].endswith('/api/list') for x in calls[n:]))
             with self.assertRaisesRegex(nd.core.SyncError,'目标已存在'):self.call(ident,'mkdir',path='DEST',confirm=True)
     def test_tianyi_file_management_uses_native_ids_and_cookie(self):
         ident=self.save('tianyi',root='-11')
@@ -129,12 +135,46 @@ class NetdiskTests(unittest.TestCase):
                 result,name=c.download('a.txt')
                 try:self.assertEqual(result.file.read(),b'abc');self.assertEqual(name,'a.txt');self.assertNotIn('Cookie',get.call_args.kwargs['headers'])
                 finally:result.close()
-    def test_refresh_token_does_not_return_secret(self):
-        ident=self.save('baidu',refresh_token='refresh',client_id='key',client_secret='secret')
-        with patch.object(nd.requests.Session,'request',return_value=Response({'access_token':'new-token','refresh_token':'new-refresh'})):
-            result=self.call(ident,'refresh_token')
-        self.assertNotIn('new-token',str(result));self.assertEqual(nd.saved(self.console,ident)['credential'],'new-token')
+    def test_legacy_baidu_requires_cookie_and_drops_oauth_secrets(self):
+        ident='a'*20
+        with self.console.lock:
+            nd.persist(self.console,{ident:{'provider':'baidu','root':'/','label':'old','credential':'legacy-token',
+                                           'refresh_token':'old-refresh','client_id':'old-key','client_secret':'old-secret'}})
+        result=nd.connections(self.console)[0]
+        self.assertTrue(result['needs_reauth']);self.assertFalse(result['has_credential'])
+        self.assertNotIn('legacy-token',str(result));self.assertNotIn('old-secret',str(result))
+        with patch.object(nd.requests.Session,'request') as request:
+            with self.assertRaisesRegex(nd.core.SyncError,'重新导入 Cookie'):self.call(ident,'list',path='')
+            with self.assertRaisesRegex(nd.core.SyncError,'取消开放平台'):self.call(ident,'refresh_token')
+            request.assert_not_called()
+        with self.assertRaises(nd.core.SyncError):self.call(ident,'save',config={'provider':'baidu','root':'/','label':'old','credential':''})
+        self.call(ident,'save',config={'provider':'baidu','root':'/','label':'old','credential':'BDUSS=web-session; STOKEN=web-token','user_agent':'Browser/1'})
+        cfg=nd.saved(self.console,ident)
+        self.assertEqual(cfg['auth_mode'],'cookie');self.assertEqual(cfg['credential'],'BDUSS=web-session; STOKEN=web-token')
+        self.assertEqual(cfg['user_agent'],'Browser/1')
+        self.assertFalse(any(k in cfg for k in ('refresh_token','client_id','client_secret')))
+        self.assertFalse(nd.connections(self.console)[0]['needs_reauth'])
 
+    def test_baidu_download_uses_normal_web_metadata_and_does_not_append_token(self):
+        ident=self.save('baidu')
+        with nd.Client(nd.saved(self.console,ident)) as c:
+            row={'id':'123','path':'a.txt','name':'a.txt','size':3,'directory':False}
+            with patch.object(nd.requests.Session,'request',return_value=Response({'errno':0,'info':[{'fs_id':123,'path':'/a.txt','dlink':'https://d.pcs.baidu.com/file/signed?key=1'}]})) as call:
+                result=c.download_link(row)
+                self.assertEqual(result,'https://d.pcs.baidu.com/file/signed?key=1')
+                self.assertTrue(call.call_args.args[1].endswith('/api/filemetas'))
+                self.assertNotIn('access_token',call.call_args.kwargs['params'])
+
+    def test_helper_zip_contains_only_checked_in_sources(self):
+        import io,zipfile
+        with zipfile.ZipFile(io.BytesIO(nd.helper_archive())) as archive:
+            names=archive.namelist()
+            self.assertEqual(set(names),{'IPSync-Netdisk-Auth/'+n for n in ('manifest.json','popup.html','popup.js','README.txt')})
+            manifest=json.loads(archive.read('IPSync-Netdisk-Auth/manifest.json'))
+            self.assertEqual(set(manifest['permissions']),{'activeTab','scripting','cookies'})
+            self.assertEqual(set(manifest['optional_host_permissions']),{'https://pan.baidu.com/*','https://cloud.189.cn/*','https://drive.quark.cn/*'})
+            self.assertNotIn('background',manifest);self.assertNotIn('content_scripts',manifest)
+            self.assertNotIn('host_permissions',manifest)
 
 class NetdiskHTTPTests(unittest.TestCase):
     def test_authenticated_config_and_one_use_download(self):
@@ -160,10 +200,13 @@ class NetdiskHTTPTests(unittest.TestCase):
                 with requests.Session() as session:
                     session.trust_env=False;session.headers['X-Sync-Console']='1'
                     self.assertEqual(session.post(url+'/api/login',json={'username':'admin','password':'test-password-long'}).status_code,200)
-                    saved=session.post(url+'/api/netdisk',json={'action':'save','config':{'provider':'baidu','label':'test','root':'/','credential':'private-token'}})
+                    saved=session.post(url+'/api/netdisk',json={'action':'save','config':{'provider':'baidu','label':'test','root':'/','credential':'BDUSS=private-token; STOKEN=opaque'}})
                     self.assertEqual(saved.status_code,200,saved.text);ident=saved.json()['entry']['id']
                     result=session.post(url+'/api/netdisk',json={'action':'connections'})
                     self.assertNotIn('private-token',result.text)
+                    helper=session.get(url+'/api/netdisk/auth-helper.zip')
+                    self.assertEqual(helper.status_code,200);self.assertEqual(helper.headers['Content-Type'],'application/zip')
+                    self.assertNotIn(b'private-token',helper.content)
                     direct=session.post(url+'/api/netdisk',json={'action':'download','id':ident,'path':'a.txt','item_id':'101'})
                     self.assertEqual(direct.status_code,400)
                     ticket=session.post(url+'/api/storage/files',json={'service':'netdisk','profile_id':ident,'action':'download_ticket','kind':'download','path':'a.txt','item_id':'101'})
