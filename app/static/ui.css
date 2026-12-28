@@ -3978,3 +3978,45 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
  .netdiskCardHead{gap:8px}
  .netdiskCardIdentity strong{font-size:14px}
 }
+
+/* V1.14.44: three rows per page, compact card rhythm and stable columns. */
+#netdiskTool.panel{margin-bottom:0;min-width:0}
+#netdiskTool .netdiskCardGrid{grid-template-columns:repeat(auto-fill,minmax(min(100%,max(210px,calc((100% - 12px) / 4))),1fr));gap:4px;align-content:start}
+#netdiskTool .netdiskCardGrid.netdiskPaged{min-height:var(--netdisk-grid-min-height,0px)}
+@media(min-width:901px){
+ #netdiskTool .netdiskCardGrid.netdiskPaged{grid-template-rows:repeat(3,minmax(min-content,1fr));align-content:stretch}
+}
+#netdiskTool .netdiskConnectionCard.fmShareRow{gap:5px;padding:6px 8px;grid-template-rows:auto auto auto 1fr;margin:0;min-height:0;align-content:start;align-self:stretch;container-type:inline-size}
+#netdiskTool .netdiskCardHead{gap:7px}
+#netdiskTool .netdiskMark{width:34px;height:34px;border-radius:9px}
+#netdiskTool .netdiskMark img{width:25px;height:25px}
+#netdiskTool .netdiskCardIdentity{gap:2px}
+#netdiskTool .netdiskCardIdentity strong{font-size:calc(14px * var(--system-font-scale,1));line-height:1.25}
+#netdiskTool .netdiskCardIdentity small{font-size:10px;line-height:1.3}
+#netdiskTool .netdiskCardStatus{padding:3px 5px;font-size:10px}
+#netdiskTool .netdiskCardRoot{gap:4px;font-size:10px}
+#netdiskTool .netdiskCardRoot code{padding:0 4px}
+#netdiskTool .netdiskCapacity{gap:3px;padding:6px 8px;border-radius:7px}
+#netdiskTool .netdiskCapacityHead{font-size:11px}
+#netdiskTool .netdiskCapacityHead .netdiskQuotaRefresh{min-height:20px;padding:1px 6px;font-size:10px;line-height:1.2}
+#netdiskTool .netdiskCapacityMetric{gap:3px}
+#netdiskTool .netdiskCapacityMetric strong{font-size:calc(16px * var(--system-font-scale,1));line-height:1.25}
+#netdiskTool .netdiskCapacityMetric .muted{font-size:11px}
+#netdiskTool .netdiskCapacity progress{height:5px}
+#netdiskTool .netdiskCapacityMeta{gap:4px;font-size:10px}
+#netdiskTool .netdiskCapacityStatus{margin:0;min-height:0;font-size:10px;line-height:1.25}
+#netdiskTool .netdiskCardActions{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;align-items:end;align-content:end}
+#netdiskTool .netdiskCardActions>.netdiskCardPrimary,#netdiskTool .netdiskCardMore{grid-column:auto}
+#netdiskTool .netdiskCardActions>button,#netdiskTool .netdiskCardMore summary{min-height:26px;padding:3px 4px;font-size:11px;line-height:1.2;border-radius:6px}
+#netdiskTool .netdiskCardMore{position:relative;min-width:0}
+#netdiskTool .netdiskCardMore summary{display:grid;place-items:center;text-align:center;border:1px solid var(--line);background:var(--surface2);box-sizing:border-box}
+#netdiskTool .netdiskCardMoreMenu{position:absolute;bottom:calc(100% + 3px);right:0;z-index:10;min-width:122px;flex-direction:column;flex-wrap:nowrap;gap:3px;padding:5px;border:1px solid var(--line);border-radius:7px;background:var(--surface);box-shadow:var(--shadow)}
+#netdiskTool .netdiskConnectionCard:has(.netdiskCardMore[open]){z-index:11}
+#netdiskTool .netdiskCardMoreMenu button{min-height:25px;padding:3px 6px;font-size:11px}
+@container (max-width:340px){
+ #netdiskTool .netdiskCardActions{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+#netdiskTool .netdiskPager{margin:3px 0 0;padding:1px 6px;min-height:28px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--muted);border-top:1px solid var(--line)}
+#netdiskTool .netdiskPager[hidden]{display:none}
+.netdiskPagerActions{display:flex;align-items:center;gap:6px;white-space:nowrap}
+#netdiskTool .netdiskPagerActions button{min-height:24px;height:auto;padding:2px 7px;font-size:11px}
