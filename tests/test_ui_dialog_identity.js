@@ -401,9 +401,9 @@ async function transferCenterRegression(){
   throw Error('Unexpected API request: '+request.action);
  };
  const noop=()=>{};
- const run=new Function('el','button','editorModal','api','uiConfirm','notice','fail','fmSentinelCenter','fmResumePicker','copy','setInterval','clearInterval',
+ const run=new Function('el','button','editorModal','api','uiConfirm','notice','fail','fmResumePicker','copy','setInterval','clearInterval',
    ui.slice(start,end)+'\nreturn {fmTransferCenter,fmHashDialog,fmTaskProgress,fmArchiveProgressDialog,fmTransferDateBounds};')(
-   el,button,editorModal,api,async()=>true,(message)=>notices.push(message),e=>{throw e;},noop,noop,noop,
+   el,button,editorModal,api,async()=>true,(message)=>notices.push(message),e=>{throw e;},noop,noop,
    fn=>{timers.add(fn);return fn;},fn=>timers.delete(fn));
  await run.fmTransferCenter();
  const center=dialogs[0],rows=flatten(center.body).filter(n=>n.className==='fmShareRow');
@@ -418,6 +418,7 @@ async function transferCenterRegression(){
  assert.ok(content(rows[1]).includes('等待执行 · 0 / 4'));
  assert.equal(flatten(rows[1]).find(n=>n.tagName==='progress').value,0,'queued tasks have no fictitious progress');
  const action=(root,text)=>flatten(root).find(n=>n.tagName==='button'&&n.textContent===text);
+ assert.equal(action(center.footer,'存储哨兵'),undefined,'manual file workspace no longer exposes storage sentinels');
  await action(center.footer,'刷新').click();
  assert.equal(flatten(center.body).filter(n=>n.className==='fmShareRow').length,tasks.length);
  await action(center.footer,'清理暂存').click();

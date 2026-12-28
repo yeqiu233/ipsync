@@ -87,10 +87,6 @@ def configuration(console,ep):
     return sm.saved(console,ep,ep['service'])
 
 def seal(console,ep):return fingerprint(configuration(console,ep))
-def marker_identity(console,ep):
-    cfg=configuration(console,ep)
-    return fingerprint({k:v for k,v in cfg.items() if k not in ('label','group','description')})
-
 @contextlib.contextmanager
 def scope_lock(console,*endpoints,stop=None):
     configs=[configuration(console,ep) for ep in endpoints]
@@ -330,7 +326,7 @@ class Workspace:
         if self.root.is_symlink():fail('工作区数据目录无效')
         self.lock=threading.RLock();self.wake=threading.Event();self.active=None;self.signals={}
         with self.db() as db:
-            db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS markers(scope TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
+            db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_created_idx ON tasks('+TASK_CREATED_SQL+')')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_state_idx ON tasks(state)')
             for ident,raw in db.execute("SELECT id,payload FROM tasks WHERE state IN ('running','pausing','cancelling')").fetchall():
@@ -463,7 +459,6 @@ class Workspace:
                 name=('.ipsync-archive-' if j['kind']=='upload' else '.ipsync-sync-')+token+'.part'
                 q=(parent+'/' if parent else '')+name
                 with scope_lock(self.console,j['scope']),self.open(j['scope'],j['seal']) as storage:
-                    self.guard(j['scope'],storage)
                     if storage.remote.sftp and storage.remote.occupied(q):
                         storage.remote.verify(q)
                         info=storage.remote.conn.lstat(storage.remote.absolute(q))
@@ -504,18 +499,6 @@ class Workspace:
             self.save(j,db);self.event(j,db)
             if j['state'] in ('pausing','cancelling') and ident in self.signals:self.signals[ident].set()
         self.wake.set();return self.public(j)
-    def guard(self,ep,storage):
-        import unified_stream as stream
-        with self.db() as db:row=db.execute('SELECT payload FROM markers WHERE scope=?',(fingerprint(ep),)).fetchone()
-        if row:
-            marker=json.loads(row[0])
-            current=marker_identity(self.console,ep)
-            if (marker['identity']!=current if marker.get('identity') else marker['seal']!=seal(self.console,ep)):fail('存储配置已改变，请核对原存储哨兵')
-            e=stream.entry(storage,marker['path'])
-            if not e or e['directory'] or e.get('size')!=64 or hash_file(storage,marker['path'])!=marker['digest']:fail('存储哨兵缺失或变化，禁止操作')
-            if not marker.get('identity'):
-                marker.update(identity=current,scope=ep)
-                with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(marker),fingerprint(ep)))
     def open(self,ep,expected=None):
         if expected is not None and seal(self.console,ep)!=expected:fail('存储配置已变化，请重新提交')
         storage=adapter(self.console,ep)
@@ -591,7 +574,7 @@ class Workspace:
         def write_checked(storage,p):
             if stop():fail('操作已暂停')
             if seal(self.console,job['scope'])!=job['seal'] or job.get('source') and seal(self.console,job['source'])!=job['source_seal']:fail('传输期间连接配置已变化，禁止继续发布')
-            self.guard(job['scope'],storage);guarded_path(storage,p);verify_namespace(storage,p)
+            guarded_path(storage,p);verify_namespace(storage,p)
             if stop():fail('任务已暂停或取消')
         try:
             endpoints=[job['scope']]+([job['source']] if job.get('source') else [])
@@ -601,7 +584,7 @@ class Workspace:
                 p=job['path']
                 report('检查存储和文件路径',0,None)
                 if job['kind']=='hash':
-                    self.guard(job['scope'],dest);guarded_path(dest,p)
+                    guarded_path(dest,p)
                 else:write_checked(dest,p)
                 if job['kind']!='hash' and stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除；可在传输中心核对结果')
                 parent=p.rpartition('/')[0]
@@ -616,7 +599,7 @@ class Workspace:
                         write_checked(dest,p);backup.upload(dest,p,body,job['digest'],'timestamp',report,resume_key=ident,guard=lambda:write_checked(dest,p),stop=stop)
                 elif job['kind']=='copy':
                     src=stack.enter_context(self.open(job['source'],job['source_seal']))
-                    self.guard(job['source'],src);sp=guarded_path(src,job['source_path'])
+                    sp=guarded_path(src,job['source_path'])
                     if src.kind==dest.kind=='local' and (dest.locate(p)==src.locate(sp) or dest.locate(p).is_relative_to(src.locate(sp))):fail('源目标重叠')
                     if src.kind==dest.kind=='server' and all(src.cfg.get(k)==dest.cfg.get(k) for k in ('host','port','username')):
                         a,b=src.remote.absolute(sp),dest.remote.absolute(p)
@@ -735,7 +718,7 @@ class Workspace:
             job=self.get(ident,db)
             if job['state'] not in ('error','interrupted','paused'):fail('当前任务无法核对')
         with scope_lock(self.console,job['scope']),self.open(job['scope'],job['seal']) as storage:
-            self.guard(job['scope'],storage);p=guarded_path(storage,path(job['path']))
+            p=guarded_path(storage,path(job['path']))
             e=stream.entry(storage,p)
             if not e:fail('目标不存在，可继续原任务')
             if job['kind']=='copy' and job.get('directory') and job.get('checks') is not None:
@@ -757,67 +740,6 @@ class Workspace:
                 with contextlib.suppress(OSError):self.spool(ident).unlink(missing_ok=True)
             return self.public(live)
 
-    def sentinel_list(self):
-        import storage_manager as sm
-        candidates={}
-        for service,items in sm.connections(self.console).items():
-            for item in items:
-                ep=scope({'service':service,'profile_id':item['id'],**({k:item[k] for k in ('owner','repo','branch')} if service=='github' else {})})
-                candidates[fingerprint(ep)]={'scope':ep,'label':item['label']}
-        with self.db() as db:
-            records=dict(db.execute('SELECT scope,payload FROM markers'))
-        for key,raw in records.items():
-            record=json.loads(raw)
-            if record.get('scope') and key not in candidates:candidates[key]={'scope':record['scope'],'label':record['scope']['profile_id']}
-        result=[]
-        for key,item in candidates.items():
-            raw=records.get(key);record=json.loads(raw) if raw else {}
-            state='pending' if record.get('pending') else 'registered' if raw else 'unregistered'
-            result.append({**item,'state':state,'last_check':record.get('last_check'),'healthy':record.get('healthy'),'message':record.get('message','')})
-        return {'items':result,'unresolved':sum(k not in candidates for k in records)}
-
-    def marker(self,obj,ep,storage):
-        import unified_stream as stream
-        key=fingerprint(ep);p=PREFIX+'guard'
-        with self.db() as db:row=db.execute('SELECT payload FROM markers WHERE scope=?',(key,)).fetchone()
-        record=json.loads(row[0]) if row else None
-        if obj.get('enroll') is not True:
-            if record:
-                healthy=True;message='校验通过'
-                try:self.guard(ep,storage)
-                except Exception as exc:healthy=False;message=core.safe_error(exc)
-                if healthy:record['identity']=marker_identity(self.console,ep)
-                record.update(scope=ep,last_check=time.time(),healthy=healthy,message=message)
-                with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
-                return {'enrolled':True,'healthy':healthy,'pending':bool(record.get('pending')),'message':message}
-            return {'enrolled':False,'healthy':False}
-        if obj.get('confirm') is not True:fail('请确认挂载正确')
-        current=seal(self.console,ep);identity=marker_identity(self.console,ep)
-        existing=stream.entry(storage,p)
-        if record and (record['identity']!=identity if record.get('identity') else record['seal']!=current):
-            if obj.get('rebind') is not True or not existing or existing['directory'] or existing.get('size')!=64 or hash_file(storage,p)!=record['digest']:fail('存储配置已变化，须核对原哨兵后确认重新绑定')
-            record.update(seal=current,identity=identity)
-            with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
-        if record and existing:
-            self.guard(ep,storage)
-        elif record and not record.get('pending') and obj.get('repair') is not True:
-            fail('原哨兵缺失，须人工核对挂载后明确修复')
-        else:
-            if existing:fail('哨兵已存在，禁止覆盖')
-            # Persist pending identity first; an interrupted creation can be
-            # retried with the same bytes, and writes remain fail-closed.
-            if record and record.get('pending'):
-                raw=record['pending'].encode()
-            else:
-                raw=secrets.token_hex(32).encode()
-                record={'path':p,'digest':hashlib.sha256(raw).hexdigest(),'seal':current,'identity':identity,'scope':ep,'pending':raw.decode()}
-                with self.db() as db:db.execute('INSERT OR REPLACE INTO markers VALUES(?,?)',(key,canonical(record)))
-            storage.apply(p,raw,None,create=True)
-            self.guard(ep,storage)
-        if record:
-            record.pop('pending',None);record.update(scope=ep,identity=identity,seal=current,last_check=time.time(),healthy=True,message='校验通过')
-            with self.db() as db:db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),key))
-        return {'enrolled':True,'healthy':True}
     def recycle_clear(self,obj):
         # Capture all records, not just the visible page. Only confirmed,
         # unchanged records can be purged; new or ambiguous records remain.
@@ -853,7 +775,6 @@ class Workspace:
         if not native(storage) and not dav:fail('当前存储不支持回收站')
         move=dav_trash_move if dav else rename
         collect=dav_manual_rows if dav else rows
-        self.guard(ep,storage)
         if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent'):
             permanent=action=='workspace_delete_permanent' or action=='workspace_delete_plan' and obj.get('permanent') is True
             if dav and permanent:fail('WebDAV 彻底删除须单独核对版本')
@@ -878,12 +799,11 @@ class Workspace:
                 deleted=0
                 try:
                     for x in selected:
-                        p=x['path'];self.guard(ep,storage)
+                        p=x['path']
                         if fingerprint(collect(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
                         # Delete only the confirmed manifest, children before parents.
                         # Never recursively delete a newly discovered directory or item.
                         for entry in sorted(snapshots[p],key=lambda e:(e['path'].count('/'),e['path']),reverse=True):
-                            self.guard(ep,storage)
                             q=guarded_path(storage,path(entry['path']))
                             now=stream.entry(storage,q)
                             if not now or now['directory']!=entry['directory']:fail('源项目已变化，删除中断')
@@ -900,7 +820,6 @@ class Workspace:
             for x in selected:
                 p=x['path'];ident=secrets.token_hex(16);q=(p.rpartition('/')[0]+'/' if '/' in p else '')+PREFIX+'trash-'+ident
                 record={**x,'id':ident,'scope':ep,'seal':seal(self.console,ep),'trash':q,'time':time.time(),'state':'moving'}
-                self.guard(ep,storage)
                 if fingerprint(collect(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
                 with self.db() as db:db.execute('INSERT INTO recycle VALUES(?,?)',(ident,canonical(record)))
                 try:move(storage,p,q,x['directory'])
@@ -961,7 +880,6 @@ class Workspace:
                 old=plan.get(e['path'])
                 if not old or e['directory']!=old['directory'] or not e['directory'] and any(e.get(k)!=old.get(k) for k in ('size','modified','mode')):fail('回收内容已变化，禁止继续清理')
             for entry in sorted(snapshot,key=lambda e:(e['path'].count('/'),e['path']),reverse=True):
-                self.guard(ep,storage)
                 q=entry['path'];now=stream.entry(storage,q)
                 if not now or now['directory']!=entry['directory']:fail('回收文件已变化，清理中断')
                 if not entry['directory'] and any(now.get(k)!=entry[k] for k in ('size','modified','mode') if k in entry):fail('回收文件已变化，清理中断')
@@ -1063,24 +981,12 @@ class Workspace:
                 else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','trash_snapshot','purge_plan')} for x in raw]
                 return result
         if action=='workspace_reconcile':return self.reconcile(obj)
-        if action=='workspace_sentinel_list':return self.sentinel_list()
+        if action in ('workspace_sentinel','workspace_sentinel_list'):fail('文件工作区已移除存储哨兵，请刷新页面')
 
         ep=scope(obj)
-        if action=='workspace_sentinel' and obj.get('enroll') is not True:
-            try:
-                with scope_lock(self.console,ep),self.open(ep) as storage:return self.marker(obj,ep,storage)
-            except Exception as exc:
-                with self.db() as db:
-                    row=db.execute('SELECT payload FROM markers WHERE scope=?',(fingerprint(ep),)).fetchone()
-                    if not row:raise
-                    record=json.loads(row[0]);record.update(scope=ep,last_check=time.time(),healthy=False,message=core.safe_error(exc))
-                    db.execute('UPDATE markers SET payload=? WHERE scope=?',(canonical(record),fingerprint(ep)))
-                return {'enrolled':True,'healthy':False,'pending':bool(record.get('pending')),'message':record['message']}
         endpoints=[ep]+([scope(obj.get('other',{}))] if action=='workspace_compare' else [])
         with scope_lock(self.console,*endpoints),self.open(ep) as storage:
-            if action=='workspace_sentinel':return self.marker(obj,ep,storage)
             if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
-            self.guard(ep,storage)
             p=guarded_path(storage,path(obj.get('path',''),True))
             if action=='workspace_search':return self.search(obj,ep,storage)
             if action=='workspace_hash':
@@ -1103,14 +1009,13 @@ class Workspace:
                     verify_namespace(storage,new);seen.add(new);plans.append((old,new,bool(e['directory']),collect(storage,old,bool(e['directory']))))
                 done=[]
                 for old,new,directory,snapshot in plans:
-                    self.guard(ep,storage)
                     if collect(storage,old,directory)!=snapshot:fail('源已变化，已完成：'+str(len(done))+' 项')
                     (dav_trash_move if storage.kind=='webdav' else rename)(storage,old,new,directory);done.append(new)
                 return {'items':done,'count':len(done)}
             if action=='workspace_compare':
                 other=scope(obj.get('other',{}));q=path(obj['other'].get('path',''))
                 with self.open(other) as right:
-                    self.guard(other,right);guarded_path(right,q)
+                    guarded_path(right,q)
                     if obj.get('directory') is True:
                         left_rows={x['path'][len(p):].lstrip('/'):x for x in rows(storage,path(p),True)};right_rows={x['path'][len(q):].lstrip('/'):x for x in rows(right,q,True)};changes=[]
                         for rel in sorted(set(left_rows)|set(right_rows)):

@@ -3392,7 +3392,7 @@ async function fmTransferCenter(){
   finally{busy=false;if(pending&&d.open){pending=false;await draw(true);}}
  }
  const timer=setInterval(()=>draw(),1500);d.addEventListener('close',()=>{clearInterval(timer);clearSearchTimer();},{once:true});
- footer.append(prev,count,next,button('存储哨兵',fmSentinelCenter),button('清理暂存',async()=>{if(!await uiConfirm('清理已完成、已取消及超过24小时的孤立上传暂存，并清理已取消任务的已知 SFTP 断点文件；保留可续传任务。',{title:'清理暂存',confirmText:'清理'}))return;const r=await fmStorageCall('workspace_cleanup',{}, {confirm:true});notice('已清理 '+(r.removed+(r.remote_removed||0))+' 个暂存文件 · '+fmFormatSize(r.bytes+(r.remote_bytes||0))+(r.errors?.length?'；部分远程清理失败：'+r.errors.join('；'):''),!!r.errors?.length);await draw(true);}),button('刷新',()=>{clearSearchTimer();return draw(true);}),button('关闭',()=>d.close(),'primary'));await draw();
+ footer.append(prev,count,next,button('清理暂存',async()=>{if(!await uiConfirm('清理已完成、已取消及超过24小时的孤立上传暂存，并清理已取消任务的已知 SFTP 断点文件；保留可续传任务。',{title:'清理暂存',confirmText:'清理'}))return;const r=await fmStorageCall('workspace_cleanup',{}, {confirm:true});notice('已清理 '+(r.removed+(r.remote_removed||0))+' 个暂存文件 · '+fmFormatSize(r.bytes+(r.remote_bytes||0))+(r.errors?.length?'；部分远程清理失败：'+r.errors.join('；'):''),!!r.errors?.length);await draw(true);}),button('刷新',()=>{clearSearchTimer();return draw(true);}),button('关闭',()=>d.close(),'primary'));await draw();
 }
 async function fmRecycleCenter(){
  const {d,body,footer}=editorModal('文件回收站','同存储隔离保留，不自动永久删除；恢复时禁止覆盖原路径。',false,'archiveHistoryDialog');
@@ -3415,13 +3415,6 @@ async function fmRecycleCenter(){
   }finally{setBusy(false);if(d.open)await draw();}
  }
  footer.append(prev,count,next,clear,refresh,button('关闭',()=>d.close(),'primary'));await draw();
-}
-async function fmSentinelCenter(){
- const {d,body,footer}=editorModal('存储哨兵管理','核对存储根目录的标识，防止挂载变化后误写或误删。');
- async function draw(){const r=await fmStorageCall('workspace_sentinel_list');body.replaceChildren();if(r.unresolved)body.append(el('p','有 '+r.unresolved+' 个旧登记无法匹配当前配置，请从原存储入口核对。','muted'));
- for(const x of r.items){const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',x.label),el('small',x.scope.service+' · '+(x.state==='unregistered'?'未登记':x.state==='pending'?'初始化待完成':x.healthy===true?'最近校验正常':x.healthy===false?'最近校验异常':'已登记 · 尚未记录校验'), 'muted'),el('small',(x.last_check?new Date(x.last_check*1000).toLocaleString()+' · ':'')+(x.message||''),'muted'));row.append(info,button('校验',async()=>{const r=await fmStorageCall('workspace_sentinel',x.scope);notice(r.message||(r.enrolled?'已登记':'未登记'),r.enrolled&&!r.healthy);await draw();}),button(x.state==='unregistered'?'初始化':'核对/修复',async()=>{if(!await uiConfirm('请人工确认当前挂载与原存储身份。重新绑定只接受内容匹配的原哨兵，缺失修复不会覆盖已有文件。',{title:'存储哨兵',tone:'warning',confirmText:'确认'}))return;await fmStorageCall('workspace_sentinel',x.scope,{enroll:true,confirm:true,repair:x.state!=='unregistered',rebind:x.state!=='unregistered'});await draw();}));body.append(row);}
- }
- footer.append(button('刷新',draw),button('关闭',()=>d.close(),'primary'));await draw();
 }
 const fmUploading=new Set();
 function fmResumePicker(job,refresh){
