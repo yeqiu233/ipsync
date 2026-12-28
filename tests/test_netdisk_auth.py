@@ -25,71 +25,33 @@ class Resp:
 
 
 class ProviderTests(unittest.TestCase):
-    def check_provider(self,provider):
-        f=auth.Flow(provider,'owner',None);self.addCleanup(f.close)
-        calls=[]
-        count=0
+    def test_quark(self):
+        provider='quark';f=auth.Flow(provider,'owner',None);self.addCleanup(f.close)
+        calls=[];count=0
         def service(method,url,**kw):
             nonlocal count
             calls.append((method,url,kw))
             self.assertIn(auth.urlsplit(url).hostname,auth.HOSTS[provider])
             self.assertFalse(kw['allow_redirects'])
-            if provider=='baidu':
-                if url.endswith('/v2/api/getqrcode'):return Resp(url,{'errno':0,'sign':'test-sign','imgurl':'passport.baidu.com/qr-image'})
-                if url.endswith('/qr-image'):return Resp(url,PNG)
-                if url.endswith('/channel/unicast'):
-                    count+=1
-                    if count==1:return Resp(url,{'errno':1})
-                    if count==2:return Resp(url,{'errno':0,'channel_v':'{"status":1}'})
-                    return Resp(url,{'errno':0,'channel_v':{'status':0,'v':'approved-ticket'}})
-                if url.endswith('/qrbdusslogin'):
-                    self.assertEqual(kw['params']['bduss'],'approved-ticket')
-                    f.s.cookies.set('BDUSS','secret-session',domain='.baidu.com',path='/',secure=True)
-                    return Resp(url,b'bd__cbs__qrlogin({"errInfo":{"no":"0"}});')
-                if url.endswith('/v3/login/api/auth'):
-                    f.s.cookies.set('STOKEN','secret-token',domain='pan.baidu.com',path='/',secure=True)
-                    return Resp(url,status=302,headers={'Location':'https://pan.baidu.com/disk/main'})
-            elif provider=='quark':
-                if url.endswith('/getTokenForQrcodeLogin'):return Resp(url,{'status':2000000,'data':{'members':{'token':'challenge'}}})
-                if url.endswith('/getServiceTicketByQrcodeToken'):
-                    count+=1
-                    return Resp(url,{'status':50004001} if count==1 else {'status':2000000,'data':{'members':{'service_ticket':'approved-ticket'}}})
-                if url.endswith('/account/info'):
-                    self.assertEqual(kw['params']['st'],'approved-ticket')
-                    f.s.cookies.set('__pus','secret-session',domain='.quark.cn',path='/',secure=True)
-                    return Resp(url,status=302,headers={'Location':'https://pan.quark.cn/'})
-            else:
-                if url.endswith('/loginUrl.action'):
-                    return Resp(url,status=302,headers={'Location':'https://open.e.189.cn/api/logbox/separate/web/index.html?appId=cloud&lt=L&reqId=R'})
-                if url.endswith('/appConf.do'):return Resp(url,{'result':0,'data':{'appKey':'cloud','reqId':'R','returnUrl':'https://cloud.189.cn/web/redirect.html','paramId':'P'}})
-                if url.endswith('/getUUID.do'):return Resp(url,{'result':0,'uuid':'U','encryuuid':'E','encodeuuid':'D'})
-                if url.endswith('/image.do'):return Resp(url,PNG)
-                if url.endswith('/qrcodeLoginState.do'):
-                    self.assertEqual(kw['data']['clientType'],'1')
-                    self.assertEqual(kw['data']['paramId'],'P')
-                    count+=1
-                    return Resp(url,{'status':-106} if count==1 else {'status':-11002} if count==2 else {'status':0,'redirectUrl':'https://cloud.189.cn/api/portal/callback.action'})
-                if url.endswith('/callback.action'):
-                    f.s.cookies.set('SSON','secret-session',domain='cloud.189.cn',path='/',secure=True)
-                    return Resp(url,status=302,headers={'Location':'https://cloud.189.cn/web/redirect.html'})
+            if url.endswith('/getTokenForQrcodeLogin'):return Resp(url,{'status':2000000,'data':{'members':{'token':'challenge'}}})
+            if url.endswith('/getServiceTicketByQrcodeToken'):
+                count+=1
+                return Resp(url,{'status':50004001} if count==1 else {'status':2000000,'data':{'members':{'service_ticket':'approved-ticket'}}})
+            if url.endswith('/account/info'):
+                self.assertEqual(kw['params']['st'],'approved-ticket')
+                f.s.cookies.set('__pus','secret-session',domain='.quark.cn',path='/',secure=True)
+                return Resp(url,status=302,headers={'Location':'https://pan.quark.cn/'})
             return Resp(url,b'<html>login</html>')
         def verify_request(client,method,action,**kw):
             self.assertEqual(method,'GET');self.assertIn('secret-session',client.cfg['credential'])
-            return {'list':[]} if provider=='baidu' else {'fileListAO':{}} if provider=='tianyi' else {'data':{'list':[]}}
-        with patch.object(f.s,'request',side_effect=service),patch.object(nd.Client, provider,verify_request):
+            return {'data':{'list':[]}}
+        with patch.object(f.s,'request',side_effect=service),patch.object(nd.Client,provider,verify_request):
             f.start();self.assertEqual(f.state,'waiting')
-            self.assertIn('image_url' if provider!='quark' else 'qr_content',f.public(True))
-            self.assertNotIn('secret-session',str(f.public(True)))
-            f.poll();self.assertEqual(f.state,'waiting')
-            if provider!='quark':f.poll();self.assertEqual(f.state,'scanned')
-            f.poll();self.assertEqual(f.state,'ready')
-            self.assertIn('secret-session',f.credential)
-            self.assertNotIn('secret-session',str(f.public(True)))
-            self.assertNotIn('image_url',f.public(True));self.assertNotIn('qr_content',f.public(True))
+            self.assertIn('qr_content',f.public(True));self.assertNotIn('secret-session',str(f.public(True)))
+            f.poll();self.assertEqual(f.state,'waiting');f.poll();self.assertEqual(f.state,'ready')
+            self.assertIn('secret-session',f.credential);self.assertNotIn('secret-session',str(f.public(True)))
+            self.assertNotIn('qr_content',f.public(True))
         self.assertTrue(all('access_token' not in (one[2].get('params') or {}) for one in calls))
-    def test_baidu(self):self.check_provider('baidu')
-    def test_tianyi(self):self.check_provider('tianyi')
-    def test_quark(self):self.check_provider('quark')
 
     def test_tianyi_password_flow_ciphertext_only(self):
         f=auth.Flow('tianyi','owner',None);self.addCleanup(f.close);calls=[]
@@ -130,7 +92,7 @@ class ProviderTests(unittest.TestCase):
 def fake_start(f):
     f.state='waiting';f.image=('image/png',PNG)
 def fake_poll(f):
-    f.state='ready';f.credential='BDUSS=secret-session';f.image=None
+    f.state='ready';f.credential='__pus=secret-session';f.image=None
 
 
 class ManagerTests(unittest.TestCase):
@@ -138,33 +100,41 @@ class ManagerTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.console=SimpleNamespace(data=Path(self.tmp.name),lock=threading.RLock(),file_write_lock=threading.RLock(),stop=threading.Event())
         self.addCleanup(self.console.stop.set);self.login=auth.Logins(self.console)
+    def test_removed_qr_methods_make_no_provider_requests(self):
+        with patch.object(auth.Flow,'start') as start,patch.object(auth.requests.Session,'request') as request:
+            for provider in ('baidu','tianyi'):
+                with self.assertRaisesRegex(nd.core.SyncError,'不支持扫码登录'):
+                    self.login.handle('owner1',{'action':'auth_start','provider':provider})
+            start.assert_not_called();request.assert_not_called()
+        self.assertEqual(self.login.flows,{})
+
     def test_ownership_expiration_cancellation_and_consumption(self):
         with patch.object(auth.Flow,'start',fake_start),patch.object(auth.Flow,'poll',fake_poll):
-            started=self.login.handle('owner1',{'action':'auth_start','provider':'baidu'})
+            started=self.login.handle('owner1',{'action':'auth_start','provider':'quark'})
             sid=started['auth_id'];self.assertEqual(self.login.image('owner1',sid),('image/png',PNG))
             for owner in ('','owner2'):
                 with self.assertRaises(nd.core.SyncError):self.login.image(owner,sid)
                 with self.assertRaises(nd.core.SyncError):self.login.handle(owner,{'action':'auth_poll','auth_id':sid})
-            cfg={'provider':'baidu','label':'百度','root':'/'}
+            cfg={'provider':'quark','label':'夸克','root':'0'}
             save={'action':'save','auth_id':sid,'config':cfg}
             with self.assertRaises(nd.core.SyncError):self.login.handle('owner1',save)
             confirmed=self.login.handle('owner1',{'action':'auth_poll','auth_id':sid})
             self.assertEqual(confirmed['status'],'ready');self.assertNotIn('secret',str(confirmed))
             self.assertFalse(nd.records(self.console))
-            with self.assertRaises(nd.core.SyncError):self.login.handle('owner1',{**save,'config':{**cfg,'provider':'quark'}})
+            with self.assertRaises(nd.core.SyncError):self.login.handle('owner1',{**save,'config':{**cfg,'provider':'tianyi'}})
             with self.assertRaises(nd.core.SyncError):self.login.handle('owner2',save)
             result=self.login.handle('owner1',save)
             self.assertTrue(result['entry']['has_credential']);self.assertNotIn('secret',str(result))
-            self.assertEqual(nd.saved(self.console,result['entry']['id'])['credential'],'BDUSS=secret-session')
+            self.assertEqual(nd.saved(self.console,result['entry']['id'])['credential'],'__pus=secret-session')
             with self.assertRaises(nd.core.SyncError):self.login.handle('owner1',save)
-            s=self.login.handle('owner1',{'action':'auth_start','provider':'baidu'})['auth_id']
+            s=self.login.handle('owner1',{'action':'auth_start','provider':'quark'})['auth_id']
             self.login.handle('owner1',{'action':'auth_cancel','auth_id':s})
             with self.assertRaises(nd.core.SyncError):self.login.image('owner1',s)
-            s=self.login.handle('owner1',{'action':'auth_start','provider':'baidu'})['auth_id']
+            s=self.login.handle('owner1',{'action':'auth_start','provider':'quark'})['auth_id']
             self.login.flows[s].expires=time.monotonic()-1
             with self.assertRaises(nd.core.SyncError):self.login.handle('owner1',{'action':'auth_poll','auth_id':s})
             self.assertNotIn(s,self.login.flows)
-            s=self.login.handle('owner1',{'action':'auth_start','provider':'baidu'})['auth_id']
+            s=self.login.handle('owner1',{'action':'auth_start','provider':'quark'})['auth_id']
             self.login.revoke('owner1')
             self.assertNotIn(s,self.login.flows)
 
@@ -186,7 +156,7 @@ class HTTPTests(unittest.TestCase):
             try:
                 with requests.Session() as s,requests.Session() as other,patch.object(auth.Flow,'start',fake_start),patch.object(auth.Flow,'poll',fake_poll):
                     login(s);login(other)
-                    start=s.post(base+'/api/netdisk',json={'action':'auth_start','provider':'baidu'})
+                    start=s.post(base+'/api/netdisk',json={'action':'auth_start','provider':'quark'})
                     self.assertEqual(start.status_code,200,start.text)
                     info=start.json();qr=base+info['image_url']
                     self.assertEqual(s.get(qr).content,PNG)
@@ -195,9 +165,9 @@ class HTTPTests(unittest.TestCase):
                     poll={'action':'auth_poll','auth_id':info['auth_id']}
                     self.assertEqual(other.post(base+'/api/netdisk',json=poll).status_code,400)
                     r=s.post(base+'/api/netdisk',json=poll);self.assertEqual(r.json()['status'],'ready');self.assertNotIn('secret-session',r.text)
-                    save=s.post(base+'/api/netdisk',json={'action':'save','auth_id':info['auth_id'],'config':{'provider':'baidu','label':'B','root':'/'}})
+                    save=s.post(base+'/api/netdisk',json={'action':'save','auth_id':info['auth_id'],'config':{'provider':'quark','label':'Q','root':'0'}})
                     self.assertEqual(save.status_code,200,save.text);self.assertNotIn('secret-session',save.text)
-                    self.assertEqual(nd.saved(console,save.json()['entry']['id'])['credential'],'BDUSS=secret-session')
+                    self.assertEqual(nd.saved(console,save.json()['entry']['id'])['credential'],'__pus=secret-session')
                     self.assertEqual(s.get(qr).status_code,404)
             finally:console.stop.set();server.shutdown();server.server_close()
 

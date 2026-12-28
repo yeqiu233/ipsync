@@ -113,7 +113,7 @@ def validate(obj,prev):
                 'expires_at':prev.get('expires_at',0) if keep else 0}
     entered=secret(obj.get('credential',''),'网页 Cookie',32768)
     credential=entered or ('' if legacy_baidu(prev) or openlist_baidu(prev) else prev.get('credential',''))
-    if not credential:fail('请先扫码登录网盘，或手动填写网页 Cookie')
+    if not credential:fail('请先登录网盘，或手动填写网页 Cookie')
     if not re.search(r'[^;=\s]+=[^;]*',credential):fail('请输入网页 Cookie 的完整值')
     if provider=='baidu' and not re.search(r'(?:^|;\s*)(?:BDUSS(?:_BFESS)?|STOKEN(?:_BFESS)?)=[^;]+',credential):
         fail('百度网盘需要网页登录 Cookie，而不是开放平台 Access Token')
@@ -483,6 +483,10 @@ def manage(console,obj):
             if action=='refresh_token':c.refresh_openlist();return {'ok':True,'entry':public(ident,c.cfg)}
             if action=='test':return {'ok':True,'count':len(c.list('')),'entry':public(ident,c.cfg)}
             if action=='list':return {'path':relative(obj.get('path',''),True),'entries':c.list(obj.get('path',''))}
+            if action=='properties':
+                if not isinstance(obj.get('item_id'),str) or not obj['item_id']:fail('请选择网盘文件')
+                row=c.lookup(obj.get('path'),obj['item_id'])
+                return {**row,'service':'netdisk'}
             if action=='download':return c.download(obj.get('path'),obj.get('item_id'))
             if action not in ('mkdir','rename','move','delete') or obj.get('confirm') is not True:fail('请确认网盘文件操作')
             if action=='mkdir':c.mkdir(obj.get('path'));return {'submitted':True}

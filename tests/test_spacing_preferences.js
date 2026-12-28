@@ -295,7 +295,18 @@ assert.equal(previewFns.layoutPreviewTarget('global','dnsView'),'dnsView');
 assert.equal(previewFns.layoutPreviewTarget('sidebar','settingEditor'),'settingEditor');
 assert.equal(previewFns.layoutPreviewTarget('terminalView'),'terminalMain');
 assert.equal(previewFns.layoutPreviewTarget('settings'),'settingWebdav');
-assert.equal(previewFns.layoutPreviewPages.length,21);
+assert.equal(previewFns.layoutPreviewPages.length,22);
+assert.ok(previewFns.layoutPreviewPages.includes('settingNetdisk'));
+assert.equal(previewFns.layoutPreviewTarget('settings','settingNetdisk'),'settingNetdisk');
+for(const device of ['desktop','mobile']){
+ const key='spacing.'+device+'.settingNetdisk.moduleWidth';
+ assert.ok(f.spacingValid(key,78));
+ const css=f.spacingCSS({[key]:78},device,'settingNetdisk');
+ assert.ok(css.includes('#netdiskTool{width:78%!important'));
+ assert.ok(css.includes('#netdiskConnections'));
+ assert.equal(f.spacingResolved({['spacing.'+device+'.settings.top']:12},device,'settingNetdisk','top').value,12);
+}
+
 for(const page of previewFns.layoutPreviewPages)assert.ok(f.spacingPages[page].root);
 const actualCountries=Array.from({length:13},(_,i)=>({name:'地区 '+i,count:100-i}));
 assert.equal((previewFns.lpRealRankRows({size:20,columns:2},actualCountries,1300).match(/class="qualityRankRow"/g)||[]).length,13);
