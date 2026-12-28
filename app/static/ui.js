@@ -2941,11 +2941,12 @@ function fmCreateAudioQueue(){
 
 const fmPlaybackLabels={auto:'智能播放',direct:'网盘直连',openlist:'OpenList 中转',relay:'IP Sync 中转'};
 function fmPlaybackMode(storageKey='ipsync.mediaPlaybackMode'){try{const v=localStorage.getItem(storageKey);return Object.hasOwn(fmPlaybackLabels,v)?v:'auto';}catch(_){return 'auto';}}
-function fmPlaybackSelect(webdav,onChange,kind='media'){
+function fmPlaybackSelect(service,onChange,kind='media'){
+ const webdav=service===true||service==='webdav',direct=webdav||service==='netdisk';
  const photo=kind==='image',storageKey=photo?'ipsync.imagePlaybackMode':'ipsync.mediaPlaybackMode';
  const select=el('select');select.setAttribute('aria-label',photo?'查看线路':'播放线路');select.title=(photo?'查看':'播放')+'线路（智能模式自动回退，手动模式不自动切换）';
- for(const [key,label] of Object.entries(fmPlaybackLabels)){const o=el('option',photo&&key==='auto'?'智能查看':label);o.value=key;o.disabled=!webdav&&['direct','openlist'].includes(key);select.append(o);}
- const selected=fmPlaybackMode(storageKey);select.value=!webdav&&['direct','openlist'].includes(selected)?'auto':selected;
+ for(const [key,label] of Object.entries(fmPlaybackLabels)){const o=el('option',photo&&key==='auto'?'智能查看':label);o.value=key;o.disabled=key==='direct'?!direct:key==='openlist'?!webdav:false;select.append(o);}
+ const selected=fmPlaybackMode(storageKey);select.value=(selected==='direct'&&!direct||selected==='openlist'&&!webdav)?'auto':selected;
  select.addEventListener('change',()=>{try{localStorage.setItem(storageKey,select.value);}catch(_){}onChange(select.value);});return select;
 }
 function fmPlaybackOrder(mode,after=''){
@@ -2960,9 +2961,9 @@ async function fmResolvePlayback(scope,path,relay,mode,after='',signal){
   if(signal?.aborted)return null;if(url)return {key,url};
  }return null;
 }
-function fmPlaybackUnavailable(key){return key==='openlist'?'OpenList 中转不可用：请确认 HTTPS /dav 地址、账号可登录 OpenList、site_url 正确；旧版本可能需要开启网页代理。':key==='direct'?'当前存储未提供浏览器可访问的网盘直链。':'当前播放线路不可用，请选择其他线路。';}
+function fmPlaybackUnavailable(key){return key==='openlist'?'OpenList 中转不可用：请确认 HTTPS /dav 地址、账号可登录 OpenList、site_url 正确；旧版本可能需要开启网页代理。':key==='direct'?'当前网盘未提供无需授权凭据、可由浏览器读取的直链，请切换 IP Sync 中转。':'当前播放线路不可用，请选择其他线路。';}
 async function fmDirectMedia(scope,path,signal,mode='direct'){
- if(scope.service!=='webdav')return null;
+ if(scope.service!=='webdav'&&!(scope.service==='netdisk'&&mode==='direct'))return null;
  try{const r=await fetch('/api/storage/files',{method:'POST',headers:{'Content-Type':'application/json','X-Sync-Console':'1'},body:JSON.stringify({...scope,action:'media_direct',path,mode}),signal});if(!r.ok)return null;const data=await r.json();if(typeof data.url!=='string')return null;const u=new URL(data.url);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch(_){return null;}
 }
 const fmImageSupported=name=>/\.(jpe?g|png|gif|webp|bmp|ico|avif)$/i.test(String(name));
@@ -2999,7 +3000,7 @@ function fmImagePreview(item,scope,items=[item]){
   status.classList.remove('errorText');status.textContent=w+' × '+h+' 像素 · '+Math.round(scale*100)+'% · '+(index+1)+' / '+photos.length+(route?' · '+route:'');
  }
  const prev=button('上一张',()=>move(-1)),next=button('下一张',()=>move(1)),less=button('−',()=>zoom(1/1.25)),more=button('＋',()=>zoom(1.25)),reset=button('适应窗口',()=>{fit=true;redraw();}),actual=button('原始尺寸',()=>{fit=false;scale=1;redraw();}),rotate=button('旋转',()=>{angle=(angle+90)%360;redraw();}),retry=button('重新加载',()=>load(index)),download=button('下载原图',()=>fmNativeDownload(scope,{kind:'download',path:photos[index].path,directory:false},photos[index].name));
- const routeSelect=fmPlaybackSelect(scope.service==='webdav',()=>load(index),'image');routeSelect.classList.add('fmVisualRoute');
+ const routeSelect=fmPlaybackSelect(scope.service,()=>load(index),'image');routeSelect.classList.add('fmVisualRoute');
  const controls=[less,more,reset,actual,rotate];function zoom(factor){if(!image?.naturalWidth)return;fit=false;scale=Math.max(.01,Math.min(5,scale*factor));redraw();}
  function move(delta){if(index+delta>=0&&index+delta<photos.length)load(index+delta);}
  async function load(i){
@@ -3123,7 +3124,7 @@ function fmMediaPreview(item,scope){
  const name=el('strong',item.name,'fmImageName');name.title=item.path;body.append(name,panel,status);
  const params=new URLSearchParams();for(const k of ['service','profile_id','owner','repo','branch'])if(scope[k]!=null)params.set(k,scope[k]);params.set('path',item.path);
  const url='/api/storage/media?'+params.toString();let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directTimer=0,seekTimer=0,restoreTarget=null,route='',routeKey='',routeAbort=null;
- const routeSelect=fmPlaybackSelect(scope.service==='webdav',()=>{
+ const routeSelect=fmPlaybackSelect(scope.service,()=>{
   gestures.cancelBoost();const time=player.currentTime,resume=!player.paused,rate=player.playbackRate;
   release();mode='native';busy=false;attempted=false;compatible.textContent='兼容播放';loadNative({time,resume,rate});
  });routeSelect.classList.add('fmVisualRoute');
@@ -3155,7 +3156,7 @@ function fmMediaPreview(item,scope){
  const compatible=button('兼容播放',()=>mode==='native'?prepare():original(),'secondary');
  function original(){release();busy=false;mode='native';attempted=true;compatible.disabled=false;compatible.textContent='兼容播放';loadNative();}
  async function prepare(){
-  if(closed||busy||mode!=='native')return;attempted=true;busy=true;mode='preparing';routeKey='';routeAbort?.abort();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;const seq=++generation;compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();setStatus('正在准备兼容播放，首次可能自动安装解码组件…');
+  if(closed||busy||mode!=='native')return;attempted=true;if(Number(item.size)>2*1024**3){setStatus('原文件超过 2 GiB，不能使用当前服务端兼容转码；请用外部播放器播放原画。',true);return;}busy=true;mode='preparing';routeKey='';routeAbort?.abort();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;const seq=++generation;compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();setStatus('正在准备兼容播放，首次可能自动安装解码组件…');
   try{
    const r=await request('prepare',Object.fromEntries(params));
    if(closed||seq!==generation){if(r.id)request('cancel',{id:r.id}).catch(()=>{});return;}
@@ -3185,7 +3186,7 @@ function fmMediaPreview(item,scope){
  });
  player.addEventListener('seeking',()=>{clearTimeout(seekTimer);if(routeKey&&routeKey!=='relay'){const target=player.currentTime;seekTimer=setTimeout(()=>{if(!closed&&routeKey&&routeKey!=='relay'&&player.seeking)fallbackRoute(target);},8000);}});
  player.addEventListener('seeked',()=>clearTimeout(seekTimer));
- player.addEventListener('error',()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='native'&&routeKey&&routeKey!=='relay'){fallbackRoute();return;}if(mode==='native'&&!attempted&&routeSelect.value==='auto'){prepare();return;}setStatus('无法播放（媒体错误 '+(player.error?.code||'未知')+'），可切换播放模式或使用外部播放器。',true);});
+ player.addEventListener('error',()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='native'&&routeKey&&routeKey!=='relay'){fallbackRoute();return;}if(mode==='native'&&!attempted&&routeSelect.value==='auto'&&player.error?.code!==2){prepare();return;}setStatus(player.error?.code===2?'媒体读取或字节范围请求失败，请检查连接授权、限速或尝试外部播放器。':'无法播放（媒体错误 '+(player.error?.code||'未知')+'），可切换兼容模式或使用外部播放器。',true);});
  d.addEventListener('close',()=>{gestures.cancelBoost();if(d.dataset.mediaMinimized==='true')return;closed=true;generation++;routeAbort?.abort();gestures.dispose();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;player.pause();player.removeAttribute('src');player.load();release();});
  loadNative();
 }

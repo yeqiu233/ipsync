@@ -794,11 +794,21 @@ def direct_media_url(console,obj):
     import file_workspace as ws
     import media_preview
     ep=ws.scope(obj);p=ws.path(obj.get('path',''));ext=Path(p).suffix.lower()
-    if ep['service']!='webdav' or obj.get('directory') is True:return {'url':None}
+    if ep['service'] not in ('webdav','netdisk') or obj.get('directory') is True:return {'url':None}
     if ext not in IMAGE_PREVIEW_TYPES and ext.lstrip('.') not in media_preview.TYPES:raise core.SyncError('不支持此媒体格式')
     cfg=ws.configuration(console,ep)
     mode=obj.get('mode','direct')
     if mode not in ('direct','openlist'):raise core.SyncError('无效媒体线路')
+    if ep['service']=='netdisk':
+        if mode!='direct':return {'url':None}
+        from netdisk_storage import revision
+        try:
+            with manual_storage(console,'netdisk',cfg,max_bytes=float('inf')) as storage:
+                row=storage.entry(p)
+                direct=storage.client.browser_download_url(row) if row and not row['directory'] else None
+            if revision(ws.configuration(console,ep))!=revision(cfg):return {'url':None}
+            return {'url':direct}
+        except Exception:return {'url':None}
     try:
         if mode=='openlist':direct=webdav_read.openlist_proxy_url(cfg,p)
         else:

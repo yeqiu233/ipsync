@@ -1,5 +1,10 @@
 """Exercise the real netdisk settings page and direct-drive file dialog."""
 from pathlib import Path
+from contextlib import contextmanager
+from types import SimpleNamespace
+import subprocess
+import imageio_ffmpeg
+import media_preview
 import tempfile
 import threading
 from http.server import ThreadingHTTPServer
@@ -149,6 +154,41 @@ def main():
                 assert page.locator('#fmConnectionCurrentName').inner_text()=='网盘 · 夸克网盘'
                 win=page.locator('.fmWindow.fmFocused')
                 win.get_by_text('原文件.txt',exact=True).wait_for()
+                # Decode a synthetic clip in Chromium via the real native-netdisk
+                # video player, with provider range responses, not a full download.
+                fixture=data/'test-clip.webm'
+                subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),'-hide_banner','-loglevel','error',
+                                '-f','lavfi','-i','testsrc2=size=160x120:rate=12','-t','2',
+                                '-c:v','libvpx','-b:v','160k',str(fixture)],check=True,timeout=30)
+                video_bytes=fixture.read_bytes()
+                movie={'name':'测试视频.webm','path':'测试视频.webm','id':'901','directory':False,'size':len(video_bytes),'modified':None}
+                files.append(movie);ranges=[]
+                @contextmanager
+                def native_range(client,row,range_header=None,**kwargs):
+                    assert row['id']=='901'
+                    ranges.append(range_header)
+                    total=len(video_bytes)
+                    a,b=media_preview.bounds(media_preview.parse_range(range_header),total) if range_header else (0,total-1)
+                    raw=video_bytes[a:b+1]
+                    headers={'Content-Length':str(len(raw)),'Content-Type':'video/webm','Accept-Ranges':'bytes'}
+                    if range_header:headers['Content-Range']=f'bytes {a}-{b}/{total}'
+                    yield SimpleNamespace(status_code=206 if range_header else 200,headers=headers,iter_content=lambda n:iter([raw])),'https://drive.quark.cn/object'
+                with patch.object(netdisk.Client,'browser_download_url',return_value=None),patch.object(netdisk.Client,'open_download_response',native_range):
+                    win.locator('[data-fm-id=fmReload]').click()
+                    win.get_by_text('测试视频.webm',exact=True).click()
+                    viewer=page.locator('dialog[open].fmMediaDialog')
+                    player=viewer.locator('video')
+                    page.wait_for_function("()=>{const v=document.querySelector('dialog[open].fmMediaDialog video');return v&&v.readyState>=1&&v.duration>1.5}",timeout=20000)
+                    assert viewer.locator('select option[value=direct]').is_enabled()
+                    assert viewer.locator('select option[value=openlist]').is_disabled()
+                    viewer.locator('.fmMediaStatus').filter(has_text='IP Sync 中转').wait_for()
+                    player.evaluate('v=>{v.currentTime=1.5}')
+                    page.wait_for_function("()=>{const v=document.querySelector('dialog[open].fmMediaDialog video');return v&&!v.seeking&&Math.abs(v.currentTime-1.5)<.1}")
+                    assert any(x and x.startswith('bytes=') for x in ranges),ranges
+                    viewer.evaluate('d=>d.close()')
+                files.remove(movie)
+                win.locator('[data-fm-id=fmReload]').click()
+                win.get_by_text('测试视频.webm',exact=True).wait_for(state='hidden')
                 win.get_by_text('原文件.txt',exact=True).click(button='right')
                 menu=page.locator('.fmContextMenu')
                 menu.wait_for()

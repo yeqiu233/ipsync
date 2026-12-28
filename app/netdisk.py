@@ -6,6 +6,7 @@ compatible. Tianyi and Quark use their own authenticated website endpoints.
 No CAPTCHA bypass or third-party service for website credentials.
 """
 import html
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import time
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
 import main as core
@@ -458,20 +459,18 @@ class Client:
         if len(items)!=1:fail('夸克网盘未提供下载地址')
         return items[0].get('download_url')
 
-    def stream_download(self,row,write,limit=float('inf'),*,stop=lambda:False):
-        """Deliver chunks directly to the caller, without a second local spool.
+    def download_domains(self):
+        return {'baidu':('baidu.com','baidupcs.com'),'tianyi':('189.cn','ctyun.cn','ctyuncdn.cn'),'quark':('quark.cn','myquark.cn','alicdn.com','aliyuncs.com')}[self.provider]
 
-        The caller supplies a row from the configured root and rechecks source
-        identity on completion. GETs use a separate reusable HTTP session, with
-        cookies cleared on each hop so no ambient CDN cookie is propagated.
-        """
+    @contextmanager
+    def open_download_response(self,row,range_header=None,*,stop=lambda:False,timeout=(10,60)):
+        """Open a provider GET without buffering; keep byte ranges on redirects."""
         def check():
             if stop():fail('任务已暂停或取消')
         check()
         size=row.get('size')
         if row.get('directory') or type(size) is not int or size<0:fail('请选择普通网盘文件')
-        if size>limit:fail('文件超过大小上限')
-        domains={'baidu':('baidu.com','baidupcs.com'),'tianyi':('189.cn','ctyun.cn','ctyuncdn.cn'),'quark':('quark.cn','myquark.cn','alicdn.com','aliyuncs.com')}[self.provider]
+        domains=self.download_domains()
         url=check_url(self.download_link(row),domains)
         if self._downloads is None:self._downloads=requests.Session()
         session=self._downloads
@@ -481,39 +480,91 @@ class Client:
                 host=urlsplit(url).hostname
                 headers={'User-Agent':'pan.baidu.com' if self.online else self.cfg.get('user_agent') or 'Mozilla/5.0',
                          'Accept-Encoding':'identity'}
+                if range_header:headers['Range']=range_header
                 # Only explicit account credentials to the provider's own
                 # authenticated origin; never forward cookies to signed CDNs.
                 if self.provider=='baidu' and not self.online and (host in ('pan.baidu.com','pcs.baidu.com') or host.endswith('.pcs.baidu.com')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.baidu.com/')
                 if self.provider=='tianyi' and (host=='cloud.189.cn' or host.endswith('.cloud.189.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://cloud.189.cn/')
                 if self.provider=='quark' and (host=='quark.cn' or host.endswith('.quark.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.quark.cn/')
                 session.cookies.clear()
-                with session.get(url,headers=headers,timeout=(10,60),allow_redirects=False,stream=True) as response:
+                with session.get(url,headers=headers,timeout=timeout,allow_redirects=False,stream=True) as response:
                     check()
                     if response.status_code in (301,302,303,307,308):
                         location=response.headers.get('Location')
                         if not location:fail('网盘下载重定向缺少目标')
                         url=check_url(urljoin(url,location),domains);continue
-                    if response.status_code!=200:fail('网盘下载失败 HTTP '+str(response.status_code))
-                    content_length=response.headers.get('Content-Length')
-                    if content_length is not None and response.headers.get('Content-Encoding','identity').lower()=='identity':
-                        if number(content_length)!=size:fail('网盘下载响应大小与文件不符')
-                    total=0;chunks=iter(response.iter_content(DOWNLOAD_CHUNK))
-                    while True:
-                        check()
-                        try:chunk=next(chunks)
-                        except StopIteration:break
-                        check()
-                        if not chunk:continue
-                        total+=len(chunk)
-                        if total>size or total>limit:fail('网盘下载响应大小与文件不符')
-                        write(chunk)
-                    check()
-                    if total!=size:fail('网盘下载不完整')
-                    return total
+                    yield response,url
+                    return
             fail('网盘下载重定向过多')
         except requests.RequestException as exc:
             fail('网盘下载连接失败：'+type(exc).__name__)
         finally:session.cookies.clear()
+
+    def browser_safe_url(self,url):
+        """Reject URLs that could expose saved account-wide authentication."""
+        url=check_url(url,self.download_domains());u=urlsplit(url)
+        if u.fragment:return False
+        decoded=unquote(unquote(url))
+        blocked={'access_token','accesstoken','refresh_token','refreshtoken','authorization','cookie','credential','bduss','stoken','ssotoken','sso_token','session','sessionid','auth_token','authtoken','token','password','passwd'}
+        for key,value in parse_qsl(u.query,keep_blank_values=True):
+            if key.lower().replace('-','_') in blocked:return False
+        for name in ('credential','refresh_token','web_cookie'):
+            v=self.cfg.get(name,'')
+            if not isinstance(v,str) or not v:continue
+            if v in decoded:return False
+            if name!='refresh_token':
+                for part in v.split(';'):
+                    val=part.partition('=')[2].strip()
+                    if len(val)>=4 and val in decoded:return False
+        return True
+
+    def browser_download_url(self,row):
+        """Try an existing, file-specific provider URL with a cookie-free probe.
+
+        A URL requiring access tokens, account cookies, custom headers, or
+        returning anything other than the requested verified byte is not a
+        browser direct link. Never return account credentials to the player.
+        """
+        size=row.get('size')
+        if row.get('directory') or type(size) is not int or size<=0:return None
+        with self.open_download_response(row,'bytes=0-0',timeout=(5,8)) as (response,url):
+            if response.status_code not in (200,206) or not self.browser_safe_url(url):return None
+        # A fresh session, generic browser UA, no provider cookies / Referer.
+        with requests.Session() as anonymous:
+            with anonymous.get(url,headers={'Range':'bytes=0-0','Accept-Encoding':'identity','User-Agent':'Mozilla/5.0'},timeout=(5,8),allow_redirects=False,stream=True) as response:
+                if (response.status_code!=206 or response.headers.get('Content-Range')!=f'bytes 0-0/{size}'
+                    or response.headers.get('Content-Length') not in (None,'1')
+                    or response.headers.get('Content-Encoding','identity').lower()!='identity'
+                    or response.headers.get('Content-Type','').split(';')[0].lower().strip() in ('text/html','application/xhtml+xml','application/json')):
+                    return None
+        return url
+
+    def stream_download(self,row,write,limit=float('inf'),*,stop=lambda:False):
+        """Deliver chunks directly to the caller, without a second local spool."""
+        def check():
+            if stop():fail('任务已暂停或取消')
+        check()
+        size=row.get('size')
+        if row.get('directory') or type(size) is not int or size<0:fail('请选择普通网盘文件')
+        if size>limit:fail('文件超过大小上限')
+        with self.open_download_response(row,stop=stop) as (response,_):
+            if response.status_code!=200:fail('网盘下载失败 HTTP '+str(response.status_code))
+            content_length=response.headers.get('Content-Length')
+            if content_length is not None and response.headers.get('Content-Encoding','identity').lower()=='identity':
+                if number(content_length)!=size:fail('网盘下载响应大小与文件不符')
+            total=0;chunks=iter(response.iter_content(DOWNLOAD_CHUNK))
+            while True:
+                check()
+                try:chunk=next(chunks)
+                except StopIteration:break
+                check()
+                if not chunk:continue
+                total+=len(chunk)
+                if total>size or total>limit:fail('网盘下载响应大小与文件不符')
+                write(chunk)
+            check()
+            if total!=size:fail('网盘下载不完整')
+            return total
 
     def download(self,p,item_id=None):
         """Standalone downloadable payload; workspace reads stream directly."""
