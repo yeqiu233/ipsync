@@ -2,11 +2,11 @@
 (()=>{
  const call=(action,args={})=>api('/api/unified-sync',{action,...args});
  const labels={archive:'压缩上传',oneway:'单向同步',twoway:'双向同步'};
- const kinds={local:'本地文件',server:'服务器',github:'GitHub',webdav:'WebDAV'};
+ const kinds={local:'本地文件',server:'服务器',github:'GitHub',webdav:'WebDAV',netdisk:'网盘'};
  // Capabilities are based on actual saved connection protocol and transfer direction.
  function syncCapabilities(mode,protocols,directory,mirror,scheduled){
   const group=mode==='twoway'&&protocols.length>2,fanout=mode==='oneway'&&protocols.length>2,source=protocols[0],target=protocols[1],native=p=>p==='local'||p==='sftp',destinations=mode==='oneway'?protocols.slice(1):protocols,watched=mode==='oneway'?[source]:protocols;
-  return {group,remoteWatch:!scheduled&&watched.includes('sftp'),resume:destinations.includes('sftp'),
+  return {group,cloud:protocols.includes('netdisk'),remoteWatch:!scheduled&&watched.includes('sftp'),resume:destinations.includes('sftp'),
    delta:destinations.includes('sftp')||(source==='sftp'&&destinations.includes('local')),
    permissions:mode==='oneway'?native(source)&&destinations.some(native):protocols.filter(native).length>=2,
    workers:!group&&!fanout&&protocols.every(native),moves:!group&&!fanout&&directory&&mirror&&destinations.some(native),
@@ -321,13 +321,13 @@
    const owner=editorField('GitHub 所有者','text',old?.owner||''),repo=editorField('仓库','text',old?.repo||''),branch=editorField('分支','text',old?.branch||'main');
    const gh=el('div',undefined,'unifiedFormGrid unifiedGitHub'),grid=el('div',undefined,'unifiedFormGrid'),hint=el('small','','muted'),pathRow=el('div',undefined,'unifiedPathRow');
    gh.append(owner.w,repo.w,branch.w);grid.append(service.w,profile.w);pathRow.append(path.w,button('浏览',browse));const heading=el('div',undefined,'unifiedEndpointHeading'),icon=el('span',side==='a'?'↗':'↘','unifiedEndpointIcon');heading.append(icon,el('h3',title));card.append(heading,grid,gh,pathRow,hint);
-   function fillProfile(reset){const c=connections[service.i.value]?.find(x=>x.id===profile.i.value);gh.hidden=service.i.value!=='github';hint.textContent=c?.root?'根目录：'+c.root:'路径相对于已配置连接的根目录';if(reset&&c&&service.i.value==='github'){owner.i.value=c.owner||'';repo.i.value=c.repo||'';branch.i.value=c.branch||'main';}}
-   function fill(reset){profile.i.replaceChildren();for(const c of connections[service.i.value]||[]){const o=el('option',c.label);o.value=c.id;profile.i.append(o);}if(!reset&&old?.profile_id)profile.i.value=old.profile_id;fillProfile(reset||!old);}
+   function fillProfile(reset){const c=connections[service.i.value]?.find(x=>x.id===profile.i.value);gh.hidden=service.i.value!=='github';hint.textContent=service.i.value==='netdisk'?(c?'网盘：'+c.label+' · 配置根目录 '+c.root+'；使用已授权连接，至少30秒轮询，无实时监听。':'请先在高级设置 → 网盘配置添加或重新授权网盘。'):(c?.root?'根目录：'+c.root:'路径相对于已配置连接的根目录');if(reset&&c&&service.i.value==='github'){owner.i.value=c.owner||'';repo.i.value=c.repo||'';branch.i.value=c.branch||'main';}}
+   function fill(reset){profile.i.replaceChildren();for(const c of connections[service.i.value]||[]){const unavailable=service.i.value==='netdisk'&&(c.needs_reauth||!c.has_credential);const o=el('option',c.label+(unavailable?'（需重新授权）':''));o.value=c.id;o.disabled=unavailable;profile.i.append(o);}if(!reset&&old?.profile_id)profile.i.value=old.profile_id;fillProfile(reset||!old);}
    service.i.addEventListener('change',()=>{path.i.value='';selected=[];fill(true);});profile.i.addEventListener('change',()=>{selected=[];path.i.value='';fillProfile(true);});path.i.addEventListener('input',()=>{selected=[];});fill(false);
    function read(){return {service:service.i.value,profile_id:profile.i.value,path:path.i.value.trim(),...(service.i.value==='github'?{owner:owner.i.value.trim(),repo:repo.i.value.trim(),branch:branch.i.value.trim()}: {})};}
    async function browse(){
     const targetArchive=side==='b'&&mode==='archive',separate=targetArchive&&archiveMode.i.value==='separate',multi=side==='a'&&(!existing||mode==='archive')&&!(mode!=='archive'&&extras.length),directory=type.i.value==='directory'&&!targetArchive;
-    const ep=read();
+    const ep=read();if(ep.service==='netdisk'&&(!ep.profile_id||profile.i.selectedOptions[0]?.disabled))throw Error('请先选择已授权的网盘连接');
     openSharedFilePicker({title:'选择文件及目录',subtitle:title,multi,selected,start:'',noChoose:targetArchive,chooseFolder:(directory||multi)&&!targetArchive,allowed:x=>!targetArchive&&(multi||x.directory===directory),list:p=>call('browse',{endpoint:{...ep,path:p}}),operate:operation=>call('file',{endpoint:ep,operation}),onChoose:values=>{selected=values.map(x=>({path:x.path,directory:x.directory}));path.i.value=values[0].path;if(side==='a'&&values.length===1)type.i.value=values[0].directory?'directory':'file';hint.textContent=values.length>1?'已选择 '+values.length+' 项（'+values.map(x=>x.path).join('、')+'）':values[0].path;},...(side==='b'?{currentLabel:separate?'选择上传目录':targetArchive?'在此目录填写压缩包':'使用当前目录',onCurrent:p=>{path.i.value=separate?p:(p?p+'/':'')+(targetArchive?'新文件'+(a.read().service==='server'?'.tar.gz':'.zip'):'');path.i.focus();}}:{})});
    }
    if(side==='b'&&mode==='archive')archiveMode.i.addEventListener('change',()=>{path.w.querySelector('span').textContent=archiveMode.i.value==='separate'?'目标目录':'目标压缩包路径';path.i.value='';});
@@ -340,7 +340,7 @@
    if(extras.length>=4){notice(mode==='twoway'?'最多6个同步端':'最多5个上传目标');return;}
    const item=endpoint(mode==='twoway'?'附加同步端':mode==='oneway'?'附加同步目标':'附加上传目标',old,'b'),remove=button('移除此目标',()=>{extras.splice(extras.indexOf(item),1);item.card.remove();if(addExtraTargetButton)addExtraTargetButton.disabled=false;if(mode==='archive')drawArchiveSettingsTiles();else refreshSyncOptions();},'danger');
    item.card.append(remove);extras.push(item);extraTargetsList.append(item.card);if(addExtraTargetButton)addExtraTargetButton.disabled=extras.length>=4;
-   if(mode==='archive')drawArchiveSettingsTiles();else{item.onChange(()=>refreshSyncOptions());refreshSyncOptions();}
+   if(mode==='archive'){item.onChange(()=>drawArchiveSettingsTiles());drawArchiveSettingsTiles();}else{item.onChange(()=>refreshSyncOptions());refreshSyncOptions();}
   }
   if(mode==='twoway'){
    extraTargetsPanel=el('section',undefined,'taskConfigCard');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');
@@ -376,7 +376,7 @@
    const backupGrid=el('div',undefined,'unifiedFormGrid'),check=el('label',undefined,'check');check.append(unchanged,el('span','内容未变化且已有完整备份时跳过上传'));const cleanup=el('label',undefined,'check');cleanup.append(cleanupSource,el('span','上传成功并校验后自动清理 VPS 源文件（慎用）'));backupGrid.append(policy.w,keepCount.w,keepDays.w,retries.w,check,cleanup,cleanupLimit.w,cleanupDelay.w);
    const backupPanel=taskConfigCard('策略设置',backupGrid);backupPanel.append(el('p','保留规则仅清理本任务记录且校验一致的历史备份；同时设置份数和天数时，任一超限即清理。默认永久保留。FTP/FTPS 不支持安全覆盖；GitHub 单文件上限 100 MiB。源端清理仅支持 VPS，删除已打包且内容校验一致的普通文件，保留文件夹；不要对正在运行的应用或数据库目录启用。','muted'));
    const compressionGrid=el('div',undefined,'unifiedFormGrid');compressionGrid.append(fileMode.w,level.w,stable.w,reserve.w,rate.w,fast.w,reconnect.w,resume.w,empty.w,verifyArchive.w,parallelCompress.w,smartLevel.w,targetWorkers.w,excludes.w);
-   const compressionPanel=taskConfigCard('压缩与传输参数',compressionGrid);compressionPanel.append(el('p','智能直传仅适用于分别上传时单独选中的压缩文件；目录仍整体压缩。元数据检查仅用于 VPS，不能识别大小和时间完全不变的修改。文件稳定时间未达到时本轮保留源端，等待下次执行。','muted'));
+   const compressionPanel=taskConfigCard('压缩与传输参数',compressionGrid);compressionPanel.append(el('p','智能直传仅适用于分别上传时单独选中的压缩文件；目录仍整体压缩。元数据快查仅用于 VPS，不能识别大小和时间完全不变的修改。网盘会实际读取并校验压缩包，不使用元数据快跳过。同一服务商的不同网盘连接暂不能组成同一任务；包含网盘时多目标串行上传。文件稳定时间未达到时本轮保留源端，等待下次执行。','muted'));
    const commandGrid=el('div',undefined,'unifiedFormGrid');commandGrid.append(before.w,afterCompress.w,after.w,failure.w,hookTimeout.w);
    const commandPanel=taskConfigCard('SSH 执行命令',commandGrid);commandPanel.append(el('p','命令以已配置 SSH 用户权限在源服务器执行；默认留空，不自动停止服务。失败后命令可用于恢复服务，命令须自行验证且不要写入密码或令牌。','muted'));
    function openArchiveSettingsDialog(title,subtitle,content){
@@ -387,6 +387,11 @@
    archiveSettingsTiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles');
    drawArchiveSettingsTiles=()=>{
     if(!archiveSettingsTiles?.isConnected)return;
+    const cloud=[a,b,...extras].some(ep=>ep.read().service==='netdisk');
+    const cloudSource=a.read().service==='netdisk';
+    targetWorkers.i.disabled=cloud;if(cloud)targetWorkers.i.value='1';targetWorkers.w.title=cloud?'包含网盘时串行上传，避免同一账号并发操作':'';
+    fast.i.disabled=cloudSource;if(cloudSource)fast.i.checked=false;fast.w.title=cloudSource?'网盘不支持压缩前元数据快跳过':'';
+    cleanupSource.disabled=cloudSource;if(cloudSource)cleanupSource.checked=false;
     const policyName=policy.i.selectedOptions[0]?.textContent||policy.i.value;
     const commandCount=[before,afterCompress,after,failure].filter(x=>x.i.value.trim()).length;
     const summaries=[
@@ -403,7 +408,7 @@
     ];
     archiveSettingsTiles.replaceChildren(...entries.map(([title,summary,open,icon])=>taskSettingButton(title,summary,open,icon)));
    };
-   body.append(taskConfigCard('备份设置',archiveSettingsTiles));drawArchiveSettingsTiles();
+   body.append(taskConfigCard('备份设置',archiveSettingsTiles));a.onChange(()=>drawArchiveSettingsTiles());b.onChange(()=>drawArchiveSettingsTiles());drawArchiveSettingsTiles();
   }
   const syncOptions=existing?.sync_options||{},syncStable=editorField('文件最短稳定时间（秒，0关闭）','number',syncOptions.stable_seconds??2),syncExclude=multiline('排除规则（每行一个，如 *.log、cache）',(syncOptions.exclude||[]).join('\n')),smartRecovery=flag('智能异常恢复（仅明确的无写入中断）',syncOptions.smart_recovery??false),groupDirDelete=flag('多端安全目录删除（需开启同步删除）',syncOptions.group_directory_delete??false),offlineCopy=flag('多端离线容错（仅安全新增）',syncOptions.offline_copy??false),directTransfer=flag('SFTP服务器直连（需源端已配置目标SSH公钥认证）',syncOptions.direct_transfer??false),remoteWatch=flag('SSH 远程实时监听（失败自动轮询）',syncOptions.remote_watch??true),syncResume=flag('SFTP 断点续传',syncOptions.resume??true),permissions=flag('传输时保留普通权限和修改时间',syncOptions.permissions??false);
   syncStable.i.min='0';syncStable.i.max='86400';syncStable.i.step='1';
@@ -418,7 +423,7 @@
    const history=panel('历史与恢复','保护副本保存在 IP Sync 服务端；空间不足时停止覆盖或删除。',protectHistory.w,protectRecycle.w,protectConflict.w,...pick('keep_versions','keep_days','history_mib'));
    const deletion=panel('批量删除保护','超过任一非零阈值时暂停任务并等待确认。仅同步删除开启时适用。',...pick('delete_count','delete_percent','delete_mib'));
    const transfer=panel('传输与重试','并发仅适用于双端本地/SFTP 的独立文件写入；冲突与删除串行。块级传输需已有目标文件（至少8 MiB），远端 Python 3.8+；不压缩。限速不包含扫描、校验及 GitHub 单次请求。',syncResume.w,blockDelta.w,permissions.w,...pick('file_workers','file_retries','download_kib','upload_kib'));
-   const monitoring=panel('监听与校验','SSH 监听需要 inotifywait；异常自动轮询。定时计划与事件监听互斥。检查间隔及执行方式在「定时设置」中调整。',remoteWatch.w,smartRecovery.w,groupDirDelete.w,offlineCopy.w,directTransfer.w,syncStable.w,...pick('full_seconds'));
+   const monitoring=panel('监听与校验','SSH 监听需要 inotifywait；异常自动轮询。网盘只支持轮询，使用有效的文件 ID、大小和修改时间增量检测，按设置周期完整 SHA-256 复查（默认1小时）；无可靠修改时间的文件每轮读取校验。定时计划与事件监听互斥。',remoteWatch.w,smartRecovery.w,groupDirDelete.w,offlineCopy.w,directTransfer.w,syncStable.w,...pick('full_seconds'));
    const exclusion=panel('文件排除规则','每行一条规则，所有同步端均生效：匹配项不参与同步或删除。',syncExclude.w);
    const commands=panel('SSH 执行命令','仅 A 端 SFTP/SSH、双端任务支持；仅手动或定时执行时运行。命令以连接用户权限执行，请使用幂等命令。',syncBefore.w,syncAfter.w,syncFailure.w,...pick('hook_timeout'));
    const tiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles syncSettingsTiles');
@@ -458,7 +463,7 @@
     let cap=capabilities();
     gate(type,!cap.group,'directory',groupReason);
     if(mode==='oneway'){gate({i:mirror,w:l1},!extras.length,true,'多目标只支持增量同步');gate(protectHistory,targetPolicy.i.value!=='repair',true,'自动修复必须保留历史');}
-    gate(groupDirDelete,cap.group&&mirror.checked,false,'仅多端任务开启同步删除后可用');
+    gate(groupDirDelete,cap.group&&mirror.checked&&!cap.cloud,false,cap.cloud?'网盘原生目录删除会递归处理，不自动传播空目录删除':'仅多端任务开启同步删除后可用');
     gate(offlineCopy,cap.group,false,'仅三端及以上同步组可用');
     if(mode!=='oneway')gate({i:mirror,w:l1},true,false,groupReason);
     gate(initial,!cap.group,'safe',groupReason);
@@ -479,7 +484,7 @@
 
     const entries=[
      ['同步规则',joined([mode==='oneway'?(mirror.checked?'仅新增及修改':'同步删除'):(mirror.checked?'同步删除':'不传播删除'),selectText(conflictPolicy),yes(detectMoves,'移动识别')]),strategy],
-     ['监听与校验',joined([cap.group?'多端轮询':cap.remoteWatch&&remoteWatch.i.checked?'SSH 实时监听':'本地监听 / 轮询或计划',fields.full_seconds.i.value+' 秒完整校验']),monitoring],
+     ['监听与校验',joined([cap.cloud?'网盘轮询 / 完整校验':cap.group?'多端轮询':cap.remoteWatch&&remoteWatch.i.checked?'SSH 实时监听':'本地监听 / 轮询或计划',fields.full_seconds.i.value+' 秒完整校验']),monitoring],
      ['传输与重试',joined([fields.file_workers.i.value+' 并发',fields.file_retries.i.value+' 次重试',yes(syncResume,'断点续传'),yes(blockDelta,'块级传输')]),transfer],
      ['历史与恢复',joined([yes(protectHistory,'历史版本'),yes(protectRecycle,'回收副本'),yes(protectConflict,'冲突副本')]),history],
      ['批量删除保护',cap.deleteProtection?fields.delete_count.i.value+' 项 / '+fields.delete_percent.i.value+'% / '+fields.delete_mib.i.value+' MiB':'未开启同步删除，不适用',deletion],

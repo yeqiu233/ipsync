@@ -72,6 +72,12 @@ def main():
                 ctx=browser.new_context(viewport={'width':1280,'height':850})
                 assert ctx.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
                 page=ctx.new_page();errors=[];layout_errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)));page.on('console',lambda msg:layout_errors.append(msg.text) if '界面布局失败' in msg.text or '当前页面没有有效布局规则' in msg.text else None)
+                quota_requests=[]
+                page.on('request',lambda req:quota_requests.append(req.post_data_json['id']) if req.url.endswith('/api/netdisk') and req.method=='POST' and req.post_data_json.get('action')=='quota' else None)
+                def assert_no_quota(since):
+                    # Rendering, resize and settings navigation must not enqueue quota calls.
+                    page.wait_for_timeout(300)
+                    assert len(quota_requests)==since,quota_requests
                 page.goto(url+'/',wait_until='domcontentloaded')
                 if not page.locator('[data-setting="netdisk"]').is_visible():
                     page.locator('#settingsNav').click()
@@ -113,7 +119,11 @@ def main():
                 page.locator('#netdiskConnections').get_by_text('夸克网盘',exact=True).wait_for()
                 assert 'test-secret-token' not in page.locator('#netdiskConnections').inner_text()
                 card=page.locator('.netdiskConnectionCard[data-provider=quark]')
+                card.get_by_text('尚未查询容量，点击刷新读取',exact=True).wait_for()
+                assert_no_quota(0)
+                card.get_by_role('button',name='刷新',exact=True).click()
                 card.get_by_text('512 GB',exact=True).wait_for()
+                assert len(quota_requests)==1
                 assert card.locator('progress').evaluate('p=>p.value')==25
                 assert '2 TB' in card.inner_text() and '1.5 TB' in card.inner_text()
                 card.get_by_role('button',name='查看 Cookie',exact=True).click()
@@ -139,6 +149,14 @@ def main():
                 assert page.locator('#fmConnectionCurrentName').inner_text()=='网盘 · 夸克网盘'
                 win=page.locator('.fmWindow.fmFocused')
                 win.get_by_text('原文件.txt',exact=True).wait_for()
+                win.get_by_text('原文件.txt',exact=True).click(button='right')
+                menu=page.locator('.fmContextMenu')
+                menu.wait_for()
+                assert menu.get_by_role('menuitem',name='刷新',exact=True).count()==1
+                assert not menu.get_by_role('menuitem',name='存储容量',exact=True).count()
+                page.keyboard.press('Escape')
+                win.get_by_label('选择 原文件.txt',exact=True).uncheck()
+                assert_no_quota(1)
                 assert win.locator('[data-fm-id=fmUpload]').is_enabled()
                 assert win.locator('[data-fm-id=fmNewFile]').is_enabled()
                 assert win.locator('[data-fm-id=fmLimit]').inner_text()==''
@@ -175,12 +193,43 @@ def main():
                 deleteDlg.get_by_role('button',name='直接删除',exact=True).click()
                 win.get_by_text('新名字',exact=True).wait_for(state='hidden')
                 assert not any(x['id']=='101' for x in files)
+                # Every unified-sync editor must offer the saved native account
+                # and browse real provider-side directories on either endpoint.
+                # Do not start a scheduled task from the UI smoke test.
+                for view in ('unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'):
+                    nav=page.locator('[data-view="'+view+'"]')
+                    if not nav.is_visible():page.locator('#unifiedSidebarNav').click()
+                    nav.click()
+                    page.locator('#unifiedView').wait_for(state='visible')
+                    if not page.locator('#unifiedAdd').is_visible():page.locator('#unifiedTaskManage').click()
+                    page.locator('#unifiedAdd').click()
+                    editor=page.locator('dialog[open].unifiedDialog').last
+                    cards=editor.locator('.unifiedEndpointForm')
+                    for side in (0,1):
+                        end=cards.nth(side)
+                        end.get_by_label('存储类型').select_option('netdisk')
+                        connection=end.get_by_label('已配置连接')
+                        assert connection.locator('option:checked').inner_text()=='夸克网盘'
+                        end.get_by_role('button',name='浏览',exact=True).click()
+                        picker=page.locator('dialog[open].sharedFilePicker')
+                        picker.get_by_text('新目录',exact=True).wait_for()
+                        if view=='unifiedArchiveView' and side==1:
+                            picker.get_by_text('新目录',exact=True).dblclick()
+                            picker.get_by_role('button',name='选择上传目录',exact=True).click()
+                        else:
+                            picker.get_by_label('选择 新目录',exact=True).check()
+                            picker.get_by_role('button',name='确认选择',exact=True).click()
+                        assert end.locator('.unifiedPathRow input').input_value()=='新目录'
+                    editor.get_by_role('button',name='×',exact=True).click()
+                    editor.wait_for(state='hidden')
                 # Return to the real settings page without triggering the former layout error.
                 if not page.locator('[data-setting="netdisk"]').is_visible():
                     page.locator('#settingsNav').click()
                 page.locator('[data-setting="netdisk"]').click()
                 page.locator('#netdiskTool').wait_for(state='visible')
                 page.wait_for_function("() => (document.body.dataset.spacingActive==='settingNetdisk')")
+                page.locator('.netdiskConnectionCard[data-provider=quark]').get_by_text('512 GB',exact=True).wait_for()
+                assert_no_quota(1)
                 # Default Baidu OpenList flow: a public refresh token is
                 # entered once; neither access nor refresh token appears in the listing.
                 page.locator('#netdiskAdd').click()
@@ -234,7 +283,15 @@ def main():
                 assert not any('test-plain' in str(x) for x in netdisk.records(console).values())
                 assert page.locator('.netdiskConnectionCard').count()==3
                 page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard img')].every(i=>i.complete&&i.naturalWidth>0)")
+                assert_no_quota(1)
+                page.locator('#netdiskRefreshAll').click()
                 page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard progress')].every(p=>p.value===25)")
+                assert len(quota_requests)==4
+                # The page title is another explicit settings refresh action.
+                with page.expect_request(lambda req:req.url.endswith('/api/netdisk') and req.method=='POST' and req.post_data_json.get('action')=='quota'):
+                    page.locator('#settingsOverviewRefresh').click()
+                page.wait_for_function("() => document.getElementById('netdiskRefreshAll').getAttribute('aria-busy')==='false'")
+                assert len(quota_requests)==7
                 page.set_viewport_size({'width':390,'height':845})
                 page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard')].every(c=>c.getBoundingClientRect().width<=390)")
                 page.set_viewport_size({'width':1280,'height':850})
@@ -263,7 +320,7 @@ def main():
                 assert len({c['x'] for c in coords})==4 and len({c['y'] for c in coords})==3,coords
                 assert page.locator('#netdiskPageNumber').inner_text()=='1 / 3'
                 assert page.locator('#netdiskPrev').is_disabled()
-                page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard progress')].every(p=>p.value===25)")
+                assert_no_quota(7)
                 page.wait_for_function("() => {const f=document.querySelector('#netdiskPager').getBoundingClientRect();return f.bottom<=innerHeight-3&&f.bottom>=innerHeight-10}")
                 assert page.locator('main').evaluate("m=>getComputedStyle(m).paddingBottom")=='3px'
                 initial_width=cards.first.bounding_box()['width']
@@ -271,6 +328,7 @@ def main():
                 page.wait_for_function("() => document.querySelector('#netdiskPageNumber').textContent==='2 / 3'")
                 second=cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")
                 assert len(second)==12 and not set(first)&set(second)
+                assert_no_quota(7)
                 page.locator('#netdiskNext').click()
                 page.wait_for_function("() => document.querySelectorAll('.netdiskConnectionCard').length===1")
                 assert page.locator('#netdiskPageNumber').inner_text()=='3 / 3'
@@ -291,6 +349,7 @@ def main():
                 assert page.locator('#netdiskPageNumber').inner_text()=='1 / 8'
                 page.locator('#netdiskNext').click()
                 assert cards.count()==3
+                assert_no_quota(7)
                 assert not layout_errors,layout_errors
                 assert not errors,errors
                 browser.close()

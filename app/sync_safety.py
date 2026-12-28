@@ -30,6 +30,12 @@ def validate_names(scans):
 def identities(stores,peers,directory):
     out={}
     for i,(storage,ep) in enumerate(zip(stores,peers)):
+        if storage.kind=='netdisk':
+            storage.check_binding()
+            path=ep['path'] if directory else ep['path'].rpartition('/')[0]
+            row=storage.entry(path)
+            if row and row['directory']:out[str(i)]=['netdisk',row['id']]
+            continue
         if storage.kind!='local':continue
         path=storage.locate(ep['path'])
         if not directory:path=path.parent

@@ -118,7 +118,7 @@ def native_tar(storage,items,out,report,options=None):
 def excluded(member,patterns):
     name=member.rstrip('/')
     parts=name.split('/')
-    if any(x.startswith(('.ipsync-archive-guard-','.ipsync-sync-workspace-')) for x in parts):return True
+    if any(x.casefold().startswith(('.ipsync-','ipsync-恢复-','ipsync-解压暂存-','ipsync-移动恢复-','ipsync-copy-temp-','ipsync-delete-temp-','ipsync-move-backup-')) for x in parts):return True
     return any(fnmatch.fnmatchcase(name,p.rstrip('/')) or fnmatch.fnmatchcase(name.rsplit('/',1)[-1],p.rstrip('/')) or any(fnmatch.fnmatchcase('/'.join(parts[i:]),p.rstrip('/')) for i in range(len(parts))) for p in patterns)
 
 def walk(storage,items,patterns=(),stop=lambda:False):
@@ -288,11 +288,14 @@ class SourceNotStable(core.SyncError):
 def scan_source(storage,items,options):
     """Metadata preflight; returns a stable signature and total regular-file bytes."""
     rows=[['options',options.get('compression_level',6),options.get('file_mode','compress'),options.get('exclude',[])]];total=0;stable=options.get('stable_seconds',0);patterns=options.get('exclude',[])
+    if storage.kind=='netdisk':storage.client.cache.clear()
     for p,member,e in walk(storage,items,patterns):
         modified=e.get('modified');size=e.get('size');directory=e['directory']
         token=None
         if storage.kind=='server':
             token=storage.remote.entry_token(p,directory=directory)
+        elif storage.kind=='netdisk':
+            token=e['id']
         if not directory:
             if type(size) is int:total+=size
             if stable:
@@ -300,6 +303,9 @@ def scan_source(storage,items,options):
                     modified_time=modified/1e9 if modified>1e15 else modified
                 elif isinstance(modified,str) and re.fullmatch(r'\d{14}(?:\.\d+)?',modified):
                     modified_time=datetime.strptime(modified[:14],'%Y%m%d%H%M%S').replace(tzinfo=timezone.utc).timestamp()
+                elif storage.kind=='netdisk' and isinstance(modified,str):
+                    try:modified_time=datetime.fromisoformat(modified.replace('Z','+00:00')).timestamp()
+                    except (ValueError,OverflowError):fail('网盘源文件缺少可靠修改时间，已停止稳定性检查')
                 else:fail('源文件缺少可靠修改时间，已停止稳定性检查')
                 if time.time()-modified_time<stable:raise SourceNotStable('源文件尚未达到稳定等待时间：'+p)
         rows.append([p,directory,size,modified,token])
@@ -332,6 +338,8 @@ def reconnect(storage):
             with contextlib.suppress(Exception):reconnect(dest)
     elif storage.kind=='server':
         storage.__exit__(None,None,None);storage.__enter__()
+    elif storage.kind=='netdisk':
+        storage.reconnect()
     elif storage.kind in ('webdav','github'):
         storage.client.session.close()
         storage.client=core.WebDAV(storage.cfg) if storage.kind=='webdav' else core.GitHub(storage.cfg)
@@ -374,7 +382,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
             try:
                 body.seek(0)
                 with lock:storage.target_state(i,p,digest,dict(state='running',path=path,failures=prior.get('failures',0)))
-                result=upload(dest,path,body,digest,policy,progress,rate,resume_key,guard)
+                result=upload(dest,path,body,digest,policy,progress,rate,resume_key,guard,stop)
                 if result=='skipped':fail('多目标备份存在不同内容的同名文件：'+path)
                 if target_digest(dest,path,native=True)!=digest:fail('目标备份校验失败')
                 with lock:
@@ -458,8 +466,16 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
         with storage.client.session.put(core.source_url(c['url'],p),headers=headers,data=reader,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as r:
             if r.status_code not in (200,201,204):fail('WebDAV 上传失败 HTTP '+str(r.status_code))
     elif storage.kind=='netdisk':
-        if found:fail('网盘目标已存在，不允许自动覆盖')
-        guard();storage.stream_create(p,stream,size,stop=stop or (lambda:False),progress=lambda n:report('正在上传网盘',n,size))
+        cancel=stop or (lambda:False);started=time.monotonic()
+        def progress(n):
+            if rate>0:
+                while time.monotonic()-started<n/rate:
+                    if cancel():fail('任务已暂停或取消')
+                    time.sleep(min(.2,max(0,n/rate-(time.monotonic()-started))))
+            report('正在上传网盘',n,size)
+        guard()
+        if found:storage.stream_replace(p,stream,size,digest,actual,stop=cancel,progress=progress,guard=guard)
+        else:storage.stream_create(p,stream,size,stop=cancel,progress=progress)
     else:
         if size>GITHUB_LIMIT:fail('GitHub 单文件最多 100 MiB，请选择 WebDAV、本地或 VPS')
         core.check_file_memory(size,multiplier=5)
@@ -489,6 +505,10 @@ def delete_owned(storage,p,digest,owned_targets=None):
         raw,version=storage.read(p)
         if hashlib.sha256(raw).hexdigest()!=digest:return False
         storage.apply(p,None,version,delete=True)
+    elif storage.kind=='netdisk':
+        row=storage.entry(p)
+        if not row or row['directory'] or target_digest(storage,p)!=digest:return False
+        storage.remove_entry(p,row['id'],expected=row)
     else:
         if target_digest(storage,p)!=digest:return False
         if storage.kind=='local':storage.locate(p).unlink()
@@ -562,6 +582,9 @@ def storage_scope(storage):
     elif storage.kind=='local':identity=[str(storage.root)]
     elif storage.kind=='server':identity=[storage.cfg.get(k) for k in ('protocol','host','port','username','root','fingerprint')]
     elif storage.kind=='github':identity=[storage.cfg.get(k) for k in ('owner','repo','branch')]
+    elif storage.kind=='netdisk':
+        from netdisk_storage import revision
+        identity=[storage.ident,storage.cfg['provider'],storage.cfg['root'],revision(storage.cfg)]
     else:identity=[storage.cfg.get('url'),sm.dav_account(storage)]
     return hashlib.sha256(json.dumps([storage.kind,identity],ensure_ascii=False).encode()).hexdigest()
 
@@ -757,7 +780,7 @@ def execute(manager,j,a,b):
                 if not any(not e['directory'] for _,_,e in walk(a,sources,options.get('exclude',[]))):
                     skipped+=1;continue
             signature=None;source_bytes=None
-            if not cached and a.kind=='server' and (options.get('fast_check') or options.get('stable_seconds') or direct):
+            if not cached and a.kind in ('server','netdisk') and (options.get('fast_check') or options.get('stable_seconds') or direct):
                 report('检查源文件变化及稳定性',force=True)
                 try:signature,source_bytes=scan_source(a,sources,options)
                 except SourceNotStable:
@@ -809,7 +832,10 @@ def execute(manager,j,a,b):
                     try:
                         j.get('_archive_guard',lambda:None)()
                         spool.seek(0)
-                        outcome=upload(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024,j['id']) if options.get('resume_upload',True) else upload(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024)
+                        args=(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024)
+                        cloud_target=b.kind=='netdisk' or b.kind=='multi' and any(dest.kind=='netdisk' for dest,_ in b.targets)
+                        kw={'guard':j.get('_archive_guard',lambda:None),'stop':manager.console.stop.is_set} if cloud_target else {}
+                        outcome=upload(*args,j['id'],**kw) if options.get('resume_upload',True) else upload(*args,**kw)
                         break
                     except Exception:
                         if attempt>=options.get('retries',2):raise
@@ -908,6 +934,7 @@ def marker(job,root):
 def guard_sentinels(job,a,b):
     for key,storage,root in sentinel_locations(job,a,b):
         expected=job.get('archive_sentinels',{}).get(key)
+        if storage.kind=='netdisk':storage.check_binding()
         if expected is None or getattr(storage,'_archive_offline',False):continue
         path=marker(job,root)
         if not existing(storage,path) or target_digest(storage,path,native=True)!=expected:fail('备份存储哨兵缺失或变化：'+key)

@@ -338,7 +338,7 @@ class Terminals:
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             ch=s['channel']
             if not ch:raise core.SyncError('终端尚未连接')
-            if action in ('permissions_batch','permissions','chmod','properties'):
+            if action in ('permissions_batch','permissions','chmod','properties','rmrf_plan','rmrf_delete'):
                 # File permissions use a separate SFTP transport, never the PTY.
                 return self.file_operation(s,obj,valid)
             if s['ended']:raise core.SyncError('SSH 会话已结束')
@@ -362,6 +362,9 @@ class Terminals:
                 if terminal_jobs.connection_seal(servers.saved(self.console.data,s['profile_id']))!=s['connection_seal']:raise core.SyncError('主机配置已变化，请重新连接')
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             remote=storage.remote
+            if action in ('rmrf_plan','rmrf_delete'):
+                import terminal_rmrf
+                return terminal_rmrf.handle(s,obj,remote,lambda:s['closed'] or s['ended'] or not valid() or self.console.stop.is_set())
             if action=='permissions_batch':
                 return self.permissions_batch(s,obj,valid,remote)
             if action in ('permissions','chmod','properties'):

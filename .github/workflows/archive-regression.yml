@@ -25,6 +25,10 @@ on:
       - 'app/static/unified-sync.js'
       - 'app/static/ui.css'
       - 'tests/test_unified_stream.py'
+      - 'tests/test_unified_netdisk.py'
+      - 'app/netdisk.py'
+      - 'app/netdisk_storage.py'
+      - 'app/netdisk_upload.py'
       - 'tests/test_archive_backup.py'
       - 'tests/test_archive_restore.py'
       - 'tests/test_archive_settings_ui.py'
@@ -47,6 +51,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_archive_settings_ui.py' -v
 
       - run: python -m unittest discover -s tests -p 'test_unified_stream.py' -v
+      - run: PYTHONPATH=app python -m unittest discover -s tests -p 'test_unified_netdisk.py' -v
 
       - run: python -m unittest discover -s tests -p 'test_sync_agent.py' -v
 

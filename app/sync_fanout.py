@@ -86,7 +86,7 @@ class ReadCache:
         return e.get('size'),token
     def read(self,source,path,expected,write,stop):
         size,token=self.stamp(source,path)
-        if source is not self.source or token is None or type(size) is not int or size<0 or size>self.LIMIT:
+        if source.kind=='netdisk' or source is not self.source or token is None or type(size) is not int or size<0 or size>self.LIMIT:
             return stream.stream(source,path,write,stop)
         item=self.items.get(path)
         if item and item[0]==token and item[1]==expected:

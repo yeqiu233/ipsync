@@ -42,9 +42,14 @@ def path_at(job,ep,rel):
     return u.join(ep['path'],rel)
 
 def open_checked(manager,job,stack):
-    endpoints=peers(job);stores=[]
+    endpoints=peers(job);stores=[];cloud_stores={}
     for i,ep in enumerate(endpoints):
-        st=stack.enter_context(manager.open(ep,True))
+        ident=ep['profile_id'] if ep.get('service')=='netdisk' else None
+        if ident is not None and ident in cloud_stores:
+            st=cloud_stores[ident];st.check_binding()
+        else:
+            st=stack.enter_context(manager.open(ep,True))
+            if ident is not None:cloud_stores[ident]=st
         if stream.excluded(ep['path'],[]):fail('禁止同步内部目录')
         if st.kind=='local' and st.locate(ep['path']).is_relative_to(Path(manager.console.data).resolve()/protection.PREFIX):
             fail('禁止同步保护历史目录')

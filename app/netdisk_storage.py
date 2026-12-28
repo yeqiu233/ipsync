@@ -1,4 +1,4 @@
-"""Saved native netdisk connection adapter for the manual file workspace only."""
+"""Saved native netdisk connection adapter for file management and verified synchronization."""
 import contextlib
 import hashlib
 import io
@@ -18,6 +18,13 @@ class NetdiskStorage:
         self.console=console;self.data=console.data;self.cfg=dict(cfg);self.max_bytes=max_bytes
         self.ident=self.cfg['_profile_id'];self.original={k:v for k,v in cfg.items() if k!='_profile_id'}
     def __enter__(self):
+        if getattr(self,'bound_revision',None):
+            # A historical archive adapter can be constructed before a
+            # different replica finishes reading and rotates this account's
+            # refresh token. Re-open with fresh credentials, never a new binding.
+            cfg=nd.saved(self.console,self.ident)
+            if revision(cfg)!=self.bound_revision:nd.fail('网盘连接已变更，禁止继续原同步任务')
+            self.original=dict(cfg);self.cfg={**cfg,'_profile_id':self.ident}
         self.client=nd.Client(self.original);self.client.__enter__();return self
     def __exit__(self,*args):
         try:
@@ -174,6 +181,59 @@ class NetdiskStorage:
         row=self.entry(p)
         if not row or ident is not None and row['id']!=ident or expected is not None and not self._matches_expected(row,expected):nd.fail('网盘源项目已变化，未删除')
         self.client.mutate('delete',p,row['id']);self.wait_entry(p,lambda r:r is None)
+    def check_binding(self):
+        # Credential rotations preserve workspace_revision. Explicit saved
+        # account/root changes and removed connections must never redirect a
+        # synchronization job or a pending archive to another account.
+        cfg=nd.saved(self.console,self.ident)
+        if revision(cfg)!=revision(self.original):nd.fail('网盘连接已变更，禁止继续同步或发布文件')
+        return cfg
+    def reconnect(self):
+        self.check_binding()
+        cfg=dict(self.client.cfg)
+        self.client.__exit__(None,None,None)
+        self.client=nd.Client(cfg);self.client.__enter__()
+    def stream_replace(self,p,body,size,wanted,previous,*,stop=lambda:False,progress=lambda n:None,guard=lambda:None,expected=None):
+        """Verify a staged upload before renaming the previous file.
+
+        Providers have no common atomic overwrite protocol. The old file is
+        preserved under a recovery name until the replacement is published
+        and independently hashed. A failure leaves a recoverable original,
+        rather than deleting or overwriting an unverified object.
+        """
+        guard();self._check_stop(stop)
+        old=self.entry(p,stop=stop)
+        if not old or old['directory'] or (expected is not None and not self._matches_expected(old,expected)):
+            nd.fail('网盘目标已变化')
+        if self.digest(p,stop)!=previous:nd.fail('网盘目标内容已变化')
+        parent=p.rpartition('/')[0]
+        stage=nd.join(parent,'.ipsync-sync-'+secrets.token_hex(20)+'.part')
+        backup=nd.join(parent,'IPSync-恢复-'+secrets.token_hex(8)+'-'+p.rsplit('/',1)[-1][:200])
+        new=self.stream_create(stage,body,size,stop=stop,progress=progress)
+        if self.digest(stage,stop)!=wanted:nd.fail('网盘暂存文件内容校验失败，原文件未更改')
+        guard();self._check_stop(stop)
+        again=self.entry(p,stop=stop)
+        if not self._same_row(again,old) or self.digest(p,stop)!=previous:nd.fail('网盘源文件已改变，原文件未覆盖')
+        try:
+            self.rename_entry(p,backup,False,expected=old)
+            guard();self._check_stop(stop)
+            self.rename_entry(stage,p,False,expected=new)
+            if self.digest(p,stop)!=wanted:nd.fail('已发布文件内容校验失败')
+        except Exception as exc:
+            with contextlib.suppress(Exception):
+                if not self.entry(p) and (self.entry(backup) or {}).get('id')==old['id']:
+                    self.rename_entry(backup,p,False)
+            nd.fail('网盘发布未确认，原文件或恢复副本保留于 '+backup+'；'+core.safe_error(exc))
+        # Only remove the old bytes after a verified publish and a fresh
+        # identity/content check of the recovery entry itself.
+        try:
+            guard();self._check_stop(stop)
+            saved=self.entry(backup,stop=stop)
+            if not saved or saved['id']!=old['id'] or saved['directory'] or self.digest(backup,stop)!=previous:
+                nd.fail('原文件恢复副本已变化，未清理')
+            self.remove_entry(backup,old['id'],expected=saved)
+        except Exception as exc:
+            nd.fail('新内容已校验，原文件恢复副本仍在 '+backup+'；'+core.safe_error(exc))
     def apply(self,p,raw,version,delete=False,create=False):
         if not delete:self.bounded(raw)
         if create:
@@ -184,25 +244,5 @@ class NetdiskStorage:
         if not old or old['directory']:nd.fail('网盘文件已变化')
         old_digest=self.digest(p)
         if self.token(old,old_digest)!=version:nd.fail('网盘文件已修改，请重新打开')
-        if delete:self.remove_entry(p,old['id']);return
-        # Upload and validate the edited content before ever moving the original.
-        # Preserve a recovery copy when publication or verification is uncertain.
-        parent=p.rpartition('/')[0]
-        stage=nd.join(parent,'.ipsync-sync-'+secrets.token_hex(20)+'.part')
-        backup=nd.join(parent,'IPSync-恢复-'+secrets.token_hex(8)+'-'+p.rsplit('/',1)[-1])
-        new=self.stream_create(stage,io.BytesIO(raw),len(raw))
-        wanted=core.digest(raw)
-        if self.digest(stage)!=wanted:nd.fail('编辑暂存文件内容校验失败，原文件未更改')
-        again=self.entry(p)
-        if not again or again['id']!=old['id'] or self.digest(p)!=old_digest:nd.fail('网盘源文件已改变，原文件未覆盖')
-        self.rename_entry(p,backup,False)
-        try:
-            self.rename_entry(stage,p,False)
-            if self.digest(p)!=wanted:nd.fail('已发布文件内容校验失败')
-        except Exception as exc:
-            with contextlib.suppress(Exception):
-                if not self.entry(p) and (self.entry(backup) or {}).get('id')==old['id']:self.rename_entry(backup,p,False)
-            nd.fail('编辑发布未确认，原文件或恢复副本保留于 '+backup+'；'+core.safe_error(exc))
-        # Never remove recovery content until new bytes have been independently verified.
-        try:self.remove_entry(backup,old['id'])
-        except Exception as exc:nd.fail('新内容已校验，原文件恢复副本仍在 '+backup+'；'+core.safe_error(exc))
+        if delete:self.remove_entry(p,old['id'],expected=old);return
+        self.stream_replace(p,io.BytesIO(raw),len(raw),core.digest(raw),old_digest,expected=old)

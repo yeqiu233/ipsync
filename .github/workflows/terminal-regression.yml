@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'app/terminal_service.py'
+      - 'app/terminal_rmrf.py'
+      - 'tests/test_terminal_rmrf.py'
       - 'app/terminal_wire.py'
       - 'app/terminal_jobs.py'
       - 'app/ssh_deadline.py'
@@ -46,7 +48,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
-      - run: python -m py_compile app/terminal_service.py app/terminal_wire.py app/terminal_jobs.py app/ssh_deadline.py app/server_storage.py app/storage_manager.py app/file_workspace.py app/archive_backup.py app/editor_bridge.py app/webui.py
+      - run: python -m py_compile app/terminal_rmrf.py app/terminal_service.py app/terminal_wire.py app/terminal_jobs.py app/ssh_deadline.py app/server_storage.py app/storage_manager.py app/file_workspace.py app/archive_backup.py app/editor_bridge.py app/webui.py
       - run: node --check app/static/terminal.js
       - run: node --check app/static/ui.js
       - run: node --check app/static/server-settings.js
@@ -55,6 +57,7 @@ jobs:
       - run: PYTHONPATH=app python -m unittest discover -s tests -p 'test_webdav_read.py' -v
       - run: python -m unittest discover -s tests -p 'test_file_workspace.py' -v
       - run: python -m unittest discover -s tests -p 'test_terminal_sessions.py' -v
+      - run: PYTHONPATH=app python -m unittest discover -s tests -p 'test_terminal_rmrf.py' -v
 
       - run: PYTHONPATH=app python -m unittest discover -s tests -p 'test_netdisk.py' -v
       - run: PYTHONPATH=app python tests/test_netdisk_upload.py
