@@ -99,7 +99,7 @@ class Bridge:
             changed=revision(cfg)!=revision(s['cfg'])
         else:changed=cfg!=s['cfg']
         if changed:raise core.SyncError('存储连接配置已变化，请重新打开文件')
-        return sm.manual_storage(self.console,s['scope']['service'],cfg,max_bytes=s['cap'])
+        return sm.manual_storage(self.console,s['scope']['service'],cfg,max_bytes=s['cap']) if s['scope']['service']=='netdisk' else sm.ManagedStorage(s['scope']['service'],cfg,self.console.data,max_bytes=s['cap'])
     def start(self,obj):
         import file_workspace as ws
         kind=obj.get('kind'); p=ws.path(obj.get('path','')); ext=Path(p).suffix.lower()
@@ -111,7 +111,7 @@ class Bridge:
         scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
         if scope.get('service') not in ('github','webdav','server','netdisk'): raise core.SyncError('存储连接无效')
         cfg=sm.saved(self.console,scope,scope['service']);cap=float('inf')
-        with self.lock,storage_locks.acquire(self.console,(scope['service'],cfg)),sm.manual_storage(self.console,scope['service'],cfg,max_bytes=cap) as storage:
+        with self.lock,storage_locks.acquire(self.console,(scope['service'],cfg)),(sm.manual_storage(self.console,scope['service'],cfg,max_bytes=cap) if scope['service']=='netdisk' else sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=cap)) as storage:
             for k,v in list(self.sessions.items()):
                 if v['expires']<time.monotonic(): self.sessions.pop(k,None)
             if len(self.sessions)>=32:

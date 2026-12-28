@@ -149,7 +149,7 @@ class Previews:
             if not binary:raise core.SyncError('FFmpeg 组件未安装')
             if cancel():raise core.SyncError('兼容播放已取消')
             status('正在读取原视频（兼容模式最多2 GiB）…')
-            with sm.manual_storage(self.console,scope['service'],cfg,max_bytes=LIMIT) as storage,source.open('xb') as out:
+            with (sm.manual_storage(self.console,scope['service'],cfg,max_bytes=LIMIT) if scope['service']=='netdisk' else sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=LIMIT)) as storage,source.open('xb') as out:
                 def write(chunk):
                     if cancel():raise core.SyncError('兼容播放已取消')
                     if shutil.disk_usage(root).free<len(chunk)+256*1024**2:raise core.SyncError('媒体暂存空间不足')

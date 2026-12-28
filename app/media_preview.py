@@ -91,7 +91,7 @@ def open_media(console,obj,path,range_value,frozen_cfg=None):
         if revision(current)!=revision(frozen_cfg):raise core.SyncError('网盘播放授权已失效')
         cfg=current
     # Read-only request: do not hold the file write lock during playback.
-    with sm.manual_storage(console,service,cfg,max_bytes=float('inf')) as storage:
+    with (sm.manual_storage(console,service,cfg,max_bytes=float('inf')) if service=='netdisk' else sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf'))) as storage:
         # SFTP supports actual random access: do not download the entire video on every seek or HEAD.
         if service=='server' and storage.remote.sftp:
             remote=storage.remote;remote.verify(path)

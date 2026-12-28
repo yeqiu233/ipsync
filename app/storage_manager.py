@@ -814,7 +814,7 @@ def image_preview(console,obj):
     if obj.get('directory') is True or Path(p).suffix.lower() not in IMAGE_PREVIEW_TYPES:raise core.SyncError('不支持此图片格式')
     limit=min(IMAGE_PREVIEW_LIMIT,8*1024*1024) if obj.get('thumbnail') is True else IMAGE_PREVIEW_LIMIT
     cfg=ws.configuration(console,ep)
-    adapter=ws.adapter(console,ep) if ep['service']=='local' else manual_storage(console,ep['service'],cfg,max_bytes=limit)
+    adapter=ws.adapter(console,ep) if ep['service']=='local' else manual_storage(console,ep['service'],cfg,max_bytes=limit) if ep['service']=='netdisk' else ManagedStorage(ep['service'],cfg,console.data,max_bytes=limit)
     with adapter as storage:
         storage._workspace_data=console.data;ws.guarded_path(storage,p)
         result=download_payload(storage,p,False,limit)
