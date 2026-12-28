@@ -35,13 +35,13 @@ assert.equal(field.value,'BDUSS=test-session');assert.equal(agent.value,'Browser
 function makeDoc(){
  const nodes={};return {nodes,getElementById(id){return nodes[id]??=( {textContent:'',disabled:false,checked:false,classList:{toggle(){}}} );}};
 }
-async function run(allowed){
+async function run(allowed,context=info){
  const doc=makeDoc(),calls=[];
  const api={
-  tabs:{query:async()=>[tab],create:async()=>{}},
+  tabs:{query:async()=>[tab],create:async input=>calls.push(['login',input.url])},
   scripting:{executeScript:async input=>{
    calls.push(['script',input.func.name,input.target.tabId]);
-   if(input.func.name==='inspectForm')return [{result:info}];
+   if(input.func.name==='inspectForm')return [{result:context}];
    assert.equal(input.func.name,'fillForm');assert.deepEqual(input.args[0],{origin:info.origin,provider:'baidu',nonce:'test-nonce'});
    assert.equal(input.args[1],'BDUSS=own-session; STOKEN=own-token');return [{result:true}];
   }},
@@ -54,7 +54,17 @@ async function run(allowed){
  await init(api,doc);
  assert.deepEqual(calls,[['script','inspectForm',7]]);
  assert.equal(doc.nodes.import.disabled,true);
+ if(!context){
+  assert.equal(doc.nodes.login.disabled,true);
+  assert.equal(doc.nodes.agree.disabled,true);
+  assert.match(doc.nodes.status.textContent,/请先打开/);
+  return;
+ }
  assert.match(doc.nodes.target.textContent,/192\.168\.1\.10/);
+ assert.equal(doc.nodes.login.disabled,false,'recognized form must immediately enable login');
+ assert.equal(doc.nodes.agree.disabled,false,'recognized form must immediately enable consent');
+ await doc.nodes.login.onclick();
+ assert.deepEqual(calls.pop(),['login',PROVIDERS.baidu.login]);
  doc.nodes.agree.checked=true;doc.nodes.agree.onchange();assert.equal(doc.nodes.import.disabled,false);
  await doc.nodes.import.onclick();
  assert.deepEqual(calls[1],['permission',['https://pan.baidu.com/*']]);
@@ -62,4 +72,4 @@ async function run(allowed){
  else assert.equal(calls.length,2);
  assert.equal(doc.nodes.agree.checked,false);
 }
-(async()=>{await run(true);await run(false);console.log('netdisk authorization helper permission and form scoping passed');})().catch(e=>{console.error(e.message);process.exitCode=1;});
+(async()=>{await run(true);await run(false);await run(false,null);console.log('netdisk authorization helper permission and form scoping passed');})().catch(e=>{console.error(e.message);process.exitCode=1;});

@@ -77,6 +77,9 @@ async function init(api,doc){
   }catch(e){message(e instanceof UserError?e.message:'浏览器读取或填入登录态失败，请检查权限或重新打开助手',true);}
   finally{busy=false;agree.checked=false;update();}
  };
+ // The initial render happens before asynchronous form detection. Reconcile
+ // the real DOM only after the provider and event handlers are available.
+ update();
 }
 if(typeof module!=='undefined'&&module.exports)module.exports={PROVIDERS,cookieHeader,inspectForm,fillForm,validContext,init};
 else init(chrome,document);
