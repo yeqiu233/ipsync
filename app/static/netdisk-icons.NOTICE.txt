@@ -1,0 +1,8 @@
+Provider icons are used solely to identify the user's selected storage provider;
+no endorsement or affiliation is implied. Trademarks belong to their owners.
+Baidu Netdisk: publicly distributed Flathub app icon (raster content extracted
+and resized/cropped from https://github.com/flathub/com.baidu.NetDisk/blob/master/com.baidu.NetDisk.svg).
+Tianyi: provider's web favicon, https://cloud.dlife.cn/web/main/logo.ico.
+Quark: provider's web favicon, https://pan.quark.cn/favicon.ico.
+All three assets are served locally by IP Sync; no requests to external icon
+services are made by the configuration page.

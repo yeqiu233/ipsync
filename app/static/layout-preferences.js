@@ -174,6 +174,7 @@ function spacingBuiltinSnapshot(mode){
    if(device==='desktop'&&mode==='compact')put(scope,{bottom:3,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
   }
   for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','terminalSettings'])put(scope,{cardColumns:device==='mobile'?1:mode==='relaxed'?1:2,cardMinWidth:device==='mobile'?265:mode==='compact'?265:300});
+  put('settingNetdisk',{cardColumns:device==='mobile'?1:mode==='relaxed'?2:3,cardMinWidth:device==='mobile'?265:280});
  }
  return snapshot;
 }
@@ -353,10 +354,10 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   let count=layoutValue(field,owner),width=options.moduleGrid?null:layoutValue('cardMinWidth',owner);
   if(count===0||count===null)count=spacingDefaultValues()[spacingKey(device,owner,field)]||options.autoColumns||options.maxAutoColumns||1;
   audit(owner,options.moduleGrid?'moduleGap':'cardX',selector(sel),'column-gap');const customGap=layoutValue(options.moduleGrid?'moduleGap':'cardX',owner);
-  const template=spacingGridTemplate(count,width,floor,customGap??defaultGap,device==='mobile');
+  const template=spacingGridTemplate(count,width,floor,customGap??defaultGap,device==='mobile'||options.adaptive);
   if(template!==null){
    rule(sel,'display:grid!important;grid-template-columns:'+template+'!important;column-gap:'+(customGap??defaultGap)+'px!important;align-items:stretch;min-width:0');
-   if(width!==null)rule(items,'min-width:'+(device==='mobile'?'min(100%,'+width+'px)':width+'px')+'!important');
+   if(width!==null)rule(items,'min-width:'+((device==='mobile'||options.adaptive)?'min(100%,'+width+'px)':width+'px')+'!important');
    if(options.resetPlacement)rule(items,'grid-column:auto!important;grid-row:auto!important');
    if(options.tasks){
     const horizontal=device==='desktop'&&count===1;
@@ -733,7 +734,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    settingMonitor:[[' .monitorTopGrid',' .monitorTopGrid > *'],[' .monitorManagementGrid',' .monitorManagementGrid > *']],
    settingEditor:[[' .editorSettingsStudio',' .editorSettingsStudio > *']],settingAdvanced:[[' #systemPreferences',' #systemPreferences > .systemPrefCard']]
   };
-  for(const [container,items] of settingGrids[scope]||[]){grid(container,items,scope,265,8,{autoColumns:scope==='settingAdvanced'?1:2});put(container,'row-gap','cardY');}
+  for(const [container,items] of settingGrids[scope]||[]){grid(container,items,scope,265,8,{autoColumns:scope==='settingAdvanced'?1:2,adaptive:scope==='settingNetdisk'});put(container,'row-gap','cardY');}
   if(scope==='settingLayout'&&layoutValue('moduleWidth')!==null)rule(' #layoutPreferences','container:spacing-editor / inline-size');
  }else if(scope==='logsView'){
   geometry(' .logManagement',scope,true);tableFitRules(' .logDataTable');

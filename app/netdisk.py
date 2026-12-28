@@ -197,13 +197,13 @@ class Client:
         self._bdstoken=None
         return self.cfg
 
-    def request(self,method,url,params=None,data=None,json_data=None,auth=True,retried=False):
+    def request(self,method,url,params=None,data=None,json_data=None,auth=True,retried=False,timeout=(10,45)):
         headers={}
         params=dict(params or {})
         if auth and self.provider=='baidu':
             if self.online:
                 check_url(url,('pan.baidu.com',))
-                if urlsplit(url).hostname!='pan.baidu.com' or not urlsplit(url).path.startswith('/rest/2.0/'):
+                if urlsplit(url).hostname!='pan.baidu.com' or (urlsplit(url).path!='/api/quota' and not urlsplit(url).path.startswith('/rest/2.0/')):
                     fail('百度公共授权仅允许开放文件接口')
                 expires=self.cfg.get('expires_at',0)
                 if not self.cfg.get('credential') or isinstance(expires,(float,int)) and 0<expires<=time.time()+60:
@@ -220,7 +220,7 @@ class Client:
             params.update(pr='ucpro',fr='pc')
         try:
             with self.session.request(method,url,params=params,data=data,json=json_data,headers=headers,
-                                      timeout=(10,45),allow_redirects=False,stream=True) as response:
+                                      timeout=timeout,allow_redirects=False,stream=True) as response:
                 if response.status_code!=200:fail('网盘请求失败 HTTP '+str(response.status_code)+'；请检查账号授权')
                 raw=bytearray()
                 for chunk in response.iter_content(65536):
@@ -246,11 +246,39 @@ class Client:
                 self.refresh_openlist()
                 if method=='GET':
                     params.pop('access_token',None)
-                    return self.request(method,url,params=params,data=data,json_data=json_data,auth=True,retried=True)
+                    return self.request(method,url,params=params,data=data,json_data=json_data,auth=True,retried=True,timeout=timeout)
                 fail('百度令牌已续期，请刷新目录后重新确认操作（未自动重试写入）')
             if number(code)!=0 or self.provider=='quark' and number(result.get('status'),200)>=400:
                 fail(PROVIDERS[self.provider]+' 接口失败（'+code_text(code if code is not None else result.get('errorCode','unknown'))+'）；请检查权限、登录状态和网盘限制')
         return result
+
+    def quota(self):
+        """Account-wide personal storage capacity, never a subtree estimate."""
+        timeout=(5,12)
+        if self.provider=='baidu':
+            data=self.request('GET','https://pan.baidu.com/api/quota',timeout=timeout)
+            total,used=data.get('total'),data.get('used')
+        elif self.provider=='tianyi':
+            data=self.request('GET','https://cloud.189.cn/api/portal/getUserSizeInfo.action',timeout=timeout)
+            data=data.get('cloudCapacityInfo')
+            if not isinstance(data,dict):fail('天翼云盘未返回个人云容量')
+            total,used=data.get('totalSize'),data.get('usedSize')
+        else:
+            data=self.quark('GET','member',params={'fetch_subscribe':'false','_ch':'home','fetch_identity':'false'},timeout=timeout)
+            data=data.get('data')
+            if not isinstance(data,dict):fail('夸克网盘未返回容量信息')
+            total,used=data.get('total_capacity'),data.get('use_capacity')
+        def bytes_value(v):
+            if type(v) is int:n=v
+            elif isinstance(v,str) and re.fullmatch(r'[0-9]{1,16}',v):n=int(v)
+            else:fail('网盘未返回有效容量数据')
+            if not 0<=n<=9007199254740991:fail('网盘容量数据超出可显示范围')
+            return n
+        total,used=bytes_value(total),bytes_value(used)
+        if not total:fail('网盘容量不可用，请检查账号状态')
+        # After membership expiry used space can exceed the current quota.
+        return {'total_bytes':total,'used_bytes':used,'free_bytes':max(0,total-used),
+                'checked_at':datetime.now(timezone.utc).isoformat()}
 
     def baidu_token(self):
         if not self._bdstoken:
@@ -471,6 +499,22 @@ def manage(console,obj):
                 all_cfg=records(console);all_cfg[ident]=cfg;persist(console,all_cfg)
         return {'ok':True,'entry':public(ident,cfg)}
     ident=obj.get('id',obj.get('profile_id'));cfg=saved(console,ident)
+    if action=='reveal_credentials':
+        if obj.get('confirm') is not True:fail('请确认查看登录凭据')
+        with storage_locks.acquire(console,('netdisk',cfg)):
+            cfg=saved(console,ident)
+            if legacy_baidu(cfg):fail('旧版百度应用令牌需重新授权')
+            # Only the selected connection's currently saved credentials.
+            # Passwords are never stored; OAuth tokens are not Cookies.
+            fields={}
+            if openlist_baidu(cfg):
+                if cfg.get('credential'):fields['access_token']=cfg['credential']
+                if cfg.get('refresh_token'):fields['refresh_token']=cfg['refresh_token']
+            elif cfg.get('credential'):
+                fields['cookie']=cfg['credential']
+                if cfg.get('user_agent'):fields['user_agent']=cfg['user_agent']
+            if not fields:fail('此连接尚未保存登录凭据')
+            return {'provider':cfg['provider'],'authorization':'openlist' if openlist_baidu(cfg) else 'cookie','fields':fields}
     if action=='remove_connection':
         if obj.get('confirm') is not True:fail('请确认移除连接')
         with storage_locks.acquire(console,('netdisk',cfg)),console.lock:
@@ -480,6 +524,7 @@ def manage(console,obj):
         with console.lock:
             if records(console).get(ident)!=cfg:fail('连接配置已变化，请重新操作')
         try:
+            if action=='quota':return c.quota()
             if action=='refresh_token':c.refresh_openlist();return {'ok':True,'entry':public(ident,c.cfg)}
             if action=='test':return {'ok':True,'count':len(c.list('')),'entry':public(ident,c.cfg)}
             if action=='list':return {'path':relative(obj.get('path',''),True),'entries':c.list(obj.get('path',''))}
