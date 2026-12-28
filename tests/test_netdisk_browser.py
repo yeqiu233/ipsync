@@ -220,7 +220,7 @@ def main():
                             picker.get_by_label('选择 新目录',exact=True).check()
                             picker.get_by_role('button',name='确认选择',exact=True).click()
                         assert end.locator('.unifiedPathRow input').input_value()=='新目录'
-                    editor.get_by_role('button',name='×',exact=True).click()
+                    editor.evaluate('d=>d.close()')
                     editor.wait_for(state='hidden')
                 # Return to the real settings page without triggering the former layout error.
                 if not page.locator('[data-setting="netdisk"]').is_visible():
