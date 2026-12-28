@@ -262,6 +262,29 @@ class NetdiskHTTPTests(unittest.TestCase):
                     self.assertEqual(saved.status_code,200,saved.text);ident=saved.json()['entry']['id']
                     result=session.post(url+'/api/netdisk',json={'action':'connections'})
                     self.assertNotIn('private-token',result.text)
+                    storage_url=url+'/api/storage/files'
+                    listed=session.post(storage_url,json={'action':'connections'})
+                    self.assertEqual(listed.status_code,200,listed.text)
+                    self.assertEqual(listed.json()['netdisk'][0]['id'],ident)
+                    self.assertNotIn('private-token',listed.text)
+                    scope={'service':'netdisk','profile_id':ident}
+                    row={'path':'a.txt','name':'a.txt','id':'101','directory':False,'size':3,'modified':None}
+                    with patch.object(nd.Client,'list',return_value=[row]),patch.object(nd.Client,'mkdir') as mkdir,patch.object(nd.Client,'mutate',return_value={'submitted':True}) as mutate:
+                        r=session.post(storage_url,json={**scope,'action':'list','path':''})
+                        self.assertEqual(r.json()['entries'],[row])
+                        r=session.post(storage_url,json={**scope,'action':'mkdir','path':'folder','confirm':True})
+                        self.assertEqual(r.status_code,200,r.text);mkdir.assert_called_once_with('folder')
+                        for action in ('rename','move','delete'):
+                            r=session.post(storage_url,json={**scope,'action':action,'path':'a.txt','item_id':'101','target':'next','confirm':True})
+                            self.assertEqual(r.status_code,200,r.text)
+                            mutate.assert_called_with(action,'a.txt','101','next')
+                        r=session.post(storage_url,json={**scope,'action':'properties','path':'a.txt','item_id':'101'})
+                        self.assertEqual(r.json()['service'],'netdisk')
+                        for unsupported in ('create','upload','copy','workspace_enqueue','read','save','stat','download'):
+                            r=session.post(storage_url,json={**scope,'action':unsupported,'path':'a.txt'})
+                            self.assertEqual(r.status_code,400,r.text)
+                        r=session.post(storage_url,json={**scope,'action':'move','path':'a.txt','item_id':'101','target':'dest/a.txt','destination':{'service':'local'},'confirm':True})
+                        self.assertEqual(r.status_code,400)
                     direct=session.post(url+'/api/netdisk',json={'action':'download','id':ident,'path':'a.txt','item_id':'101'})
                     self.assertEqual(direct.status_code,400)
                     ticket=session.post(url+'/api/storage/files',json={'service':'netdisk','profile_id':ident,'action':'download_ticket','kind':'download','path':'a.txt','item_id':'101'})

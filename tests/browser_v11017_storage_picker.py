@@ -99,7 +99,8 @@ try:
         page.locator("#fmConnectionTypes button").first.wait_for()
         page.locator("#fmConnectionPickerToggle").click()
         assert page.locator("#fmConnectionPickerMenu").is_visible()
-        assert page.locator("#fmConnectionTypes button").count() == 4
+        assert page.locator("#fmConnectionTypes button").count() == 5
+        assert page.locator("#fmConnectionTypes button").nth(4).locator("span").inner_text() == "网盘"
         assert page.locator("#fmConnectionTypes button").nth(3).locator("span").inner_text() == "本地"
 
         page.locator("#fmConnectionSearch").fill("备用")

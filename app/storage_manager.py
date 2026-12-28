@@ -127,6 +127,8 @@ def connections(console):
         out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol'],'root':c.get('root','/')} for i,c in servers.profiles(console.data).items()]
     import file_workspace as ws
     out['local']=[{'id':k,'label':{'local-tables':'本地表格','unified-files':'本地同步文件','custom':'自定义授权目录'}[k],'root':str(v)} for k,v in ws.local_ids(console.data).items()]
+    import netdisk
+    out['netdisk']=netdisk.connections(console)
     return out
 
 
@@ -1078,6 +1080,18 @@ def manual_storage(console,service,cfg,max_bytes=float('inf')):
 def handle(console,obj,stream_download=False):
     action=obj.get('action')
     if action=='connections': return connections(console)
+    if obj.get('service')=='netdisk':
+        # Native personal cloud drives have their own ID-based operations.
+        # Do not pass them to the generic workspace, transfer, editor or share
+        # adapters (those require capabilities not yet provided by these APIs).
+        import netdisk
+        if action not in ('list','mkdir','rename','move','delete','properties'):
+            raise core.SyncError('网盘暂不支持此文件操作，请使用网盘原生操作')
+        if 'destination' in obj:
+            raise core.SyncError('网盘暂不支持跨存储传输')
+        request={'action':action,'profile_id':obj.get('profile_id'),'path':obj.get('path',''),
+                 'item_id':obj.get('item_id'),'target':obj.get('target'),'confirm':obj.get('confirm')}
+        return netdisk.manage(console,request)
     import file_workspace as ws
     if isinstance(action,str) and action.startswith('workspace_'):return ws.instance(console).handle(obj)
     service=obj.get('service')

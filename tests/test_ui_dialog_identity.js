@@ -166,10 +166,12 @@ assert.ok(storageStart>=0&&storageEnd>storageStart&&openStart>=0&&openEnd>openSt
 const storageCode=ui.slice(storageStart,storageEnd),openCode=ui.slice(openStart,openEnd);
 const storedConnection=new Function(storageCode+'return fmStoredConnection;')();
 const aSpace={id:'first'},bSpace={id:'second'},gitSpace={id:'git'},serverSpace={id:'server'};
-const allSpaces={webdav:[aSpace,bSpace],github:[gitSpace],server:[serverSpace]};
+const netdiskSpace={id:'quark1'};
+const allSpaces={webdav:[aSpace,bSpace],github:[gitSpace],server:[serverSpace],netdisk:[netdiskSpace]};
 const savedGit={service:'github',profile_id:'git',owner:'owner',repo:'repo',branch:'main'};
 assert.equal(storedConnection(allSpaces,savedGit).connection,gitSpace);
 assert.equal(storedConnection(allSpaces,savedGit).preferred,savedGit);
+assert.equal(storedConnection(allSpaces,{service:'netdisk',profile_id:'quark1'}).connection,netdiskSpace);
 assert.equal(storedConnection(allSpaces,{service:'webdav',profile_id:'missing'}),null);
 assert.equal(storedConnection(allSpaces,null),null);
 const simulateOpen=new Function('connections','ssh','state','savedPreference',storageCode+`

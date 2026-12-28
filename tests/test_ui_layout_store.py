@@ -128,6 +128,15 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             store.update({"action": "reset"})
             self.assertEqual(store.read()["settings"], {})
 
+    def test_netdisk_layout_scope_is_persisted(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "prefs.json"
+            values = {"spacing.desktop.settingNetdisk.moduleWidth": 78,
+                      "spacing.mobile.settingNetdisk.navBarHeight": 48,
+                      "spacing.pagePreset.desktop.settingNetdisk.1": {"cardPaddingX": 12}}
+            DisplayPreferencesStore(path).update({"action": "save", "changes": values})
+            self.assertEqual(DisplayPreferencesStore(path).read()["settings"], values)
+
     def test_global_and_page_spacing_profiles_are_independent(self):
         with tempfile.TemporaryDirectory() as root:
             store = DisplayPreferencesStore(Path(root) / "prefs.json")

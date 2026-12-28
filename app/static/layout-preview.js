@@ -95,7 +95,7 @@ function layoutPreviewState(device){
 function layoutPreviewRemember(device,state){
  try{let saved=JSON.parse(localStorage.getItem(layoutPreviewStorage)||'{}');if(!saved||typeof saved!=='object'||Array.isArray(saved))saved={};saved[device]=layoutPreviewNormalize(device,state);localStorage.setItem(layoutPreviewStorage,JSON.stringify(saved));}catch(_){}
 }
-const layoutPreviewPages=['overview','quality','tasksView','dnsView','filesView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView','settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced','logsView'];
+const layoutPreviewPages=['overview','quality','tasksView','dnsView','filesView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView','settingWebdav','settingNetdisk','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced','logsView'];
 let layoutPreviewSource=null,layoutPreviewLastPage='overview',layoutPreviewDispose=null;
 function layoutPreviewTemplate(){
  if(!layoutPreviewSource)layoutPreviewSource=fetch('/',{credentials:'same-origin',cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('无法读取页面模板');return r.text();}).then(html=>{
@@ -195,7 +195,7 @@ async function layoutPreviewCollect(target){
    const node=lpSnapshot('globals','[data-profile-service="'+key+'"]');if(node){const root=document.createElement('div');root.append(node);live.nodes.globals=root;}
    live.config=cfg?.[key]||{};
   }else{
-   const id={monitor:'monitorTool',editor:'editorTool',advanced:'systemPreferences',layout:'layoutPreferences',help:'helpPreferences'}[key];
+   const id={netdisk:'netdiskTool',monitor:'monitorTool',editor:'editorTool',advanced:'systemPreferences',layout:'layoutPreferences',help:'helpPreferences'}[key];
    if(id)collect(id);if(key==='advanced')collect('advancedPanel');
    if(key==='monitor')live.config=cfg?.monitor||{};
   }
@@ -213,7 +213,7 @@ function lpRealSettings(doc,target,live){
  const get=id=>doc.getElementById(id),key=target.slice(7,8).toLowerCase()+target.slice(8);
  get('settings').dataset.settingPage=key;
  const title=get('settingsOverviewRefresh');if(title)title.textContent=spacingPages[target].label.trim().split(' · ').at(-1);
- for(const id of ['globals','settingsToolBody','monitorTool','editorTool','systemPreferences','layoutPreferences','helpPreferences','advancedPanel'])if(get(id))get(id).hidden=true;
+ for(const id of ['globals','settingsToolBody','netdiskTool','monitorTool','editorTool','systemPreferences','layoutPreferences','helpPreferences','advancedPanel'])if(get(id))get(id).hidden=true;
  const show=id=>{if(get(id))get(id).hidden=false;};
  const copy=(id,placeholder)=>{const n=get(id);if(!n)return;const source=live.nodes[id];if(source&&source.children.length)n.replaceChildren(...Array.from(source.childNodes,x=>doc.importNode(x,true)));else n.innerHTML=placeholder;show(id);};
  const plain=values=>lpFields(Object.entries(values).map(([k,v])=>[lpEscape(k),lpEscape(String(v??''))]));
@@ -224,6 +224,11 @@ function lpRealSettings(doc,target,live){
   copy('globals','<section class="panel settingsPanel" data-profile-service="'+key+'"><div class="heading"><h2>'+lpEscape(title?.textContent)+'</h2></div><div class="settingsBody"><div class="formgrid configCardGrid">'+cards+'</div></div></section>');
  }else{
   show('settingsToolBody');
+  if(key==='netdisk'){
+   if(live.nodes.netdiskTool?.children.length)copy('netdiskTool','');else show('netdiskTool');
+   const list=get('netdiskConnections');if(list&&!list.children.length)list.innerHTML=lpEmpty('暂无网盘连接');
+   return;
+  }
   const id={monitor:'monitorTool',editor:'editorTool',advanced:'systemPreferences',layout:'layoutPreferences',help:'helpPreferences'}[key];
   if(id)copy(id,key==='monitor'?'<div class="monitorTopGrid"><section class="panel monitorSettingsCard">'+plain(live.config||{})+'</section></div>':lpEmpty('当前页面尚未加载'));
   if(key==='advanced'&&live.nodes.advancedPanel)copy('advancedPanel','');
@@ -261,7 +266,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
    const panel=template.content.querySelector('.fmStoragePanel')?.cloneNode(true);
    if(panel){
     for(const node of panel.querySelectorAll('[id]'))node.dataset.fmId=node.id;
-    panel.querySelector('.fmConnectionTypes').innerHTML=['WebDAV','GitHub','服务器'].map((name,i)=>'<button class="fmConnectionType'+(i===0?' active':'')+'"><span>'+name+'</span><small>2</small></button>').join('');
+    panel.querySelector('.fmConnectionTypes').innerHTML=['WebDAV','GitHub','服务器','本地','网盘'].map((name,i)=>'<button class="fmConnectionType'+(i===0?' active':'')+'"><span>'+name+'</span><small>2</small></button>').join('');
     panel.querySelector('#fmConnectionCurrentName').textContent='WebDAV · 默认连接';
     panel.querySelector('.fmConnectionSections').innerHTML='<div class="fmConnectionSection"><h4 class="fmConnectionSectionTitle">连接列表 · 布局示例</h4>'+['默认连接','备用连接','示例存储空间'].map(name=>'<div class="fmConnectionOption"><button class="fmConnectionPick"><span>'+name+'</span></button><button class="fmConnectionFavorite">☆</button></div>').join('')+'</div>';
     host.append(panel);
