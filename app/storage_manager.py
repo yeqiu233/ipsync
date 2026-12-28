@@ -26,13 +26,22 @@ import server_storage as servers
 
 
 class ManagedStorage(fm.Storage):
+    def __init__(self,kind,cfg,data,max_bytes=fm.MAX,remote_pool=None):
+        super().__init__(kind,cfg,data,max_bytes=max_bytes)
+        self.remote_pool=remote_pool;self.remote_lease=None
+
     def __enter__(self):
         if self.kind == 'server':
-            self.remote = servers.Remote(self.cfg,self.data).__enter__()
+            if self.remote_pool is not None and self.cfg['protocol']=='sftp':
+                self.remote_lease=self.remote_pool.borrow(self.cfg,self.data)
+                self.remote=self.remote_lease.__enter__()
+            else:self.remote = servers.Remote(self.cfg,self.data).__enter__()
         return self
 
     def __exit__(self,*args):
-        if self.kind == 'server': return self.remote.__exit__(*args)
+        if self.kind == 'server':
+            if self.remote_lease is not None:return self.remote_lease.__exit__(*args)
+            return self.remote.__exit__(*args)
         return super().__exit__(*args)
 
     def read(self, path, missing=False):
@@ -134,6 +143,8 @@ def existing(storage, p, obj):
 
 def create(storage, p, raw):
     if storage.kind!='local':storage.bounded(raw)
+    if storage.kind=='server' and storage.remote.sftp and raw==b'':
+        storage.remote.create_empty(p);return
     current, _ = storage.read(p, True)
     if current is not None:
         raise core.SyncError('目标已存在，不允许覆盖')
@@ -1059,6 +1070,11 @@ def operate(storage, obj):
     return {'ok':True}
 
 
+def manual_storage(console,service,cfg,max_bytes=float('inf')):
+    pool=servers.manual_pool(console) if service=='server' and cfg['protocol']=='sftp' else None
+    return ManagedStorage(service,cfg,console.data,max_bytes=max_bytes,remote_pool=pool)
+
+
 def handle(console,obj,stream_download=False):
     action=obj.get('action')
     if action=='connections': return connections(console)
@@ -1097,7 +1113,7 @@ def handle(console,obj,stream_download=False):
         with console.lock:
             cfg=saved(console,obj,service)
             dest_cfg=saved(console,dest,dest_service)
-        with storage_locks.acquire(console,(service,cfg),(dest_service,dest_cfg)), ManagedStorage(service,cfg,console.data,max_bytes=limit_for(service,cfg)) as source, ManagedStorage(dest_service,dest_cfg,console.data,max_bytes=limit_for(dest_service,dest_cfg)) as destination:
+        with storage_locks.acquire(console,(service,cfg),(dest_service,dest_cfg)), manual_storage(console,service,cfg,max_bytes=limit_for(service,cfg)) as source, manual_storage(console,dest_service,dest_cfg,max_bytes=limit_for(dest_service,dest_cfg)) as destination:
             if saved(console,obj,service)!=cfg or saved(console,dest,dest_service)!=dest_cfg:raise core.SyncError('存储配置已变化')
             ws.verify_namespace(destination,obj['target'])
             return (transfer_tree if obj.get('directory') is True else transfer)(source,destination,obj)
@@ -1106,7 +1122,7 @@ def handle(console,obj,stream_download=False):
     if action=='list':
         folder=path(obj.get('path',''),root=True)
         if service=='server':
-            with ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage: items=children(storage,folder)
+            with manual_storage(console,service,cfg,max_bytes=cap) as storage: items=children(storage,folder)
         else: items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
         return {'path':folder,'entries':sorted((e for e in items if not ws.internal_name(e['name'])),key=lambda e:(not e['directory'],e['name'].casefold())),
                 'truncated':False,'max_bytes':None,'github_limit':service=='github' and len(items)>=1000}
@@ -1114,11 +1130,11 @@ def handle(console,obj,stream_download=False):
         p=path(obj.get('path',''))
         if action=='preview_download' and Path(p).suffix.lower() not in ('.pdf','.png','.jpg','.jpeg','.gif','.webp','.bmp','.ico','.avif'):
             raise core.SyncError('不支持此预览格式')
-        with ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
+        with manual_storage(console,service,cfg,max_bytes=cap) as storage:
             directory=obj.get('directory') is True
             limit=core.webdav_download_limit(cfg) if service=='webdav' and action=='download' else float('inf')
             return download_payload(storage,p,directory,limit),p.rsplit('/',1)[-1]+('.zip' if directory else '')
-    with storage_locks.acquire(console,(service,cfg)), ManagedStorage(service,cfg,console.data,max_bytes=cap) as storage:
+    with storage_locks.acquire(console,(service,cfg)), manual_storage(console,service,cfg,max_bytes=cap) as storage:
         if saved(console,obj,service)!=cfg:raise core.SyncError('存储配置已变化')
         if action in ('mkdir','create','upload','copy','move','compress','extract'):ws.verify_namespace(storage,obj.get('target',obj.get('path','')))
         return operate(storage,obj)

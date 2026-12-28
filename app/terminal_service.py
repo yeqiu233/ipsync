@@ -357,7 +357,7 @@ class Terminals:
         action=obj['action']
         with self.console.lock:cfg=servers.saved(self.console.data,s['profile_id'])
         if terminal_jobs.connection_seal(cfg)!=s['connection_seal']:raise core.SyncError('主机配置已变化，请重新连接')
-        with storage_locks.acquire(self.console,('server',cfg)),sm.ManagedStorage('server',cfg,self.console.data,max_bytes=float('inf')) as storage:
+        with storage_locks.acquire(self.console,('server',cfg)),sm.manual_storage(self.console,'server',cfg) as storage:
             with self.console.lock:
                 if terminal_jobs.connection_seal(servers.saved(self.console.data,s['profile_id']))!=s['connection_seal']:raise core.SyncError('主机配置已变化，请重新连接')
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')

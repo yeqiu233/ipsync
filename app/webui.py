@@ -1524,7 +1524,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.35'
+        server_version = 'SyncConsole/1.14.36'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -2103,6 +2103,7 @@ def main():
         try: server.serve_forever(poll_interval=0.5)
         finally:
             console.stop.set(); console.wake.set(); server.server_close(); worker.join(); unified_worker.join()
+            server_storage.clear_manual_pool(console,close=True)
         return 0
 
 if __name__ == '__main__':

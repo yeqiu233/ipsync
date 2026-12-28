@@ -330,6 +330,54 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ws.core.SyncError,'已移除'):
             call('workspace_sentinel',enroll=True,confirm=True)
 
+    def test_sftp_deep_manual_paths_list_only_destination_parent(self):
+        import os
+        from unittest.mock import patch
+        import storage_manager as sm
+        import server_storage as ss
+        root=Path(self.tmp.name)/'remote';root.mkdir()
+        parent=root/'a/b/c/d';parent.mkdir(parents=True)
+        (root/'link').symlink_to(parent,target_is_directory=True)
+        (parent/'existing').write_bytes(b'x')
+        ep={'service':'server','profile_id':'test'}
+        cfg={'root':str(root),'protocol':'sftp','host':'example.test'}
+        self.console.file_workspace=self.manager;self.console.lock=threading.RLock()
+        listing=[];opens=[]
+        class FakeSFTP:
+            def close(self):pass
+            def normalize(self,p):return str(Path(p).resolve())
+            def lstat(self,p):return os.lstat(p)
+            def listdir_attr(self,p):
+                listing.append(p)
+                return [SimpleNamespace(filename=x.name,st_mode=v.st_mode,st_size=v.st_size,st_mtime=v.st_mtime)
+                        for x in Path(p).iterdir() for v in [x.lstat()]]
+            def mkdir(self,p):Path(p).mkdir()
+            def open(self,p,mode):
+                opens.append((p,mode))
+                return open(p,'xb' if mode=='wx' else mode)
+            def rename(self,p,q):
+                if Path(q).exists():raise FileExistsError(q)
+                Path(p).rename(q)
+        def connect(remote):remote.conn=FakeSFTP();return remote
+        def call(action,**kw):return sm.handle(self.console,{**ep,'action':action,**kw})
+        with patch.object(ss,'saved',return_value=cfg),patch.object(ss.Remote,'__enter__',connect):
+            call('mkdir',path='a/b/c/d/newdir',confirm=True)
+            self.assertEqual(listing,[str(parent)])
+            listing.clear()
+            call('create',path='a/b/c/d/new.txt',confirm=True)
+            self.assertEqual(listing,[str(parent)])
+            self.assertEqual(opens,[(str(parent/'new.txt'),'wx')])
+            listing.clear()
+            version=call('stat',path='a/b/c/d/new.txt',native_move=True)['version']
+            call('move',path='a/b/c/d/new.txt',target='a/b/c/d/renamed.txt',version=version,confirm=True)
+            self.assertEqual(listing,[str(parent)])
+            listing.clear()
+            items=[{'path':'a/b/c/d/renamed.txt','directory':False}]
+            plan=call('workspace_delete_plan',items=items)
+            call('workspace_recycle',items=items,token=plan['token'],confirm=True)
+            self.assertEqual(listing,[])
+            self.assertTrue((parent/'existing').is_file())
+
     def test_sftp_panel_operations_with_old_marker_and_unrelated_special_files(self):
         import os
         import stat

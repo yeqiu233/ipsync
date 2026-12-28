@@ -1,5 +1,6 @@
 """Saved remote server connections. Never expose secrets or execute remote commands."""
 import base64
+import contextlib
 import errno
 import ftplib
 import hashlib
@@ -246,6 +247,7 @@ def manage(console,obj):
                 c['fingerprint']=result['fingerprint'];items[ident]=c
                 core.atomic_write(Path(data)/'server-connections.json',json.dumps(items,ensure_ascii=False).encode());os.chmod(Path(data)/'server-connections.json',0o600)
         return result
+    if action in ('save','delete'):clear_manual_pool(console)
     if action=='save' and c['protocol']=='sftp':dependency(data,True)
     return {'ok':True,'id':ident}
 
@@ -280,7 +282,7 @@ class Remote:
                 self.conn.connect(c['host'],c['port']);self.conn.login(c['username'],c.get('password',''))
                 if c['protocol']=='ftps':self.conn.prot_p()
                 self.conn.cwd(c['root'])
-            self.list('') # require MLSD, no ambiguous legacy listing fallback
+                self.list('') # require MLSD, no ambiguous legacy listing fallback
             return self
         except Exception as exc:
             self.__exit__()
@@ -294,7 +296,7 @@ class Remote:
             ch=self.ssh.get_transport().open_session(timeout=c['timeout']);ch.settimeout(c['timeout'])
             watch=ssh_deadline.Watch(ch,c['timeout'])
             ch.invoke_subsystem('sftp');self.conn=paramiko.SFTPClient(ch)
-            if self.conn.normalize(c['root'])!=c['root'] or not stat.S_ISDIR(self.conn.lstat(c['root']).st_mode):raise core.SyncError('根目录不存在或包含符号链接')
+            self.validate_root()
             if watch.expired.is_set():raise core.SyncError('SFTP 初始化超时')
         except Exception as exc:
             if ch:
@@ -306,6 +308,15 @@ class Remote:
             raise core.SyncError('SFTP 子系统不可用：'+type(exc).__name__) from None
         finally:
             if watch:watch.finish()
+    def validate_root(self):
+        root=self.cfg['root']
+        if self.conn.normalize(root)!=root or not stat.S_ISDIR(self.conn.lstat(root).st_mode):
+            raise core.SyncError('根目录不存在或包含符号链接')
+    def reusable(self):
+        if not self.sftp or self.ssh is None or self.conn is None:return False
+        transport=self.ssh.get_transport()
+        channel=self.conn.get_channel()
+        return bool(transport and transport.is_active() and not channel.closed)
     def __exit__(self,*_):
         if self.conn:
             try:self.conn.close()
@@ -317,13 +328,13 @@ class Remote:
         p=browse.directory(p)
         if any(ord(ch)<32 or ord(ch)==127 for ch in p):raise core.SyncError('文件路径无效')
         return posixpath.join(self.cfg['root'],p) if p else self.cfg['root']
-    def _list(self,p):
+    def _list(self,p,raw=None):
         a=self.absolute(p);rows=[]
         if self.sftp:
-            for v in self.conn.listdir_attr(a):
+            for v in (self.conn.listdir_attr(a) if raw is None else raw):
                 if stat.S_ISDIR(v.st_mode) or stat.S_ISREG(v.st_mode):rows.append((v.filename,stat.S_ISDIR(v.st_mode),v.st_size,v.st_mtime))
         else:
-            for name,f in self.conn.mlsd(a):
+            for name,f in (self.conn.mlsd(a) if raw is None else raw):
                 kind=f.get('type','').lower()
                 if kind in ('file','dir') and 'symlink' not in str(f).lower():rows.append((name,kind=='dir',int(f['size']) if f.get('size','').isdigit() else None,f.get('modify')))
         out=[]
@@ -333,8 +344,31 @@ class Remote:
             out.append(browse.entry(q,directory)|{'size':None if directory else size,'modified':modified})
         if len(out)>10000:raise core.SyncError('目录条目超过10000项，请缩小范围')
         return out
+    def sftp_attributes(self,p,missing=False,directory=False):
+        p=browse.directory(p)
+        parts=p.split('/') if p else []
+        if not parts:return self.conn.lstat(self.absolute(''))
+        for i in range(1,len(parts)+1):
+            q='/'.join(parts[:i])
+            try:v=self.conn.lstat(self.absolute(q))
+            except OSError as exc:
+                if exc.errno==errno.ENOENT:
+                    if missing and i==len(parts):return None
+                    raise core.SyncError('路径不存在或不是普通文件/目录') from None
+                raise
+            want_dir=i<len(parts) or directory
+            if not (stat.S_ISDIR(v.st_mode) if want_dir else stat.S_ISREG(v.st_mode)):
+                raise core.SyncError('路径类型不正确或包含链接、特殊文件')
+        # A single canonical-path check after checking every ancestor with
+        # LSTAT retains the no-symlink/root containment rule.
+        if self.conn.normalize(self.absolute(p))!=self.absolute(p):raise core.SyncError('禁止通过符号链接访问')
+        return v
+
     def verify(self,p,missing=False,directory=False):
-        p=browse.directory(p);parent='';parts=p.split('/') if p else []
+        p=browse.directory(p)
+        if self.sftp:
+            return not p or self.sftp_attributes(p,missing=missing,directory=directory) is not None
+        parent='';parts=p.split('/') if p else []
         for i,name in enumerate(parts):
             q=(parent+'/' if parent else '')+name
             e=next((x for x in self._list(parent) if x['path']==q),None)
@@ -343,7 +377,6 @@ class Remote:
                 raise core.SyncError('路径不存在或不是普通文件/目录')
             want_dir=i<len(parts)-1 or directory
             if e['directory']!=want_dir:raise core.SyncError('路径类型不正确')
-            if self.sftp and self.conn.normalize(self.absolute(q))!=self.absolute(q):raise core.SyncError('禁止通过符号链接访问')
             parent=q
         return True
     def list(self,p):
@@ -369,23 +402,25 @@ class Remote:
 
     def strict_list(self,p):
         # Never silently omit links, special files or invalid names in a cross-storage move.
-        rows=self.list(p)
+        self.verify(p,directory=True)
+        absolute=self.absolute(p)
         if self.sftp:
-            names=[v.filename for v in self.conn.listdir_attr(self.absolute(p))]
+            raw=self.conn.listdir_attr(absolute)
+            names=[v.filename for v in raw]
         else:
-            names=[n for n,f in self.conn.mlsd(self.absolute(p)) if f.get('type','').lower() not in ('cdir','pdir')]
+            raw=list(self.conn.mlsd(absolute))
+            names=[n for n,f in raw if f.get('type','').lower() not in ('cdir','pdir')]
+        rows=self._list(p,raw)
         if len(names)!=len(rows) or set(names)!={e['name'] for e in rows}:
             raise core.SyncError('目录包含链接、特殊文件或无法完整读取的项目，已停止操作，未忽略任何项目')
         return rows
 
     def entry_token(self,p,directory=False):
-        self.verify(p,directory=directory)
-        a=self.absolute(p)
         if self.sftp:
-            v=self.conn.lstat(a)
-            if not (stat.S_ISDIR(v.st_mode) if directory else stat.S_ISREG(v.st_mode)):raise core.SyncError('源路径类型已变化')
+            v=self.sftp_attributes(p,directory=directory)
             fields=[v.st_mode,v.st_uid,v.st_gid,v.st_size,v.st_mtime]
         else:
+            self.verify(p,directory=directory)
             name=p.rsplit('/',1)[-1]
             facts=next((f for n,f in self.conn.mlsd(self.absolute(p.rpartition('/')[0])) if n==name),None)
             if not facts or facts.get('type','').lower()!=('dir' if directory else 'file'):raise core.SyncError('源路径不存在或类型已变化')
@@ -462,8 +497,17 @@ class Remote:
         return bytes(raw),core.digest(raw)
     def mkdir(self,p):
         self.verify(p.rpartition('/')[0],directory=True)
-        if any(x['path']==p for x in self.list(p.rpartition('/')[0])):raise core.SyncError('目标已存在')
+        if self.occupied(p):raise core.SyncError('目标已存在')
         (self.conn.mkdir if self.sftp else self.conn.mkd)(self.absolute(p))
+    def create_empty(self,p):
+        # A new empty file needs no temporary upload or repeated content reads.
+        # Exclusive SFTP open cannot overwrite an existing file/link.
+        self.verify(p.rpartition('/')[0],directory=True)
+        if self.occupied(p):raise core.SyncError('目标已存在，不允许覆盖')
+        a=self.absolute(p)
+        with self.conn.open(a,'wx'):pass
+        v=self.conn.lstat(a)
+        if not stat.S_ISREG(v.st_mode) or v.st_size!=0:raise core.SyncError('新建结果校验失败，请刷新核对')
     def apply(self,p,raw,version,limit,delete=False,create=False):
         old,ver=self.read(p,limit,missing=create)
         if create and old is not None or not create and ver!=version:raise core.SyncError('文件已变化或目标已存在')
@@ -484,6 +528,96 @@ class Remote:
         finally:
             try:(self.conn.remove if self.sftp else self.conn.delete)(t)
             except Exception:pass
+
+
+class ManualRemotePool:
+    """Small, exclusive, short-lived SFTP leases for interactive file requests.
+
+    No automatic retry after a request starts: a failed write may have succeeded.
+    Credentials, host key, root and all saved connection settings are part of
+    the key. Other jobs keep their original independent connections.
+    """
+    def __init__(self,idle_seconds=30,max_idle=4):
+        self.lock=threading.Lock();self.idle={};self.generation=0
+        self.idle_seconds=idle_seconds;self.max_idle=max_idle;self.closed=False
+
+    @staticmethod
+    def close_remote(remote):
+        with contextlib.suppress(Exception):remote.__exit__()
+
+    @staticmethod
+    def usable(remote):
+        try:return remote.reusable()
+        except Exception:return False
+
+    def expire(self,key,token):
+        with self.lock:
+            entry=self.idle.get(key)
+            if entry is None or entry[0] is not token:return
+            self.idle.pop(key)
+        self.close_remote(entry[1])
+
+    def release(self,key,remote,generation):
+        evicted=[]
+        with self.lock:
+            if self.closed or generation!=self.generation:
+                evicted.append(remote)
+            else:
+                old=self.idle.pop(key,None)
+                if old:old[2].cancel();evicted.append(old[1])
+                token=object()
+                timer=threading.Timer(self.idle_seconds,self.expire,args=(key,token));timer.daemon=True
+                self.idle[key]=(token,remote,timer,time.monotonic()+self.idle_seconds)
+                while len(self.idle)>self.max_idle:
+                    oldest=next(iter(self.idle));entry=self.idle.pop(oldest);entry[2].cancel();evicted.append(entry[1])
+                timer.start()
+        for old in evicted:self.close_remote(old)
+
+    @contextlib.contextmanager
+    def borrow(self,cfg,data):
+        key=hashlib.sha256(json.dumps(cfg,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        with self.lock:
+            generation=self.generation
+            entry=self.idle.pop(key,None)
+            if self.closed:raise core.SyncError('文件连接池已关闭')
+        remote=None
+        if entry:
+            entry[2].cancel()
+            candidate=entry[1]
+            if entry[3]>time.monotonic() and self.usable(candidate):
+                try:
+                    candidate.validate_root()
+                    remote=candidate
+                except core.SyncError:
+                    self.close_remote(candidate);raise
+                except Exception:self.close_remote(candidate)
+            else:self.close_remote(candidate)
+        if remote is None:remote=Remote(cfg,data).__enter__()
+        success=False
+        try:
+            yield remote
+            success=True
+        finally:
+            if success and self.usable(remote):self.release(key,remote,generation)
+            else:self.close_remote(remote)
+
+    def clear(self,close=False):
+        with self.lock:
+            self.generation+=1
+            if close:self.closed=True
+            entries=list(self.idle.values());self.idle.clear()
+        for entry in entries:
+            entry[2].cancel();self.close_remote(entry[1])
+
+_manual_pool_init=threading.Lock()
+def manual_pool(console):
+    with _manual_pool_init:
+        if not getattr(console,'manual_sftp_pool',None):console.manual_sftp_pool=ManualRemotePool()
+        return console.manual_sftp_pool
+
+def clear_manual_pool(console,close=False):
+    pool=getattr(console,'manual_sftp_pool',None)
+    if pool:pool.clear(close=close)
 
 
 def parse_reference(value):
