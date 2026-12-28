@@ -3123,7 +3123,7 @@ function fmMediaPreview(item,scope){
  const panel=el('div',undefined,'fmMediaStage video'),status=el('p','正在读取媒体信息…','fmMediaStatus muted');panel.append(player);
  const name=el('strong',item.name,'fmImageName');name.title=item.path;body.append(name,panel,status);
  const params=new URLSearchParams();for(const k of ['service','profile_id','owner','repo','branch'])if(scope[k]!=null)params.set(k,scope[k]);params.set('path',item.path);
- const url='/api/storage/media?'+params.toString();let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directTimer=0,seekTimer=0,restoreTarget=null,route='',routeKey='',routeAbort=null;
+ const url='/api/storage/media?'+params.toString();let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directTimer=0,seekTimer=0,restoreTarget=null,route='',routeKey='',routeAbort=null,liveCompat=false;
  const routeSelect=fmPlaybackSelect(scope.service,()=>{
   gestures.cancelBoost();const time=player.currentTime,resume=!player.paused,rate=player.playbackRate;
   release();mode='native';busy=false;attempted=false;compatible.textContent='兼容播放';loadNative({time,resume,rate});
@@ -3156,7 +3156,7 @@ function fmMediaPreview(item,scope){
  const compatible=button('兼容播放',()=>mode==='native'?prepare():original(),'secondary');
  function original(){release();busy=false;mode='native';attempted=true;compatible.disabled=false;compatible.textContent='兼容播放';loadNative();}
  async function prepare(){
-  if(closed||busy||mode!=='native')return;attempted=true;if(Number(item.size)>2*1024**3){setStatus('原文件超过 2 GiB，不能使用当前服务端兼容转码；请用外部播放器播放原画。',true);return;}busy=true;mode='preparing';routeKey='';routeAbort?.abort();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;const seq=++generation;compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();setStatus('正在准备兼容播放，首次可能自动安装解码组件…');
+  if(closed||busy||mode!=='native')return;attempted=true;if(scope.service!=='netdisk'&&Number(item.size)>2*1024**3){setStatus('当前存储的文件超过 2 GiB，建议用外部播放器播放原画。',true);return;}busy=true;mode='preparing';routeKey='';routeAbort?.abort();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;const seq=++generation;compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();setStatus('正在准备兼容播放，首次可能自动安装解码组件…');
   try{
    const r=await request('prepare',Object.fromEntries(params));
    if(closed||seq!==generation){if(r.id)request('cancel',{id:r.id}).catch(()=>{});return;}
@@ -3164,7 +3164,7 @@ function fmMediaPreview(item,scope){
    async function poll(result){
     if(closed||seq!==generation)return;
     setStatus(result.message||'正在准备兼容视频…',result.state==='error');
-    if(result.state==='ready'){busy=false;mode='compatible';player.src=result.path;player.load();return;}
+    if(result.state==='ready'){busy=false;mode='compatible';liveCompat=!!result.streaming;player.src=result.path;player.load();return;}
     if(result.state==='error'){busy=false;return;}
     timer=setTimeout(async()=>{try{await poll(await request('status',{id}));}catch(e){if(!closed&&seq===generation){busy=false;setStatus(e.message||'兼容播放状态读取失败',true);}}},1500);
    }
@@ -3175,9 +3175,9 @@ function fmMediaPreview(item,scope){
  footer.append(routeSelect,button('最小化',()=>fmMinimizeMedia(d,player,item.name,'video'),'secondary'),compatible,button('外部播放器',()=>fmExternalMedia(params,item.name),'secondary'),download,button('关闭',()=>d.close(),'primary'));
  const chrome=d.querySelector('.dialogWindowBar');if(chrome){const min=button('−',()=>fmMinimizeMedia(d,player,item.name,'video'),'dialogWindowMax');min.title='最小化并继续播放';min.setAttribute('aria-label',min.title);dialogWindowIcon(min,'minimize');chrome.insertBefore(min,chrome.querySelector('.dialogWindowMax'));}
  player.addEventListener('waiting',()=>{if(mode!=='preparing')setStatus('正在缓冲媒体…');});
- player.addEventListener('playing',()=>setStatus((mode==='compatible'?'兼容播放 · 服务端转码':'原画播放 · '+route)+' · '+fmFormatMediaDuration(player.duration)));
+ player.addEventListener('playing',()=>setStatus((mode==='compatible'?(liveCompat?'流式兼容 · 暂不支持拖动':'兼容播放 · 服务端转码'):'原画播放 · '+route)+' · '+fmFormatMediaDuration(player.duration)));
  player.addEventListener('loadedmetadata',()=>{
-  clearTimeout(directTimer);setStatus((mode==='compatible'?'兼容播放 · 服务端转码':'可播放 · '+route)+' · '+fmFormatMediaDuration(player.duration));
+  clearTimeout(directTimer);setStatus((mode==='compatible'?(liveCompat?'流式兼容 · 暂不支持拖动':'兼容播放 · 服务端转码'):'可播放 · '+route)+' · '+fmFormatMediaDuration(player.duration));
   const pending=restoreTarget;restoreTarget=null;
   if(pending&&pending.seq===generation&&mode==='native'){
    try{if(Number.isFinite(player.duration))player.currentTime=Math.max(0,Math.min(pending.time,player.duration));player.playbackRate=pending.rate;}catch(_){}

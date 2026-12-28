@@ -1527,7 +1527,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.48'
+        server_version = 'SyncConsole/1.14.49'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1711,11 +1711,12 @@ def make_handler(console, username, password):
             ident=path.rsplit('/',1)[-1];started=False
             try:
                 if not re.fullmatch(r'[A-Za-z0-9_-]{43}',ident) or urlsplit(self.path).query:raise core.SyncError('播放地址无效')
-                with compatible_media.open(ident,self.session_id() or 'basic-auth',self.headers.get('Range')) as (status,length,content_range,chunks,seekable):
+                with compatible_media.open(ident,self.session_id() or 'basic-auth',self.headers.get('Range'),head=head) as (status,length,content_range,chunks,seekable):
                     self.send_response(status)
                     self.send_header('Content-Type','video/webm')
-                    self.send_header('Content-Length',str(length))
-                    self.send_header('Accept-Ranges','bytes')
+                    if length is not None:self.send_header('Content-Length',str(length))
+                    else:self.send_header('Connection','close');self.close_connection=True
+                    if seekable:self.send_header('Accept-Ranges','bytes')
                     if content_range:self.send_header('Content-Range',content_range)
                     self.send_header('Cache-Control','no-store')
                     self.send_header('X-Content-Type-Options','nosniff')

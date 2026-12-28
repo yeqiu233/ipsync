@@ -36,6 +36,8 @@ on:
       - 'app/webui.py'
       - 'app/media_preview.py'
       - 'app/media_compat.py'
+      - 'app/media_live.py'
+      - 'tests/test_media_live.py'
       - 'tests/test_media_preview.py'
       - 'app/ui_layout_store.py'
       - 'app/update_manager.py'
@@ -79,6 +81,8 @@ on:
       - 'app/webui.py'
       - 'app/media_preview.py'
       - 'app/media_compat.py'
+      - 'app/media_live.py'
+      - 'tests/test_media_live.py'
       - 'tests/test_media_preview.py'
       - 'app/ui_layout_store.py'
       - 'app/update_manager.py'
@@ -119,6 +123,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_windows_update_check.py' -v
       - run: python -m pip install imageio-ffmpeg==0.6.0
       - run: python -m unittest discover -s tests -p 'test_media_preview.py' -v
+      - run: python -m unittest discover -s tests -p 'test_media_live.py' -v
       - run: python -m py_compile app/webui.py app/update_manager.py app/ui_layout_store.py
       - run: node --check app/static/help-content.js
       - run: node --check app/static/help-ui.js

@@ -3,6 +3,8 @@ from pathlib import Path
 from contextlib import contextmanager
 from types import SimpleNamespace
 import subprocess
+import struct
+import media_compat
 import imageio_ffmpeg
 import media_preview
 import tempfile
@@ -189,6 +191,46 @@ def main():
                 files.remove(movie)
                 win.locator('[data-fm-id=fmReload]').click()
                 win.get_by_text('测试视频.webm',exact=True).wait_for(state='hidden')
+                # >2GiB synthetic native video: select live compatibility in the
+                # real player and decode frames without staging the source.
+                big=data/'large-clip.mp4';binary=imageio_ffmpeg.get_ffmpeg_exe()
+                subprocess.run([binary,'-hide_banner','-loglevel','error','-f','lavfi','-i',
+                                'testsrc2=size=160x120:rate=10','-t','3','-c:v','mpeg4','-movflags','+faststart',str(big)],check=True,timeout=30)
+                total=2*1024**3+1024**2;start=big.stat().st_size
+                with big.open('ab') as f:
+                    f.write(struct.pack('>I4s',total-start,b'free'));f.truncate(total)
+                bigrow={'name':'大文件.mp4','path':'大文件.mp4','id':'902','directory':False,'size':total,'modified':None}
+                files.append(bigrow)
+                @contextmanager
+                def large_range(client,row,range_header=None,**kw):
+                    assert row['id']=='902'
+                    a,b=media_preview.bounds(media_preview.parse_range(range_header),total) if range_header else (0,total-1)
+                    headers={'Content-Length':str(b-a+1),'Content-Type':'video/mp4','Accept-Ranges':'bytes'}
+                    if range_header:headers['Content-Range']=f'bytes {a}-{b}/{total}'
+                    def chunks(n):
+                        with big.open('rb') as f:
+                            f.seek(a);remaining=b-a+1
+                            while remaining:
+                                chunk=f.read(min(remaining,n));remaining-=len(chunk)
+                                assert chunk
+                                yield chunk
+                    yield SimpleNamespace(status_code=206 if range_header else 200,headers=headers,iter_content=chunks),'https://drive.quark.cn/object'
+                page.evaluate("localStorage.setItem('ipsync.mediaPlaybackMode','relay')")
+                with patch.object(netdisk.Client,'open_download_response',large_range),patch.object(media_compat,'executable',return_value=binary):
+                    win.locator('[data-fm-id=fmReload]').click()
+                    win.get_by_text('大文件.mp4',exact=True).click()
+                    viewer=page.locator('dialog[open].fmMediaDialog')
+                    viewer.get_by_role('button',name='兼容播放',exact=True).click()
+                    page.wait_for_function("()=>document.querySelector('dialog[open].fmMediaDialog video')?.getAttribute('src')?.startsWith('/api/storage/compatible/')",timeout=20000)
+                    player=viewer.locator('video')
+                    player.evaluate('v=>{v.muted=true;v.play().catch(()=>{})}')
+                    page.wait_for_function("()=>{const v=document.querySelector('dialog[open].fmMediaDialog video');return v&&v.readyState>=2&&v.videoWidth>0&&v.currentTime>.1}",timeout=25000)
+                    viewer.locator('.fmMediaStatus').filter(has_text='流式兼容').wait_for()
+                    viewer.evaluate('d=>d.close()')
+                page.evaluate("localStorage.removeItem('ipsync.mediaPlaybackMode')")
+                files.remove(bigrow)
+                win.locator('[data-fm-id=fmReload]').click()
+                win.get_by_text('大文件.mp4',exact=True).wait_for(state='hidden')
                 win.get_by_text('原文件.txt',exact=True).click(button='right')
                 menu=page.locator('.fmContextMenu')
                 menu.wait_for()
