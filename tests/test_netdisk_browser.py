@@ -67,7 +67,8 @@ def main():
                 assert ctx.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
                 page=ctx.new_page();errors=[];layout_errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)));page.on('console',lambda msg:layout_errors.append(msg.text) if '界面布局失败' in msg.text or '当前页面没有有效布局规则' in msg.text else None)
                 page.goto(url+'/',wait_until='domcontentloaded')
-                page.locator('#settingsNav').click()
+                if not page.locator('[data-setting="netdisk"]').is_visible():
+                    page.locator('#settingsNav').click()
                 page.locator('[data-setting="netdisk"]').click()
                 page.locator('#netdiskTool').wait_for(state='visible')
                 page.wait_for_function("() => (document.body.dataset.spacingActive==='settingNetdisk')")
@@ -146,7 +147,8 @@ def main():
                 win.get_by_text('新名字',exact=True).wait_for(state='hidden')
                 assert not any(x['id']=='101' for x in files)
                 # Return to the real settings page without triggering the former layout error.
-                page.locator('#settingsNav').click()
+                if not page.locator('[data-setting="netdisk"]').is_visible():
+                    page.locator('#settingsNav').click()
                 page.locator('[data-setting="netdisk"]').click()
                 page.locator('#netdiskTool').wait_for(state='visible')
                 page.wait_for_function("() => (document.body.dataset.spacingActive==='settingNetdisk')")
