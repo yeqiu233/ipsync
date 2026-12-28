@@ -131,7 +131,7 @@ function netdiskQR(content){
  path.setAttribute('d',coords);path.setAttribute('fill','#000');svg.append(path);return svg;
 }
 function netdiskEdit(existing=null){
- const {d,body,footer}=editorModal(existing?'编辑网盘连接':'添加网盘连接','按网盘选择授权方式，登录态仅保存在当前 IP Sync。',false,'netdiskDialog netdiskDialogV2');
+ const {d,body,footer}=editorModal(existing?'网盘连接设置':'新增网盘连接','按网盘选择授权方式，登录态仅保存在当前 IP Sync。',false,'netdiskDialog netdiskDialogV2');
  const shell=el('div',undefined,'netdiskEditShell'),hero=el('header',undefined,'netdiskEditHero'),heroMark=el('div',undefined,'netdiskHeroMark'),heroInfo=el('div',undefined,'netdiskHeroInfo'),heroName=el('strong'),heroDesc=el('small',undefined,'muted'),heroState=el('span',undefined,'netdiskCardStatus');heroInfo.append(heroName,heroDesc);hero.append(heroMark,heroInfo,heroState);
  const choices=el('div',undefined,'netdiskProviderChoices'),fields=el('div',undefined,'netdiskForm');
  function field(label,type,value='',placeholder=''){
