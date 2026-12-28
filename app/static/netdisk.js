@@ -16,8 +16,20 @@ async function loadNetdisks(){
   row.append(info,actions);box.append(row);
  }
 }
+function netdiskQR(content){
+ // The locally bundled QR encoder receives only the provider's login URI.
+ // Render SVG nodes directly rather than injecting provider-controlled markup.
+ if(typeof content!=='string'||content.length>4096)throw Error('二维码内容无效');
+ const qr=qrcode(0,'M');qr.addData(content);qr.make();
+ const count=qr.getModuleCount(),ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 '+(count+8)+' '+(count+8));svg.setAttribute('role','img');svg.setAttribute('aria-label','网盘登录二维码');
+ const bg=document.createElementNS(ns,'rect');bg.setAttribute('width',count+8);bg.setAttribute('height',count+8);bg.setAttribute('fill','#fff');svg.append(bg);
+ const path=document.createElementNS(ns,'path');let coords='';
+ for(let r=0;r<count;r++)for(let c=0;c<count;c++)if(qr.isDark(r,c))coords+='M'+(c+4)+' '+(r+4)+'h1v1h-1z';
+ path.setAttribute('d',coords);path.setAttribute('fill','#000');svg.append(path);return svg;
+}
 function netdiskEdit(existing=null){
- const {d,body,footer}=editorModal(existing?'编辑网盘连接':'添加网盘连接','凭据保存在当前 IP Sync 服务端，请勿在聊天中发送。',false,'netdiskDialog');
+ const {d,body,footer}=editorModal(existing?'编辑网盘连接':'添加网盘连接','直接通过手机网盘 App 扫码确认，登录态仅保存在当前 IP Sync。',false,'netdiskDialog');
  const fields=el('div',undefined,'netdiskForm');
  function field(label,type,value='',placeholder=''){
   const wrap=el('label',undefined,'field'),input=type==='select'?el('select'):el('input');if(type!=='select'){input.type=type;input.value=value;input.placeholder=placeholder;input.autocomplete='off';}wrap.append(el('span',label),input);fields.append(wrap);return {wrap,input};
@@ -25,25 +37,67 @@ function netdiskEdit(existing=null){
  const provider=field('网盘类型','select'),label=field('连接名称','text',existing?.label||''),root=field('根目录 / 文件夹 ID','text',existing?.root||'/');
  for(const [v,t] of Object.entries(netdiskNames)){const o=el('option',t);o.value=v;provider.input.append(o);}
  provider.input.value=existing?.provider||'baidu';provider.input.disabled=!!existing;
- const credential=field('网页 Cookie','password','',existing?.has_credential?'已保存，留空不变':'登录后由授权助手自动填入');
- credential.input.autocomplete='new-password';
- const userAgent=el('input');userAgent.type='hidden';userAgent.dataset.netdiskUserAgent='1';
- d.dataset.ipsyncAuthHelper='1';d.dataset.netdiskNonce=String(Date.now())+'-'+Math.random().toString(36).slice(2);
- const tip=el('p','','muted'),status=el('p',existing?.needs_reauth?'旧版百度开放平台 Token 不再使用，请重新网页登录授权。':'','muted');
- const link=el('a','打开网盘官网登录');link.target='_blank';link.rel='noopener noreferrer';
- const helper=el('a','下载 Chrome / Edge 授权助手');helper.href='/api/netdisk/auth-helper.zip';helper.download='IPSync-Netdisk-Auth.zip';
- const authActions=el('div',undefined,'netdiskAuthActions');authActions.append(link,helper);
- function update(reset=false){
-  const v=provider.input.value;if(reset){d.dataset.netdiskNonce=String(Date.now())+'-'+Math.random().toString(36).slice(2);root.input.value=netdiskRoots[v];credential.input.value='';userAgent.value='';status.textContent='';}
-  credential.input.dataset.netdiskCookie=v;
-  tip.textContent='先在网盘官网用账号密码、扫码或验证码登录。首次解压并加载授权助手，返回此弹窗后点击浏览器扩展，确认当前 IP Sync 地址，再读取并填入登录态。也可以手动粘贴该网盘网页 Cookie。网页接口可能随服务商调整，授权失效时重新登录导入即可。';
-  link.href=v==='baidu'?'https://pan.baidu.com/':v==='tianyi'?'https://cloud.189.cn/':'https://pan.quark.cn/';
+ const auth=el('section',undefined,'netdiskQrPanel'),qrBox=el('div',undefined,'netdiskQrImage'),status=el('p',existing?.has_credential?'已授权，可更新登录态。':'请点击扫码登录。','muted');
+ status.setAttribute('role','status');
+ const tip=el('p','使用对应网盘手机 App 扫码并确认登录。不会保存网盘账号密码。','muted');
+ let authId='',ready=false,generation=0,timer=null,busy=false,saving=false;
+ const start=button('扫码登录',()=>begin(),'primary'),cancel=button('取消扫码',()=>reset());
+ const actions=el('div',undefined,'netdiskAuthActions');actions.append(start,cancel);
+ const fallback=el('details',undefined,'netdiskManualAuth'),summary=el('summary','备用：手动填写网页 Cookie');
+ const cookie=el('input');cookie.type='password';cookie.autocomplete='new-password';cookie.placeholder=existing?.has_credential?'留空保留现有登录态':'手动填写时才需要 Cookie';
+ const cookieLabel=el('label',undefined,'field');cookieLabel.append(el('span','网页 Cookie'),cookie);fallback.append(summary,cookieLabel);
+ auth.append(actions,qrBox,status,tip);body.append(fields,auth,fallback);
+ const ok=button('保存连接',async()=>{
+  if(saving||ok.disabled)return;saving=true;update();
+  try{
+   const config={provider:provider.input.value,label:label.input.value||netdiskNames[provider.input.value],root:root.input.value,credential:cookie.value};
+   await netdiskCall('save',{id:existing?.id,auth_id:ready?authId:undefined,config});
+   authId='';ready=false;d.close();await loadNetdisks();notice('网盘连接已保存');
+  }finally{saving=false;update();}
+ },'primary');
+ function update(){
+  start.disabled=busy||saving;start.textContent=authId||ready?'重新扫码':'扫码登录';
+  cancel.disabled=(!authId&&!busy)||saving;
+  provider.input.disabled=!!existing||saving;
+  cookie.disabled=busy||ready||saving;
+  ok.disabled=saving||busy||(!ready&&(!!authId||(!cookie.value&&!existing?.has_credential)));
  }
- provider.input.onchange=()=>update(true);update();
- credential.input.addEventListener('input',()=>{status.textContent=credential.input.value?(userAgent.value?'已由授权助手填入网页登录态，保存后测试连接。':'已填写网页 Cookie，保存后测试连接。'):'';});
- body.append(fields,userAgent,authActions,tip,status);
- const ok=button('保存连接',async()=>{if(ok.disabled)return;ok.disabled=true;try{await netdiskCall('save',{id:existing?.id,config:{provider:provider.input.value,label:label.input.value||netdiskNames[provider.input.value],root:root.input.value,credential:credential.input.value,user_agent:userAgent.value}});d.close();await loadNetdisks();notice('网盘连接已保存，请测试连接');}finally{ok.disabled=false;}},'primary');
- footer.append(button('取消',()=>d.close()),ok);
+ async function discard(id){if(id)try{await netdiskCall('auth_cancel',{auth_id:id});}catch(_){}}
+ async function reset(message='已取消扫码。'){
+  generation++;clearTimeout(timer);timer=null;const id=authId;authId='';ready=false;busy=false;qrBox.replaceChildren();
+  status.textContent=message;update();await discard(id);
+ }
+ async function poll(g){
+  if(!d.open||g!==generation||!authId)return;
+  try{
+   const r=await netdiskCall('auth_poll',{auth_id:authId});
+   if(!d.open||g!==generation)return;
+   if(r.status==='ready'){
+    ready=true;busy=false;qrBox.replaceChildren();status.textContent='扫码已确认，网盘连接验证成功。请保存连接。';update();return;
+   }
+   status.textContent=(r.status==='scanned'?'已扫码，请在手机上确认登录。':'等待手机扫码…')+' 剩余 '+r.expires_in+' 秒';
+   timer=setTimeout(()=>poll(g),1800);
+  }catch(e){if(d.open&&g===generation)await reset(e.message);}
+ }
+ async function begin(){
+  if(saving)return;
+  await reset('正在获取二维码…');if(!d.open)return;
+  const g=++generation;busy=true;cookie.value='';update();
+  try{
+   const r=await netdiskCall('auth_start',{provider:provider.input.value,id:existing?.id});
+   if(!d.open||g!==generation){await discard(r.auth_id);return;}
+   authId=r.auth_id;
+   if(r.image_url&&r.image_url==='/api/netdisk/login-qr/'+authId){
+    const img=el('img');img.src=r.image_url;img.alt='网盘登录二维码';img.onerror=()=>{if(g===generation)reset('二维码加载失败，请重新扫码。');};qrBox.append(img);
+   }else if(r.qr_content)qrBox.append(netdiskQR(r.qr_content));
+   else throw Error('网盘未返回二维码');
+   status.textContent='请用 '+netdiskNames[provider.input.value]+' App 扫码，并在手机上确认。';
+   busy=false;update();timer=setTimeout(()=>poll(g),1500);
+  }catch(e){if(d.open&&g===generation)await reset(e.message);}
+ }
+ provider.input.onchange=()=>{root.input.value=netdiskRoots[provider.input.value];cookie.value='';reset('请点击扫码登录。');};
+ cookie.addEventListener('input',()=>{if(cookie.value&&(authId||busy))reset('已切换至手动 Cookie 登录。');update();});
+ d.addEventListener('close',()=>reset());footer.append(button('取消',()=>d.close()),ok);update();
 }
 async function openNetdiskFiles(preferred=null){
  const r=await netdiskCall('connections'),connections=r.entries||[];

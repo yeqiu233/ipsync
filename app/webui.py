@@ -28,6 +28,7 @@ import unified_sync
 import task_plan
 import server_storage
 import netdisk
+import netdisk_auth
 import terminal_service
 import terminal_wire
 import media_preview
@@ -1515,6 +1516,7 @@ def make_handler(console, username, password):
     def terminal_principal():
         return session_key('ipsync-terminal-persistent-owner')
     terminals = terminal_service.Terminals(console,terminal_principal)
+    netdisk_logins = netdisk_auth.Logins(console)
     compatible_media = media_compat.Previews(console)
     media_links = {}
     media_lock = threading.Lock()
@@ -1525,7 +1527,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.39'
+        server_version = 'SyncConsole/1.14.40'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1663,6 +1665,7 @@ def make_handler(console, username, password):
                 try:persist_sessions()
                 except OSError:pass
             for sid in old_sessions:
+                netdisk_logins.revoke(sid)
                 try:terminals.revoke(sid)
                 except Exception:pass
             with media_lock:
@@ -1826,10 +1829,16 @@ def make_handler(console, username, password):
                 except Exception as exc: self.send(400,{'error':core.safe_error(exc)})
                 return
             if not self.authorized(): return
-            if path=='/api/netdisk/auth-helper.zip':
-                if self.headers.get('Sec-Fetch-Site')=='cross-site':
-                    self.send(403,{'error':'请求来源校验失败'});return
-                self.send(200,netdisk.helper_archive(),'application/zip',attachment='IPSync-Netdisk-Auth.zip');return
+            if path.startswith('/api/netdisk/login-qr/'):
+                sid=self.session_id()
+                with session_lock:valid=bool(sid) and sessions.get(sid,0)>time.time()
+                if not valid or self.headers.get('Sec-Fetch-Site')=='cross-site':
+                    self.send(403,{'error':'登录已失效或请求来源无效'});return
+                try:
+                    kind,image=netdisk_logins.image(sid,path.rsplit('/',1)[-1])
+                    self.send(200,image,kind)
+                except Exception:self.send(404,{'error':'二维码已过期，请重新获取'})
+                return
             if path.startswith('/api/storage/download/'):
                 # Browser-native download: same-session capability, reusable only
                 # for local files with a pinned file identity.
@@ -1907,7 +1916,7 @@ def make_handler(console, username, password):
                     if not file.is_relative_to(root) or not file.is_file() or file.suffix not in ('.js','.mjs','.bcmap','.pfb','.ttf','.otf','.css') or file.stat().st_size>32*1024*1024: self.send(404,{'error':'资源未安装'});return
                     kind='application/javascript' if file.suffix in ('.mjs','.js') else mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
                     self.send(200,file.read_bytes(),kind);return
-                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/layout-preferences.js':('layout-preferences.js','application/javascript'), '/layout-preview.js':('layout-preview.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/instances.js':('instances.js','application/javascript'), '/unified-sync.js':('unified-sync.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/netdisk.js':('netdisk.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/compact-startup.css':('compact-startup.css','text/css'), '/help-content.js':('help-content.js','application/javascript'), '/help-ui.js':('help-ui.js','application/javascript'), '/help-ui.css':('help-ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
+                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/layout-preferences.js':('layout-preferences.js','application/javascript'), '/layout-preview.js':('layout-preview.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/instances.js':('instances.js','application/javascript'), '/unified-sync.js':('unified-sync.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/netdisk.js':('netdisk.js','application/javascript'), '/netdisk-qrcode.js':('netdisk-qrcode.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/compact-startup.css':('compact-startup.css','text/css'), '/help-content.js':('help-content.js','application/javascript'), '/help-ui.js':('help-ui.js','application/javascript'), '/help-ui.css':('help-ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
                 if path in static:
                     filename, kind = static[path]
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
@@ -1979,6 +1988,7 @@ def make_handler(console, username, password):
                     with session_lock:
                         sessions.pop(sid,None);persist_sessions()
                     terminals.revoke(sid)
+                    netdisk_logins.revoke(sid)
                     with download_lock:
                         for key,value in list(download_tickets.items()):
                             if value[0]==sid:download_tickets.pop(key,None)
@@ -2032,7 +2042,12 @@ def make_handler(console, username, password):
                 elif path == '/api/server-connections': self.send(200,server_storage.manage(console,obj))
                 elif path == '/api/netdisk':
                     if obj.get('action')=='download':raise core.SyncError('请通过文件下载授权入口操作')
-                    self.send(200,netdisk.manage(console,obj))
+                    if str(obj.get('action','')).startswith('auth_') or obj.get('action')=='save' and obj.get('auth_id'):
+                        sid=self.session_id()
+                        with session_lock:valid=bool(sid) and sessions.get(sid,0)>time.time()
+                        if not valid:raise core.SyncError('请使用 IP Sync 网页登录')
+                        self.send(200,netdisk_logins.handle(sid,obj))
+                    else:self.send(200,netdisk.manage(console,obj))
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj,console.data))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))

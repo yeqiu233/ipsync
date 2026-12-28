@@ -13,7 +13,8 @@ on:
       - 'tests/test_storage_locks.py'
       - 'app/server_storage.py'
       - 'app/netdisk.py'
-      - 'app/static/netdisk-auth-helper/**'
+      - 'app/netdisk_auth.py'
+      - 'tests/test_netdisk_auth.py'
       - 'tests/test_netdisk.py'
       - 'app/file_workspace.py'
       - 'app/storage_manager.py'
@@ -51,3 +52,4 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_terminal_sessions.py' -v
 
       - run: PYTHONPATH=app python -m unittest discover -s tests -p 'test_netdisk.py' -v
+      - run: PYTHONPATH=app python -m unittest discover -s tests -p 'test_netdisk_auth.py' -v

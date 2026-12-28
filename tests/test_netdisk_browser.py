@@ -8,6 +8,8 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 import webui
 import netdisk
+import netdisk_auth
+import base64
 import yaml
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -34,8 +36,15 @@ def main():
                     else:files[i]={**row,'path':target,'name':target}
                     return {'submitted':True}
             raise AssertionError('unexpected mutation')
+        def login_start(flow):
+            flow.state='waiting'
+            if flow.provider=='quark':flow.qr_content='https://su.quark.cn/4_eMHBJ?token=mock-challenge'
+            else:flow.image=('image/png',base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aR0sAAAAASUVORK5CYII='))
+        def login_poll(flow):
+            if flow.state=='waiting':flow.state='scanned';return
+            flow.credential='BDUSS=test-secret-token; STOKEN=test-session';flow.state='ready';flow.image=None
         try:
-            with patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),sync_playwright() as p:
+            with patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),sync_playwright() as p:
                 options={'args':['--no-sandbox','--disable-dev-shm-usage']}
                 if not Path(p.chromium.executable_path).exists() and Path('/usr/lib/chromium/chromium').exists():options['executable_path']='/usr/bin/chromium'
                 browser=p.chromium.launch(**options)
@@ -49,49 +58,31 @@ def main():
                 assert page.locator('#settingsNavChildren [data-setting]').evaluate_all('a=>a.map(b=>b.dataset.setting)')[:3]==['webdav','netdisk','github']
                 page.locator('#netdiskAdd').click()
                 dlg=page.locator('dialog[open].netdiskDialog')
-                assert dlg.locator('input[data-netdisk-cookie]').get_attribute('data-netdisk-cookie')=='baidu'
-                assert dlg.locator('a[download]').get_attribute('href')=='/api/netdisk/auth-helper.zip'
-                assert dlg.locator('a[target=_blank]').get_attribute('href')=='https://pan.baidu.com/'
-                # Exercise the extension's real DOM bridge on the production form.
-                helper=(ROOT/'app/static/netdisk-auth-helper/popup.js').read_text(encoding='utf-8')
-                inspect=helper[helper.index('function inspectForm('):helper.index('function fillForm(')]
-                fill=helper[helper.index('function fillForm('):helper.index('function cookieHeader(')]
-                info=page.evaluate('()=>{'+inspect+';return inspectForm();}')
-                assert info['provider']=='baidu' and info['origin']==url
-                # Load the real popup markup and script in Chromium with mocked
-                # extension APIs. Disabled controls must become usable after
-                # asynchronous detection without requiring a checkbox click.
-                popup=ctx.new_page()
-                popup_html=(ROOT/'app/static/netdisk-auth-helper/popup.html').read_text(encoding='utf-8')
-                popup.set_content(popup_html.replace('<script src="popup.js"></script>',''))
-                popup.evaluate("""info=>{
-                    window.popupCalls=[];
-                    window.mockChrome={
-                        tabs:{query:async()=>[{id:7,url:info.origin+'/'}],
-                              create:async input=>window.popupCalls.push(['login',input.url])},
-                        scripting:{executeScript:async()=>[{result:info}]},
-                        permissions:{request:async input=>{window.popupCalls.push(['permission',input.origins]);return false;}}
-                    };
-                }""",info)
-                popup.add_script_tag(content='const chrome=window.mockChrome;\n'+helper)
-                popup.locator('#login').click(timeout=3000)
-                assert popup.evaluate('window.popupCalls')==[['login','https://pan.baidu.com/']]
-                assert popup.locator('#import').is_disabled()
-                popup.locator('#agree').check(timeout=3000)
-                popup.locator('#import').click(timeout=3000)
-                assert popup.locator('#status').get_attribute('role')=='status'
-                popup.get_by_text('未授权读取该网盘登录态',exact=True).wait_for()
-                assert popup.locator('#import').is_disabled()
-                assert popup.evaluate('window.popupCalls')[1]==['permission',['https://pan.baidu.com/*']]
-                popup.close()
-                assert not page.evaluate('(info)=>{'+fill+';return fillForm({...info,nonce:"wrong"},"BDUSS=not-imported","Browser/1");}',info)
-                assert page.evaluate('(info)=>{'+fill+';return fillForm(info,"BDUSS=test-secret-token; STOKEN=test-session","Browser/1");}',info)
-                assert dlg.locator('input[type=password]').first.input_value()=='BDUSS=test-secret-token; STOKEN=test-session'
+                assert not dlg.get_by_text('下载授权助手').count()
+                assert dlg.get_by_role('button',name='保存连接',exact=True).is_disabled()
+                # The real QR SVG renderer runs locally for Quark, and cancel
+                # discards the server-side temporary state before a new login.
+                dlg.locator('select').select_option('quark')
+                dlg.get_by_role('button',name='扫码登录',exact=True).click()
+                dlg.locator('.netdiskQrImage svg path').wait_for(state='attached')
+                assert dlg.get_by_role('button',name='保存连接',exact=True).is_disabled()
+                dlg.get_by_role('button',name='取消扫码',exact=True).click()
+                dlg.get_by_text('已取消扫码。',exact=True).wait_for()
+                dlg.locator('select').select_option('baidu')
+                dlg.get_by_role('button',name='扫码登录',exact=True).click()
+                qr=dlg.locator('.netdiskQrImage img')
+                qr.wait_for(state='visible')
+                assert qr.get_attribute('src').startswith('/api/netdisk/login-qr/')
+                assert dlg.get_by_role('button',name='保存连接',exact=True).is_disabled()
+                dlg.get_by_text('已扫码，请在手机上确认登录。',exact=False).wait_for()
+                dlg.get_by_text('扫码已确认，网盘连接验证成功。请保存连接。',exact=True).wait_for()
+                assert dlg.locator('input[type=password]').input_value()==''
+                assert dlg.get_by_role('button',name='保存连接',exact=True).is_enabled()
                 dlg.get_by_role('button',name='保存连接',exact=True).click()
                 page.locator('#netdiskConnections').get_by_text('百度网盘',exact=True).wait_for()
                 assert 'test-secret-token' not in page.locator('#netdiskConnections').inner_text()
                 saved=next(iter(netdisk.records(console).values()))
-                assert saved['auth_mode']=='cookie' and saved['user_agent']=='Browser/1'
+                assert saved['auth_mode']=='cookie' and saved['user_agent']==netdisk_auth.UA
                 page.locator('#netdiskConnections').get_by_role('button',name='打开文件',exact=True).click()
                 files_dlg=page.locator('dialog[open].netdiskFilesDialog');files_dlg.get_by_text('原文件.txt',exact=True).wait_for()
                 files_dlg.get_by_role('button',name='新建文件夹',exact=True).click()
