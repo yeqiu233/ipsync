@@ -505,7 +505,7 @@ async function fastDeleteRegression(){
   async(msg,options)=>{prompts.push({msg,options});return confirm;},async()=>{},msg=>notices.push(msg),()=>{});
  await fmDelete();
  assert.equal(calls.filter(x=>x.action==='delete').length,0);
- assert.ok(calls.every(x=>x.fast_delete_check===true&&x.delete_check===true));
+ assert.ok(calls.every(x=>x.manual_dav===true&&x.delete_check===true));
  assert.equal(prompts[0].options.confirmText,'彻底删除');
  assert.ok(prompts[0].msg.includes('彻底删除 3 个文件？')&&prompts[0].msg.includes('无法确认内容是否被替换'));
  assert.ok(!prompts[0].msg.includes('ETag')&&!prompts[0].msg.includes('AList')&&!prompts[0].msg.includes('0 个文件夹'));
@@ -517,7 +517,7 @@ async function fastDeleteRegression(){
  assert.equal(deletes[1].allow_fast_compat_delete,false);
  assert.ok(deletes.slice(0,2).every(x=>x.allow_compat_delete===true&&x.allow_unlocked_delete===false));
  assert.equal(deletes[2].allow_compat_delete,false);assert.equal(deletes[2].allow_native_delete,true);assert.equal(deletes[1].allow_native_delete,false);
- assert.ok(prompts[0].msg.includes('网页删除接口')&&prompts[0].msg.includes('无法锁定文件版本'));
+ assert.ok(prompts[0].msg.includes('网页删除接口')&&prompts[0].msg.includes('请避免同时修改'));
  assert.ok(messages.includes('正在删除 1/3 · 大文件.zip…')&&messages.includes('正在删除 3/3 · 强版本.zip…'));
  assert.ok(notices.includes('删除成功 3/3'));
  console.log('WebDAV fast deletion confirmation, strict fallback and progress passed');

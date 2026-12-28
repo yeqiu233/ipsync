@@ -125,21 +125,12 @@ def dav_trash_move(storage,p,q,directory):
     """Rename within the same parent. Never emulate MOVE with COPY + DELETE."""
     import storage_manager as sm
     if p.rpartition('/')[0]!=q.rpartition('/')[0]:fail('回收路径异常')
-    src=sm.dav_delete_entry(storage,p)
-    if not src or src['directory']!=directory:fail('移动前源项目已变化')
-    if sm.dav_delete_entry(storage,q) is not None:fail('目标已存在，禁止覆盖')
-    c=storage.cfg
-    headers={'Destination':core.source_url(c['url'],q),'Overwrite':'F'}
-    if sm.dav_strong_etag(src.get('etag')):headers['If-Match']=src['etag']
-    elif sm.dav_http_date(src.get('modified')):headers['If-Unmodified-Since']=sm.dav_http_date(src['modified'])
-    with storage.client.session.request('MOVE',core.source_url(c['url'],p),headers=headers,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False,stream=True) as r:
-        status=r.status_code
-    old=sm.dav_delete_entry(storage,p);new=sm.dav_delete_entry(storage,q)
-    if old is not None and new is None:
-        raise DavMoveRejected('WebDAV 移动失败 HTTP '+str(status)+'，原项目仍在。请检查重命名权限和 MOVE 支持')
-    if old is not None or not new or new['directory']!=directory or (not directory and src.get('size')!=new.get('size')):
-        fail('WebDAV 移动结果不明确，请检查原目录及回收站')
-    if status not in (200,201,204):fail('WebDAV 移动返回 HTTP '+str(status)+'，请核对回收站与原位置')
+    return sm.dav_move(storage,p,q,directory,sm.dav_manual_snapshot(storage,p,directory)['version'])
+
+def dav_manual_rows(storage,p,directory,internal_root=None):
+    result=rows(storage,p,directory,internal_root=internal_root)
+    for e in result:e.pop('etag',None)
+    return result
 
 class DavMoveRejected(core.SyncError):pass
 
@@ -861,6 +852,7 @@ class Workspace:
         dav=storage.kind=='webdav'
         if not native(storage) and not dav:fail('当前存储不支持回收站')
         move=dav_trash_move if dav else rename
+        collect=dav_manual_rows if dav else rows
         self.guard(ep,storage)
         if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent'):
             permanent=action=='workspace_delete_permanent' or action=='workspace_delete_plan' and obj.get('permanent') is True
@@ -871,7 +863,7 @@ class Workspace:
             for item in items:
                 if not isinstance(item,dict):fail('删除项目格式无效')
                 p=guarded_path(storage,path(item['path']));directory=item.get('directory') is True
-                snapshot=rows(storage,p,directory)
+                snapshot=collect(storage,p,directory)
                 count+=len(snapshot);total+=sum(e.get('size') or 0 for e in snapshot if not e['directory'])
                 if count>MAX_ITEMS:fail('删除计划超过20000项')
                 selected.append({'path':p,'directory':directory,'snapshot':fingerprint(snapshot),'count':len(snapshot)})
@@ -887,7 +879,7 @@ class Workspace:
                 try:
                     for x in selected:
                         p=x['path'];self.guard(ep,storage)
-                        if fingerprint(rows(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
+                        if fingerprint(collect(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
                         # Delete only the confirmed manifest, children before parents.
                         # Never recursively delete a newly discovered directory or item.
                         for entry in sorted(snapshots[p],key=lambda e:(e['path'].count('/'),e['path']),reverse=True):
@@ -909,16 +901,17 @@ class Workspace:
                 p=x['path'];ident=secrets.token_hex(16);q=(p.rpartition('/')[0]+'/' if '/' in p else '')+PREFIX+'trash-'+ident
                 record={**x,'id':ident,'scope':ep,'seal':seal(self.console,ep),'trash':q,'time':time.time(),'state':'moving'}
                 self.guard(ep,storage)
-                if fingerprint(rows(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
+                if fingerprint(collect(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
                 with self.db() as db:db.execute('INSERT INTO recycle VALUES(?,?)',(ident,canonical(record)))
                 try:move(storage,p,q,x['directory'])
                 except DavMoveRejected:
                     with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(ident,))
                     raise
                 if dav:
-                    moved=rows(storage,q,x['directory'],internal_root=q)
+                    moved=collect(storage,q,x['directory'],internal_root=q)
                     if len(moved)!=x['count']:fail('回收项目数量异常，请核对回收站')
                     record['trash_snapshot']=fingerprint(moved)
+                    record['attributes_only']=True
                 record['state']='recycled'
                 with self.db() as db:db.execute('UPDATE recycle SET payload=? WHERE id=?',(canonical(record),ident))
             return {'ok':True,'count':count}
@@ -932,7 +925,7 @@ class Workspace:
             expected=(original.rpartition('/')[0]+'/' if '/' in original else '')+PREFIX+'trash-'+record['id']
             if record['trash']!=expected or not re.fullmatch('[0-9a-f]{32}',record['id']):fail('回收路径异常')
             def verify_trash():
-                current=rows(storage,expected,record['directory'],internal_root=expected)
+                current=(collect if record.get('attributes_only') else rows)(storage,expected,record['directory'],internal_root=expected)
                 if fingerprint(current)!=record.get('trash_snapshot'):fail('回收内容已变化，禁止清理')
             if action=='workspace_restore':
                 if record['state'] not in ('recycled','moving'):fail('回收状态异常，请核对')
@@ -943,9 +936,9 @@ class Workspace:
                 if record['directory']:
                     sm.remove_dav_tree(storage,expected,None,verify_locked=verify_trash)
                 else:
-                    snap=sm.dav_delete_metadata_snapshot(storage,expected) or sm.dav_delete_snapshot(storage,expected)
+                    snap=sm.dav_manual_snapshot(storage,expected)
                     verify_trash()
-                    sm.dav_delete_file(storage,expected,{'version':snap['version'],'confirm':True,'allow_compat_delete':True,'allow_fast_compat_delete':True})
+                    sm.dav_delete_file(storage,expected,{'version':snap['version'],'confirm':True,'allow_native_delete':True})
             else:fail('回收状态异常，请核对')
             with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
             return {'ok':True,'count':record['count']}
@@ -1099,19 +1092,20 @@ class Workspace:
                     d=storage.remote.conn.statvfs(storage.remote.absolute(p));return {'total':d.f_blocks*d.f_frsize,'used':(d.f_blocks-d.f_bfree)*d.f_frsize,'free':d.f_bavail*d.f_frsize}
                 fail('当前协议未提供可靠容量接口')
             if action=='workspace_rename_batch':
-                if not native(storage):fail('批量重命名暂支持本地及 SFTP')
+                if not native(storage) and storage.kind!='webdav':fail('此存储不支持批量重命名')
+                collect=dav_manual_rows if storage.kind=='webdav' else rows
                 items=obj.get('items')
                 if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=500:fail('请确认重命名计划')
                 plans=[];seen=set()
                 for item in items:
                     old=guarded_path(storage,path(item['path']));new=guarded_path(storage,path(item['target']));e=stream.entry(storage,old)
                     if not e or old.rpartition('/')[0]!=new.rpartition('/')[0] or new in seen or stream.entry(storage,new):fail('重命名目标已存在或无效：'+new)
-                    verify_namespace(storage,new);seen.add(new);plans.append((old,new,bool(e['directory']),rows(storage,old,bool(e['directory']))))
+                    verify_namespace(storage,new);seen.add(new);plans.append((old,new,bool(e['directory']),collect(storage,old,bool(e['directory']))))
                 done=[]
                 for old,new,directory,snapshot in plans:
                     self.guard(ep,storage)
-                    if rows(storage,old,directory)!=snapshot:fail('源已变化，已完成：'+str(len(done))+' 项')
-                    rename(storage,old,new,directory);done.append(new)
+                    if collect(storage,old,directory)!=snapshot:fail('源已变化，已完成：'+str(len(done))+' 项')
+                    (dav_trash_move if storage.kind=='webdav' else rename)(storage,old,new,directory);done.append(new)
                 return {'items':done,'count':len(done)}
             if action=='workspace_compare':
                 other=scope(obj.get('other',{}));q=path(obj['other'].get('path',''))

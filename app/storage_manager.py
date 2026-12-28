@@ -151,8 +151,13 @@ def transfer(source, destination, obj):
         raise core.SyncError('源和目标路径相同')
     if source.kind==destination.kind=='server' and str(obj.get('version','')).startswith(('native:','stream:')):
         return server_transfer(source,destination,obj,False)
-    raw, version = existing(source, p, obj)
-    if action == 'move' and source.kind == 'webdav' and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)):
+    manual=action=='move' and source.kind=='webdav' and str(obj.get('version','')).startswith('dav-manual:')
+    if manual and same_scope(source,destination):return dav_move(source,p,target,False,obj['version'])
+    if manual:
+        if dav_manual_snapshot(source,p)['version']!=obj['version']:raise core.SyncError('源文件已变化')
+        raw,version=source.read(p)
+    else:raw, version = existing(source, p, obj)
+    if action == 'move' and source.kind == 'webdav' and not manual and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)):
         raise core.SyncError('WebDAV 未提供强 ETag，不能安全移动；可单独复制')
     if action == 'move' and source.kind == 'github' and not version:
         raise core.SyncError('源文件缺少版本标识，不能安全移动')
@@ -165,9 +170,10 @@ def transfer(source, destination, obj):
     if action == 'move':
         try:
             actual,current=source.read(p)
-            if actual!=raw or current!=version:
+            if actual!=raw or (not manual and current!=version):
                 raise core.SyncError('源文件已变化')
-            source.apply(p,None,version,delete=True)
+            if manual:dav_delete_file(source,p,{'confirm':True,'version':obj['version'],'allow_native_delete':obj.get('allow_native_delete') is True})
+            else:source.apply(p,None,version,delete=True)
         except Exception as exc:
             raise core.SyncError('目标已复制，源文件删除未确认，请刷新检查；'+core.safe_error(exc)) from None
     return {'ok':True}
@@ -212,6 +218,11 @@ def tree(storage, root, strict_server=False, total_limit=float('inf')):
 def manifest(snapshot):
     dirs,files=snapshot
     return core.digest(json.dumps([sorted(dirs),[(p,core.digest(raw),ver) for p,(raw,ver) in sorted(files.items())]],ensure_ascii=False).encode())
+
+
+def dav_content_manifest(snapshot):
+    dirs,files=snapshot
+    return 'dav-content:'+manifest((dirs,{p:(raw,None) for p,(raw,_) in files.items()}))
 
 
 def dav_account(storage):
@@ -291,6 +302,37 @@ def dav_delete_entry(storage,p):
     return entry
 
 
+def dav_manual_snapshot(storage,p,directory=False):
+    """File manager only. Bind a confirmation to the path, account, type and attributes."""
+    e=dav_delete_entry(storage,p)
+    if not e or e['directory']!=directory:raise core.SyncError('源项目不存在或类型已改变，请刷新')
+    attrs=[core.source_url(storage.cfg['url'],p),dav_account(storage),directory,e.get('size'),e.get('modified')]
+    return {'version':'dav-manual:'+core.digest(json.dumps(attrs,ensure_ascii=False).encode()),
+            'size':e.get('size'),'etag':None,'last_modified':None}
+
+
+def dav_move(storage,p,target,directory,version):
+    if target==p or target.startswith(p+'/'):raise core.SyncError('不能移动到自身或子目录')
+    if dav_delete_entry(storage,target) is not None:raise core.SyncError('目标已存在，禁止覆盖')
+    src=dav_manual_snapshot(storage,p,directory)
+    if src['version']!=version:raise core.SyncError('源项目已变化，请刷新')
+    cfg=storage.cfg
+    headers={'Destination':core.source_url(cfg['url'],target),'Overwrite':'F'}
+    with storage.client.session.request('MOVE',core.source_url(cfg['url'],p),headers=headers,timeout=cfg['timeout'],
+            verify=cfg['verify_ssl'],allow_redirects=False,stream=True) as r:
+        status=r.status_code
+        hint=webdav_read.delete_error_hint(webdav_read.bounded_body(r)) if status>=400 else None
+    old=dav_delete_entry(storage,p);new=dav_delete_entry(storage,target)
+    if old is not None and new is None:
+        from file_workspace import DavMoveRejected
+        reason={403:'请检查 WebDAV 管理、移动及重命名权限',405:'服务端不支持 MOVE',409:'目标父目录不存在或路径冲突',412:'目标冲突或服务端条件检查失败',423:'文件被锁定',501:'服务端不支持 MOVE'}.get(status,'请检查 AList 驱动、移动及重命名权限')
+        raise DavMoveRejected('WebDAV 移动失败 HTTP '+str(status)+'，原项目仍在。'+(hint.replace('删除权限','移动权限') if hint else reason))
+    if old is not None or not new or new['directory']!=directory or (not directory and src['size'] is not None and src['size']!=new.get('size')):
+        raise core.SyncError('WebDAV 移动结果不明确，请刷新检查源和目标位置')
+    if status not in (200,201,204):raise core.SyncError('WebDAV 移动返回 HTTP '+str(status)+'，请核对源和目标位置')
+    return {'ok':True,'native':True}
+
+
 def dav_delete_metadata_snapshot(storage,p):
     """Fast manual plan: strong origin ETag or explicitly accepted metadata.
 
@@ -351,15 +393,16 @@ def dav_delete_file(storage,p,obj):
     """Manual deletion only; never relax conditional writes, moves or recursion."""
     if obj.get('confirm') is not True or obj.get('directory') is True:
         raise core.SyncError('请确认普通文件的删除操作')
+    manual=str(obj.get('version','')).startswith('dav-manual:')
     metadata_only=str(obj.get('version','')).startswith('dav-delete-meta:')
-    read_snapshot=dav_delete_metadata_snapshot if metadata_only else dav_delete_snapshot
+    read_snapshot=dav_manual_snapshot if manual else dav_delete_metadata_snapshot if metadata_only else dav_delete_snapshot
     snapshot=read_snapshot(storage,p)
     if not snapshot or snapshot['version']!=obj.get('version'):
         raise core.SyncError('文件已变化，请刷新并重新确认')
     headers={}
     if snapshot['etag']:
         headers['If-Match']=snapshot['etag']
-    else:
+    elif not manual:
         if obj.get('allow_compat_delete') is not True:
             raise core.SyncError('WebDAV 未提供强 ETag，请确认兼容删除（仅在没有其他客户端同时修改时使用）')
         if metadata_only and obj.get('allow_fast_compat_delete') is not True:
@@ -380,7 +423,7 @@ def dav_delete_file(storage,p,obj):
             code=webdav_read.delete_error_code(raw) if raw else None
         return status,hint,code
     def absent():
-        return (dav_delete_entry(storage,p) if metadata_only else find_entry(storage,p)) is None
+        return (dav_delete_entry(storage,p) if metadata_only or manual else find_entry(storage,p)) is None
     def confirmed():
         if not absent():raise core.SyncError('WebDAV 文件删除结果未确认，文件仍存在，请刷新检查')
         return {'ok':True}
@@ -390,7 +433,7 @@ def dav_delete_file(storage,p,obj):
     if status==500:
         # A cloud driver may commit the delete before the DAV wrapper fails.
         if absent():return {'ok':True}
-        if not hint and (not snapshot['etag'] or obj.get('allow_native_delete') is True):
+        if not hint and (not snapshot['etag'] or obj.get('allow_native_delete') is True) and (not manual or (type(snapshot['size']) is int and obj.get('allow_native_delete') is True)):
             # Use the same-account AList/OpenList API only after an ambiguous
             # 500. A strong ETag normally stays conditional; a separately
             # acknowledged native fallback still rechecks the confirmed DAV
@@ -522,6 +565,13 @@ def server_transfer(source,destination,obj,directory):
 
 def delete_tree(storage,p,obj):
     if obj.get('confirm') is not True:raise core.SyncError('请确认递归删除')
+    if storage.kind=='webdav' and str(obj.get('version','')).startswith('dav-tree:'):
+        import file_workspace as ws
+        def check():
+            if 'dav-tree:'+ws.fingerprint(ws.dav_manual_rows(storage,p,True))!=obj['version']:raise core.SyncError('源目录已变化，请重新确认')
+        check()
+        remove_dav_tree(storage,p,None,verify_locked=check)
+        return {'ok':True}
     if storage.kind=='server':
         a=storage.remote;rows=server_snapshot(a,p,True)
         if server_manifest(rows)!=obj.get('version'):raise core.SyncError('源目录已变化，请刷新并重新确认')
@@ -575,14 +625,20 @@ def transfer_tree(source,destination,obj):
         if current!=version:raise core.SyncError('源文件夹已变化，请刷新并重新确认')
         source.remote.rename_directory(p,target)
         return {'ok':True,'native':True}
+    if action=='move' and source.kind=='webdav' and same_scope(source,destination) and str(obj.get('version','')).startswith('dav-manual:'):
+        import file_workspace as ws
+        ws.dav_manual_rows(source,p,True)  # Reject nested recycle data.
+        return dav_move(source,p,target,True,obj['version'])
     server_move=action=='move' and source.kind=='server'
     snapshot=tree(source,p,strict_server=source.kind=='server');dirs,files=snapshot
-    if manifest(snapshot)!=obj.get('version'): raise core.SyncError('源文件夹已变化，请刷新并重新确认')
+    content_only=action=='move' and source.kind=='webdav' and str(obj.get('version','')).startswith('dav-content:')
+    signature=dav_content_manifest if content_only else manifest
+    if signature(snapshot)!=obj.get('version'): raise core.SyncError('源文件夹已变化，请刷新并重新确认')
     if find_entry(destination,target): raise core.SyncError('目标已存在，不允许覆盖')
     # Native same-space WebDAV MOVE renames the collection without re-uploading.
     # Overwrite:F is mandatory; verify both sides after the server operation.
     if action=='move' and source.kind=='webdav' and same_scope(source,destination):
-        if manifest(tree(source,p))!=manifest(snapshot): raise core.SyncError('源文件夹已变化')
+        if signature(tree(source,p))!=signature(snapshot): raise core.SyncError('源文件夹已变化')
         url=core.source_url(destination.cfg['url'],target)+'/'
         with dav_request(source,'MOVE',p,headers={'Destination':url,'Overwrite':'F'}) as r:
             if r.status_code not in (201,204): raise core.SyncError('WebDAV 目录移动未确认 HTTP '+str(r.status_code)+'，请刷新源和目标')
@@ -612,7 +668,7 @@ def transfer_tree(source,destination,obj):
         raise core.SyncError('文件夹复制未完成，源目录未删除；目标可能有部分文件：'+core.safe_error(exc)) from None
     if action=='move':
         try:
-            if manifest(tree(source,p,strict_server=server_move))!=manifest(snapshot): raise core.SyncError('源目录已变化')
+            if signature(tree(source,p,strict_server=server_move))!=signature(snapshot): raise core.SyncError('源目录已变化')
             check_dirs,check_files=tree(destination,target)
             if set(check_dirs)!=set(dd) or {q:raw for q,(raw,_) in check_files.items()}!=expected: raise core.SyncError('目标目录在传输期间发生变化')
             if server_move:
@@ -621,7 +677,10 @@ def transfer_tree(source,destination,obj):
                 parent=p.rpartition('/')[0];backup=(parent+'/' if parent else '')+'ipsync-move-backup-'+secrets.token_hex(8)
                 source.remote.rename_directory(p,backup)
                 return {'ok':True,'files':len(files),'recovery_path':backup}
-            if source.kind=='webdav': remove_dav_tree(source,p,snapshot)
+            if source.kind=='webdav':
+                def verify_locked():
+                    if signature(tree(source,p))!=signature(snapshot):raise core.SyncError('源目录在传输期间发生变化')
+                remove_dav_tree(source,p,snapshot,verify_locked=verify_locked)
             else:
                 for q,(raw,ver) in files.items():
                     if source.read(q)!=(raw,ver): raise core.SyncError('源文件已变化')
@@ -883,6 +942,14 @@ def archive_operation(storage,p,obj):
 def operate(storage, obj):
     action = obj.get('action')
     p = path(obj.get('path',''))
+    if storage.kind=='webdav' and action=='stat' and obj.get('manual_dav') is True:
+        if obj.get('directory') is True and obj.get('cross_move') is True:
+            return {'version':dav_content_manifest(tree(storage,p)),'size':None}
+        if obj.get('directory') is True and obj.get('delete_check') is True:
+            import file_workspace as ws
+            return {'version':'dav-tree:'+ws.fingerprint(ws.dav_manual_rows(storage,p,True)),'size':None}
+        snap=dav_manual_snapshot(storage,p,obj.get('directory') is True)
+        return {'version':snap['version'],'size':snap['size'],'webdav_native_delete_candidate':webdav_read.alist_delete_candidate(storage.cfg)}
     if action=='properties':return properties(storage,p,obj.get('calculate') is True)
     if action in ('compress','extract'):return archive_operation(storage,p,obj)
     if obj.get('directory') is True:
@@ -979,7 +1046,7 @@ def operate(storage, obj):
             raw=fm.new_file(p,obj) if Path(p).suffix.lower() in fm.EXT else b''
         create(storage,p,raw)
     elif action == 'delete':
-        if storage.kind=='webdav' and str(obj.get('version','')).startswith(('dav-delete:','dav-delete-meta:')):
+        if storage.kind=='webdav' and str(obj.get('version','')).startswith(('dav-delete:','dav-delete-meta:','dav-manual:')):
             return dav_delete_file(storage,p,obj)
         if storage.kind=='server' and str(obj.get('version','')).startswith('native:'):
             if storage.remote.entry_token(p)!=obj['version']:raise core.SyncError('源文件已变化，请刷新')
