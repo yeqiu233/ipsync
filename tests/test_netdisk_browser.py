@@ -70,7 +70,7 @@ def main():
                 page.locator('#settingsNav').click()
                 page.locator('[data-setting="netdisk"]').click()
                 page.locator('#netdiskTool').wait_for(state='visible')
-                page.wait_for_function("document.body.dataset.spacingActive==='settingNetdisk'")
+                page.wait_for_function("() => (document.body.dataset.spacingActive==='settingNetdisk')")
                 assert not layout_errors,layout_errors
                 assert page.locator('#settingsNavChildren [data-setting]').evaluate_all('a=>a.map(b=>b.dataset.setting)')[:3]==['webdav','netdisk','github']
                 page.locator('#netdiskAdd').click()
@@ -108,7 +108,7 @@ def main():
                 # The settings shortcut now opens the real file-manager window,
                 # with the saved provider visible alongside all storage types.
                 page.locator('#netdiskConnections').get_by_role('button',name='打开文件',exact=True).click()
-                page.wait_for_function("window.fmState?.scope?.service==='netdisk'&&window.fmState.ready")
+                page.wait_for_function("() => (window.fmState?.scope?.service==='netdisk'&&window.fmState.ready)")
                 assert page.locator('#filesView').is_visible()
                 assert not page.locator('dialog.netdiskFilesDialog').count()
                 assert page.locator('#fmConnectionTypes button').count()==5
@@ -140,7 +140,7 @@ def main():
                     win.locator('[data-fm-id=fmDownload]').click()
                 assert got.value.suggested_filename=='新名字'
                 # Download does not alter the selection; wait for window to settle.
-                page.wait_for_function("!window.fmState.busy")
+                page.wait_for_function("() => (!window.fmState.busy)")
                 win.locator('[data-fm-id=fmDelete]').click()
                 page.locator('dialog[open].decisionDialog').get_by_role('button',name='删除',exact=True).click()
                 win.get_by_text('新名字',exact=True).wait_for(state='hidden')
@@ -149,7 +149,7 @@ def main():
                 page.locator('#settingsNav').click()
                 page.locator('[data-setting="netdisk"]').click()
                 page.locator('#netdiskTool').wait_for(state='visible')
-                page.wait_for_function("document.body.dataset.spacingActive==='settingNetdisk'")
+                page.wait_for_function("() => (document.body.dataset.spacingActive==='settingNetdisk')")
                 # Default Baidu OpenList flow: a public refresh token is
                 # entered once; neither access nor refresh token appears in the listing.
                 page.locator('#netdiskAdd').click()
@@ -183,7 +183,7 @@ def main():
                 assert page.locator('#fmConnectionTypes button').last.locator('span').inner_text()=='网盘'
                 assert page.locator('#fmConnectionTypes button').last.locator('small').inner_text()=='3'
                 page.locator('#fmConnectionPickerMenu').get_by_text('百度公共授权',exact=True).click()
-                page.wait_for_function("window.fmState?.scope?.service==='netdisk'&&window.fmState.ready")
+                page.wait_for_function("() => (window.fmState?.scope?.service==='netdisk'&&window.fmState.ready)")
                 assert '百度公共授权' in page.locator('#fmConnectionCurrentName').inner_text()
                 assert not layout_errors,layout_errors
                 assert not errors,errors
