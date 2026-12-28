@@ -165,17 +165,6 @@ class NetdiskTests(unittest.TestCase):
                 self.assertTrue(call.call_args.args[1].endswith('/api/filemetas'))
                 self.assertNotIn('access_token',call.call_args.kwargs['params'])
 
-    def test_helper_zip_contains_only_checked_in_sources(self):
-        import io,zipfile
-        with zipfile.ZipFile(io.BytesIO(nd.helper_archive())) as archive:
-            names=archive.namelist()
-            self.assertEqual(set(names),{'IPSync-Netdisk-Auth/'+n for n in ('manifest.json','popup.html','popup.js','README.txt')})
-            manifest=json.loads(archive.read('IPSync-Netdisk-Auth/manifest.json'))
-            self.assertEqual(set(manifest['permissions']),{'activeTab','scripting','cookies'})
-            self.assertEqual(set(manifest['optional_host_permissions']),{'https://pan.baidu.com/*','https://cloud.189.cn/*','https://drive.quark.cn/*'})
-            self.assertNotIn('background',manifest);self.assertNotIn('content_scripts',manifest)
-            self.assertNotIn('host_permissions',manifest)
-
 class NetdiskHTTPTests(unittest.TestCase):
     def test_authenticated_config_and_one_use_download(self):
         from http.server import ThreadingHTTPServer
@@ -204,9 +193,6 @@ class NetdiskHTTPTests(unittest.TestCase):
                     self.assertEqual(saved.status_code,200,saved.text);ident=saved.json()['entry']['id']
                     result=session.post(url+'/api/netdisk',json={'action':'connections'})
                     self.assertNotIn('private-token',result.text)
-                    helper=session.get(url+'/api/netdisk/auth-helper.zip')
-                    self.assertEqual(helper.status_code,200);self.assertEqual(helper.headers['Content-Type'],'application/zip')
-                    self.assertNotIn(b'private-token',helper.content)
                     direct=session.post(url+'/api/netdisk',json={'action':'download','id':ident,'path':'a.txt','item_id':'101'})
                     self.assertEqual(direct.status_code,400)
                     ticket=session.post(url+'/api/storage/files',json={'service':'netdisk','profile_id':ident,'action':'download_ticket','kind':'download','path':'a.txt','item_id':'101'})

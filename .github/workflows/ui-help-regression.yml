@@ -23,8 +23,9 @@ on:
       - 'app/static/terminal.js'
       - 'app/static/server-settings.js'
       - 'app/static/netdisk.js'
-      - 'app/static/netdisk-auth-helper/**'
-      - 'tests/test_netdisk_auth_helper.js'
+      - 'app/static/netdisk-qrcode.js'
+      - 'app/netdisk_auth.py'
+      - 'tests/test_netdisk_auth.py'
       - 'tests/test_netdisk_browser.py'
       - 'app/static/instances.js'
       - 'app/static/unified-sync.js'
@@ -104,7 +105,8 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_ui_layout_store.py' -v
       - run: node tests/test_ui_dialog_identity.js
       - run: node tests/test_spacing_preferences.js
-      - run: node tests/test_netdisk_auth_helper.js
+      - run: python -m unittest discover -s tests -p 'test_netdisk_auth.py' -v
+      - run: node --check app/static/netdisk.js
       - run: python -m unittest discover -s tests -p 'test_webui.py' -v
       - run: python -m unittest discover -s tests -p 'test_windows_update_check.py' -v
       - run: python -m pip install imageio-ffmpeg==0.6.0

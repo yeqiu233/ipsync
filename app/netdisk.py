@@ -1,13 +1,11 @@
 """Personal cloud-drive management, separate from WebDAV and sync jobs.
 
 All three providers use their authenticated website session endpoints.
-Users sign in on the provider's own website, then explicitly import their
-browser session. No provider passwords, CAPTCHA bypass, OAuth app credentials
+Users confirm a QR login from the provider's own website; the server
+retains the verified browser session only after explicit connection save. No provider passwords, CAPTCHA bypass, OAuth app credentials
 or third-party token services are used.
 """
 import html
-import io
-import zipfile
 import json
 import os
 import re
@@ -86,7 +84,7 @@ def validate(obj,prev):
         fail('网盘根目录 ID 无效')
     entered=secret(obj.get('credential',''),'网页 Cookie',32768)
     credential=entered or ('' if legacy_baidu(prev) else prev.get('credential',''))
-    if not credential:fail('请先在网盘官网登录，再导入网页 Cookie')
+    if not credential:fail('请先扫码登录网盘，或手动填写网页 Cookie')
     if not re.search(r'[^;=\s]+=[^;]*',credential):fail('请输入网页 Cookie 的完整值')
     if provider=='baidu' and not re.search(r'(?:^|;\s*)(?:BDUSS(?:_BFESS)?|STOKEN(?:_BFESS)?)=[^;]+',credential):
         fail('百度网盘需要网页登录 Cookie，而不是开放平台 Access Token')
@@ -376,15 +374,6 @@ class Client:
             fail('网盘下载重定向过多')
         except BaseException:
             payload.close();raise
-
-def helper_archive():
-    root=Path(__file__).resolve().parent/'static'/'netdisk-auth-helper'
-    out=io.BytesIO()
-    with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as archive:
-        for name in ('manifest.json','popup.html','popup.js','README.txt'):
-            archive.writestr('IPSync-Netdisk-Auth/'+name,(root/name).read_bytes())
-    return out.getvalue()
-
 
 def manage(console,obj):
     action=obj.get('action')
