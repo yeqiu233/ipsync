@@ -27,6 +27,7 @@ import storage_manager
 import unified_sync
 import task_plan
 import server_storage
+import netdisk
 import terminal_service
 import terminal_wire
 import media_preview
@@ -1524,7 +1525,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.36'
+        server_version = 'SyncConsole/1.14.37'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1844,6 +1845,10 @@ def make_handler(console, username, password):
                     self.send(403,{'error':'下载授权已失效，请重新发起下载'});return
                 try:
                     import file_workspace as ws
+                    if entry[2].get('service')=='netdisk':
+                        if ws.fingerprint(netdisk.saved(console,entry[2]['profile_id']))!=entry[3]:raise core.SyncError('网盘配置已变化，请重新发起下载')
+                        content,name=netdisk.manage(console,entry[2])
+                        self.send(200,content,'application/octet-stream',attachment=name);return
                     if ws.seal(console,ws.scope(entry[2]))!=entry[3]:raise core.SyncError('存储配置已变化，请重新发起下载')
                     with storage_manager.direct_file_download(console,entry[2],entry[3]) as direct:
                         if direct is not None:
@@ -1898,7 +1903,7 @@ def make_handler(console, username, password):
                     if not file.is_relative_to(root) or not file.is_file() or file.suffix not in ('.js','.mjs','.bcmap','.pfb','.ttf','.otf','.css') or file.stat().st_size>32*1024*1024: self.send(404,{'error':'资源未安装'});return
                     kind='application/javascript' if file.suffix in ('.mjs','.js') else mimetypes.guess_type(str(file))[0] or 'application/octet-stream'
                     self.send(200,file.read_bytes(),kind);return
-                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/layout-preferences.js':('layout-preferences.js','application/javascript'), '/layout-preview.js':('layout-preview.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/instances.js':('instances.js','application/javascript'), '/unified-sync.js':('unified-sync.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/compact-startup.css':('compact-startup.css','text/css'), '/help-content.js':('help-content.js','application/javascript'), '/help-ui.js':('help-ui.js','application/javascript'), '/help-ui.css':('help-ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
+                static = {'/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'), '/layout-preferences.js':('layout-preferences.js','application/javascript'), '/layout-preview.js':('layout-preview.js','application/javascript'), '/terminal.js':('terminal.js','application/javascript'), '/system-update.js':('system-update.js','application/javascript'), '/instances.js':('instances.js','application/javascript'), '/unified-sync.js':('unified-sync.js','application/javascript'), '/server-settings.js':('server-settings.js','application/javascript'), '/netdisk.js':('netdisk.js','application/javascript'), '/ui.css':('ui.css','text/css'), '/compact-startup.css':('compact-startup.css','text/css'), '/help-content.js':('help-content.js','application/javascript'), '/help-ui.js':('help-ui.js','application/javascript'), '/help-ui.css':('help-ui.css','text/css'), '/editor-vendor.js':('editor-vendor.js','application/javascript'), '/editor-vendor.css':('editor-vendor.css','text/css'), '/external-editor.js':('external-editor.js','application/javascript'), '/external-editor.css':('external-editor.css','text/css'), '/preview-editor.js':('preview-editor.js','application/javascript')}
                 if path in static:
                     filename, kind = static[path]
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
@@ -2021,6 +2026,9 @@ def make_handler(console, username, password):
                 elif path == '/api/files/manage': self.send(200, console.manage_file(obj))
                 elif path == '/api/editors': self.send(200,bridge.handle(obj))
                 elif path == '/api/server-connections': self.send(200,server_storage.manage(console,obj))
+                elif path == '/api/netdisk':
+                    if obj.get('action')=='download':raise core.SyncError('请通过文件下载授权入口操作')
+                    self.send(200,netdisk.manage(console,obj))
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj,console.data))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
@@ -2034,13 +2042,22 @@ def make_handler(console, username, password):
                             if not sid or sessions.get(sid,0)<=time.time():raise core.SyncError('请使用网页登录')
                         kind=obj.get('kind')
                         if kind not in ('download','workspace_batch_download'):raise core.SyncError('无效下载类型')
-                        ep=ws.scope(obj)
-                        request={**ep,'action':kind,'path':ws.path(obj.get('path',''),root=kind=='workspace_batch_download'),'directory':obj.get('directory') is True}
-                        if kind=='workspace_batch_download':
-                            items=obj.get('items')
-                            if not isinstance(items,list) or not 1<=len(items)<=500:raise core.SyncError('下载数量无效')
-                            request['items']=[{'path':ws.path(x['path']),'directory':x.get('directory') is True} for x in items]
-                        token=secrets.token_urlsafe(32);config=ws.seal(console,ep)
+                        if obj.get('service')=='netdisk':
+                            if kind!='download' or obj.get('directory') is True:raise core.SyncError('网盘暂仅支持单文件下载')
+                            ident=obj.get('profile_id');item_id=obj.get('item_id')
+                            if not isinstance(item_id,str) or not item_id:raise core.SyncError('请选择网盘文件')
+                            ep={'service':'netdisk','profile_id':ident}
+                            request={**ep,'action':'download','path':netdisk.relative(obj.get('path')),'item_id':item_id,'directory':False}
+                            config=ws.fingerprint(netdisk.saved(console,ident))
+                        else:
+                            ep=ws.scope(obj)
+                            request={**ep,'action':kind,'path':ws.path(obj.get('path',''),root=kind=='workspace_batch_download'),'directory':obj.get('directory') is True}
+                            if kind=='workspace_batch_download':
+                                items=obj.get('items')
+                                if not isinstance(items,list) or not 1<=len(items)<=500:raise core.SyncError('下载数量无效')
+                                request['items']=[{'path':ws.path(x['path']),'directory':x.get('directory') is True} for x in items]
+                            config=ws.seal(console,ep)
+                        token=secrets.token_urlsafe(32)
                         with download_lock:
                             now=time.monotonic()
                             for key,value in list(download_tickets.items()):

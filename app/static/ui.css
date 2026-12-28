@@ -3828,3 +3828,9 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .fmDeleteChoice input[type=radio]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--accent)}
 .fmDeleteChoice span{display:grid;gap:3px}
 .fmDeleteDialog .fmDeleteHint{white-space:pre-line;overflow-wrap:anywhere}
+
+/* Native netdisk settings and file browser. */
+#netdiskTool[hidden]{display:none}#netdiskTool .fmShareRow{gap:12px;align-items:center}#netdiskTool .actions,.netdiskRows .actions{flex-wrap:wrap;justify-content:flex-end}
+.netdiskDialog .netdiskForm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.netdiskDialog .field{min-width:0}.netdiskDialog .field input,.netdiskDialog .field select{width:100%;box-sizing:border-box}
+.netdiskFilesDialog{width:min(900px,calc(100vw - 24px))}.netdiskFilesDialog .externalEditorBody{min-height:280px}.netdiskFilesDialog .netdiskPath{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:10px 0}.netdiskPath button{min-height:28px;padding:4px 8px}.netdiskRows .fmShareRow{align-items:center;gap:12px}.netdiskName{min-width:0;overflow-wrap:anywhere}.netdiskName button{height:auto;min-height:28px;white-space:normal;text-align:left;overflow-wrap:anywhere}.netdiskName small{display:block;margin-top:3px}
+@media(max-width:700px){.netdiskDialog .netdiskForm{grid-template-columns:minmax(0,1fr)}#netdiskTool .fmShareRow,.netdiskRows .fmShareRow{align-items:flex-start;flex-wrap:wrap}#netdiskTool .actions,.netdiskRows .actions{justify-content:flex-start}}

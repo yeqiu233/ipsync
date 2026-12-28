@@ -1,0 +1,402 @@
+"""Personal cloud-drive management, separate from WebDAV and sync jobs.
+
+Baidu uses its published OAuth file APIs. Tianyi/Quark use the website's
+authenticated file-management endpoints; no password login, CAPTCHA bypass,
+shared API keys or third-party token services are used.
+"""
+import html
+import json
+import os
+import re
+import secrets
+import shutil
+import time
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+
+import requests
+import main as core
+import file_browser as browse
+import storage_locks
+
+PROVIDERS={'baidu':'百度网盘','tianyi':'天翼云盘','quark':'夸克网盘'}
+ROOTS={'baidu':'/','tianyi':'-11','quark':'0'}
+MAX_ENTRIES=20000
+MAX_JSON=8*1024*1024
+MIN_FREE=128*1024*1024
+
+def fail(message):raise core.SyncError(message)
+
+def records(console):
+    p=Path(console.data)/'netdisk-connections.json'
+    if not p.exists():return {}
+    try:
+        value=json.loads(p.read_text(encoding='utf-8'))
+        if not isinstance(value,dict):raise ValueError()
+        return value
+    except (OSError,ValueError):fail('网盘配置文件无法读取')
+
+def persist(console,value):
+    p=Path(console.data)/'netdisk-connections.json'
+    core.atomic_write(p,json.dumps(value,ensure_ascii=False).encode())
+    os.chmod(p,0o600)
+
+def saved(console,ident):
+    if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):fail('网盘连接标识无效')
+    with console.lock:
+        cfg=records(console).get(ident)
+        if not isinstance(cfg,dict) or cfg.get('provider') not in PROVIDERS:fail('网盘连接不存在')
+        return cfg
+
+def public(ident,cfg):
+    return {'id':ident,'provider':cfg['provider'],'label':cfg['label'],'root':cfg['root'],
+            'authorization':'token' if cfg['provider']=='baidu' else 'cookie',
+            'has_credential':bool(cfg.get('credential')),'has_refresh':bool(cfg.get('refresh_token')),
+            'client_id':cfg.get('client_id',''),'has_client_secret':bool(cfg.get('client_secret'))}
+
+def connections(console):
+    with console.lock:return [public(k,v) for k,v in records(console).items()]
+
+def secret(value,label,maximum=16384):
+    if not isinstance(value,str) or len(value)>maximum or any(ord(c)<32 or ord(c)==127 for c in value):fail(label+' 格式无效')
+    return value.strip()
+
+def validate(obj,prev):
+    if not isinstance(obj,dict):fail('网盘配置无效')
+    provider=obj.get('provider',prev.get('provider'))
+    if provider not in PROVIDERS:fail('请选择网盘类型')
+    if prev and prev['provider']!=provider:fail('请新建连接以切换网盘类型')
+    label=obj.get('label',prev.get('label') or PROVIDERS[provider])
+    if not isinstance(label,str) or not label.strip() or len(label)>80 or any(ord(c)<32 for c in label):fail('连接名称无效')
+    root=obj.get('root',prev.get('root',ROOTS[provider]))
+    if not isinstance(root,str):fail('根目录无效')
+    if provider=='baidu':
+        root='/'+browse.directory(root)
+    elif not re.fullmatch(r'-?[0-9]{1,25}' if provider=='tianyi' else r'[A-Za-z0-9_-]{1,128}',root):
+        fail('网盘根目录 ID 无效')
+    credential=secret(obj.get('credential',''),'登录凭据') or prev.get('credential','')
+    if not credential:fail('请输入 Access Token 或网页 Cookie')
+    if provider!='baidu' and not re.search(r'[^;=\s]+=[^;]*',credential):fail('请输入网页 Cookie 的完整值')
+    result={'provider':provider,'label':label.strip(),'root':root,'credential':credential}
+    if provider=='baidu':
+        for field in ('refresh_token','client_id','client_secret'):
+            if field=='client_id':value=secret(obj.get(field,prev.get(field,'')),field,512)
+            else:value=secret(obj.get(field,''),field) or prev.get(field,'')
+            result[field]=value
+    return result
+
+def code_text(value):
+    v=str(value)
+    return v if re.fullmatch(r'[A-Za-z0-9_-]{1,40}',v) else 'unknown'
+
+def obj_list(value):
+    if not isinstance(value,list) or any(not isinstance(x,dict) for x in value):fail('网盘返回的文件列表格式异常')
+    return value
+
+def number(value,default=None):
+    try:
+        if isinstance(value,bool):return default
+        return int(value)
+    except (ValueError,TypeError,OverflowError):return default
+
+def timestamp(value,millis=False):
+    n=number(value)
+    if n and n>0:
+        try:return datetime.fromtimestamp(n/(1000 if millis else 1),timezone.utc).isoformat()
+        except (OverflowError,OSError,ValueError):pass
+    return value if isinstance(value,str) and len(value)<40 else None
+
+def relative(value,root=False):
+    p=browse.directory(value)
+    if not root and not p:fail('禁止操作网盘根目录')
+    if any(ord(c)<32 or ord(c)==127 for c in p):fail('网盘路径无效')
+    return p
+
+def filename(value):
+    if not isinstance(value,str) or not value or '/' in value or '\\' in value or value in ('.','..') or len(value)>255 or any(ord(c)<32 or ord(c)==127 for c in value):
+        fail('文件名无效')
+    return value
+
+def join(parent,name):return (parent+'/' if parent else '')+name
+
+def entry(parent,name,ident,directory,size,modified):
+    name=filename(name)
+    ident=str(ident) if isinstance(ident,(str,int)) and not isinstance(ident,bool) else ''
+    if not ident or len(ident)>128 or not re.fullmatch(r'[A-Za-z0-9_-]+',ident):fail('网盘返回无效文件 ID')
+    if not directory and (type(size) is not int or size<0):fail('网盘返回无效文件大小')
+    return {'path':join(parent,name),'name':name,'id':ident,'directory':directory,'size':None if directory else size,'modified':modified}
+
+def check_url(url,domains):
+    if isinstance(url,str) and url.startswith('//'):url='https:'+url
+    try:
+        u=urlsplit(url)
+        if u.scheme!='https' or u.username or u.password or u.port not in (None,443) or not u.hostname:raise ValueError()
+        if not any(u.hostname==d or u.hostname.endswith('.'+d) for d in domains):raise ValueError()
+    except (ValueError,TypeError):fail('网盘返回了不受信任的下载地址')
+    return url
+
+class Client:
+    def __init__(self,cfg):
+        self.cfg=dict(cfg);self.provider=cfg['provider'];self.session=requests.Session();self.cache={}
+        self.session.headers.update({'User-Agent':'IPSync/1.0','Accept':'application/json'})
+    def __enter__(self):return self
+    def __exit__(self,*_):self.session.close()
+
+    def request(self,method,url,params=None,data=None,json_data=None,auth=True):
+        headers={}
+        params=dict(params or {})
+        if auth and self.provider=='baidu':params['access_token']=self.cfg['credential']
+        elif auth and self.provider=='tianyi':
+            headers={'Cookie':self.cfg['credential'],'Referer':'https://cloud.189.cn/','Accept':'application/json;charset=UTF-8'}
+            params['noCache']=str(time.time_ns())
+        elif auth and self.provider=='quark':
+            headers={'Cookie':self.cfg['credential'],'Referer':'https://pan.quark.cn/','Accept':'application/json, text/plain, */*'}
+            params.update(pr='ucpro',fr='pc')
+        try:
+            with self.session.request(method,url,params=params,data=data,json=json_data,headers=headers,
+                                      timeout=(10,45),allow_redirects=False,stream=True) as response:
+                if response.status_code!=200:fail('网盘请求失败 HTTP '+str(response.status_code)+'；请检查账号授权')
+                raw=bytearray()
+                for chunk in response.iter_content(65536):
+                    raw.extend(chunk)
+                    if len(raw)>MAX_JSON:fail('网盘响应过大')
+                try:result=json.loads(raw)
+                except (ValueError,UnicodeError):fail('网盘返回非 JSON，登录可能已过期，请更新凭据')
+                if auth and self.provider=='quark':
+                    # Quark can rotate the web-session cookies in successful
+                    # responses. Retain only provider-issued session updates.
+                    replacements={k:response.cookies.get(k) for k in ('__puus','__pus') if response.cookies.get(k)}
+                    if replacements:
+                        parts=[v.strip() for v in self.cfg['credential'].split(';') if v.strip()]
+                        for key,value in replacements.items():
+                            parts=[v for v in parts if v.split('=',1)[0].strip()!=key]
+                            parts.append(key+'='+secret(value,'Cookie',4096))
+                        self.cfg['credential']='; '.join(parts)
+        except requests.RequestException as exc:fail('网盘连接失败：'+type(exc).__name__)
+        if not isinstance(result,dict):fail('网盘响应格式异常')
+        if auth:
+            code=result.get({'baidu':'errno','tianyi':'res_code','quark':'code'}[self.provider])
+            if number(code)!=0 or self.provider=='quark' and number(result.get('status'),200)>=400:
+                fail(PROVIDERS[self.provider]+' 接口失败（'+code_text(code if code is not None else result.get('errorCode','unknown'))+'）；请检查权限、登录状态和网盘限制')
+        return result
+
+    def baidu(self,method,action,**kw):
+        params=dict(kw.pop('params',{}),method=action)
+        return self.request(method,'https://pan.baidu.com/rest/2.0/xpan/file',params=params,**kw)
+    def tianyi(self,method,action,**kw):
+        return self.request(method,'https://cloud.189.cn/api/open/'+action+'.action',**kw)
+    def quark(self,method,action,**kw):
+        return self.request(method,'https://drive.quark.cn/1/clouddrive/'+action,**kw)
+
+    def _list(self,parent,remote):
+        all_rows=[];seen=set()
+        for page in range(1,MAX_ENTRIES+1):
+            if self.provider=='baidu':
+                batch=obj_list(self.baidu('GET','list',params={'dir':remote,'start':(page-1)*1000,'limit':1000,'order':'name','desc':0,'web':'web'}).get('list'))
+                rows=[]
+                for x in batch:
+                    if number(x.get('isdir')) not in (0,1):fail('百度网盘返回无效文件类型')
+                    name=x.get('server_filename')
+                    if x.get('path')!=remote.rstrip('/')+'/'+str(name):fail('百度网盘返回越界路径')
+                    rows.append(entry(parent,name,x.get('fs_id'),number(x.get('isdir'))==1,number(x.get('size')),timestamp(x.get('server_mtime'))))
+                end=len(batch)<1000
+            elif self.provider=='tianyi':
+                x=self.tianyi('GET','file/listFiles',params={'pageNum':page,'pageSize':60,'folderId':remote,'mediaType':0,'iconOption':0,'orderBy':'lastOpTime','descending':'false'}).get('fileListAO')
+                if not isinstance(x,dict):fail('天翼云盘未返回文件列表，凭据可能已失效')
+                folders=obj_list(x.get('folderList') or []);files=obj_list(x.get('fileList') or [])
+                rows=[entry(parent,y.get('name'),y.get('id'),True,None,timestamp(y.get('lastOpTime'))) for y in folders]
+                rows.extend(entry(parent,y.get('name'),y.get('id'),False,number(y.get('size')),timestamp(y.get('lastOpTime'))) for y in files)
+                # Tianyi count may be page count or total depending on account.
+                end=not rows or (len(rows)<60 and number(x.get('count'),len(rows))<=len(all_rows)+len(rows))
+            else:
+                x=self.quark('GET','file/sort',params={'pdir_fid':remote,'_page':page,'_size':100,'_fetch_total':1,'fetch_all_file':1,'_sort':'file_type:asc,file_name:asc'})
+                data=x.get('data');meta=x.get('metadata')
+                if not isinstance(data,dict) or not isinstance(meta,dict):fail('夸克网盘未返回文件列表')
+                batch=obj_list(data.get('list'));rows=[]
+                for y in batch:
+                    if type(y.get('file')) is not bool:fail('夸克网盘返回无效文件类型')
+                    rows.append(entry(parent,html.unescape(y['file_name']) if isinstance(y.get('file_name'),str) else None,y.get('fid'),not y['file'],number(y.get('size')),timestamp(y.get('updated_at'),True)))
+                total=number(meta.get('_total'))
+                if total is None or total<0:fail('夸克网盘文件分页信息异常')
+                end=page*100>=total
+                if not rows and not end:fail('夸克网盘目录列表不完整')
+            for row in rows:
+                key=row['name']
+                if key in seen:fail('网盘目录存在重复名称或分页异常，请刷新')
+                seen.add(key);all_rows.append(row)
+            if len(all_rows)>MAX_ENTRIES:fail('网盘目录超过20000项，请缩小范围')
+            if end:return sorted(all_rows,key=lambda y:(not y['directory'],y['name'].casefold()))
+        fail('网盘目录分页过多')
+
+    def directory(self,path):
+        p=relative(path,True)
+        if not p:return self.cfg['root']
+        # Resolve every segment to an actual child of the configured root.
+        a=''
+        for name in p.split('/'):
+            row=next((e for e in self.list(a) if e['name']==name),None)
+            if not row or not row['directory']:fail('网盘目录不存在：'+join(a,name))
+            a=join(a,name)
+        return self.cfg['root'].rstrip('/')+'/'+p if self.provider=='baidu' else row['id']
+
+    def list(self,path):
+        p=relative(path,True)
+        if p not in self.cache:self.cache[p]=self._list(p,self.directory(p))
+        return self.cache[p]
+
+    def lookup(self,p,item_id=None):
+        p=relative(p);parent,name=p.rpartition('/')[::2]
+        row=next((e for e in self.list(parent) if e['name']==name),None)
+        if not row:fail('网盘项目不存在，请刷新')
+        if item_id is not None and row['id']!=item_id:fail('源项目已被替换，请刷新')
+        return row
+
+    def check_target(self,p):
+        p=relative(p);parent,name=p.rpartition('/')[::2]
+        filename(name)
+        if any(e['name'].casefold()==name.casefold() for e in self.list(parent)):fail('目标已存在，不允许覆盖')
+        return parent,name,self.directory(parent)
+
+    def absolute(self,p):return self.cfg['root'].rstrip('/')+'/'+relative(p)
+
+    def manager(self,operation,items):
+        result=self.baidu('POST','filemanager',params={'opera':operation},data={'async':0,'ondup':'fail','filelist':json.dumps(items,ensure_ascii=False,separators=(',',':'))})
+        for row in result.get('info') or []:
+            if not isinstance(row,dict) or number(row.get('errno'),0)!=0:fail('百度网盘部分项目操作失败，请刷新核对')
+        return result
+
+    def mkdir(self,p):
+        parent,name,remote=self.check_target(p)
+        if self.provider=='baidu':
+            # rtype=0 rejects an existing destination instead of overwriting.
+            self.baidu('POST','create',data={'path':self.absolute(p),'size':0,'isdir':1,'rtype':0})
+        elif self.provider=='tianyi':self.tianyi('POST','file/createFolder',data={'parentFolderId':remote,'folderName':name})
+        else:self.quark('POST','file',json_data={'dir_init_lock':False,'dir_path':'','file_name':name,'pdir_fid':remote})
+        self.cache.clear()
+
+    def mutate(self,action,p,item_id,target=None):
+        if not isinstance(item_id,str) or not item_id:fail('请刷新并选择要操作的网盘项目')
+        row=self.lookup(p,item_id);p=row['path'];parent=p.rpartition('/')[0];name=row['name']
+        if action in ('rename','move'):
+            target=relative(target)
+            if target==p or target.startswith(p+'/'):fail('不能移动到自身或子目录')
+            dest,new,remote=self.check_target(target)
+            if action=='rename' and dest!=parent or action=='move' and new!=name:fail('重命名必须在同目录，移动必须保留原名称')
+        if self.provider=='baidu':
+            if action=='delete':self.manager('delete',[self.absolute(p)])
+            elif action=='rename':self.manager('rename',[{'path':self.absolute(p),'newname':new}])
+            else:self.manager('move',[{'path':self.absolute(p),'dest':self.cfg['root'].rstrip('/')+'/'+dest,'newname':name,'ondup':'fail'}])
+        elif self.provider=='tianyi':
+            if action=='rename':
+                if row['directory']:self.tianyi('POST','file/renameFolder',data={'folderId':row['id'],'destFolderName':new})
+                else:self.tianyi('POST','file/renameFile',data={'fileId':row['id'],'destFileName':new})
+            else:
+                items=[{'fileId':row['id'],'fileName':name,'isFolder':int(row['directory'])}]
+                self.tianyi('POST','batch/createBatchTask',data={'type':action.upper(),'targetFolderId':remote if action=='move' else '', 'taskInfos':json.dumps(items,ensure_ascii=False,separators=(',',':'))})
+        else:
+            if action=='rename':self.quark('POST','file/rename',json_data={'fid':row['id'],'file_name':new})
+            else:
+                data={'action_type':1,'exclude_fids':[],'filelist':[row['id']]}
+                if action=='move':data['to_pdir_fid']=remote
+                self.quark('POST','file/'+action,json_data=data)
+        self.cache.clear()
+        # Some native services submit asynchronous tasks. Do not promise
+        # completion until the affected names are visible or absent.
+        return {'submitted':True}
+
+    def download_link(self,row):
+        if row['directory']:fail('暂不支持网盘文件夹打包下载')
+        if self.provider=='baidu':
+            result=self.request('GET','https://pan.baidu.com/rest/2.0/xpan/multimedia',params={'method':'filemetas','fsids':json.dumps([int(row['id'])]),'dlink':1})
+            items=obj_list(result.get('list'))
+            if len(items)!=1:fail('百度网盘未提供下载地址')
+            url=check_url(items[0].get('dlink'),('baidu.com','baidupcs.com'))
+            u=urlsplit(url);query=dict(parse_qsl(u.query,keep_blank_values=True));query['access_token']=self.cfg['credential']
+            return urlunsplit((u.scheme,u.netloc,u.path,urlencode(query),u.fragment))
+        if self.provider=='tianyi':
+            result=self.request('GET','https://cloud.189.cn/api/portal/getFileInfo.action',params={'fileId':row['id']})
+            return result.get('downloadUrl') or result.get('fileDownloadUrl')
+        result=self.quark('POST','file/download',json_data={'fids':[row['id']]})
+        items=obj_list(result.get('data'))
+        if len(items)!=1:fail('夸克网盘未提供下载地址')
+        return items[0].get('download_url')
+
+    def download(self,p,item_id=None):
+        import storage_manager as sm
+        row=self.lookup(p,item_id)
+        domains={'baidu':('baidu.com','baidupcs.com'),'tianyi':('189.cn','ctyun.cn','ctyuncdn.cn'),'quark':('quark.cn','myquark.cn','alicdn.com','aliyuncs.com')}[self.provider]
+        url=check_url(self.download_link(row),domains)
+        payload=sm.DownloadPayload()
+        try:
+            for _ in range(6):
+                host=urlsplit(url).hostname;headers={'User-Agent':'pan.baidu.com' if self.provider=='baidu' else 'IPSync/1.0'}
+                # Only send account cookies to a provider's own authenticated
+                # origin. Signed CDN links and redirects never get the cookie.
+                if self.provider=='tianyi' and (host=='cloud.189.cn' or host.endswith('.cloud.189.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://cloud.189.cn/')
+                if self.provider=='quark' and (host=='quark.cn' or host.endswith('.quark.cn')):headers.update(Cookie=self.cfg['credential'],Referer='https://pan.quark.cn/')
+                with requests.get(url,headers=headers,timeout=(10,60),allow_redirects=False,stream=True) as response:
+                    if response.status_code in (301,302,303,307,308):
+                        location=response.headers.get('Location')
+                        if not location:fail('网盘下载重定向缺少目标')
+                        url=check_url(urljoin(url,location),domains);continue
+                    if response.status_code!=200:fail('网盘下载失败 HTTP '+str(response.status_code))
+                    size=row['size']
+                    if shutil.disk_usage(tempfile.gettempdir()).free<size+MIN_FREE:fail('临时磁盘空间不足')
+                    for chunk in response.iter_content(1024*1024):
+                        if payload.file.tell()+len(chunk)>size:fail('网盘下载响应大小与文件不符')
+                        payload.file.write(chunk)
+                    if payload.file.tell()!=size:fail('网盘下载不完整')
+                    return payload.finish(),row['name']
+            fail('网盘下载重定向过多')
+        except BaseException:
+            payload.close();raise
+
+def manage(console,obj):
+    action=obj.get('action')
+    if action=='connections':return {'entries':connections(console)}
+    if action=='save':
+        ident=obj.get('id')
+        if ident is not None and (not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident)):fail('网盘连接标识无效')
+        with console.lock:
+            all_cfg=records(console)
+            if ident is not None and ident not in all_cfg:fail('网盘连接不存在')
+            if ident is None and len(all_cfg)>=50:fail('最多50个网盘连接')
+            ident=ident or secrets.token_hex(10);cfg=validate(obj.get('config'),all_cfg.get(ident,{}));all_cfg[ident]=cfg
+            persist(console,all_cfg)
+        return {'ok':True,'entry':public(ident,cfg)}
+    ident=obj.get('id',obj.get('profile_id'));cfg=saved(console,ident)
+    if action=='remove_connection':
+        if obj.get('confirm') is not True:fail('请确认移除连接')
+        with console.lock:
+            all_cfg=records(console);all_cfg.pop(ident,None);persist(console,all_cfg)
+        return {'ok':True}
+    if action=='refresh_token':
+        if cfg['provider']!='baidu' or not all(cfg.get(k) for k in ('refresh_token','client_id','client_secret')):fail('请填写百度 Refresh Token、App Key 和 Secret Key')
+        with Client(cfg) as c:
+            x=c.request('GET','https://openapi.baidu.com/oauth/2.0/token',params={'grant_type':'refresh_token','refresh_token':cfg['refresh_token'],'client_id':cfg['client_id'],'client_secret':cfg['client_secret']},auth=False)
+        if isinstance(x.get('data'),dict):x=x['data']
+        if not x.get('access_token'):fail('百度令牌刷新失败，请重新授权')
+        updated={**cfg,'credential':secret(x['access_token'],'Access Token'),'refresh_token':secret(x.get('refresh_token') or cfg['refresh_token'],'Refresh Token')}
+        with console.lock:
+            all_cfg=records(console)
+            if all_cfg.get(ident)!=cfg:fail('连接配置已变化，请重新操作')
+            all_cfg[ident]=updated;persist(console,all_cfg)
+        return {'ok':True,'entry':public(ident,updated)}
+    with storage_locks.acquire(console,('netdisk',cfg)),Client(cfg) as c:
+        with console.lock:
+            if records(console).get(ident)!=cfg:fail('连接配置已变化，请重新操作')
+        try:
+            if action=='test':return {'ok':True,'count':len(c.list('')),'entry':public(ident,cfg)}
+            if action=='list':return {'path':relative(obj.get('path',''),True),'entries':c.list(obj.get('path',''))}
+            if action=='download':return c.download(obj.get('path'),obj.get('item_id'))
+            if action not in ('mkdir','rename','move','delete') or obj.get('confirm') is not True:fail('请确认网盘文件操作')
+            if action=='mkdir':c.mkdir(obj.get('path'));return {'submitted':True}
+            return c.mutate(action,obj.get('path'),obj.get('item_id'),obj.get('target'))
+        finally:
+            if c.cfg['credential']!=cfg['credential']:
+                with console.lock:
+                    all_cfg=records(console)
+                    if all_cfg.get(ident)==cfg:
+                        all_cfg[ident]=c.cfg;persist(console,all_cfg)
