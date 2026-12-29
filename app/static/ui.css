@@ -3683,6 +3683,8 @@ body:has(:is(#tasksView,#dnsView):not([hidden])) main{
 #overview>.modulePageNav{flex:0 0 auto!important}
 #overview>#overviewMetrics{flex:0 0 auto!important;min-width:0}
 
+/* Equal viewport halves and the 3px inset are a desktop presentation only. */
+@media (min-width:901px){
 body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])){overflow-y:hidden!important}
 body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) .workspace{
   height:100dvh!important;
@@ -3762,6 +3764,8 @@ body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsS
 body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel :is(#statusList,#dnsStatusList)+.statusPager{
   flex:0 0 auto!important;
   margin:0!important;
+}
+
 }
 
 /* No empty action bar when the title-bar close is the only action. */

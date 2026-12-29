@@ -57,7 +57,7 @@ def main():
         try:
             with sync_playwright() as p:
                 browser=p.chromium.launch(args=['--no-sandbox','--disable-dev-shm-usage'])
-                for width,height in ((360,740),(390,844),(430,932),(844,390)):
+                for width,height in ((320,568),(360,740),(379,729),(390,844),(430,932),(844,390)):
                     ctx=browser.new_context(viewport={'width':width,'height':height},is_mobile=True,has_touch=True,device_scale_factor=2)
                     assert ctx.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
                     page=ctx.new_page();errors=[]
@@ -66,12 +66,13 @@ def main():
                     page.goto(url+'/',wait_until='domcontentloaded')
                     page.wait_for_function("()=>document.getElementById('autoSaveStatus')?.dataset.state==='saved'",timeout=30000)
                     page.locator('#overview').wait_for(state='visible')
+                    if width in (320,379):page.evaluate("()=>document.documentElement.style.setProperty('--system-font-scale','1.15')")
                     geometry(page,width,'overview')
                     routes=[('[data-view="tasksView"]','', '#tasksView'),('[data-view="dnsView"]','', '#dnsView'),('[data-view="filesView"]','', '#filesView'),
                             ('[data-view="terminalView"]','', '#terminalView'),('[data-view="logsView"]','', '#logsView'),
                             ('[data-view="unifiedArchiveView"]','#unifiedSidebarNav','#unifiedView'),
                             ('[data-setting="netdisk"]','#settingsNav','#settings')]
-                    if width==390:
+                    if width in (320,390):
                         routes.extend((f'[data-setting="{key}"]','#settingsNav','#settings') for key in ('webdav','github','cloudflare','monitor','editor','layout','help','advanced'))
                         routes.extend((f'[data-view="{key}"]','#unifiedSidebarNav','#unifiedView') for key in ('unifiedOnewayView','unifiedTwowayView'))
                     for selector,parent,root in routes:
@@ -116,6 +117,6 @@ def main():
                 browser.close()
         finally:
             console.stop.set();server.shutdown();server.server_close();worker.join(timeout=3)
-    print('Mobile console actual navigation and dialogs passed: 360, 390, 430 portrait + 844 landscape.')
+    print('Mobile console actual navigation and dialogs passed: 320, 360, 379, 390, 430 portrait + 844 landscape.')
 
 if __name__=='__main__':main()

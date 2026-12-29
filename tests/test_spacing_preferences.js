@@ -488,7 +488,7 @@ assert.deepEqual(unifiedMigrationChanges,[{'spacing.schemaVersion':4,'spacing.de
 for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
  assert.equal(f.spacingResolved({},'desktop',scope,'bottom').value,3);
  assert.equal(f.spacingResolved({},'desktop',scope,'cardY').value,4);
- assert.equal(f.spacingResolved({},'mobile',scope,'bottom').value,4);
+ assert.equal(f.spacingResolved({},'mobile',scope,'bottom').value,3);
  assert.equal(f.spacingResolved({['spacing.desktop.'+scope+'.bottom']:9},'desktop',scope,'bottom').value,9);
  assert.ok(f.spacingCSS({},'desktop',scope).includes('--layout-'+scope+'-bottom:3px'));
 }
@@ -616,25 +616,25 @@ const compact64Fingerprints={
   "desktop:logsView": "1c7c1cc8",
   "mobile:overview": "0e72aaac",
   "mobile:quality": "ea61f7c9",
-  "mobile:tasksView": "5e13122f",
-  "mobile:dnsView": "4317739d",
-  "mobile:filesView": "ad1eb99d",
+  "mobile:tasksView": "f2b31430",
+  "mobile:dnsView": "fb107486",
+  "mobile:filesView": "31f2b676",
   "mobile:terminalMain": "eba1156e",
-  "mobile:terminalHosts": "a0f3a475",
-  "mobile:terminalCommands": "01464e35",
-  "mobile:terminalSettings": "c008f5ac",
-  "mobile:unifiedArchiveView": "74605acb",
-  "mobile:unifiedOnewayView": "daa2acfa",
-  "mobile:unifiedTwowayView": "ffb452d8",
-  "mobile:settingWebdav": "c0aa83f2",
-  "mobile:settingGithub": "e001ffe8",
-  "mobile:settingCloudflare": "2a1922f4",
-  "mobile:settingMonitor": "79fbff32",
-  "mobile:settingEditor": "e40af65a",
-  "mobile:settingLayout": "b3293fd4",
-  "mobile:settingHelp": "48ecb0ec",
-  "mobile:settingAdvanced": "09e23056",
-  "mobile:logsView": "bf579268"
+  "mobile:terminalHosts": "cf4a40cc",
+  "mobile:terminalCommands": "da2ba7cd",
+  "mobile:terminalSettings": "042aa337",
+  "mobile:unifiedArchiveView": "e016fdc9",
+  "mobile:unifiedOnewayView": "9637304a",
+  "mobile:unifiedTwowayView": "d40cd008",
+  "mobile:settingWebdav": "e3431d8f",
+  "mobile:settingGithub": "cfdef241",
+  "mobile:settingCloudflare": "507cc72d",
+  "mobile:settingMonitor": "234ee135",
+  "mobile:settingEditor": "db4db145",
+  "mobile:settingLayout": "cf52a0d7",
+  "mobile:settingHelp": "49a6eea1",
+  "mobile:settingAdvanced": "b8bf9e6f",
+  "mobile:logsView": "b6624977"
 };
 function compactFingerprint(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619)>>>0;return h.toString(16).padStart(8,'0');}
 for(const [key,expected] of Object.entries(compact64Fingerprints)){const [device,scope]=key.split(':');assert.equal(compactFingerprint(f.spacingCSS({},device,scope)),expected,'Default layout changed unexpectedly: '+key);}

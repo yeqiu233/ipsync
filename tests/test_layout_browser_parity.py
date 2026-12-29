@@ -926,7 +926,7 @@ def main():
             path=route.request.url.split("?",1)[0].removeprefix("http://ipsync.test/")
             if path=="":
                 route.fulfill(status=200,content_type="text/html; charset=utf-8",body=SHELL)
-            elif path in {"ui.css","help-ui.css","mobile-shell.css","mobile-tasks.css","mobile-files.css"}:
+            elif path in {"ui.css","help-ui.css","mobile-shell.css","mobile-tasks.css","mobile-files.css","mobile-management.css"}:
                 route.fulfill(status=200,content_type="text/css; charset=utf-8",body=(STATIC/path).read_text(encoding="utf-8"))
             else:
                 route.fulfill(status=404,body="")

@@ -73,7 +73,7 @@ def main():
         try:
             with sync_playwright() as p:
                 browser=p.chromium.launch(args=['--no-sandbox','--disable-dev-shm-usage'])
-                for width,height,scale in ((390,844,1.15),(360,740,1),(430,750,1.3),(844,390,1)):
+                for width,height,scale in ((390,844,1.15),(320,568,1.2),(360,740,1),(379,729,1.1),(430,750,1.3),(844,390,1)):
                     ctx=browser.new_context(viewport={'width':width,'height':height},is_mobile=True,has_touch=True,device_scale_factor=2)
                     assert ctx.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
                     page=ctx.new_page()
