@@ -3811,6 +3811,76 @@ function fmRememberConnection(service,connection){
  prefs.recent=[item,...prefs.recent.filter(x=>x.service!==service||x.id!==item.id)].slice(0,12);
  fmWriteConnectionPrefs(prefs);
 }
+// Widths belong to each desktop workspace, not the responsive mobile grid.
+function fmAdjustedColumnWidths(start,minimum,maximum,index,delta){
+ const next=start.slice(),clamp=(value,i)=>Math.round(Math.max(minimum[i],Math.min(maximum[i],value)));
+ next[index]=clamp(start[index]+delta,index);
+ // Keep the adjacent edge stable where possible; allow horizontal scrolling
+ // once the neighbouring column reaches its minimum width.
+ next[index+1]=clamp(start[index+1]-(next[index]-start[index]),index+1);
+ return next;
+}
+function fmBindColumnResize(table,layoutKey){
+ const header=[...table.tHead.rows[0].cells],desktop=matchMedia('(min-width:901px)');
+ const labels={name:'名称',size:'大小',type:'类型',modified:'修改时间',permissions:'权限',favorite:'收藏',select:'选择'};
+ const limits={select:[30,96],name:[86,2400],size:[58,800],type:[50,800],modified:[92,1000],permissions:[72,800],favorite:[36,200]};
+ const keys=header.map((th,i)=>th.querySelector('[data-fm-sort]')?.dataset.fmSort||(th.classList.contains('fmPermissions')?'permissions':th.classList.contains('fmFavoriteCell')?'favorite':i===0?'select':'name'));
+ const minimum=keys.map(k=>limits[k][0]),maximum=keys.map(k=>limits[k][1]);
+ const storageKey=layoutKey+'.columnWidths',group=el('colgroup'),cols=header.map(()=>el('col'));
+ group.className='fmResizeColumns';group.append(...cols);table.prepend(group);table.classList.add('fmResizableColumns');
+ let widths=null,drag=null;
+ const handles=[];
+ function apply(values){
+  widths=values?values.map((v,i)=>Math.round(Math.max(minimum[i],Math.min(maximum[i],v)))):null;
+  if(widths){
+   table.dataset.fmCustomColumns='true';table.style.setProperty('--fm-columns-width',widths.reduce((sum,v)=>sum+v,0)+'px');
+   cols.forEach((col,i)=>col.style.setProperty('--fm-column-width',widths[i]+'px'));
+  }else{
+   delete table.dataset.fmCustomColumns;table.style.removeProperty('--fm-columns-width');
+   cols.forEach(col=>col.style.removeProperty('--fm-column-width'));
+  }
+  handles.forEach((handle,i)=>handle.setAttribute('aria-valuenow',String(widths?.[i]??Math.round(header[i].getBoundingClientRect().width||minimum[i]))));
+ }
+ function measure(){return header.map((th,i)=>Math.round(Math.max(minimum[i],Math.min(maximum[i],th.getBoundingClientRect().width||widths?.[i]||minimum[i]))));}
+ function persist(){uiRemember(storageKey,widths);}
+ function reset(){apply(null);persist();}
+ header.slice(0,-1).forEach((th,index)=>{
+  const handle=el('span',undefined,'fmColumnResize');handle.tabIndex=0;handle.setAttribute('role','separator');
+  handle.setAttribute('aria-orientation','vertical');handle.setAttribute('aria-label','调整'+labels[keys[index]]+'列宽');
+  handle.setAttribute('aria-valuemin',String(minimum[index]));handle.setAttribute('aria-valuemax',String(maximum[index]));
+  handle.title='拖动调整列宽，双击恢复默认列宽';handles.push(handle);th.append(handle);
+  handle.addEventListener('focus',()=>handle.setAttribute('aria-valuenow',String(measure()[index])));
+  handle.addEventListener('pointerdown',e=>{
+   if(!desktop.matches||e.button!==0||drag)return;
+   e.preventDefault();e.stopPropagation();
+   drag={id:e.pointerId,index,x:e.clientX,start:measure(),handle,changed:false};
+   handle.setPointerCapture(e.pointerId);table.classList.add('fmColumnsDragging');
+  });
+  handle.addEventListener('pointermove',e=>{
+   if(!drag||drag.id!==e.pointerId||drag.handle!==handle)return;
+   const delta=e.clientX-drag.x;if(!drag.changed&&Math.abs(delta)<1)return;
+   e.preventDefault();e.stopPropagation();drag.changed=true;
+   apply(fmAdjustedColumnWidths(drag.start,minimum,maximum,index,delta));
+  });
+  const stop=e=>{
+   if(!drag||drag.id!==e.pointerId||drag.handle!==handle)return;
+   const changed=drag.changed;drag=null;table.classList.remove('fmColumnsDragging');
+   if(changed)persist();
+  };
+  handle.addEventListener('pointerup',stop);handle.addEventListener('pointercancel',stop);handle.addEventListener('lostpointercapture',stop);
+  handle.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();});
+  handle.addEventListener('dblclick',e=>{e.preventDefault();e.stopPropagation();if(desktop.matches)reset();});
+  handle.addEventListener('keydown',e=>{
+   if(!desktop.matches||!['ArrowLeft','ArrowRight','Home'].includes(e.key))return;
+   e.preventDefault();e.stopPropagation();
+   if(e.key==='Home'){reset();return;}
+   apply(fmAdjustedColumnWidths(measure(),minimum,maximum,index,(e.key==='ArrowRight'?1:-1)*(e.shiftKey?32:12)));persist();
+  });
+ });
+ const saved=uiPreference(storageKey);
+ if(Array.isArray(saved)&&saved.length===header.length&&saved.every(v=>typeof v==='number'&&Number.isFinite(v)&&v>0))apply(saved);
+ else apply(null);
+}
 function createFileController(root,updateCaption,ssh=null){
   const storagePanel=root.querySelector('.fmStoragePanel');
   const toolbar=root.querySelector('.fmToolbar'),mobileActions=button('更多操作 ▾',()=>{
@@ -3862,7 +3932,7 @@ function fmModifiedLabel(value){
 }
 const viewButton=$('fmView'),viewWrap=root.querySelector('.fmTableWrap'),viewArea=el('div',undefined,'fmViewArea'),viewPane=el('aside',undefined,'fmViewPane');
 viewWrap.before(viewArea);viewArea.append(viewWrap,viewPane);viewPane.hidden=true;
-const detailsTable=viewWrap.querySelector('.fmTable'),cardTools=el('div',undefined,'fmCardTools'),cards=el('div',undefined,'fmCards'),cardAll=el('input');if(ssh){const heading=detailsTable.querySelector('thead tr'),favorite=heading.querySelector('.fmFavoriteCell');for(const key of ['size','type','modified'])heading.insertBefore(heading.querySelector('[data-fm-sort="'+key+'"]').closest('th'),favorite);heading.insertBefore(el('th','权限','fmPermissions'),favorite);}cardAll.type='checkbox';cardAll.setAttribute('aria-label','全选当前页');
+const detailsTable=viewWrap.querySelector('.fmTable'),cardTools=el('div',undefined,'fmCardTools'),cards=el('div',undefined,'fmCards'),cardAll=el('input');if(ssh){const heading=detailsTable.querySelector('thead tr'),favorite=heading.querySelector('.fmFavoriteCell');for(const key of ['size','type','modified'])heading.insertBefore(heading.querySelector('[data-fm-sort="'+key+'"]').closest('th'),favorite);heading.insertBefore(el('th','权限','fmPermissions'),favorite);}fmBindColumnResize(detailsTable,fmLayoutKey);cardAll.type='checkbox';cardAll.setAttribute('aria-label','全选当前页');
 const cardAllLabel=el('label');cardAllLabel.append(cardAll,el('span','全选'));cardTools.append(cardAllLabel);
 for(const [key,label] of [['name','名称'],['modified','修改时间'],['type','类型'],['size','大小']]){const b=button(label,()=>{if(fmState.sort===key)fmState.asc=!fmState.asc;else{fmState.sort=key;fmState.asc=true;}uiRemember(fmLayoutKey+'.sort',{sort:fmState.sort,asc:fmState.asc});fmRenderRows();});b.dataset.cardSort=key;cardTools.append(b);}
 viewWrap.insertBefore(cardTools,$('fmEmpty'));viewWrap.insertBefore(cards,$('fmEmpty'));
