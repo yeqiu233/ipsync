@@ -91,6 +91,26 @@ class MediaTests(unittest.TestCase):
                     self.assertTrue(source.exists())
             finally:console.stop.set()
 
+    def test_video_read_ahead_preserves_range_and_session_budget(self):
+        from contextlib import contextmanager
+        owner='read-ahead-test';ident='a'*32
+        console=SimpleNamespace(stop=threading.Event())
+        media.update_buffer(owner,{'id':ident,'duration':240,'ahead':30})
+        self.assertEqual(media.read_ahead_budget(owner,ident,2400000),900000)
+        self.assertEqual(media.read_ahead_budget('other',ident,2400000),2*1024**2)
+        media.update_buffer(owner,{'id':ident,'duration':240,'ahead':120})
+        self.assertEqual(media.read_ahead_budget(owner,ident,2400000),0)
+        with self.assertRaises(Exception):media.update_buffer(owner,{'id':ident,'duration':0,'ahead':0})
+        @contextmanager
+        def fake(*args,**kwargs):
+            yield (206,6,'bytes 2-7/10',iter([b'23',b'45',b'67']),True)
+        with patch.object(media,'open_media',side_effect=fake):
+            with media.buffered_media(console,{'service':'netdisk'},'x.mp4','bytes=2-7',owner,ident) as result:
+                self.assertEqual(result[:3],(206,6,'bytes 2-7/10'))
+                self.assertEqual(b''.join(result[3]),b'234567')
+        self.assertEqual(media.request_args('service=netdisk&path=x.mp4&buffer_id='+ident)[0]['buffer_id'],ident)
+        with self.assertRaises(Exception):media.request_args('service=netdisk&path=x.mp3&buffer_id='+ident)
+
     def test_invalid_media_type(self):
         for ext in ('mkv','avi','rmvb','3gp','m2ts','vob'):
             self.assertIn(ext,compat.FORMATS)

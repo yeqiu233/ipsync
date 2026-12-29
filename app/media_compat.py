@@ -276,7 +276,7 @@ class Previews:
             if row is not None and (method in ('fast','stream') or scope['service']=='netdisk' and row['size']>LIMIT):
                 # Start a private range-backed stream without downloading the whole movie.
                 with self.lock:
-                    j.update(state='ready',message='快速转封装 · 原画尺寸 / AAC 音轨' if method=='fast' else '流式兼容播放 · 正在启动解码（暂不支持任意拖动）',streaming=True,
+                    j.update(state='ready',message='快速转封装 · 原画尺寸 / AAC 音轨' if method=='fast' else '流式兼容播放 · 正在启动解码与缓存',streaming=True,
                              source_scope=scope,source_path=path,source_cfg=cfg,source_row=row,binary=binary,fmt=fmt,expires=time.monotonic()+TTL)
                 return
             status('正在读取原音频准备兼容解码…' if audio else '正在读取原视频准备兼容解码…')

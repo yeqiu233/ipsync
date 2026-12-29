@@ -10,9 +10,9 @@ helpers=r"""
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function button(label,fn,cls='secondary'){const b=el('button',label,cls);b.onclick=fn;return b;}
 const panel=document.querySelector('.video'),player=panel.querySelector('video');
-let time=30,rate=1.25,paused=false,seekable=true,unavailable=[],lockChanges=[];
+let time=30,rate=1.25,paused=false,seekable=true,bufferStart=0,bufferEnd=0,unavailable=[],lockChanges=[];
 player.controls=true;
-Object.defineProperties(player,{duration:{get:()=>120},currentTime:{get:()=>time,set:v=>time=v},playbackRate:{get:()=>rate,set:v=>rate=v},paused:{get:()=>paused},readyState:{get:()=>4},seekable:{get:()=>({length:seekable?1:0,start:()=>0,end:()=>120})}});
+Object.defineProperties(player,{duration:{get:()=>120},currentTime:{get:()=>time,set:v=>time=v},playbackRate:{get:()=>rate,set:v=>rate=v},paused:{get:()=>paused},readyState:{get:()=>4},seekable:{get:()=>({length:seekable?1:0,start:()=>0,end:()=>120})},buffered:{get:()=>({length:bufferEnd>bufferStart?1:0,start:()=>bufferStart,end:()=>bufferEnd})}});
 player.play=()=>{paused=false;player.dispatchEvent(new Event('play'));return Promise.resolve();};
 player.pause=()=>{paused=true;player.dispatchEvent(new Event('pause'));};
 """
@@ -117,7 +117,7 @@ with sync_playwright() as p:
     settings_page.set_content('<div class="fmMediaStage video" style="width:800px;height:450px"><video></video></div>')
     settings_page.add_style_tag(path=str(STATIC/'ui.css'))
     settings_page.add_script_tag(content=helpers+space_source+source[start:end]+"""
-    const prefs={quality:'auto',codec:'default',normalize:'off',loop:'none',autoNext:false,ratio:'auto',mirror:false,buffer:true,index:0,queue:[{name:'a.mp4'},{name:'b.mp4'}]};
+    const prefs={quality:'auto',codec:'default',normalize:'off',loop:'none',autoNext:false,ratio:'auto',mirror:false,buffer:true,index:0,queue:[{name:'a.mp4'},{name:'b.mp4'},...Array.from({length:30},(_,i)=>({name:'超长视频文件名'.repeat(30)+i+'.mp4'}))]};
     const gestures=fmVideoGestures(panel,player,()=>{},()=>{},{get:()=>prefs,change:(k,v)=>prefs[k]=v,codecSupported:k=>k!=='hevc',select:i=>prefs.index=i,next:()=>prefs.index++});
     """)
     settings_page.get_by_role('button',name='清晰度',exact=True).hover()
@@ -141,8 +141,18 @@ with sync_playwright() as p:
     settings_page.get_by_role('button',name='16:9',exact=True).click()
     assert settings_page.evaluate('prefs.ratio')=='16:9'
     settings_page.get_by_role('button',name='播放列表',exact=True).click()
+    rows=settings_page.locator('.fmVideoPlaylistItem')
+    assert rows.count()==32
+    assert rows.evaluate_all("es=>es.every((e,i)=>getComputedStyle(e).whiteSpace==='nowrap'&&(!i||e.getBoundingClientRect().top>=es[i-1].getBoundingClientRect().bottom))")
     settings_page.get_by_role('button',name='2. b.mp4').click()
     assert settings_page.evaluate('prefs.index')==1
+    settings_page.evaluate('prefs.bufferedStream=true;bufferStart=10;bufferEnd=80;time=30;gestures.refresh()')
+    assert settings_page.locator('.fmVideoTimeline').get_attribute('min')=='10'
+    assert settings_page.locator('.fmVideoTimeline').get_attribute('max')=='80'
+    settings_page.evaluate('gestures.seek(15)')
+    assert settings_page.evaluate('time')==45
+    settings_page.evaluate('gestures.seek(60)')
+    assert settings_page.evaluate('time')==45
     settings_page.close()
     # Exercise a genuine Chromium touch sequence, not a synthetic click.
     mobile=browser.new_context(viewport={'width':390,'height':700},has_touch=True,is_mobile=True)
