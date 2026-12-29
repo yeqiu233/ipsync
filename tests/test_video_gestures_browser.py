@@ -97,8 +97,12 @@ with sync_playwright() as p:
     assert page.evaluate('lockChanges')==[True,False]
     page.get_by_role('button',name='快进15秒').click()
     assert page.evaluate('time')==45
+    page.keyboard.press('ArrowLeft')
+    assert page.evaluate('time')==30
     page.get_by_role('button',name='视频全屏').click()
     page.wait_for_function('document.fullscreenElement===panel')
+    page.keyboard.press('ArrowRight')
+    assert page.evaluate('time')==45
     right.click()
     assert left.get_attribute('aria-pressed')=='true'
     assert page.evaluate('player.controls') is False
@@ -106,6 +110,15 @@ with sync_playwright() as p:
     assert right.get_attribute('aria-pressed')=='false'
     page.evaluate('document.exitFullscreen()')
     page.evaluate('gestures.dispose()')
+    page.evaluate("""()=>{const d=document.createElement('dialog');d.innerHTML='<button>播放</button><input>';document.body.append(d);d.showModal();}""")
+    page.add_script_tag(content="{const d=document.querySelector('dialog'),status={},active=()=>true,fmFormatMediaDuration=String;time=30;"+
+                        source[source.index(' function seekAudio(delta)'):source.index(' tools.append(routeSelect,modeSelect')]+'}')
+    page.keyboard.press('ArrowLeft')
+    assert page.evaluate('time')==15
+    page.locator('dialog input').focus()
+    page.keyboard.press('ArrowRight')
+    assert page.evaluate('time')==15
+    page.locator('dialog').evaluate('d=>d.close()')
     # Exercise a genuine Chromium touch sequence, not a synthetic click.
     mobile=browser.new_context(viewport={'width':390,'height':700},has_touch=True,is_mobile=True)
     phone=mobile.new_page()

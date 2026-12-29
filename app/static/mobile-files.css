@@ -258,3 +258,14 @@
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmDesktopAttribute{display:none}
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmMobileAttribute{display:inline}
 }
+
+@media(max-width:900px){
+ #terminalView .sshTreeDivider{flex-basis:14px}
+ #terminalView .termFileWorkspace .fmTable th.fmPermissions{display:none}
+ #terminalView .termFileWorkspace .fmTable th:nth-child(3)::after{content:' / 权限'}
+ #terminalView .termFileWorkspace .fmTable tbody tr td.fmPermissions{grid-column:2;grid-row:3;margin-inline-start:var(--fm-mobile-name-indent);text-align:left;color:var(--muted);line-height:1.05!important}
+ #terminalView .termFileWorkspace .fmTable tbody tr td:is(:first-child,:nth-child(4),:nth-child(5),:nth-child(6)){grid-row:1/4}
+ #terminalView .termFileWorkspace .fmTable tbody tr td:is(:nth-child(2),:nth-child(3),.fmPermissions){padding-block:0!important}
+ #terminalView .termFileWorkspace .fmTable tbody tr td:nth-child(3){letter-spacing:-.15px;line-height:1.05!important}
+ #terminalView .termFileWorkspace .sshColumns .fmTable{min-width:300px}
+}

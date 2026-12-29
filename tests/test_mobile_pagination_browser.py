@@ -6,7 +6,7 @@ from pathlib import Path
 import copy, json, os, tempfile, threading
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from webui import Console, make_handler
 from test_mobile_console_browser import navigate, geometry
 from test_mobile_content_browser import STATUS as BASE_STATUS, QUALITY
@@ -23,6 +23,15 @@ def capture(pager,width,height,name):
         pager.screenshot(path=str(root/f'{width}x{height}-{name}.png'),animations='disabled')
 
 def check(pager,width,height,name,grouped=True):
+    # Background refresh may replace the footer between measuring and
+    # screenshotting it. Resolve the locator again and recheck all geometry.
+    try:
+        check_current(pager,width,height,name,grouped)
+    except PlaywrightError as exc:
+        if 'Element is not attached to the DOM' not in str(exc):raise
+        check_current(pager,width,height,name,grouped)
+
+def check_current(pager,width,height,name,grouped):
     pager.wait_for(state='visible');pager.evaluate("e=>e.scrollIntoView({block:'center',inline:'nearest'})")
     result=pager.evaluate("""(e)=>{
       const q=n=>{const r=n.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}},

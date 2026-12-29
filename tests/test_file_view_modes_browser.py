@@ -28,6 +28,8 @@ with sync_playwright() as p:
     page.locator('.fmWorkspace').evaluate("e=>{e.style.gridTemplateColumns='minmax(0,1fr)';e.style.width='980px'}")
     page.locator('.fmMain').evaluate("e=>{e.style.width='100%';e.style.minWidth='0'}")
     page.add_script_tag(content=helpers+source[start:end]+';fmRenderRows();')
+    assert page.evaluate("fmModifiedTime('20231114221320.000')===fmModifiedTime(1700000000) && fmModifiedTime(1700000000000)===Date.parse('2023-11-14T22:13:20Z')")
+    assert page.evaluate("fmModifiedLabel(null)==='—' && fmModifiedLabel(0)!=='—'")
     for mode,label in [('xl','超大图标'),('large','大图标'),('medium','中图标'),('small','小图标'),('list','列表'),('tiles','平铺'),('content','内容'),('details','详细信息')]:
         page.locator('#fmView').click()
         page.locator('.fmViewMenu').get_by_text(label,exact=True).click()
@@ -134,4 +136,25 @@ with sync_playwright() as p:
     assert dlg.locator('input').count()==2
     page.keyboard.press('Escape')
     page.evaluate('window.task')
+    # Use the production divider with the current folder already loaded.
+    page.add_script_tag(content=source[source.index('let sshTree=null'):source.index('function fmCopyablePath()')])
+    page.evaluate('''()=>{
+        document.body.id='terminalView';root.classList.add('termFileWorkspace');
+        ssh={};fmState.ready=true;fmState.folder='';fmState.entries=[];
+        sshToggleColumns();Object.assign(sshTree.parentElement.style,{position:'fixed',top:'60px',left:'20px',width:'800px',height:'400px',zIndex:100});
+    }''')
+    bar=page.locator('.sshTreeDivider')
+    tree=page.locator('.sshDirectoryTree')
+    rect=bar.bounding_box()
+    initial=tree.bounding_box()['width']
+    page.mouse.move(rect['x']+4,rect['y']+4)
+    page.mouse.down()
+    page.mouse.move(rect['x']+54,rect['y']+4)
+    page.mouse.up()
+    assert tree.bounding_box()['width']>initial+40
+    bar.focus()
+    page.keyboard.press('ArrowLeft')
+    assert tree.bounding_box()['width']<initial+45
+    page.evaluate('sshToggleColumns()')
+    assert not bar.is_visible()
     browser.close()

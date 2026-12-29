@@ -197,8 +197,8 @@ def main():
                     # Use the actual terminal-file template and controller, with
                     # fake list responses rather than creating a real SSH session.
                     navigate(page,'[data-view="terminalView"]',None,'#terminalView')
-                    entries=[{'name':name,'path':name,'directory':True,'size':None,'modified':'2026-12-28T12:00:00+08:00'} for name in FILES]
-                    entries.extend({'name':name,'path':name,'directory':False,'size':size,'modified':'2099-12-31T23:59:59+08:00'} for name,size in SIZES.items())
+                    entries=[{'name':name,'path':name,'directory':True,'size':None,'modified':1798430400,'permissions':'drwx------'} for name in FILES]
+                    entries.extend({'name':name,'path':name,'directory':False,'size':size,'modified':'2099-12-31T23:59:59+08:00','permissions':'-rw-r--r--'} for name,size in SIZES.items())
                     fake={'id':'test-ssh','label':'测试服务器','root':'/home/fixture','protocol':'sftp'}
                     def route(r):
                         data=r.request.post_data_json
@@ -221,6 +221,8 @@ def main():
                     term.get_by_text(FILES[0],exact=True).wait_for()
                     term.locator('.fmFooter>.listPager select').select_option('20')
                     geometry(page,width,'dense terminal files')
+                    assert term.locator('tbody td.fmPermissions').first.inner_text()=='drwx------'
+                    assert term.locator('tbody td:nth-child(3)').first.inner_text()!='—'
                     check_panel(page,term,width,terminal=True)
                     ctx.close()
                 browser.close()

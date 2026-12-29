@@ -282,7 +282,8 @@ class Remote:
                 self.conn.connect(c['host'],c['port']);self.conn.login(c['username'],c.get('password',''))
                 if c['protocol']=='ftps':self.conn.prot_p()
                 self.conn.cwd(c['root'])
-                self.list('') # require MLSD, no ambiguous legacy listing fallback
+                # Interactive readers already require MLSD on their first path check.
+                if not getattr(self,'interactive_read',False):self.list('')
             return self
         except Exception as exc:
             self.__exit__()
@@ -310,10 +311,14 @@ class Remote:
             if watch:watch.finish()
     def validate_root(self):
         root=self.cfg['root']
+        if not self.sftp:
+            self.conn.cwd(root)
+            return
         if self.conn.normalize(root)!=root or not stat.S_ISDIR(self.conn.lstat(root).st_mode):
             raise core.SyncError('根目录不存在或包含符号链接')
     def reusable(self):
-        if not self.sftp or self.ssh is None or self.conn is None:return False
+        if not self.sftp:return getattr(self.conn,"sock",None) is not None
+        if self.ssh is None or self.conn is None:return False
         transport=self.ssh.get_transport()
         channel=self.conn.get_channel()
         return bool(transport and transport.is_active() and not channel.closed)
@@ -332,16 +337,21 @@ class Remote:
         a=self.absolute(p);rows=[]
         if self.sftp:
             for v in (self.conn.listdir_attr(a) if raw is None else raw):
-                if stat.S_ISDIR(v.st_mode) or stat.S_ISREG(v.st_mode):rows.append((v.filename,stat.S_ISDIR(v.st_mode),v.st_size,v.st_mtime))
+                if stat.S_ISDIR(v.st_mode) or stat.S_ISREG(v.st_mode):rows.append((v.filename,stat.S_ISDIR(v.st_mode),v.st_size,v.st_mtime,stat.filemode(v.st_mode)))
         else:
             for name,f in (self.conn.mlsd(a) if raw is None else raw):
                 kind=f.get('type','').lower()
-                if kind in ('file','dir') and 'symlink' not in str(f).lower():rows.append((name,kind=='dir',int(f['size']) if f.get('size','').isdigit() else None,f.get('modify')))
+                if kind in ('file','dir') and 'symlink' not in str(f).lower():
+                    mode=f.get('unix.mode','')
+                    permissions=None
+                    if 3<=len(mode)<=6 and all(ch in '01234567' for ch in mode):
+                        permissions=stat.filemode((stat.S_IFDIR if kind=='dir' else stat.S_IFREG)|(int(mode,8)&0o7777))
+                    rows.append((name,kind=='dir',int(f['size']) if f.get('size','').isdigit() else None,f.get('modify'),permissions))
         out=[]
-        for name,directory,size,modified in rows:
+        for name,directory,size,modified,permissions in rows:
             if name in ('.','..') or '/' in name or '\\' in name or any(ord(ch)<32 or ord(ch)==127 for ch in name):continue
             q=(p+'/' if p else '')+name
-            out.append(browse.entry(q,directory)|{'size':None if directory else size,'modified':modified})
+            out.append(browse.entry(q,directory)|{'size':None if directory else size,'modified':modified,'permissions':permissions})
         if len(out)>10000:raise core.SyncError('目录条目超过10000项，请缩小范围')
         return out
     def sftp_attributes(self,p,missing=False,directory=False):
@@ -490,7 +500,12 @@ class Remote:
         if self.occupied(p):raise core.SyncError('删除未确认，请刷新')
 
     def read(self,p,limit,missing=False):
-        if not self.verify(p,missing=missing):return None,None
+        if self.sftp:
+            info=self.sftp_attributes(p,missing=missing)
+            if info is None:return None,None
+            size=info.st_size
+            if size is not None and size>limit:raise core.SyncError('文件超过大小上限')
+        elif not self.verify(p,missing=missing):return None,None
         raw=bytearray();available=core.file_memory_available()
         def add(chunk):
             if len(raw)+len(chunk)>limit:raise core.SyncError('文件超过大小上限')
@@ -498,8 +513,10 @@ class Remote:
             raw.extend(chunk)
         if self.sftp:
             with self.conn.open(self.absolute(p),'rb') as f:
-                while chunk:=f.read(65536):add(chunk)
-        else:self.conn.retrbinary('RETR '+self.absolute(p),add)
+                if size and size>65536 and hasattr(f,'prefetch'):
+                    f.prefetch(file_size=min(size,8*1024*1024),max_concurrent_requests=16)
+                while chunk:=f.read(256*1024):add(chunk)
+        else:self.conn.retrbinary('RETR '+self.absolute(p),add,blocksize=256*1024)
         return bytes(raw),core.digest(raw)
     def mkdir(self,p,*,namespace_checked=False):
         if not (self.sftp and namespace_checked):
@@ -541,7 +558,7 @@ class Remote:
 
 
 class ManualRemotePool:
-    """Small, exclusive, short-lived SFTP leases for interactive file requests.
+    """Small, exclusive, short-lived SFTP and FTP(S) leases for interactive file requests.
 
     No automatic retry after a request starts: a failed write may have succeeded.
     Credentials, host key, root and all saved connection settings are part of
@@ -602,7 +619,10 @@ class ManualRemotePool:
                     self.close_remote(candidate);raise
                 except Exception:self.close_remote(candidate)
             else:self.close_remote(candidate)
-        if remote is None:remote=Remote(cfg,data).__enter__()
+        if remote is None:
+            remote=Remote(cfg,data)
+            if cfg.get('protocol') in ('ftp','ftps'):remote.interactive_read=True
+            remote=remote.__enter__()
         success=False
         try:
             yield remote
