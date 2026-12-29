@@ -3552,13 +3552,13 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 .fmMediaStage.video:-webkit-full-screen>.fmVideoGestureSurface:focus-visible{outline:none}
 .fmVideoGestureHint{position:absolute;z-index:3;top:12%;left:50%;transform:translateX(-50%);padding:8px 14px;border-radius:20px;background:#000b;color:#fff;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s}
 .fmVideoGestureHint.visible{opacity:1}
-.fmMediaStage.video:fullscreen{width:100%;height:100%;background:#000;border-radius:0}
+.fmMediaStage.video:fullscreen{width:100%;height:100%;background:#292929;border-radius:0}
 .fmMediaStage.video:fullscreen video{width:100%;height:100%;max-height:none;aspect-ratio:auto}
 /* Full-width timeline above the dark, Bilibili-inspired action row. */
 .fmMediaStage.video.fmVideoCustomBar>.fmVideoGestureSurface{inset:0}
 .fmMediaStage.video.fmVideoCustomBar>.fmVideoBar{
  position:absolute;inset-inline:0;bottom:0;z-index:4;display:flex;flex-direction:column;gap:0;
- padding:9px 14px 5px;background:linear-gradient(180deg,transparent 0%,#0008 35%,#000e 100%);
+ padding:9px 14px 5px;background:linear-gradient(180deg,transparent 0%,#25252588 35%,#202020ed 100%);
  color:#fff;pointer-events:auto;opacity:1;visibility:visible;transition:opacity .16s ease;
  box-sizing:border-box;user-select:none;-webkit-user-select:none;touch-action:manipulation;
 }
@@ -4305,12 +4305,12 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
 .fmVideoMenu{
  position:absolute;bottom:100%;right:12px;width:min(320px,calc(100% - 24px));max-height:300px;
  overflow:auto;overscroll-behavior:contain;padding:10px;display:flex;flex-direction:column;gap:6px;
- background:#171717f5;color:#f6f6f6;border:1px solid #ffffff17;border-radius:9px;
+ background:#303030f5;color:#f6f6f6;border:1px solid #ffffff17;border-radius:9px;
  box-shadow:0 10px 32px #0008;backdrop-filter:blur(12px);font-size:13px;text-align:left;
 }
 .fmVideoMenu[hidden]{display:none!important}
 .fmVideoMenu[data-kind=quality]{width:min(174px,calc(100% - 24px))}
-.fmVideoMenu[data-kind=settings]{width:min(198px,calc(100% - 24px))}
+.fmVideoMenu[data-kind=settings]{width:min(164px,calc(100% - 24px))}
 .fmVideoMenu[data-kind=list]{width:min(320px,calc(100% - 24px))}
 .fmVideoMenu>strong,.fmVideoMenuSection>strong{display:block;font-size:12px;font-weight:650;color:#e9e9e9}
 .fmVideoMenu :is(.fmVideoMenuChoice,.fmVideoMenuBack,.fmVideoMenuToggle){
@@ -4340,17 +4340,17 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
  .fmVideoBar input.fmVideoVolume{display:none}
  .fmVideoMenu{right:6px;width:min(310px,calc(100% - 12px));padding:8px}
  .fmVideoMenu[data-kind=quality]{width:min(174px,calc(100% - 12px))}
- .fmVideoMenu[data-kind=settings]{width:min(198px,calc(100% - 12px))}
+ .fmVideoMenu[data-kind=settings]{width:min(164px,calc(100% - 12px))}
  .fmVideoMenu[data-kind=list]{width:min(310px,calc(100% - 12px))}
 }
 /* Compact direct-choice popups, centred over their own toolbar buttons. */
 .fmVideoBar .fmVideoSpeed{min-width:40px;text-align:center}
 .fmVideoBar .fmVideoSpeed[aria-expanded=true],.fmVideoBar .fmVideoQuality[aria-expanded=true]{color:#fb7299}
 .fmVideoMenu[data-kind=quality],.fmVideoMenu[data-kind=speed]{
- padding:4px;gap:0;border-radius:5px;background:#171717eb;border-color:#ffffff0e;
+ padding:4px;gap:0;border-radius:5px;background:#303030f5;border-color:#ffffff0e;
 }
 .fmVideoMenu[data-kind=quality]{width:min(133px,calc(100% - 12px))}
-.fmVideoMenu[data-kind=speed]{width:min(96px,calc(100% - 12px))}
+.fmVideoMenu[data-kind=speed]{width:min(74px,calc(100% - 12px))}
 .fmVideoMenu:is([data-kind=quality],[data-kind=speed]) .fmVideoMenuChoice{
  min-height:42px;padding:8px 10px;font-size:14px;font-weight:550;white-space:nowrap;
 }
@@ -4361,3 +4361,35 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
  .fmVideoMenu:is([data-kind=quality],[data-kind=speed]) .fmVideoMenuChoice{min-height:36px;font-size:13px;padding:5px 8px}
  .fmVideoBar .fmVideoSpeed{min-width:34px;padding-inline:3px}
 }
+/* Neutral charcoal surrounds the video: the picture itself keeps its native colour. */
+.fmMediaStage.video.fmVideoCustomBar,.fmMediaStage.video.fmVideoCustomBar>video{background:#292929}
+.fmMediaStage.video>.fmVideoLock[hidden]{display:none!important}
+.fmVideoMenu[data-kind=settings]{padding:7px;gap:3px}
+.fmVideoMenu[data-kind=settings] .fmVideoMenuToggle{padding:5px 6px;gap:4px}
+.fmVideoMenu[data-kind=settings] .fmVideoSwitch{width:32px}
+.fmVideoMenu[data-kind=settings] .fmVideoSwitch::after{width:15px}
+.fmVideoMenu[data-kind=settings] .fmVideoMenuToggle[aria-checked=true] .fmVideoSwitch::after{transform:translateX(13px)}
+.fmVideoMenu[data-kind=more]{width:min(294px,calc(100% - 12px))}
+.fmVideoMenu[data-kind=speed] .fmVideoMenuChoice{padding-inline:3px}
+.fmVideoMenu[data-kind=quality]{width:min(133px,calc(100% - 12px))}
+.fmVideoMenu[data-kind=volume]{
+ width:min(48px,calc(100% - 12px));padding:6px 4px;gap:4px;align-items:center;overflow:hidden;border-radius:5px;background:#303030f5;
+}
+.fmVideoMenu[data-kind=volume] .fmVideoVolumeValue{
+ width:100%;min-width:0;min-height:22px;height:22px;padding:0;background:transparent;border:0;box-shadow:none;color:#fff;font-size:12px;text-align:center;
+}
+.fmVideoMenu[data-kind=volume] .fmVideoVolumeValue:hover{color:#fb7299}
+.fmVideoBar .fmVideoVolumeButton[aria-expanded=true]{color:#fb7299;background:#ffffff15}
+.fmVideoBar .fmVideoMenu[data-kind=volume] input.fmVideoVolume{
+ display:block!important;writing-mode:vertical-lr;direction:rtl;appearance:none;-webkit-appearance:none;
+ width:22px;max-width:22px;height:106px;min-height:64px;flex:1 1 auto;
+ padding:0;margin:0;border:0;background:transparent;touch-action:none;cursor:pointer;
+}
+.fmVideoBar .fmVideoMenu input.fmVideoVolume::-webkit-slider-runnable-track{
+ width:3px;height:100%;border-radius:3px;background:#777;background:linear-gradient(to top,#fb7299 0 var(--fm-played,0%),#ffffff40 var(--fm-played,0%) 100%);
+}
+.fmVideoBar .fmVideoMenu input.fmVideoVolume::-moz-range-track{
+ width:3px;height:100%;border-radius:3px;background:#777;background:linear-gradient(to top,#fb7299 0 var(--fm-played,0%),#ffffff40 var(--fm-played,0%) 100%);
+}
+.fmVideoBar .fmVideoMenu input.fmVideoVolume::-webkit-slider-thumb{width:13px;height:13px;margin:0 0 0 -5px;border-radius:50%;background:#fb7299}
+.fmVideoBar .fmVideoMenu input.fmVideoVolume::-moz-range-thumb{width:13px;height:13px}
