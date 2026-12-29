@@ -66,8 +66,7 @@ def main():
         page.set_viewport_size({'width':1280,'height':900})
         assert page.locator('.fmWindow .fmTable').evaluate('e=>getComputedStyle(e).display')=='table'
         assert not page.locator('.fmWindow .fmMobileToolsToggle').is_visible()
-        # Desktop retains the existing context-menu controls instead of the touch toolbar.
-        assert not page.locator('.fmWindow .fmToolbar').is_visible()
+        assert page.locator('.fmWindow #fmDelete').is_visible()
         browser.close()
     print('Mobile file manager 360/390/430 and landscape plus desktop regression passed')
 
