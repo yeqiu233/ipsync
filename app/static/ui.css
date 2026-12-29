@@ -4172,3 +4172,13 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
 @media(max-width:900px){
  :root[data-mobile-keyboard] #terminalView #termKeyBar:not(.keysCollapsed){max-height:60px}
 }
+
+#terminalView .termFileWorkspace .sshFileSplit>.sshDirectoryTree{min-width:min(65px,25%);max-width:min(70%,calc(100% - 130px));box-sizing:border-box;border-right:0}
+.sshTreeDivider{flex:0 0 9px;cursor:col-resize;touch-action:none;user-select:none;background:linear-gradient(var(--line),var(--line)) center/1px 100% no-repeat}
+.sshTreeDivider:hover,.sshTreeDivider:focus-visible,.sshTreeDivider:active{background-color:color-mix(in srgb,currentColor 12%,transparent)}
+.sshDirectoryTree[hidden]+.sshTreeDivider{display:none}
+#terminalView .fmTable td.fmPermissions,.fmCardMeta .fmPermissions{font-family:monospace;white-space:nowrap}
+@media(min-width:901px){
+ #terminalView .termFileWorkspace .fmTable:has(.fmPermissions){min-width:570px}
+ #terminalView .fmTable th.fmPermissions{width:12ch}
+}

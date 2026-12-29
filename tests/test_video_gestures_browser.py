@@ -97,8 +97,12 @@ with sync_playwright() as p:
     assert page.evaluate('lockChanges')==[True,False]
     page.get_by_role('button',name='快进15秒').click()
     assert page.evaluate('time')==45
+    page.keyboard.press('ArrowLeft')
+    assert page.evaluate('time')==30
     page.get_by_role('button',name='视频全屏').click()
     page.wait_for_function('document.fullscreenElement===panel')
+    page.keyboard.press('ArrowRight')
+    assert page.evaluate('time')==45
     right.click()
     assert left.get_attribute('aria-pressed')=='true'
     assert page.evaluate('player.controls') is False

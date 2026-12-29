@@ -771,7 +771,13 @@ def manage(console,obj):
                     return q
                 if action=='refresh_token':c.refresh_openlist();return {'ok':True,'entry':public(ident,c.cfg)}
                 if action=='test':return {'ok':True,'count':len(c.list('')),'entry':public(ident,c.cfg)}
-                if action=='list':return {'path':relative(obj.get('path',''),True),'entries':c.list(obj.get('path',''))}
+                if action=='list':
+                    path=relative(obj.get('path',''),True)
+                    # Baidu accepts absolute paths and _list checks each returned
+                    # child's exact path. Keep ID resolution for all mutations.
+                    if cfg['provider']=='baidu' and path and '%' not in path:
+                        return {'path':path,'entries':c._list(path,cfg['root'].rstrip('/')+'/'+path)}
+                    return {'path':path,'entries':c.list(path)}
                 if action=='properties':
                     if not isinstance(obj.get('item_id'),str) or not obj['item_id']:fail('请选择网盘文件')
                     row=c.lookup(obj.get('path'),obj['item_id'])

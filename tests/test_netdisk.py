@@ -145,6 +145,14 @@ class NetdiskTests(unittest.TestCase):
         with patch.object(nd.requests.Session,'request',return_value=Response({'access_token':'other-access','refresh_token':'other-refresh'})):
             self.call(ident,'save',config={'refresh_token':'different-account-refresh'})
         self.assertFalse(nd.public(ident,nd.saved(self.console,ident))['has_cookie'])
+    def test_baidu_nested_listing_uses_one_scoped_request(self):
+        ident=self.save('baidu',root='/apps/test')
+        with patch.object(nd.requests.Session,'request',return_value=Response({'errno':0,'list':[]})) as request:
+            self.assertEqual(self.call(ident,'list',path='a/b/c')['entries'],[])
+            self.assertEqual(request.call_args.kwargs['params']['dir'],'/apps/test/a/b/c')
+            with self.assertRaises(nd.core.SyncError):self.call(ident,'list',path='a/../secret')
+            self.assertEqual(request.call_count,1)
+
     def test_baidu_root_list_create_rename_move_delete(self):
         ident=self.save('baidu',root='/apps/test')
         calls=[]

@@ -32,7 +32,7 @@ class ManagedStorage(fm.Storage):
 
     def __enter__(self):
         if self.kind == 'server':
-            if self.remote_pool is not None and self.cfg['protocol']=='sftp':
+            if self.remote_pool is not None:
                 self.remote_lease=self.remote_pool.borrow(self.cfg,self.data)
                 self.remote=self.remote_lease.__enter__()
             else:self.remote = servers.Remote(self.cfg,self.data).__enter__()
@@ -1103,11 +1103,11 @@ def operate(storage, obj):
     return {'ok':True}
 
 
-def manual_storage(console,service,cfg,max_bytes=float('inf')):
+def manual_storage(console,service,cfg,max_bytes=float('inf'),*,reading=False):
     if service=='netdisk':
         from netdisk_storage import NetdiskStorage
         return NetdiskStorage(console,cfg,max_bytes)
-    pool=servers.manual_pool(console) if service=='server' and cfg['protocol']=='sftp' else None
+    pool=servers.manual_pool(console) if service=='server' and (cfg['protocol']=='sftp' or reading and cfg['protocol'] in ('ftp','ftps')) else None
     return ManagedStorage(service,cfg,console.data,max_bytes=max_bytes,remote_pool=pool)
 
 
@@ -1174,7 +1174,7 @@ def handle(console,obj,stream_download=False):
     if action=='list':
         folder=path(obj.get('path',''),root=True)
         if service in ('server','netdisk'):
-            with manual_storage(console,service,cfg,max_bytes=cap) as storage: items=children(storage,folder)
+            with manual_storage(console,service,cfg,max_bytes=cap,reading=True) as storage: items=children(storage,folder)
         else: items=browse.github(cfg,folder,metadata=True) if service=='github' else browse.webdav(cfg,folder,metadata=True)
         return {'path':folder,'entries':sorted((e for e in items if not ws.internal_name(e['name'])),key=lambda e:(not e['directory'],e['name'].casefold())),
                 'truncated':False,'max_bytes':None,'github_limit':service=='github' and len(items)>=1000}
@@ -1182,7 +1182,7 @@ def handle(console,obj,stream_download=False):
         p=path(obj.get('path',''))
         if action=='preview_download' and Path(p).suffix.lower() not in ('.pdf','.png','.jpg','.jpeg','.gif','.webp','.bmp','.ico','.avif'):
             raise core.SyncError('不支持此预览格式')
-        with manual_storage(console,service,cfg,max_bytes=cap) as storage:
+        with manual_storage(console,service,cfg,max_bytes=cap,reading=True) as storage:
             directory=obj.get('directory') is True
             if service=='netdisk' and action=='download' and obj.get('item_id'):
                 if not directory:return storage.client.download(p,obj['item_id'])
@@ -1196,7 +1196,7 @@ def handle(console,obj,stream_download=False):
                 except BaseException:
                     result.close();raise
             return result,p.rsplit('/',1)[-1]+('.zip' if directory else '')
-    with storage_locks.acquire(console,(service,cfg)), manual_storage(console,service,cfg,max_bytes=cap) as storage:
+    with storage_locks.acquire(console,(service,cfg)), manual_storage(console,service,cfg,max_bytes=cap,reading=action in ('read','download','preview_download','office_preview')) as storage:
         if saved(console,obj,service)!=cfg:raise core.SyncError('存储配置已变化')
         if action in ('mkdir','create','upload','copy','move','compress','extract'):
             destination=obj.get('target',obj.get('path',''))

@@ -330,6 +330,27 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ws.core.SyncError,'已移除'):
             call('workspace_sentinel',enroll=True,confirm=True)
 
+    def test_terminal_metadata_and_ftp_read_reuse(self):
+        from unittest.mock import patch
+        import server_storage as servers
+        import storage_manager as sm
+        remote=servers.Remote({'protocol':'sftp','root':'/'},self.console.data)
+        row=remote._list('',[SimpleNamespace(filename='dir',st_mode=0o40700,st_size=0,st_mtime=1700000000)])[0]
+        self.assertEqual((row['modified'],row['permissions']),(1700000000,'drwx------'))
+        cfg=dict(protocol='ftp',host='test',port=21,username='u',timeout=10,root='/')
+        self.addCleanup(servers.clear_manual_pool,self.console,True)
+        with patch.object(servers.ftplib,'FTP') as ftp:
+            conn=ftp.return_value
+            conn.mlsd.return_value=[('f',{'type':'file','unix.mode':'0644'}),('g',{'type':'file','perm':'rw'})]
+            for _ in range(2):
+                with sm.manual_storage(self.console,'server',cfg,reading=True) as storage:
+                    rows=storage.remote.list('')
+                    self.assertEqual([x['permissions'] for x in rows],['-rw-r--r--',None])
+            self.assertEqual(conn.login.call_count,1)
+            self.assertEqual(conn.mlsd.call_count,2)
+            with sm.manual_storage(self.console,'server',cfg):pass
+            self.assertEqual(conn.login.call_count,2)
+
     def test_sftp_deep_manual_paths_list_only_destination_parent(self):
         import os
         from unittest.mock import patch
