@@ -4216,3 +4216,9 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
  display:block;flex:none;width:100%;min-height:1.35em;max-width:100%;
  -webkit-line-clamp:unset;white-space:normal;overflow:hidden;
 }
+/* Terminal detail rows use the same compact fallback as file-manager rows. */
+@media(min-width:901px){
+ #terminalView .termFileWorkspace .fmTable{font-size:calc(12px * var(--system-font-scale,1))}
+ #terminalView .termFileWorkspace .fmTable tbody td{padding:6px 8px;vertical-align:middle}
+ #terminalView .termFileWorkspace .fmTable tbody .fmFileName{gap:7px;font-size:inherit;min-height:0;height:auto;padding-block:0}
+}
