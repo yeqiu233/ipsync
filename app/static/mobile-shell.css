@@ -42,9 +42,7 @@
  main :is(.sampleTableScroll,.historyScroll,.dnsRecordScroll,.dnsRecordTableWrap,.logTableWrap,.termHostTableWrap,.monitorTableWrap,.qualityDetailScroll,.qualityDetailList,.oiTableWrap){min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
  #notice{min-width:0;max-width:100%}
  #noticeText{min-width:0;overflow-wrap:anywhere}
- /* System status + quality: the two status lists retain their own scroll regions
-    at normal phone heights. At a short visual viewport they remain accessible
-    through the outer main scroller instead of collapsing below their headers. */
+ /* System status + quality: the overview has one natural page scroller. */
  #overview #statusPanel,#overview .metrics,#qualityStatusModule,#qualityStatusGroup,#qualityResults{min-width:0;max-width:100%}
  #overview .metric strong,#overview .metric small,#overview .stateName,#qualityStatusModule .qualityMetric strong,#qualityStatusModule .qualityMetric small{overflow-wrap:anywhere}
  #qualityStatusModule .qualityToolbar>:is(div,label),#qualityStatusModule .qualitySourceActions,#qualityStatusModule .qualityRankStats{min-width:0;max-width:100%}
@@ -66,11 +64,30 @@
  #settings #helpPreferences .helpPrefModuleHeading{flex-wrap:wrap}
  #settings #helpPreferences .helpPrefModuleHeading>strong{flex:1 1 120px;min-width:0}
  #settings #advancedPanel textarea#advanced{width:100%;max-width:100%;white-space:pre;overflow:auto}
+ /* The settings workspace is the scrolling surface. Do not reserve a second
+    15px desktop scrollbar gutter on the outer document on a phone. */
+ html:has(#settings[data-setting-page="netdisk"]:not([hidden])){scrollbar-gutter:auto}
+ body:has(#settings[data-setting-page="netdisk"]:not([hidden])) .workspace{scrollbar-gutter:auto;scrollbar-width:thin}
  #netdiskTool .netdiskPageHeading{flex-wrap:wrap}
  #netdiskTool .netdiskPageHeading>div{min-width:0;max-width:100%}
- #netdiskTool .netdiskCardGrid.netdiskPaged{min-height:0;grid-template-rows:none;align-content:start}
+ /* Keep exactly 12 accounts on a page. CSS tracks wrap at the available
+    card width, with no fixed row count or viewport-height card squeeze. */
+ #netdiskTool .netdiskCardGrid.netdiskPaged{min-height:0;grid-template-rows:none;grid-auto-rows:auto;align-content:start}
+ #netdiskTool .netdiskConnectionCard.fmShareRow{gap:7px;grid-template-rows:auto auto auto auto;align-self:start}
+ #netdiskTool .netdiskCardIdentity strong{font-size:calc(15px * var(--system-font-scale,1))}
+ #netdiskTool .netdiskCardIdentity small,#netdiskTool .netdiskCardRoot,#netdiskTool .netdiskCapacityMeta,#netdiskTool .netdiskCapacityStatus{font-size:11px}
+ #netdiskTool .netdiskCardStatus{font-size:11px}
+ #netdiskTool .netdiskCapacity{padding:7px 9px;gap:4px}
+ #netdiskTool .netdiskCapacityHead .netdiskQuotaRefresh{min-height:30px;padding-inline:10px;font-size:12px}
+ #netdiskTool .netdiskCardActions>button,#netdiskTool .netdiskCardMore summary{min-height:36px;font-size:12px}
+ #netdiskTool .netdiskCardMoreMenu button{min-height:36px;font-size:12px}
+ /* The floating navigation button sits in the lower right corner. Reserve
+    its space only in the footer, not next to every card. */
+ #netdiskTool .netdiskPager{margin-top:8px;padding-block:5px;padding-inline-end:52px}
+ #netdiskTool .netdiskPagerActions button{min-height:36px;font-size:12px}
  #netdiskTool .netdiskConnectionCard .netdiskCardIdentity{min-width:0}
  #netdiskTool .netdiskConnectionCard .netdiskCardActions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ @container (min-width:320px){#netdiskTool .netdiskConnectionCard .netdiskCardActions{grid-template-columns:repeat(4,minmax(0,1fr))}}
  #netdiskTool .netdiskConnectionCard .netdiskCardMore summary{overflow-wrap:anywhere;white-space:normal}
  #netdiskTool .netdiskCardMoreMenu{max-width:min(100%,240px);min-width:min(156px,70vw)}
  /* Terminal command and session lines wrap without dropping controls. The
@@ -188,33 +205,48 @@
 /* Mobile content must define its own height. Desktop equal-height overview
    panels and fixed table tracks cannot be carried onto two-line phone cards. */
 @media(max-width:900px){
+ body:has(#overview:not([hidden])){overflow:hidden!important}
  body:has(#overview:not([hidden])) .workspace{
-  height:100dvh!important;max-height:100dvh!important;min-height:0!important;
+  height:var(--dialog-vh,100dvh)!important;max-height:var(--dialog-vh,100dvh)!important;min-height:0!important;
   display:block!important;overflow-x:hidden!important;overflow-y:auto!important;
-  scrollbar-gutter:auto;overscroll-behavior-y:contain;
+  scrollbar-gutter:auto;overscroll-behavior-y:contain;scroll-padding-bottom:52px;
  }
+ /* The inert layout preview must measure its iframe, not a copied live visual viewport. */
+ html[data-layout-preview] body:has(#overview:not([hidden])) .workspace{height:100dvh!important;max-height:100dvh!important}
  body.navOverlayOpen:has(#overview:not([hidden])) .workspace{overflow:hidden!important}
- body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) main,
  body:has(#overview:not([hidden])) main,
- body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #overview,
  body:has(#overview:not([hidden])) #overview{
   height:auto!important;min-height:0!important;max-height:none!important;flex:0 0 auto!important;
   overflow:visible!important;display:block!important;
  }
- body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) main,
- body:has(#overview:not([hidden])) main{padding-bottom:max(52px,env(safe-area-inset-bottom,0px))!important}
+ /* Ordinary scrollable clearance for the floating menu, not a viewport fit. */
+ body:has(#overview:not([hidden])) main{padding-bottom:calc(52px + env(safe-area-inset-bottom,0px))!important}
+ #overview #statusPanel,
+ #overview #statusPanel>:is(#syncStatusModule,#dnsStatusModule),
+ #overview #statusPanel :is(#syncStatusGroup,#dnsStatusGroup,#statusList,#dnsStatusList){
+  height:auto!important;max-height:none!important;flex:0 0 auto!important;overflow:visible!important;
+  scrollbar-gutter:auto;overscroll-behavior:auto;align-content:start;
+ }
+ #overview #statusPanel :is(#statusList,#dnsStatusList){
+  grid-template-rows:none!important;grid-auto-rows:max-content!important;
+ }
+ #overview #statusPanel :is(#syncStatusGroup,#dnsStatusGroup)>.tableHead{display:none!important}
  #statusPanel :is(#statusList,#dnsStatusList)>.stateRow{
   grid-template-rows:none!important;grid-auto-rows:max-content!important;height:auto!important;
   max-height:none!important;align-content:start!important;overflow:visible!important;
-  grid-template-columns:repeat(3,minmax(0,1fr))!important;align-items:center!important;gap:5px!important;
+  grid-template-columns:repeat(6,minmax(0,1fr))!important;align-items:center!important;gap:4px!important;
  }
+ #statusPanel #statusList>.stateRow>.ipMetric{grid-column:span 3}
+ #statusPanel #dnsStatusList>.stateRow>.ipMetric{grid-column:span 2}
+ #statusPanel #dnsStatusList>.stateRow>.ipMetric:nth-last-child(3),
+ #statusPanel #dnsStatusList>.stateRow>.ipMetric:nth-last-child(2){grid-column:span 3}
  #statusPanel .statusModule .stateName{grid-column:1/-1!important;min-width:0;align-items:center}
  #statusPanel .stateName>div{display:flex!important;flex-direction:column!important;gap:2px!important;min-width:0}
  #statusPanel .stateName :is(strong,p){white-space:normal!important;overflow-wrap:anywhere!important;overflow:visible!important;text-overflow:clip!important}
- #statusPanel .statusModule .taskStatusBadge{grid-column:1;justify-self:start;max-width:100%}
- #statusPanel .statusModule .stateFinished{grid-column:2/-1!important;justify-self:end;min-width:0;text-align:right;overflow-wrap:anywhere}
- #statusPanel .statusModule .stateRow>.ipMetric{min-width:0;display:flex;flex-direction:row;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 4px;padding:4px 5px}
- #statusPanel .statusModule .stateRow>.ipMetric .ipMetricLabel{white-space:normal!important;overflow-wrap:anywhere;font-size:10px;line-height:1.3}
+ #statusPanel .statusModule .taskStatusBadge{grid-column:1/3;justify-self:start;max-width:100%;white-space:normal}
+ #statusPanel .statusModule .stateFinished{grid-column:3/-1!important;justify-self:end;min-width:0;text-align:right;overflow-wrap:anywhere}
+ #statusPanel .statusModule .stateRow>.ipMetric{min-width:0;display:flex;flex-direction:row;flex-wrap:wrap;align-self:stretch;align-items:center;justify-content:space-between;gap:2px 4px;padding:5px 7px;border-radius:7px}
+ #statusPanel .statusModule .stateRow>.ipMetric .ipMetricLabel{white-space:normal!important;overflow-wrap:anywhere;font-size:calc(10px * var(--system-font-scale,1));line-height:1.3}
  #statusPanel .statusModule .stateRow>.actions{grid-column:1/-1!important;display:flex;flex-wrap:wrap;justify-content:flex-start}
  #statusPanel .statusModule .stateRow>.actions button{flex:1 1 70px;min-width:0;height:auto!important;min-height:34px!important;white-space:normal}
  #statusPanel .statusModule .moduleHeading{align-items:center;flex-wrap:wrap}

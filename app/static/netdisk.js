@@ -2,8 +2,9 @@
 const netdiskNames={baidu:'百度网盘',tianyi:'天翼云盘',quark:'夸克网盘'};
 const netdiskRoots={baidu:'/',tianyi:'-11',quark:'0'};
 const netdiskCall=(action,extra={})=>api('/api/netdisk',{action,...extra});
-let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0,netdiskPageSize=12;
-const netdiskRowsPerPage=3;
+let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0;
+// Pagination is account-based (4 × 3 on desktop), not viewport-based.
+const netdiskPageSize=12;
 const netdiskBrand={
  baidu:{subtitle:'百度网盘 · 个人文件',method:'OpenList 授权',image:'/netdisk-baidu.png'},
  tianyi:{subtitle:'天翼云盘 · 个人云',method:'账号密码登录',image:'/netdisk-tianyi.png'},
@@ -80,15 +81,6 @@ function netdiskViewCredentials(x,kind=x.authorization==='openlist'?'token':'coo
  footer.append(button('关闭',()=>d.close()),reveal);status.textContent=hiddenMessage();updateButtons();
  d.addEventListener('close',()=>{input.value='';clear();},{once:true});
 }
-// Measure the actual tracks, including saved layout preferences and narrow
-// screens. auto-fill keeps the final page's columns the same width.
-function netdiskPageCapacity(){
- const box=$('netdiskConnections');
- if(!box.getClientRects().length)return netdiskPageSize;
- const tracks=getComputedStyle(box).gridTemplateColumns;
- const columns=tracks&&tracks!=='none'?Math.min(4,Math.max(1,tracks.trim().split(/\s+/).length)):4;
- return columns*netdiskRowsPerPage;
-}
 function netdiskFitGrid(){
  const box=$('netdiskConnections'),pager=$('netdiskPager'),panel=$('netdiskTool');
  if(!box.getClientRects().length||pager.hidden||window.innerWidth<=900){
@@ -108,11 +100,12 @@ function netdiskChangePage(delta){
  const next=Math.max(0,Math.min(last,netdiskPage+delta));
  if(next===netdiskPage)return;
  netdiskPage=next;renderNetdiskPage();
+ // On mobile the pager is below the cards; return to the start of the new page.
+ if(window.innerWidth<=900)$('netdiskTool').scrollIntoView({block:'start',inline:'nearest'});
 }
 async function loadNetdisks(force=false,selectId=null){
  const gen=++netdiskListGeneration,r=await netdiskCall('connections');if(gen!==netdiskListGeneration)return;
  netdiskEntries=r.entries||[];window.dispatchEvent(new CustomEvent('ipNetdiskConnectionsChanged',{detail:netdiskEntries}));
- netdiskPageSize=netdiskPageCapacity();
  if(selectId){const index=netdiskEntries.findIndex(x=>x.id===selectId);if(index>=0)netdiskPage=Math.floor(index/netdiskPageSize);}
  renderNetdiskPage(force);
 }
@@ -384,12 +377,8 @@ $('netdiskRefreshAll').addEventListener('click',()=>loadNetdisks(true).catch(fai
 $('netdiskPrev').addEventListener('click',()=>netdiskChangePage(-1));
 $('netdiskNext').addEventListener('click',()=>netdiskChangePage(1));
 function netdiskResize(){
- const box=$('netdiskConnections');if(!box.getClientRects().length)return;
- const capacity=netdiskPageCapacity();
- if(capacity!==netdiskPageSize){
-  const first=netdiskPage*netdiskPageSize;
-  netdiskPageSize=capacity;netdiskPage=Math.floor(first/capacity);renderNetdiskPage();
- }else netdiskFitGrid();
+ // Reflow CSS tracks without changing account membership or triggering new probes.
+ netdiskFitGrid();
 }
 if(typeof ResizeObserver==='function'){const observer=new ResizeObserver(netdiskResize);observer.observe($('netdiskConnections'));}
 window.addEventListener('resize',netdiskResize);

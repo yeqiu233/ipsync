@@ -41,17 +41,25 @@ def main():
         def route(r):
             name=r.request.url.split('?',1)[0].removeprefix('http://ipsync.test/')
             if not name:r.fulfill(status=200,content_type='text/html',body=HTML)
-            elif name in ('ui.css','help-ui.css','mobile-files.css','mobile-tasks.css','mobile-shell.css') and (STATIC/name).exists():r.fulfill(status=200,content_type='text/css',body=(STATIC/name).read_text(encoding='utf-8'))
+            elif name in ('ui.css','help-ui.css','mobile-files.css','mobile-tasks.css','mobile-shell.css','mobile-management.css') and (STATIC/name).exists():r.fulfill(status=200,content_type='text/css',body=(STATIC/name).read_text(encoding='utf-8'))
             else:r.fulfill(status=404)
         page.route('**/*',route);page.goto('http://ipsync.test/')
         page.add_style_tag(path=str(STATIC/'mobile-files.css'))
         page.add_script_tag(content=HELPERS+part("  const toolbar=root.querySelector('.fmToolbar')","  const $=id=>root.querySelector")+part('let fmPagerNode=null;','async function fmProperties')+';fmRenderRows();')
-        for width,height in ((360,780),(390,844),(430,932),(844,390)):
+        for width,height in ((320,740),(360,780),(390,844),(430,932),(844,390)):
             page.set_viewport_size({'width':width,'height':height})
             page.wait_for_timeout(150)
             assert page.locator('.fmWindow .fmTable').evaluate('e=>e.scrollWidth<=e.clientWidth+2'), width
             assert page.locator('.fmWindow .fmTable').evaluate('e=>getComputedStyle(e).display')=='block'
             assert page.locator('.fmWindow .fmTable tbody tr').first.evaluate('e=>e.getBoundingClientRect().height')>=44
+            nav=page.locator('.fmWindow .fmMobileNavToggle')
+            assert nav.is_visible() and nav.get_attribute('aria-expanded')=='false'
+            assert not page.locator('.fmWindow .fmPathBar').is_visible()
+            nav.click()
+            assert page.locator('.fmWindow .fmPathBar').is_visible()
+            assert nav.get_attribute('aria-expanded')=='true'
+            nav.click()
+            assert not page.locator('.fmWindow .fmPathBar').is_visible()
             page.locator('.fmWindow .fmMobileToolsToggle').click()
             assert page.locator('.fmWindow #fmDelete').is_visible()
             page.locator('.fmWindow .fmMobileToolsToggle').click()
@@ -59,15 +67,17 @@ def main():
             assert page.locator('.fmWindow .fmViewArea').bounding_box()['height']>=100
             first=page.locator('.fmWindow #fmRows tr').first
             check=first.locator('input')
-            check.check();assert check.is_checked()
+            first.locator('td').first.click(position={'x':2,'y':3});assert check.is_checked()
             page.locator('.fmWindow #fmRows tr').nth(1).locator('input').check()
             assert page.evaluate('fmState.selected.size')==2
             page.evaluate('fmState.selected.clear();fmRenderRows()')
         page.set_viewport_size({'width':1280,'height':900})
         assert page.locator('.fmWindow .fmTable').evaluate('e=>getComputedStyle(e).display')=='table'
+        assert not page.locator('.fmWindow .fmMobileNavToggle').is_visible()
+        assert page.locator('.fmWindow .fmPathBar').is_visible()
         assert not page.locator('.fmWindow .fmMobileToolsToggle').is_visible()
         assert page.locator('.fmWindow #fmDelete').is_visible()
         browser.close()
-    print('Mobile file manager 360/390/430 and landscape plus desktop regression passed')
+    print('Mobile file manager 320/360/390/430 and landscape plus desktop regression passed')
 
 if __name__=='__main__':main()

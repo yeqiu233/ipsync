@@ -528,10 +528,13 @@ def main():
                 page.wait_for_function("() => document.querySelector('#netdiskPageNumber').textContent==='1 / 2'")
                 assert cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")==first
                 page.set_viewport_size({'width':390,'height':845})
-                page.wait_for_function("() => document.querySelectorAll('.netdiskConnectionCard').length===3")
-                assert page.locator('#netdiskPageNumber').inner_text()=='1 / 8'
+                page.wait_for_function("() => document.querySelectorAll('.netdiskConnectionCard').length===12")
+                assert page.locator('#netdiskPageNumber').inner_text()=='1 / 2'
+                assert cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")==first
+                page.locator('#netdiskPager').scroll_into_view_if_needed()
                 page.locator('#netdiskNext').click()
-                assert cards.count()==3
+                assert cards.count()==12
+                assert cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")==second
                 assert_no_quota(4)
                 assert not layout_errors,layout_errors
                 assert not errors,errors

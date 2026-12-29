@@ -101,17 +101,17 @@
 /* Row heights are content-driven, including when adaptive table settings were saved. */
 @media(max-width:900px){
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody tr{
-  height:auto!important;min-height:62px!important;max-height:none!important;
-  grid-auto-rows:min-content;align-content:center;row-gap:2px;padding:5px 0;
+  height:auto!important;min-height:46px!important;max-height:none!important;
+  grid-auto-rows:min-content;align-content:center;row-gap:0;padding:2px 0;
  }
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable thead tr{
-  height:auto!important;min-height:44px!important;grid-auto-rows:min-content;row-gap:2px;
+  height:auto!important;min-height:32px!important;grid-auto-rows:min-content;row-gap:0;
  }
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable td{
-  height:auto!important;min-height:0!important;line-height:1.35;
+  height:auto!important;min-height:0!important;line-height:1.2;
  }
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable td:nth-child(3){white-space:normal!important;overflow-wrap:anywhere}
- :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmFileName{min-height:0;line-height:1.35;white-space:normal}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmFileName{min-height:0;line-height:1.25;white-space:normal}
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmFileName>span:last-child{overflow:visible;white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
  #filesView .fmWindow .fmFooter{display:flex;align-items:center;flex-wrap:wrap}
  #filesView .fmWindow .fmFooter>.listPager{margin-left:0;justify-content:flex-start;max-width:100%}
@@ -134,4 +134,86 @@
  }
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody tr:is(:hover,.fmSelected){background:var(--soft)}
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody tr:is(:hover,.fmSelected)>td{background:transparent}
+}
+
+/* Compact phone Explorer: nav is independent of file actions, both panels share
+   the same density. Native content remains intrinsic; long names grow rows. */
+.fmMobileNavToggle{display:none!important}
+@media(max-width:900px){
+ #filesView .fmWindow .fmTitleBar{min-height:32px!important;height:auto!important;padding:0 4px 0 7px!important;gap:4px;touch-action:auto;cursor:default}
+ #filesView .fmWindow .fmTitleText{font-size:12px;gap:5px}
+ #filesView .fmWindow .fmTitleIcon{width:17px;height:17px;border-radius:4px;font-size:12px}
+ #filesView .fmWindow .fmWindowControl{width:30px;min-height:30px!important;height:auto!important;font-size:16px;padding:0}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmMobileNavToggle{
+  flex:none;display:flex!important;align-items:center;gap:6px;justify-content:flex-start;
+  min-height:30px;height:auto;padding:4px 7px;border:0;border-radius:0;border-bottom:1px solid var(--line);
+  background:var(--surface2);color:var(--text);font-size:11px;text-align:left;width:100%;box-sizing:border-box;
+ }
+ .fmMobileNavToggle>span:first-child{flex:none;font-weight:600}
+ .fmMobileNavLocation{flex:1;min-width:0;max-width:100%;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px;text-align:right}
+ .fmMobileNavArrow{flex:none;color:var(--muted)}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmWorkspace:not(.fmMobileNavOpen)>.fmMain>.fmPathBar,
+ #terminalView .termFileWorkspace:not(.fmMobileNavOpen)>.fmMain>.fmPathBar{display:none!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmPathBar{padding:3px 4px;gap:3px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmPathBar>.fmNav{gap:3px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmPathBar>.fmNav>button:not([hidden]){min-height:30px!important;height:auto;padding:2px 6px!important;font-size:11px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmAddress,
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmAddress :is(button,input){min-height:30px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmAddress :is(.fmCopyPath,.fmEditPath){min-width:30px;width:30px;height:30px}
+ #terminalView .termFileWorkspace .fmAddress :is(.fmCopyPath,.fmEditPath){display:inline-flex!important;justify-content:center;align-items:center}
+ #terminalView .termFileWorkspace .fmSearchBox{display:flex!important;flex:1 1 100%}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmSearchBox :is(select,input,button){min-height:30px!important;height:auto;padding:3px 5px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmSearchBox :is(select,input){font-size:12px;min-width:0}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmSearchBox button{min-width:30px;font-size:12px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmToolbar{display:flex!important;gap:3px;padding:3px 4px!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmToolGroup{gap:3px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmToolbar button{min-height:32px!important;height:auto;padding:3px 5px!important;font-size:11px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmToolGroup:first-child>button{flex:1 1 0;min-width:0;white-space:nowrap}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tr{
+  grid-template-columns:30px minmax(0,1.65fr) minmax(0,.9fr) minmax(44px,.62fr) 32px;
+  grid-auto-rows:min-content;align-content:center;row-gap:0;padding:2px 0;
+ }
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable thead tr{min-height:32px!important;padding:1px 0}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable :is(td,th){padding:1px 3px!important;line-height:1.2!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable :is(th,td):is(:first-child,:nth-child(6)){min-height:0!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable th{font-size:10px!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable th button{font-size:10px!important;line-height:1.15;min-height:15px;height:auto;padding:0!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable td:nth-child(n+3){font-size:10px!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmFileName{min-height:0!important;padding:0!important;font-size:13px!important;line-height:1.25!important;gap:5px;white-space:normal}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmFileName>span:last-child{overflow:visible;white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmDocIcon{width:18px;height:19px;flex:0 0 18px;font-size:10px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmDocIcon.folder svg{width:18px;height:18px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable input[type=checkbox]{width:18px;height:18px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmFavoriteStar{width:29px;min-width:0;min-height:32px;height:auto;font-size:16px;padding:0}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody tr{min-height:46px!important;height:auto!important;max-height:none!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter{display:flex;flex-wrap:wrap;align-items:center;padding:2px 4px!important;gap:2px;min-height:0;font-size:10px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>span:empty{display:none}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager{margin:0 0 0 auto!important;gap:2px;padding:0;flex:0 1 auto;flex-wrap:nowrap;justify-content:flex-end;max-width:100%}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager :is(input,select,button){height:28px!important;min-height:28px!important;font-size:10px;padding:2px 4px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager select{min-width:0;max-width:76px;width:auto}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager input{min-width:0;width:33px}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager button{width:27px;min-width:27px;flex:none}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager span{font-size:10px;white-space:nowrap}
+ #filesView #fmDock{min-height:34px!important;height:auto!important;padding-block:2px!important;padding-inline-end:4px!important;gap:3px!important}
+ #filesView #fmDock .fmWindowTabs{min-height:0!important;padding:0!important;gap:3px!important}
+ #filesView #fmDock .fmWindowTab{min-height:28px!important;height:auto!important;line-height:1.2!important;padding:3px 6px!important;font-size:11px}
+ #filesView #fmDock .fmWindowTab svg{width:14px;height:14px}
+ #filesView #fmDock .fmDockCount{font-size:10px;padding:2px 4px}
+}
+@media(max-width:900px) and (orientation:landscape){
+ #terminalView .termFileWorkspace .fmSearchBox{flex:1 1 180px}
+}
+@media(max-width:360px){
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager>span{display:none}
+}
+
+@media(max-width:900px){
+ /* Default floating menu shares the dock's corner, not the pager controls.
+    A deliberately dragged menu keeps its saved position. */
+ body:has(#filesView:not([hidden])) #navOpen.navFloat:not([style*="left:"]){width:34px;height:34px;bottom:max(5px,env(safe-area-inset-bottom,0px));right:max(5px,env(safe-area-inset-right,0px))}
+ body:has(#navOpen:not([hidden]):not([style*="left:"])) #filesView #fmDockCount{margin-inline-end:42px!important}
+}
+
+@media(max-width:900px){
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable td:is(:first-child,:nth-child(6)){align-self:stretch;cursor:pointer}
 }

@@ -239,7 +239,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  const root=spacingPages[target]?.root;if(!root||!doc.querySelector(root))throw Error('预览页面不存在');
  // Only the static stylesheet links are allowed. Scripts and executable/embed elements are removed.
  doc.querySelectorAll('script,iframe,object,embed,dialog,base,meta[http-equiv],link:not([rel="stylesheet"])').forEach(n=>n.remove());
- doc.querySelectorAll('link[rel="stylesheet"]').forEach(n=>{if(!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
+ doc.querySelectorAll('link[rel="stylesheet"]').forEach(n=>{if(!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files|mobile-management)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
  const policy=doc.createElement('meta');policy.httpEquiv='Content-Security-Policy';policy.content="default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'";doc.head.prepend(policy);
  for(const n of doc.querySelectorAll('*'))for(const a of [...n.attributes])if(/^on/i.test(a.name)||['srcdoc','formaction','action','ping'].includes(a.name))n.removeAttribute(a.name);
  doc.documentElement.dataset.layoutPreview=target;
@@ -327,7 +327,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  else if(target==='logsView'){copy('logs','<tr><td colspan="5">暂无日志</td></tr>');copy('logCount');copy('logPager');}
  // Scrub copied live markup as well as the original static template.
  doc.querySelectorAll('script,iframe,object,embed,dialog,canvas,video,audio,base,meta[http-equiv]:not([http-equiv="Content-Security-Policy"])').forEach(n=>n.remove());
- doc.querySelectorAll('link').forEach(n=>{if(n.rel!=='stylesheet'||!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
+ doc.querySelectorAll('link').forEach(n=>{if(n.rel!=='stylesheet'||!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files|mobile-management)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
  for(const n of doc.querySelectorAll('*'))for(const a of [...n.attributes])if(/^on/i.test(a.name)||['srcdoc','formaction','action','ping','href','src','srcset'].includes(a.name)&&!n.matches('link[rel=stylesheet]'))n.removeAttribute(a.name);
  // Make the preview inert without changing the visual disabled states of actual controls.
  doc.body.setAttribute('inert','');

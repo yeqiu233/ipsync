@@ -167,14 +167,17 @@ function spacingBuiltinSnapshot(mode){
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
   for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
-   if(device==='desktop'&&mode==='compact')put(scope,{bottom:3,cardY:4,cardPaddingX:8,cardPaddingY:5,modulePadX:0,modulePadY:0});
+   if(mode==='compact')put(scope,{bottom:3,cardY:4,cardPaddingX:8,cardPaddingY:5,modulePadX:0,modulePadY:0});
   }
   for(const scope of ['tasksView','dnsView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
    if(device==='desktop'&&mode==='compact')put(scope,{bottom:3,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
+   if(device==='mobile'&&mode==='compact')put(scope,{bottom:3,cardY:5,fieldGap:5,taskHeadPadX:8,taskHeadPadY:5,taskHeadActionHeight:30,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:3,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:32,taskFooterActionPadX:5,taskFooterActionGap:4});
   }
   for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','terminalSettings'])put(scope,{cardColumns:device==='mobile'?1:mode==='relaxed'?1:2,cardMinWidth:device==='mobile'?265:mode==='compact'?265:300});
-  put('settingNetdisk',{bottom:3,cardColumns:device==='mobile'?1:4,cardMinWidth:device==='mobile'?240:210,cardX:4,cardY:4,cardPadding:6,cardPaddingX:8,cardPaddingY:6,modulePadY:0});
+  if(device==='mobile'&&mode==='compact')for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingAdvanced','settingLayout','settingHelp','terminalSettings'])put(scope,{cardPadding:6,cardPaddingX:8,cardPaddingY:6,headingPadX:8,headingPadY:4,moduleGap:5,cardY:5,fieldGap:6});
+  if(device==='mobile'&&mode==='compact')for(const scope of ['logsView','terminalHosts'])put(scope,{rowPadX:3,rowPadY:2,tableHeadPadX:3,tableHeadPadY:2});
+  put('settingNetdisk',{bottom:3,cardColumns:device==='mobile'?3:4,cardMinWidth:device==='mobile'?240:210,cardX:device==='mobile'?8:4,cardY:device==='mobile'?8:4,cardPadding:6,cardPaddingX:device==='mobile'?10:8,cardPaddingY:device==='mobile'?8:6,modulePadY:0});
  }
  return snapshot;
 }
@@ -390,7 +393,8 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   putRule(table,'--fit-row-mode:'+mode+';--fit-row-fixed:'+fixed+'px;--fit-row-min:'+min+'px;--fit-row-max:'+max+'px');
   // A grid-style mobile file row has more than one text line. A table's fixed
   // row height cannot be reused after converting it to a grid.
-  if(device==='mobile'&&files)putRule(rows,'height:auto!important;min-height:max(62px,var(--fit-row-min,36px))!important;max-height:none!important;grid-auto-rows:min-content;align-content:center');
+  if(device==='mobile'&&files)putRule(rows,'height:auto!important;min-height:max(46px,min(50px,var(--fit-row-min,46px)))!important;max-height:none!important;grid-auto-rows:min-content;align-content:center');
+  else if(device==='mobile'&&['logsView','terminalHosts','terminalCommands'].includes(scope))putRule(rows,'height:auto!important;min-height:var(--fit-row-min,36px)!important;max-height:none!important');
   else putRule(rows,'height:var(--fit-row-height,'+(mode===0?fixed:min)+'px)!important');
   for(const [field,prop] of [['rowPadX','padding-inline'],['rowPadY','padding-block']]){
    const alias=spacingAlias(scope,field);if(alias)audit(scope,alias,cells,prop==='padding-inline'?'padding-left':'padding-top');
@@ -403,8 +407,8 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    const height=setting('rowActionHeight','min-height',buttons),pad=setting('rowActionPadX','padding-left',buttons);
    putRule(buttons,'height:auto!important;min-height:'+height+'px!important;padding:2px '+pad+'px!important;box-sizing:border-box;line-height:1.25');
   }
-  if(device==='mobile'&&files){putRule(cells,'padding:3px!important;line-height:1.35!important');putRule(cells+':nth-child(n+3)','font-size:11px!important');}
-  if(files)putRule(cells+' .fmFileName',device==='mobile'?'min-height:0!important;height:auto!important;padding-block:0!important;font-size:14px!important;line-height:1.35!important;white-space:normal!important':'min-height:0!important;height:auto!important;padding-block:0!important;font-size:inherit!important');
+  if(device==='mobile'&&files){putRule(cells,'padding:1px 3px!important;line-height:1.2!important');putRule(cells+':nth-child(n+3)','font-size:10px!important');}
+  if(files)putRule(cells+' .fmFileName',device==='mobile'?'min-height:0!important;height:auto!important;padding-block:0!important;font-size:13px!important;line-height:1.25!important;white-space:normal!important':'min-height:0!important;height:auto!important;padding-block:0!important;font-size:inherit!important');
  }
  for(const [prop,f] of [['padding-top','top'],['padding-left','left'],['padding-right','right'],['padding-bottom','bottom']]){
   // The overview reserves a fixed 3px footer inset; user presets must not expand it.
@@ -642,9 +646,9 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   }
   applyTableHead(' .fmWindow .fmTable th',scope);px(' .fmWindow .fmTable td','padding-inline','rowPadX');px(' .fmWindow .fmTable td','padding-block','rowPadY');
   if(device==='mobile'){
-   rule(' .fmWindow .fmTable th','height:auto!important;min-height:0!important;padding:4px 3px!important;line-height:1.35!important');
-   rule(' .fmWindow .fmTable td','padding:3px 3px!important;line-height:1.35!important;min-height:0!important');
-   rule(' .fmWindow .fmTable td:nth-child(n+3)','font-size:11px!important');
+   rule(' .fmWindow .fmTable th','height:auto!important;min-height:0!important;padding:1px 3px!important;line-height:1.2!important;font-size:10px!important');
+   rule(' .fmWindow .fmTable td','padding:1px 3px!important;line-height:1.2!important;min-height:0!important');
+   rule(' .fmWindow .fmTable td:nth-child(n+3)','font-size:10px!important');
   }
  }else if(scope.startsWith('terminal')){const panel=scope==='terminalMain'?' #termMain':scope==='terminalHosts'?' #serverPanel':' #termAux';applyFrame(panel,scope);if(scope==='terminalHosts'||scope==='terminalCommands'){applyTableHead(' .termHostTableWrap th');px(' .termHostTableWrap td','padding-inline','rowPadX');px(' .termHostTableWrap td','padding-block','rowPadY');}if(scope==='terminalSettings')applyCard(' .terminalSettingsCard');
  }else if(scope.startsWith('unified')){applyFrame(' > .unifiedPanel',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
