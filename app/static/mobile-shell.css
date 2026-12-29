@@ -372,3 +372,22 @@
 @media(max-width:900px){
  :root[data-mobile-keyboard] #terminalView #termMain #termKeyBar:not(.keysCollapsed):not(.termKeysHidden){max-height:66px}
 }
+
+/* Rounded card footers must match their parent even when mobile scrolling
+   deliberately leaves overflow visible. Do not reintroduce nested scrollers. */
+@media(max-width:900px){
+ #overview #statusPanel :is(#syncStatusGroup,#dnsStatusGroup),
+ #overview #statusPanel :is(#syncStatusGroup,#dnsStatusGroup)>:is(.statusPager,.panelFoot,.listPager),
+ #overview #qualityStatusModule .qualityListing>:is(.qualityAutoPager,.panelFoot,.listPager),
+ #logsView .logManagement>.logFooter,
+ #terminalView #serverPanel>#serverContent,
+ #terminalView #serverContent>.listPager,
+ #terminalView .terminalCommandsPage>.listPager,
+ :is(#tasks,#dnsTasks)>.task>.taskCardFooter,
+ #filesView .fmWindow>.fmWorkspace,
+ :is(#filesView .fmWindow .fmWorkspace,#terminalView .termFileWorkspace)>.fmMain,
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmMain>.fmFooter{
+  border-bottom-left-radius:inherit!important;
+  border-bottom-right-radius:inherit!important;
+ }
+}

@@ -3558,15 +3558,70 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 .fmVideoGestureHint.visible{opacity:1}
 .fmMediaStage.video:fullscreen{width:100%;height:100%;background:#000;border-radius:0}
 .fmMediaStage.video:fullscreen video{width:100%;height:100%;max-height:none;aspect-ratio:auto}
-/* Lower-right fullscreen always enters the containing stage, so keyboard
-   shortcuts and custom feedback remain available in fullscreen. */
-.fmMediaStage.video.fmVideoUnifiedFullscreen>video::-webkit-media-controls-fullscreen-button{display:none!important}
-.fmMediaStage.video.fmVideoUnifiedFullscreen>video::-webkit-media-controls-enclosure{max-width:calc(100% - 44px);margin-inline-end:44px}
-.fmMediaStage.video>.fmVideoBottomFull{position:absolute;right:6px;bottom:4px;z-index:4;width:38px;height:34px;min-width:0;min-height:0;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:#0009;color:white;font-size:22px;line-height:1;cursor:pointer}
-.fmMediaStage.video>.fmVideoBottomFull:is(:hover,:focus-visible){background:#000e}
-.fmMediaStage.video.fmVideoLocked>.fmVideoBottomFull{display:none}
-
-
+/* Full-width timeline above the dark, Bilibili-inspired action row. */
+.fmMediaStage.video.fmVideoCustomBar>.fmVideoGestureSurface{inset:0}
+.fmMediaStage.video.fmVideoCustomBar>.fmVideoBar{
+ position:absolute;inset-inline:0;bottom:0;z-index:4;display:flex;flex-direction:column;gap:0;
+ padding:9px 14px 5px;background:linear-gradient(180deg,transparent 0%,#0008 35%,#000e 100%);
+ color:#fff;pointer-events:auto;opacity:1;visibility:visible;transition:opacity .16s ease;
+ box-sizing:border-box;user-select:none;-webkit-user-select:none;touch-action:manipulation;
+}
+.fmVideoBar [hidden]{display:none!important}
+.fmVideoBarRow,.fmVideoBarGroup{display:flex;align-items:center;gap:8px;min-width:0}
+.fmVideoBarRow{justify-content:space-between;min-height:36px}
+.fmVideoBarGroup{flex:0 1 auto}
+.fmVideoBarGroup.right{justify-content:flex-end;gap:10px}
+.fmVideoBar .fmVideoBarButton{
+ display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;min-width:0;min-height:0;
+ padding:0;border:0;border-radius:5px;box-shadow:none;background:transparent;color:#fff;
+}
+.fmVideoBar .fmVideoBarButton svg{width:22px;height:22px;pointer-events:none}
+.fmVideoBar .fmVideoBarButton:is(:hover,:focus-visible){background:#ffffff15;color:#fb7299}
+.fmVideoBar :is(button,input,select):focus-visible{outline:2px solid #fb7299;outline-offset:1px}
+.fmVideoClock{font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums;color:#fffe}
+.fmVideoResolution{white-space:nowrap;font-size:12px;font-weight:650;color:#fff}
+.fmVideoBar :is(.fmVideoSpeed,.fmVideoCaptions){
+ width:auto;max-width:104px;min-width:0;height:30px;min-height:0;padding:2px 4px;border:0;border-radius:5px;
+ background:transparent;color:white;font-size:12px;box-shadow:none;cursor:pointer;
+}
+.fmVideoBar select option{background:#222;color:#fff}
+.fmVideoBar select:hover{color:#fb7299}
+.fmVideoBar input[type=range]{
+ appearance:none;-webkit-appearance:none;width:100%;max-width:none;min-width:0;height:20px;min-height:0;
+ margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;cursor:pointer;touch-action:none;
+}
+.fmVideoBar input.fmVideoVolume{width:64px;max-width:64px;flex:0 1 64px}
+.fmVideoBar input[type=range]::-webkit-slider-runnable-track{
+ height:4px;border-radius:99px;background:#ffffff50;background:linear-gradient(to right,#fb7299 0 var(--fm-played,0%),#ffffff87 var(--fm-played,0%) max(var(--fm-played,0%),var(--fm-buffered,0%)),#ffffff38 max(var(--fm-played,0%),var(--fm-buffered,0%)) 100%);
+}
+.fmVideoBar input[type=range]::-moz-range-track{
+ height:4px;border-radius:99px;background:#ffffff50;background:linear-gradient(to right,#fb7299 0 var(--fm-played,0%),#ffffff87 var(--fm-played,0%) max(var(--fm-played,0%),var(--fm-buffered,0%)),#ffffff38 max(var(--fm-played,0%),var(--fm-buffered,0%)) 100%);
+}
+.fmVideoBar input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;margin-top:-4px;border:0;border-radius:50%;background:#fb7299}
+.fmVideoBar input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;background:#fb7299}
+.fmVideoBar input.fmVideoTimeline:disabled{opacity:.45;cursor:default}
+.fmMediaStage.video.fmVideoCustomBar:is(:fullscreen,:-webkit-full-screen)>.fmVideoBar{
+ padding:14px max(20px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+}
+.fmMediaStage.video.fmVideoCustomBar:is(:fullscreen,:-webkit-full-screen):not(.fmVideoControlsVisible):not(.fmVideoPaused)>.fmVideoBar:not(:hover):not(:focus-within),
+.fmMediaStage.video.fmVideoLocked>.fmVideoBar{
+ opacity:0;visibility:hidden;pointer-events:none;
+}
+.fmMediaStage.video.fmVideoLocked>.fmVideoBar{display:none}
+@media(max-width:680px){
+ .fmMediaStage.video.fmVideoCustomBar>.fmVideoBar{padding:5px 6px 3px}
+ .fmVideoBarRow,.fmVideoBarGroup{gap:4px;min-height:32px}
+ .fmVideoBarGroup.right{gap:3px}
+ .fmVideoBar .fmVideoBarButton{width:30px;height:30px;flex-basis:30px}
+ .fmVideoBar .fmVideoBarButton svg{width:19px;height:19px}
+ .fmVideoBar .fmVideoClock{font-size:11px}
+ .fmVideoBar .fmVideoSpeed,.fmVideoBar .fmVideoCaptions{max-width:65px;font-size:11px;padding:2px}
+ .fmVideoBar .fmVideoResolution,.fmVideoBar .fmVideoPip{display:none!important}
+ .fmVideoBar input.fmVideoVolume{width:40px;max-width:40px;flex-basis:40px}
+ .fmMediaStage.video.fmVideoCustomBar:is(:fullscreen,:-webkit-full-screen)>.fmVideoBar{padding:6px max(8px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+}
+@media(max-width:370px){.fmVideoBar input.fmVideoVolume{display:none}.fmVideoBarGroup.right{gap:1px}}
+ 
 /* Full-viewport fallback for browsers without element fullscreen. */
 dialog.fmImagePseudoFull[open]{position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;padding:0!important;border:0!important;border-radius:0!important;overflow:visible!important;background:#0b0d10!important}
 dialog.fmImagePseudoFull .externalEditorBody{overflow:visible!important}
