@@ -183,10 +183,12 @@ jobs:
       - run: PYTHONPATH=app python tests/test_netdisk_browser.py
       - run: python tests/test_terminal_viewport.py "$RUNNER_TEMP/ipsync-xterm-test/node_modules"
       - run: python tests/test_console_startup.py
-      - run: python tests/test_login_responsive_browser.py
-      - run: python tests/test_mobile_task_browser.py
-      - run: python tests/test_mobile_files_browser.py
-      - run: python tests/test_mobile_editor_browser.py
-      - run: python tests/test_mobile_console_browser.py
-      - run: python tests/browser_v11017_storage_picker.py
-      - run: python tests/test_layout_browser_parity.py
+      - name: Mobile responsive browser regressions
+        run: |
+          result=0
+          for test in test_login_responsive_browser.py test_mobile_task_browser.py test_mobile_files_browser.py test_mobile_editor_browser.py test_mobile_console_browser.py browser_v11017_storage_picker.py test_layout_browser_parity.py; do
+            echo "::group::$test"
+            python "tests/$test" || result=1
+            echo '::endgroup::'
+          done
+          exit "$result"
