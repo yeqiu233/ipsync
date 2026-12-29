@@ -56,16 +56,45 @@ def executable(data,install=False):
             os.replace(dest,root)
         return binary(root)
 
-def convert(binary,source,target,fmt,cancel,audio=False):
+QUALITIES={'360':(640,360,'550k'),'480':(854,480,'900k'),'720':(1280,720,'1800k'),'1080':(1920,1080,'3500k')}
+CODECS={'default':('webm','video/webm','VP8 / Opus'),'avc':('mp4','video/mp4','AVC / AAC'),
+        'hevc':('mp4','video/mp4','HEVC / AAC'),'av1':('webm','video/webm','AV1 / Opus')}
+NORMALIZE={'off':None,'standard':'loudnorm=I=-16:TP=-1.5:LRA=7','dynamic':'loudnorm=I=-20:TP=-2:LRA=16'}
+
+def validate_profile(quality='720',codec='default',normalize='off'):
+    if not all(isinstance(v,str) for v in (quality,codec,normalize)) or quality not in QUALITIES or codec not in CODECS or normalize not in NORMALIZE:
+        raise core.SyncError('视频清晰度、编码或音量均衡参数无效')
+    return quality,codec,normalize
+
+def video_args(quality='720',codec='default',normalize='off',streaming=False):
+    quality,codec,normalize=validate_profile(quality,codec,normalize)
+    width,height,bitrate=QUALITIES[quality];container=CODECS[codec][0]
+    # Fixed allowlisted profiles; never accept arbitrary filters, paths or argv.
+    cmd=['-map','0:v:0','-map','0:a:0?','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
+         '-vf',f"scale=w='min({width},iw)':h='min({height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"]
+    if codec=='default':cmd+=['-c:v','libvpx','-deadline','realtime','-cpu-used','6']
+    elif codec=='avc':cmd+=['-c:v','libx264','-preset','veryfast','-tune','zerolatency']
+    elif codec=='hevc':cmd+=['-c:v','libx265','-preset','ultrafast','-x265-params','pools=2:frame-threads=1','-tag:v','hvc1']
+    else:cmd+=['-c:v','libaom-av1','-cpu-used','8','-row-mt','1']
+    cmd+=['-b:v',bitrate,'-pix_fmt','yuv420p','-threads','2','-c:a','aac' if container=='mp4' else 'libopus','-b:a','96k','-ac','2']
+    if NORMALIZE[normalize]:cmd+=['-af',NORMALIZE[normalize]]
+    if container=='mp4':
+        cmd+=['-movflags','+frag_keyframe+empty_moov+default_base_moof' if streaming else '+faststart']
+        if streaming:cmd+=['-frag_duration','1000000']
+    elif streaming:cmd+=['-live','1','-cluster_time_limit','1000']
+    cmd+=['-f',container]
+    if streaming:cmd+=['-flush_packets','1']
+    return cmd
+
+def video_filename(job):
+    return 'audio.ogg' if job.get('audio') else 'video.'+CODECS[job.get('codec','default')][0]
+
+def convert(binary,source,target,fmt,cancel,audio=False,quality='720',codec='default',normalize='off'):
     # Force container demuxer; never allow playlist/network protocols.
     cmd=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe','-f',fmt,'-i',str(source)]
     if audio:
         cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-c:a','libopus','-b:a','160k','-ac','2','-f','ogg']
-    else:
-        cmd+=['-map','0:v:0','-map','0:a:0?','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
-              '-vf',"scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-              '-c:v','libvpx','-deadline','realtime','-cpu-used','6','-b:v','1800k','-pix_fmt','yuv420p','-threads','2',
-              '-c:a','libopus','-b:a','96k','-ac','2','-f','webm']
+    else:cmd+=video_args(quality,codec,normalize)
     cmd+=['-fs',str(LIMIT),'-n',str(target)]
     with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
         end=time.monotonic()+1800
@@ -116,7 +145,7 @@ class Previews:
         return j
 
     def public(self,ident,j):
-        return dict(id=ident,state=j['state'],message=j['message'],streaming=bool(j.get('streaming')),path='/api/storage/compatible/'+ident if j['state']=='ready' else '')
+        return dict(id=ident,state=j['state'],message=j['message'],streaming=bool(j.get('streaming')),quality=j.get('quality','720'),codec=j.get('codec','default'),path='/api/storage/compatible/'+ident if j['state']=='ready' else '')
 
     def manage(self,obj,owner):
         action=obj.get('action')
@@ -126,11 +155,13 @@ class Previews:
                 if action=='cancel':
                     j['cancel'].set();self.clean();return {'ok':True}
                 return self.public(obj['id'],j)
-        if action!='prepare' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id'}:raise core.SyncError('兼容播放参数无效')
-        args={k:v for k,v in obj.items() if k!='action'}
+        if action!='prepare' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id','quality','codec','normalize'}:raise core.SyncError('兼容播放参数无效')
+        args={k:v for k,v in obj.items() if k not in ('action','quality','codec','normalize')}
         if any(not isinstance(v,str) for v in args.values()):raise core.SyncError('兼容播放参数无效')
         scope,path,name,mime=media.request_args(urlencode(args))
         audio=mime.startswith('audio/')
+        quality,codec,normalize=validate_profile(obj.get('quality','720'),obj.get('codec','default'),obj.get('normalize','off'))
+        if audio and any(k in obj for k in ('quality','codec','normalize')):raise core.SyncError('音频不支持视频转码设置')
         fmt=(AUDIO_FORMATS if audio and scope['service']=='netdisk' else FORMATS).get(Path(name).suffix.lower().lstrip('.'))
         if not fmt:raise core.SyncError('兼容播放仅支持普通视频或原生网盘音频文件')
         cfg=sm.saved(self.console,scope,scope['service'])
@@ -139,13 +170,13 @@ class Previews:
             if len(self.jobs)>=2:raise core.SyncError('兼容播放最多同时准备或保留两个视频，请先关闭其他视频窗口')
             ident=secrets.token_urlsafe(32)
             temp=tempfile.TemporaryDirectory(prefix='preview-',dir=self.root)
-            j=dict(owner=owner,temp=temp,audio=audio,state='preparing',message='正在准备解码组件…',working=True,readers=0,cancel=threading.Event(),expires=time.monotonic()+TTL)
+            j=dict(owner=owner,temp=temp,audio=audio,quality=quality,codec=codec,normalize=normalize,state='preparing',message='正在准备解码组件…',working=True,readers=0,cancel=threading.Event(),expires=time.monotonic()+TTL)
             self.jobs[ident]=j
             threading.Thread(target=self.worker,args=(ident,j,scope,path,cfg,fmt),daemon=True,name='media-preview').start()
             return self.public(ident,j)
 
     def worker(self,ident,j,scope,path,cfg,fmt):
-        root=Path(j['temp'].name);source=root/'source';audio=j.get('audio',False);target=root/('audio.ogg' if audio else 'video.webm')
+        root=Path(j['temp'].name);source=root/'source';audio=j.get('audio',False);target=root/video_filename(j)
         def cancel():return j['cancel'].is_set() or self.console.stop.is_set()
         def status(message):
             with self.lock:j['message']=message
@@ -174,10 +205,10 @@ class Previews:
                 if scope['service']=='netdisk':storage.stream_read(path,write,LIMIT,expected=row,stop=cancel)
                 else:sm.stream_file(storage,path,write,LIMIT)
             if shutil.disk_usage(root).free<min(LIMIT,max(256*1024**2,source.stat().st_size))+256*1024**2:raise core.SyncError('视频转换磁盘空间不足')
-            status('正在转换为通用视频编码，转换完成后可拖动进度条…')
-            convert(binary,source,target,fmt,cancel,audio=audio)
+            status('正在转换音频编码…' if audio else '正在转换 '+j['quality']+'P · '+CODECS[j['codec']][2]+'，完成后可拖动进度条…')
+            convert(binary,source,target,fmt,cancel,audio=audio,quality=j['quality'],codec=j['codec'],normalize=j['normalize'])
             with self.lock:
-                j.update(state='ready',message='兼容播放 · Ogg / Opus' if audio else '兼容播放 · WebM / VP8 / Opus',expires=time.monotonic()+TTL)
+                j.update(state='ready',message='兼容播放 · Ogg / Opus' if audio else '转码完成 · 最高 '+j['quality']+'P · '+CODECS[j['codec']][2],expires=time.monotonic()+TTL)
         except (subprocess.SubprocessError,OSError) as exc:
             with self.lock:j.update(state='error',message='媒体组件安装或视频处理失败，请检查网络、磁盘或使用外部播放器（'+type(exc).__name__+'）')
         except Exception as exc:
@@ -191,7 +222,9 @@ class Previews:
                 self.clean()
 
     def content_type(self,ident,owner):
-        with self.lock:return 'audio/ogg' if self.find(ident,owner).get('audio') else 'video/webm'
+        with self.lock:
+            j=self.find(ident,owner)
+            return 'audio/ogg' if j.get('audio') else CODECS[j.get('codec','default')][1]
 
     @contextlib.contextmanager
     def open(self,ident,owner,range_value,head=False):
@@ -217,7 +250,7 @@ class Previews:
                 def cancel():
                     if j['cancel'].is_set() or self.console.stop.is_set() or j.get('stream_generation')!=generation:return True
                     return False
-                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel,audio=j.get('audio',False)) as chunks:
+                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel,audio=j.get('audio',False),quality=j.get('quality','720'),codec=j.get('codec','default'),normalize=j.get('normalize','off')) as chunks:
                     def live_chunks():
                         for chunk in chunks:
                             if cancel():return
@@ -225,7 +258,7 @@ class Previews:
                             yield chunk
                     yield (200,None,None,live_chunks(),False)
             else:
-                with (Path(j['temp'].name)/('audio.ogg' if j.get('audio') else 'video.webm')).open('rb') as f:
+                with (Path(j['temp'].name)/video_filename(j)).open('rb') as f:
                     yield media.file_response(f,os.fstat(f.fileno()).st_size,media.parse_range(range_value))
         finally:
             with self.lock:j['readers']-=1;self.clean()
