@@ -1,5 +1,7 @@
 /* Keep all desktop Explorer controls; reorganize only narrow screens. */
 @media (max-width:900px){
+ /* Desktop hides the action toolbar in favor of right-click; phones need visible touch actions. */
+ #filesView .fmWindow .fmToolbar{display:flex!important}
  #filesView .fmWindow{inset:0!important;width:100%!important;height:100%!important}
  #filesView .fmWindow:not(.fmFocused),#filesView .fmResizeGrip,#filesView #fmArrangeWindows,
  #filesView .fmWindowControl:is([aria-label="最大化窗口"],[aria-label="还原窗口"]){display:none!important}
