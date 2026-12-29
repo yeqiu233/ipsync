@@ -247,19 +247,22 @@ sealed class NativeDialog : Form {
     readonly Panel scroll;
     readonly FlowLayoutPanel actions;
     readonly Label hint;
-    readonly Font uiFont, titleFont;
+    readonly Font uiFont, titleFont, setupLabelFont;
+    readonly bool setupStyle;
     readonly Color surface=SystemColors.Window;
     readonly Color foreground=SystemColors.WindowText;
     readonly Color accent=SystemInformation.HighContrast?SystemColors.Highlight:Color.FromArgb(108,65,177);
     readonly Color muted=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(95,101,115);
     readonly Color danger=SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(170,46,57);
     readonly Icon? ownedIcon;
+    Bitmap? setupBrandImage;
     public Button Primary {get;}
     public TextBox? Input {get;private set;}
     public TextBox? Username {get;private set;}
     TextBox? Confirmation {get;set;}
 
-    NativeDialog(Form? owner,string title,string description,string primaryText,string? cancelText,int height,bool error=false,bool autoClose=true){
+    NativeDialog(Form? owner,string title,string description,string primaryText,string? cancelText,int height,bool error=false,bool autoClose=true,bool setupStyle=false){
+        this.setupStyle=setupStyle;
         Text=title;
         ownedIcon=owner==null?Icon.ExtractAssociatedIcon(Application.ExecutablePath):null;
         Icon=owner?.Icon??ownedIcon??SystemIcons.Application;
@@ -268,52 +271,83 @@ sealed class NativeDialog : Form {
         StartPosition=FormStartPosition.CenterScreen;
         AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
         uiFont=new Font("Microsoft YaHei UI",10.5F);
-        titleFont=new Font(uiFont.FontFamily,17F,FontStyle.Bold);
-        Font=uiFont;BackColor=surface;ForeColor=foreground;
-        ClientSize=new Size(720,Math.Max(330,height+130));
-        MinimumSize=new Size(480,300);SizeGripStyle=SizeGripStyle.Show;
+        titleFont=new Font(uiFont.FontFamily,setupStyle?20F:17F,FontStyle.Bold);
+        setupLabelFont=new Font(uiFont.FontFamily,10F,FontStyle.Bold);
+        var backdrop=setupStyle&&!SystemInformation.HighContrast?Color.FromArgb(244,245,249):surface;
+        Font=uiFont;BackColor=backdrop;ForeColor=foreground;
+        ClientSize=setupStyle?new Size(560,586):new Size(720,Math.Max(330,height+130));
+        MinimumSize=setupStyle?new Size(460,440):new Size(480,300);SizeGripStyle=SizeGripStyle.Show;
 
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=Padding.Empty,Padding=new Padding(28,24,28,20),BackColor=surface};
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=Padding.Empty,Padding=setupStyle?new Padding(20,20,20,18):new Padding(28,24,28,20),BackColor=backdrop};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,Margin=Padding.Empty,BackColor=surface};
-        body=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=0,Margin=Padding.Empty,BackColor=surface};
+        body=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=1,RowCount=0,Margin=Padding.Empty,Padding=setupStyle?new Padding(24,20,24,14):Padding.Empty,BackColor=surface};
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         scroll.Controls.Add(body);
         layout.Controls.Add(scroll,0,0);
 
-        Add(Caption("IP Sync  ·  "+(error?"异常提示":"系统提示"),muted,new Padding(0,0,0,8)));
-        var heading=Caption(title,error?danger:foreground,new Padding(0,0,0,8));
+        if(setupStyle)AddSetupBrand();
+        else Add(Caption("IP Sync  ·  "+(error?"异常提示":"系统提示"),muted,new Padding(0,0,0,8)));
+        var heading=Caption(setupStyle?"创建管理员账号":title,error?danger:foreground,new Padding(0,0,0,8));
         heading.Font=titleFont;Add(heading);
-        Add(Caption(description,muted,new Padding(0,0,0,16)));
+        Add(Caption(description,muted,new Padding(0,0,0,setupStyle?18:16)));
 
         hint=Caption("",muted,new Padding(0,6,0,8));
         hint.Visible=false;
         Add(hint);
 
-        actions=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0,12,0,0),BackColor=surface};
-        Primary=MakeButton(primaryText,true,132);
+        actions=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0,setupStyle?14:12,0,0),BackColor=backdrop};
+        Primary=MakeButton(primaryText,true,setupStyle?164:132);
+        if(setupStyle)Primary.Height=44;
         Primary.Margin=new Padding(10,0,0,0);
         if(autoClose)Primary.DialogResult=DialogResult.OK;
         actions.Controls.Add(Primary);
         if(cancelText!=null){
-            var cancel=MakeButton(cancelText,false,88);
+            var cancel=MakeButton(cancelText,false,setupStyle?100:88);
+            if(setupStyle){cancel.Height=44;cancel.BackColor=surface;}
             cancel.DialogResult=DialogResult.Cancel;
             actions.Controls.Add(cancel);CancelButton=cancel;
             AcceptButton=cancel; // Confirmation dialogs must not approve a trust decision by accident.
         }else AcceptButton=Primary;
         layout.Controls.Add(actions,0,1);
         Controls.Add(layout);
-        scroll.SizeChanged+=(_,_)=>WrapLabels();
-        DpiChanged+=(_,_)=>BeginInvoke(new Action(WrapLabels));
+        scroll.SizeChanged+=(_,_)=>{WrapLabels();if(setupStyle&&!SystemInformation.HighContrast)RoundPanel(scroll,12);};
+        DpiChanged+=(_,_)=>BeginInvoke(new Action(()=>{WrapLabels();if(setupStyle&&!SystemInformation.HighContrast)RoundPanel(scroll,12);}));
+    }
+    static System.Drawing.Drawing2D.GraphicsPath RoundedPath(RectangleF rect,float radius){
+        var path=new System.Drawing.Drawing2D.GraphicsPath();
+        float diameter=Math.Min(radius*2,Math.Min(rect.Width,rect.Height));
+        if(diameter<=0){path.AddRectangle(rect);return path;}
+        path.AddArc(rect.Left,rect.Top,diameter,diameter,180,90);
+        path.AddArc(rect.Right-diameter,rect.Top,diameter,diameter,270,90);
+        path.AddArc(rect.Right-diameter,rect.Bottom-diameter,diameter,diameter,0,90);
+        path.AddArc(rect.Left,rect.Bottom-diameter,diameter,diameter,90,90);
+        path.CloseFigure();return path;
+    }
+    static void RoundPanel(Panel panel,int radius){
+        if(panel.ClientSize.Width<=0||panel.ClientSize.Height<=0)return;
+        using var path=RoundedPath(new RectangleF(0,0,panel.ClientSize.Width,panel.ClientSize.Height),radius*panel.DeviceDpi/96f);
+        var previous=panel.Region;panel.Region=new Region(path);previous?.Dispose();
+    }
+    void AddSetupBrand(){
+        var row=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,RowCount=1,Margin=new Padding(0,0,0,14),BackColor=surface};
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        setupBrandImage=Icon.ToBitmap();
+        var icon=new PictureBox{Image=setupBrandImage,SizeMode=PictureBoxSizeMode.Zoom,Size=new Size(40,40),Margin=new Padding(0,0,12,0),Anchor=AnchorStyles.Left,TabStop=false};
+        var identity=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=1,RowCount=2,Margin=Padding.Empty,BackColor=surface};
+        identity.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));identity.RowStyles.Add(new RowStyle(SizeType.AutoSize));identity.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var name=Caption("IP Sync",accent,new Padding(0,0,0,1));name.Font=setupLabelFont;
+        identity.Controls.Add(name,0,0);identity.Controls.Add(Caption("本地工作区  ·  首次配置",muted,Padding.Empty),0,1);
+        row.Controls.Add(icon,0,0);row.Controls.Add(identity,1,0);Add(row);
     }
     Label Caption(string text,Color color,Padding margin)=>new(){
         Text=text,AutoSize=true,ForeColor=color,Margin=margin,UseMnemonic=false,
         MaximumSize=new Size(650,0)
     };
     void WrapLabels(){
-        int width=Math.Max(100,scroll.ClientSize.Width-SystemInformation.VerticalScrollBarWidth-2);
+        int width=Math.Max(100,scroll.ClientSize.Width-body.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-2);
         foreach(var label in body.Controls.OfType<Label>())
             if(label.MaximumSize.Width!=width)label.MaximumSize=new Size(width,0);
     }
@@ -345,9 +379,47 @@ sealed class NativeDialog : Form {
     }
     public void SetHint(string text,bool error=false){
         hint.Text=text;hint.ForeColor=error?danger:muted;hint.Visible=true;
+        if(setupStyle&&error){body.PerformLayout();scroll.ScrollControlIntoView(hint);}
     }
-    void Note(string text)=>AddContent(Caption(text,muted,new Padding(0,8,0,4)));
+    void Note(string text){
+        var note=Caption(text,muted,new Padding(0,8,0,4));
+        if(setupStyle){note.Anchor=AnchorStyles.Left|AnchorStyles.Right;note.Padding=new Padding(10,7,10,7);note.Margin=new Padding(0,2,0,2);if(!SystemInformation.HighContrast)note.BackColor=Color.FromArgb(246,243,251);}
+        AddContent(note);
+    }
+    TextBox SetupField(string label,string value,bool secret){
+        var caption=Caption(label,foreground,new Padding(0,0,0,6));caption.Font=setupLabelFont;AddContent(caption);
+        var frame=new Panel{Name="SetupInputFrame",Height=46,Anchor=AnchorStyles.Left|AnchorStyles.Right,Margin=new Padding(0,0,0,13),Padding=new Padding(12,7,8,7),BackColor=surface};
+        var row=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=secret?2:1,RowCount=1,Margin=Padding.Empty,BackColor=surface};
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));if(secret)row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));row.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        var input=new TextBox{Text=value,UseSystemPasswordChar=secret,BorderStyle=BorderStyle.None,Anchor=AnchorStyles.Left|AnchorStyles.Right,AccessibleName=label,BackColor=surface,ForeColor=foreground,Margin=Padding.Empty};
+        row.Controls.Add(input,0,0);
+        if(secret){
+            var reveal=new Button{Text="显示",AccessibleName="显示"+label,Width=58,Height=28,Margin=new Padding(4,0,0,0),FlatStyle=FlatStyle.Flat,UseVisualStyleBackColor=false,BackColor=surface,ForeColor=accent,Anchor=AnchorStyles.Right,TabStop=true};
+            reveal.FlatAppearance.BorderSize=0;
+            if(!SystemInformation.HighContrast){reveal.FlatAppearance.MouseOverBackColor=Color.FromArgb(245,241,251);reveal.Cursor=Cursors.Hand;}
+            reveal.Click+=(_,_)=>{
+                int start=input.SelectionStart,length=input.SelectionLength;
+                input.UseSystemPasswordChar=!input.UseSystemPasswordChar;
+                reveal.Text=input.UseSystemPasswordChar?"显示":"隐藏";reveal.AccessibleName=reveal.Text+label;input.Focus();
+                input.Select(Math.Min(start,input.TextLength),Math.Min(length,Math.Max(0,input.TextLength-start)));
+            };
+            reveal.Enter+=(_,_)=>frame.Invalidate();reveal.Leave+=(_,_)=>frame.Invalidate();row.Controls.Add(reveal,1,0);
+        }
+        input.Enter+=(_,_)=>frame.Invalidate();input.Leave+=(_,_)=>frame.Invalidate();
+        frame.Paint+=(_,e)=>{
+            if(frame.ClientSize.Width<4||frame.ClientSize.Height<4)return;
+            bool focus=frame.ContainsFocus;
+            var color=focus?accent:SystemInformation.HighContrast?SystemColors.WindowText:Color.FromArgb(210,215,225);
+            float scale=frame.DeviceDpi/96f;
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var border=RoundedPath(new RectangleF(scale,scale,frame.ClientSize.Width-2*scale,frame.ClientSize.Height-2*scale),8*scale);
+            using var pen=new Pen(color,(focus?1.75f:1f)*scale);e.Graphics.DrawPath(pen,border);
+        };
+        frame.Click+=(_,_)=>input.Focus();row.Click+=(_,_)=>input.Focus();frame.Controls.Add(row);
+        AddContent(frame);return input;
+    }
     TextBox Field(string label,string value,bool secret,bool readOnly,bool copy){
+        if(setupStyle&&!readOnly&&!copy)return SetupField(label,value,secret);
         AddContent(Caption(label,foreground,new Padding(0,0,0,6)));
         var row=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=copy?2:1,RowCount=1,Margin=new Padding(0,0,0,8)};
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
@@ -386,11 +458,11 @@ sealed class NativeDialog : Form {
         MinimumSize=new Size(Math.Min(MinimumSize.Width,Math.Max(280,work.Width-16)),Math.Min(MinimumSize.Height,Math.Max(220,work.Height-16)));
         if(Width>work.Width-16)Width=Math.Max(280,work.Width-16);
         if(Height>work.Height-16)Height=Math.Max(220,work.Height-16);
-        WrapLabels();
+        WrapLabels();if(setupStyle&&!SystemInformation.HighContrast)RoundPanel(scroll,12);
     }
     protected override void Dispose(bool disposing){
         base.Dispose(disposing);
-        if(disposing){titleFont.Dispose();uiFont.Dispose();ownedIcon?.Dispose();}
+        if(disposing){setupLabelFont.Dispose();titleFont.Dispose();uiFont.Dispose();setupBrandImage?.Dispose();ownedIcon?.Dispose();}
     }
     static bool EnvValueValid(string value)=>value.Length>0&&value==value.Trim()&&!value.Any(char.IsControl)&&value[0]!='"'&&value[^1]!='"'&&value[0]!='\''&&value[^1]!='\'';
     static string? LoginError(string username,string password,string confirmation){
@@ -401,12 +473,12 @@ sealed class NativeDialog : Form {
         return null;
     }
     public static NativeDialog SetupLogin(Form? owner){
-        var d=new NativeDialog(owner,"首次启动 · 创建管理员账号","请设置本地管理控制台的登录账号和密码。创建后才会启动后台服务。","创建并启动","取消",480,autoClose:false);
+        var d=new NativeDialog(owner,"首次启动 · 创建管理员账号","设置本地管理控制台的登录凭据，完成后启动 IP Sync 后台服务。","创建并启动","取消",480,autoClose:false,setupStyle:true);
         d.Username=d.Field("登录账号","admin",false,false,false);
         d.Input=d.Field("登录密码","",true,false,false);
         d.Confirmation=d.Field("确认密码","",true,false,false);
-        d.Input.PlaceholderText="至少12个字符";d.Confirmation.PlaceholderText="再次输入密码";
-        d.Note("初始账号保存在本机 .env；登录后可通过托盘管理当前后端的账号密码。");
+        d.Input.PlaceholderText="至少 12 个字符";d.Confirmation.PlaceholderText="再次输入登录密码";
+        d.Note("初始账号密码保存在本机 .env 文件，之后可通过托盘管理。");
         d.Primary.Click+=(_,_)=>{
             var error=LoginError(d.Username.Text,d.Input.Text,d.Confirmation.Text);
             if(error!=null){d.SetHint(error,true);return;}
@@ -461,6 +533,13 @@ sealed class NativeDialog : Form {
                 if(b.Width<70||b.Height<24||!client.Contains(b))throw new InvalidOperationException("Dialog action bounds: "+d.Text);
                 if(d.body.Width<=0||d.scroll.Height<=0||d.actions.Height<d.Primary.Height)throw new InvalidOperationException("Dialog body bounds: "+d.Text);
                 if(d.Input!=null&&(!d.Input.UseSystemPasswordChar||d.Input.Width<80))throw new InvalidOperationException("Credential input layout: "+d.Text);
+                if(d.setupStyle){
+                    if(d.Username==null||d.Confirmation==null||!d.Confirmation.UseSystemPasswordChar||d.body.Controls.OfType<Panel>().Count(x=>x.Name=="SetupInputFrame")!=3)throw new InvalidOperationException("Setup field layout");
+                    foreach(var field in new[]{d.Username!,d.Input!,d.Confirmation!})if(field.BorderStyle!=BorderStyle.None||field.Width<80||(field.Parent?.Parent?.Height??0)<34)throw new InvalidOperationException("Setup field geometry");
+                    var reveal=d.Input!.Parent!.Controls.OfType<Button>().Single();
+                    reveal.PerformClick();if(d.Input.UseSystemPasswordChar||reveal.Text!="隐藏"||!d.Confirmation!.UseSystemPasswordChar)throw new InvalidOperationException("Setup password reveal");
+                    reveal.PerformClick();if(!d.Input.UseSystemPasswordChar||reveal.Text!="显示")throw new InvalidOperationException("Setup password masking");
+                }
                 var prior=d.ClientSize;d.ClientSize=new Size(Math.Min(prior.Width+40,Screen.FromControl(d).WorkingArea.Width-30),Math.Min(prior.Height+30,Screen.FromControl(d).WorkingArea.Height-60));d.PerformLayout();Application.DoEvents();
                 if(d.FormBorderStyle!=FormBorderStyle.Sizable||d.scroll.Height<=0)throw new InvalidOperationException("Dialog resize: "+d.Text);
                 d.Hide();
