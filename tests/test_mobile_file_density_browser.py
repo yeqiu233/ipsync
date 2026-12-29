@@ -27,29 +27,30 @@ def column_geometry(win,width,label):
     result=win.locator('.fmTable').evaluate("""table=>{
       const r=e=>e.getBoundingClientRect(),mid=b=>(b.top+b.bottom)/2,center=b=>(b.left+b.right)/2,
         near=(a,b)=>Math.abs(a-b)<2.1, errors=[];
-      const header=[...table.tHead.rows[0].cells],h=header.map(r);
+      const header=[...table.tHead.rows[0].cells],h=header.map(r),ssh=!!table.closest('.termFileWorkspace'),dateIndex=ssh?4:2,typeIndex=3,sizeIndex=ssh?2:4,favIndex=ssh?6:5;
+      if(ssh&&header.slice(1).map(x=>x.querySelector('[data-fm-sort]')?.dataset.fmSort||x.textContent.trim()).join(',')!=='name,size,type,modified,权限,收藏')errors.push(['terminal header order']);
       for(const [i,row] of [...table.tBodies[0].rows].entries()){
         const cells=[...row.cells],c=cells.map(r),label=r(cells[1].querySelector('.fmFileName>span:last-child')),
-          icon=r(cells[1].querySelector('.fmDocIcon')),favorite=r(cells[5].querySelector('button')),
-          date=cells[2],dateStyle=getComputedStyle(date),dateX=c[2].left+parseFloat(dateStyle.paddingLeft);
-        if(!near(label.left,dateX)||Math.abs(c[2].top-c[1].bottom)>2||icon.right>label.left+1)
-          errors.push(['name/date alignment',i,label.left,dateX,c[2].top,c[1].bottom,icon.right]);
+          icon=r(cells[1].querySelector('.fmDocIcon')),favorite=r(cells[favIndex].querySelector('button')),
+          date=cells[dateIndex],dateStyle=getComputedStyle(date),dateX=c[dateIndex].left+parseFloat(dateStyle.paddingLeft);
+        if(!near(label.left,dateX)||Math.abs(c[dateIndex].top-c[1].bottom)>2||icon.right>label.left+1)
+          errors.push(['name/date alignment',i,label.left,dateX,c[dateIndex].top,c[1].bottom,icon.right]);
         if(!near(mid(icon),mid(r(row))))errors.push(['icon vertically centered',i,mid(icon),mid(r(row))]);
 
-        if(!near(h[1].left+parseFloat(getComputedStyle(header[1]).paddingLeft),label.left)||!near(h[2].left+parseFloat(getComputedStyle(header[2]).paddingLeft),dateX))
+        if(!near(h[1].left+parseFloat(getComputedStyle(header[1]).paddingLeft),label.left)||!near(h[dateIndex].left+parseFloat(getComputedStyle(header[dateIndex]).paddingLeft),dateX))
           errors.push(['identity header alignment',i]);
-        for(const index of [3,4,5]){
+        for(const index of [typeIndex,sizeIndex,favIndex]){
           if(!near(h[index].left,c[index].left)||!near(h[index].right,c[index].right)||!near(mid(c[index]),mid(r(row))))
             errors.push(['attribute track',i,index,h[index].left,c[index].left,h[index].right,c[index].right,mid(c[index]),mid(r(row))]);
           if(cells[index].scrollWidth>cells[index].clientWidth+2)errors.push(['attribute overflow',i,index,cells[index].textContent]);
         }
-        if(!near(center(favorite),center(h[5])))errors.push(['favorite centering',i,center(favorite),center(h[5])]);
-        const missing=cells[4].textContent==='—',sizeAlign=getComputedStyle(cells[4]).textAlign;
-        if(!near(center(h[3]),center(r(header[3].querySelector('button'))))||getComputedStyle(header[4]).textAlign!=='right'||sizeAlign!==(missing?'center':'right'))
+        if(!near(center(favorite),center(h[favIndex])))errors.push(['favorite centering',i,center(favorite),center(h[favIndex])]);
+        const missing=cells[sizeIndex].textContent==='—',sizeAlign=getComputedStyle(cells[sizeIndex]).textAlign;
+        if(!near(center(h[typeIndex]),center(r(header[typeIndex].querySelector('button'))))||getComputedStyle(header[sizeIndex]).textAlign!==(ssh?'center':'right')||sizeAlign!==(ssh||missing?'center':'right'))
           errors.push(['type/size alignment',i,missing,sizeAlign]);
         if(missing){
-          const range=document.createRange();range.selectNodeContents(cells[4]);
-          if(!near(center(range.getBoundingClientRect()),center(c[4])))errors.push(['dash alignment',i,center(range.getBoundingClientRect()),center(c[4])]);
+          const range=document.createRange();range.selectNodeContents(cells[sizeIndex]);
+          if(!near(center(range.getBoundingClientRect()),center(c[sizeIndex])))errors.push(['dash alignment',i,center(range.getBoundingClientRect()),center(c[sizeIndex])]);
         }
         if(date.scrollWidth>date.clientWidth+2)errors.push(['date overflows',i,date.textContent]);
       }
@@ -112,7 +113,7 @@ def check_panel(page,win,width,terminal=False):
     wrap=win.locator('.fmTableWrap')
     wrap.evaluate('e=>{e.scrollTop=e.scrollHeight}')
     reach=wrap.evaluate("""e=>{
-      const last=e.querySelector('tbody tr:last-child'),date=last.cells[2].getBoundingClientRect(),fav=last.cells[5].getBoundingClientRect(),box=e.getBoundingClientRect();
+      const last=e.querySelector('tbody tr:last-child'),ssh=!!e.closest('.termFileWorkspace'),date=last.cells[ssh?4:2].getBoundingClientRect(),fav=last.cells[ssh?6:5].getBoundingClientRect(),box=e.getBoundingClientRect();
       const main=e.closest('.fmMain'),footer=main.querySelector('.fmFooter').getBoundingClientRect();
       return {date:date.bottom,favorite:fav.bottom,bottom:Math.min(box.bottom,footer.top,main.getBoundingClientRect().bottom,innerHeight),remaining:e.scrollHeight-e.scrollTop-e.clientHeight};
     }""")
@@ -222,7 +223,7 @@ def main():
                     term.locator('.fmFooter>.listPager select').select_option('20')
                     geometry(page,width,'dense terminal files')
                     assert term.locator('tbody td.fmPermissions').first.inner_text()=='drwx------'
-                    assert term.locator('tbody td:nth-child(3)').first.inner_text()!='—'
+                    assert term.locator('tbody td:nth-child(5)').first.inner_text()!='—'
                     check_panel(page,term,width,terminal=True)
                     ctx.close()
                 browser.close()
