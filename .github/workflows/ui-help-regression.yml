@@ -14,6 +14,7 @@ on:
       - 'app/static/mobile-tasks.css'
       - 'app/static/mobile-files.css'
       - 'tests/test_mobile_console_browser.py'
+      - 'tests/test_mobile_content_browser.py'
       - 'tests/test_login_responsive_browser.py'
       - 'tests/test_mobile_task_browser.py'
       - 'tests/test_mobile_task_pagination.js'
@@ -79,6 +80,7 @@ on:
       - 'app/static/mobile-tasks.css'
       - 'app/static/mobile-files.css'
       - 'tests/test_mobile_console_browser.py'
+      - 'tests/test_mobile_content_browser.py'
       - 'tests/test_login_responsive_browser.py'
       - 'tests/test_mobile_task_browser.py'
       - 'tests/test_mobile_task_pagination.js'
@@ -184,11 +186,20 @@ jobs:
       - run: python tests/test_terminal_viewport.py "$RUNNER_TEMP/ipsync-xterm-test/node_modules"
       - run: python tests/test_console_startup.py
       - name: Mobile responsive browser regressions
+        env:
+          MOBILE_VISUAL_DIR: ${{ runner.temp }}/ipsync-mobile-visuals
         run: |
           result=0
-          for test in test_login_responsive_browser.py test_mobile_task_browser.py test_mobile_files_browser.py test_mobile_editor_browser.py test_mobile_console_browser.py browser_v11017_storage_picker.py test_layout_browser_parity.py; do
+          for test in test_login_responsive_browser.py test_mobile_task_browser.py test_mobile_files_browser.py test_mobile_editor_browser.py test_mobile_console_browser.py test_mobile_content_browser.py browser_v11017_storage_picker.py test_layout_browser_parity.py; do
             echo "::group::$test"
             python "tests/$test" || result=1
             echo '::endgroup::'
           done
           exit "$result"
+      - name: Upload mobile visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-layout-screenshots
+          path: ${{ runner.temp }}/ipsync-mobile-visuals
+          if-no-files-found: ignore

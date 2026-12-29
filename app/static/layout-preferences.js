@@ -388,7 +388,10 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   const mode=setting('tableRowMode','--fit-row-mode'),fixed=setting('tableRowFixedHeight','--fit-row-fixed'),min=setting('rowMinHeight','height',rows),max=setting('tableRowMaxHeight','--fit-row-max');audit(scope,'rowMinHeight',rows,'height','box');
   // The table's intrinsic content height may exceed these targets; never clip text.
   putRule(table,'--fit-row-mode:'+mode+';--fit-row-fixed:'+fixed+'px;--fit-row-min:'+min+'px;--fit-row-max:'+max+'px');
-  putRule(rows,'height:var(--fit-row-height,'+(mode===0?fixed:min)+'px)!important');
+  // A grid-style mobile file row has more than one text line. A table's fixed
+  // row height cannot be reused after converting it to a grid.
+  if(device==='mobile'&&files)putRule(rows,'height:auto!important;min-height:max(62px,var(--fit-row-min,36px))!important;max-height:none!important;grid-auto-rows:min-content;align-content:center');
+  else putRule(rows,'height:var(--fit-row-height,'+(mode===0?fixed:min)+'px)!important');
   for(const [field,prop] of [['rowPadX','padding-inline'],['rowPadY','padding-block']]){
    const alias=spacingAlias(scope,field);if(alias)audit(scope,alias,cells,prop==='padding-inline'?'padding-left':'padding-top');
    putRule(cells,prop+':'+setting(field,prop==='padding-inline'?'padding-left':'padding-top',cells)+'px!important');
@@ -400,7 +403,8 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    const height=setting('rowActionHeight','min-height',buttons),pad=setting('rowActionPadX','padding-left',buttons);
    putRule(buttons,'height:auto!important;min-height:'+height+'px!important;padding:2px '+pad+'px!important;box-sizing:border-box;line-height:1.25');
   }
-  if(files)putRule(cells+' .fmFileName','min-height:0!important;height:auto!important;padding-block:0!important;font-size:inherit!important');
+  if(device==='mobile'&&files){putRule(cells,'padding:3px!important;line-height:1.35!important');putRule(cells+':nth-child(n+3)','font-size:11px!important');}
+  if(files)putRule(cells+' .fmFileName',device==='mobile'?'min-height:0!important;height:auto!important;padding-block:0!important;font-size:14px!important;line-height:1.35!important;white-space:normal!important':'min-height:0!important;height:auto!important;padding-block:0!important;font-size:inherit!important');
  }
  for(const [prop,f] of [['padding-top','top'],['padding-left','left'],['padding-right','right'],['padding-bottom','bottom']]){
   // The overview reserves a fixed 3px footer inset; user presets must not expand it.
@@ -447,7 +451,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   // Keep the overview tabs and four live KPI cards visible; only the two status panels share the remaining height.
   rule(' > .pageHead:is(.modulePageNav,.taskPageNav,.fmPageHead)','flex:0 0 auto!important');
   rule(' > #overviewMetrics','flex:0 0 auto!important;min-width:0');
-  rule(' #statusPanel','flex:1 1 0!important;min-height:0!important');
+  rule(' #statusPanel',device==='mobile'?'flex:0 0 auto!important;min-height:0!important':'flex:1 1 0!important;min-height:0!important');
   cards(' > .metrics','overviewMetrics');put(' > .metrics > .metric','padding','cardPadding','overviewMetrics');
   put(' > .metrics','margin-bottom','moduleGap');put(' #statusPanel','gap','moduleGap');
   container(' #statusPanel','overview');
@@ -590,7 +594,8 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   const cardsSel=list+' > .task';
   px(cardsSel,'min-height','taskCardMinHeight',owner);px(cardsSel,'border-radius','taskCardRadius',owner);px(cardsSel,'border-width','taskCardBorderWidth',owner);
   audit(owner,'cardHeight',selector(cardsSel),'height','box');const fixed=layoutValue('cardHeight',owner);
-  if(fixed>0){rule(cardsSel,'height:'+fixed+'px!important;min-height:0!important;max-height:'+fixed+'px!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');rule(cardsSel+' > *','flex-shrink:0!important');}
+  if(fixed>0&&device==='mobile'){rule(cardsSel,'height:auto!important;min-height:'+fixed+'px!important;max-height:none!important;overflow:visible!important');}
+  else if(fixed>0){rule(cardsSel,'height:'+fixed+'px!important;min-height:0!important;max-height:'+fixed+'px!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');rule(cardsSel+' > *','flex-shrink:0!important');}
   else if(device==='desktop')rule(cardsSel,'height:var(--task-page-row-height,auto)!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');
   px(cardsSel+' .taskHead','min-height','taskHeadMinHeight',owner);px(cardsSel+' .taskHead','padding-inline','taskHeadPadX',owner);px(cardsSel+' .taskHead','padding-block','taskHeadPadY',owner);
   px(cardsSel+' .taskIdentity strong','font-size','taskHeadTitleSize',owner);px(cardsSel+' .taskIdentity small','font-size','taskHeadDescSize',owner);
@@ -613,6 +618,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   const rank=' #qualityStatusModule .qualityRankRow';
   for(const [prop,field] of [['padding-inline','rowPadX'],['padding-block','rowPadY'],['border-radius','rowRadius'],['border-width','rowBorderWidth']])px(rank,prop,field,'qualityRank');
   px(rank+' .qualityRankName','font-size','rowTitleSize','qualityRank');px(rank+' .qualityRankShare','font-size','rowDescSize','qualityRank');px(rank+' .qualityRankCount','font-size','rowMetricSize','qualityRank');px(rank+' .qualityRankNumber','width','rowIconSize','qualityRank');px(rank+' .qualityRankNumber','height','rowIconSize','qualityRank');px(rank+' .qualityRankNumber','min-width','rowIconSize','qualityRank');px(rank+' .qualityRankActions','gap','rowActionGap','qualityRank');px(rank+' .qualityRankActions button','height','rowActionHeight','qualityRank');px(rank+' .qualityRankActions button','min-height','rowActionHeight','qualityRank');px(rank+' .qualityRankActions button','padding-inline','rowActionPadX','qualityRank');
+  if(device==='mobile'){rule(rank,'height:auto!important;min-height:58px!important;align-items:center!important;gap:8px!important');rule(rank+' .qualityRankActions button','height:auto!important;min-height:34px!important;white-space:nowrap');}
  }else if(scope==='overviewMetrics'){applyCard(' > .metrics > .metric',scope);
  }else if(scope==='tasksView'||scope==='dnsView'){const list=scope==='tasksView'?' #tasks':' #dnsTasks';applyFrame(list,scope);applyTaskCards(list,scope);
  }else if(scope==='filesView'){
@@ -635,6 +641,11 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    rule(tab,'min-height:'+integrated('dockTabHeight',tab,'min-height')+'px!important;height:auto!important;padding:'+integrated('dockTabPadY',tab,'padding-top')+'px '+integrated('dockTabPadX',tab,'padding-left')+'px!important;line-height:'+integrated('dockTabLineHeight',tab,'line-height')+'px!important;box-sizing:border-box!important;flex-shrink:0!important');
   }
   applyTableHead(' .fmWindow .fmTable th',scope);px(' .fmWindow .fmTable td','padding-inline','rowPadX');px(' .fmWindow .fmTable td','padding-block','rowPadY');
+  if(device==='mobile'){
+   rule(' .fmWindow .fmTable th','height:auto!important;min-height:0!important;padding:4px 3px!important;line-height:1.35!important');
+   rule(' .fmWindow .fmTable td','padding:3px 3px!important;line-height:1.35!important;min-height:0!important');
+   rule(' .fmWindow .fmTable td:nth-child(n+3)','font-size:11px!important');
+  }
  }else if(scope.startsWith('terminal')){const panel=scope==='terminalMain'?' #termMain':scope==='terminalHosts'?' #serverPanel':' #termAux';applyFrame(panel,scope);if(scope==='terminalHosts'||scope==='terminalCommands'){applyTableHead(' .termHostTableWrap th');px(' .termHostTableWrap td','padding-inline','rowPadX');px(' .termHostTableWrap td','padding-block','rowPadY');}if(scope==='terminalSettings')applyCard(' .terminalSettingsCard');
  }else if(scope.startsWith('unified')){applyFrame(' > .unifiedPanel',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
  }else if(scope.startsWith('setting')){
@@ -663,13 +674,15 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  if(scope==='overview'){
   geometry(' > .metrics','overviewMetrics');
   grid(' > .metrics',' > .metrics > .metric','overviewMetrics',device==='mobile'?145:160,8,{resetPlacement:true,autoColumns:device==='mobile'?2:4,maxAutoColumns:device==='mobile'?2:4});
-  rule(' #statusPanel','display:flex!important;flex-direction:column!important;align-items:stretch!important;min-width:0;min-height:0!important;overflow:hidden!important');
-  rule(' #statusPanel > :is(#syncStatusModule,#dnsStatusModule)','display:flex!important;flex:1 1 0!important;flex-direction:column!important;min-width:0;min-height:0!important;width:100%!important;max-width:none!important;overflow:hidden!important;margin:0!important');
+  const scrolling=device==='mobile',flex=scrolling?'0 0 auto':'1 1 0',overflow=scrolling?'visible':'hidden';
+  rule(' #statusPanel','display:flex!important;flex-direction:column!important;align-items:stretch!important;min-width:0;min-height:0!important;overflow:'+overflow+'!important');
+  rule(' #statusPanel > :is(#syncStatusModule,#dnsStatusModule)','display:flex!important;flex:'+flex+'!important;flex-direction:column!important;min-width:0;min-height:0!important;width:100%!important;max-width:none!important;overflow:'+overflow+'!important;margin:0!important');
   rule(' #statusPanel .moduleHeading','flex:0 0 auto');
-  rule(' #statusPanel > :is(#syncStatusModule,#dnsStatusModule) > :is(#syncStatusGroup,#dnsStatusGroup)','display:flex!important;flex:1 1 0!important;flex-direction:column!important;min-width:0;min-height:0!important;overflow:hidden!important');
+  rule(' #statusPanel > :is(#syncStatusModule,#dnsStatusModule) > :is(#syncStatusGroup,#dnsStatusGroup)','display:flex!important;flex:'+flex+'!important;flex-direction:column!important;min-width:0;min-height:0!important;overflow:'+overflow+'!important');
   rule(' #statusPanel :is(#syncStatusGroup,#dnsStatusGroup) > .tableHead','flex:0 0 auto');
-  rule(' #statusPanel :is(#statusList,#dnsStatusList)','flex:1 1 0!important;min-width:0;min-height:0!important;overflow:auto!important;align-content:start;box-sizing:border-box');
+  rule(' #statusPanel :is(#statusList,#dnsStatusList)','flex:'+flex+'!important;min-width:0;min-height:0!important;overflow:'+(scrolling?'visible':'auto')+'!important;align-content:start;box-sizing:border-box'+(scrolling?';grid-template-rows:none!important;grid-auto-rows:max-content!important;scrollbar-gutter:auto!important':''));
   rule(' #statusPanel :is(#statusList,#dnsStatusList)+.statusPager','flex:0 0 auto!important;margin:0!important');
+  if(scrolling){rule(' #statusPanel :is(#syncStatusModule,#dnsStatusModule,#syncStatusGroup,#dnsStatusGroup)[hidden]','display:none!important');}
   for(const [id,owner] of [['#syncStatusModule','overviewSync'],['#dnsStatusModule','overviewDns']]){
    geometry(' '+id,owner);rowMinimum(' '+id+' .stateRow',owner);
    if(device==='desktop')rule(' '+id+' .stateRow','height:var(--overview-task-row-height,auto)!important;box-sizing:border-box');
@@ -678,6 +691,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  }else if(scope==='quality'){
   geometry(' #qualityStatusModule .qualityMetrics','qualityMetrics');
   grid(' #qualityStatusModule .qualityMetrics',' #qualityStatusModule .qualityMetrics > .qualityMetric','qualityMetrics',device==='mobile'?110:180,8,{resetPlacement:true,autoColumns:device==='mobile'?2:3,maxAutoColumns:device==='mobile'?2:3});
+  if(device==='mobile'){rule(' #qualityStatusModule .qualityMetrics > .qualityMetric.leader','grid-column:1/-1!important');rule(' #qualityStatusModule .qualityToolbar','padding:8px!important;gap:6px!important');}
   geometry(' #qualityStatusModule .qualityToolbar','qualityToolbar');
   audit('qualityRank','workHeight',selector(' #qualityStatusModule .qualityRankGrid'),'height','box');audit('qualityRank','rankColumns',selector(' #qualityStatusModule .qualityRankGrid'),'grid-template-columns','columns');audit('qualityRank','rowMinHeight',selector(' #qualityStatusModule .qualityRankRow'),'height','box');
   for(const field of ['workHeight','rankColumns','rowMinHeight']){const value=layoutValue(field,'qualityRank');if(value!==null)declarations.push('--layout-qualityRank-'+field+':'+value);}

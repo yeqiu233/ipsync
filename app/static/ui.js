@@ -1290,7 +1290,7 @@ function getSharedPageState(id){const taskList=id==='tasks'||id==='dnsTasks'||id
  if(id==='statusList'||id==='dnsStatusList'){if(window.innerWidth>900){state.fixedSize=state.size=overviewPageFit(document.getElementById(id),window);}else if(state.fixedSize){delete state.fixedSize;state.size=uiPageState(id).size;}}return state;
 }
 var taskPaginationFrame=0;
-function scheduleTaskPagination(){cancelAnimationFrame(taskPaginationFrame);taskPaginationFrame=requestAnimationFrame(()=>{for(const id of ['tasks','dnsTasks','unifiedContent']){const root=document.getElementById(id);if(root?.getClientRects().length)root.taskPaginationRefresh?.();}for(const id of ['statusList','dnsStatusList']){const root=document.getElementById(id),state=sharedPageState[id];if(root?.getClientRects().length&&state&&(state.fixedSize??null)!==overviewPageFit(root,window))paginateRendered(root);}overviewStatusResize(document,window);});}
+function scheduleTaskPagination(){cancelAnimationFrame(taskPaginationFrame);taskPaginationFrame=requestAnimationFrame(()=>{for(const id of ['tasks','dnsTasks','unifiedContent']){const root=document.getElementById(id);if(root?.getClientRects().length)root.taskPaginationRefresh?.();}for(const id of ['statusList','dnsStatusList']){const root=document.getElementById(id),state=sharedPageState[id];if(root?.getClientRects().length&&state&&(window.innerWidth<=900?!!state.fixedSize:state.fixedSize!==overviewPageFit(root,window)))paginateRendered(root);}overviewStatusResize(document,window);});}
 window.addEventListener('resize',scheduleTaskPagination);
 function paginateRendered(root){
  if(!root)return;
@@ -1509,7 +1509,7 @@ function drawQualityRank(){
   const signature=[columns,rows,usedRows,rowHeight,gridHeight,rowGap,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   const preservedScrollTop=x.lastRenderedPage===qualityRankPage?x.rows.scrollTop:0;
   x.rows.style.setProperty('--rank-cols',String(columns));
-  x.rows.style.setProperty('--rank-rows',String(Math.max(rows,usedRows)));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();
+  x.rows.style.setProperty('--rank-rows',String(Math.max(rows,usedRows)));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=mobile?'auto':gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();
   visible.forEach((item,index)=>{
     const rank=start+index+1,pct=x.total?item.count/x.total*100:0,country=item.unknown?'':item.name;
     const row=el('div',undefined,'qualityRankRow'),badge=el('span',String(rank).padStart(2,'0'),'qualityRankNumber'),detail=el('div',undefined,'qualityRankDetail'),line=el('div',undefined,'qualityRankLine'),name=el('strong',item.name,'qualityRankName'),stats=el('div',undefined,'qualityRankStats'),track=el('div',undefined,'qualityRankTrack'),fill=el('div',undefined,'qualityRankFill'),actions=el('div',undefined,'qualityRankActions');
