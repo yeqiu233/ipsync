@@ -271,6 +271,7 @@ class Client:
         return self.cfg
 
     def request(self,method,url,params=None,data=None,json_data=None,auth=True,retried=False,timeout=(10,45)):
+        if self._cancel_list():fail('读取已取消')
         headers={}
         params=dict(params or {})
         if auth and self.provider=='baidu':
@@ -297,8 +298,10 @@ class Client:
                 if response.status_code!=200:fail('网盘请求失败 HTTP '+str(response.status_code)+'；请检查账号授权')
                 raw=bytearray()
                 for chunk in response.iter_content(65536):
+                    if self._cancel_list():fail('读取已取消')
                     raw.extend(chunk)
                     if len(raw)>MAX_JSON:fail('网盘响应过大')
+                if self._cancel_list():fail('读取已取消')
                 try:result=json.loads(raw)
                 except (ValueError,UnicodeError):fail('网盘返回非 JSON，登录可能已过期，请更新凭据')
                 if auth and self.provider=='quark':
@@ -684,7 +687,7 @@ class Client:
         except BaseException:
             payload.close();raise
 
-def manage(console,obj):
+def manage(console,obj,stop=None):
     action=obj.get('action')
     if action=='connections':return {'entries':connections(console)}
     if action=='save':
@@ -757,12 +760,13 @@ def manage(console,obj):
         with storage_locks.acquire(console,('netdisk',cfg)),console.lock:
             all_cfg=records(console);all_cfg.pop(ident,None);persist(console,all_cfg)
         return {'ok':True}
-    with storage_locks.acquire(console,('netdisk',cfg)):
+    with storage_locks.acquire(console,('netdisk',cfg),stop=stop if action=='list' else None):
         fresh=saved(console,ident)
         from netdisk_storage import revision
         if revision(fresh)!=revision(cfg):fail('连接配置已变化，请重新操作')
         cfg=fresh
         with Client(cfg) as c:
+            if action=='list' and stop is not None:c._cancel_list=stop
             try:
                 if action=='connection_status':return c.connection_status()
                 if action=='quota':

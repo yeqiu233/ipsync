@@ -695,6 +695,33 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.manager.handle({'action':'workspace_recycle_list'})['items'][0]['state'],'purging')
         self.manager.recycle_action(request,self.ep,self.storage)
         self.assertFalse(self.manager.handle({'action':'workspace_recycle_list'})['items'])
+    def test_cancel_read_before_start_and_during_search_preserves_index(self):
+        from unittest.mock import patch
+        import unified_sync as u
+        self.console.stop.clear()
+        self.storage.locate('src').mkdir()
+        self.storage.locate('src/a.txt').write_text('a')
+        query={'path':'src','mode':'name','term':'a'}
+        self.manager.search(query,self.ep,self.storage)
+        self.storage.locate('src/a.txt').unlink()
+        ident='1'*32
+        self.manager.cancel_read({'read_id':ident})
+        with self.assertRaises(ws.core.SyncError):
+            with self.manager.read_operation({'read_id':ident}):self.fail('cancelled read started')
+        ident='2'*32
+        children=u.children
+        def stop_after_listing(storage,folder):
+            result=children(storage,folder)
+            self.manager.cancel_read({'read_id':ident})
+            return result
+        with self.manager.read_operation({'read_id':ident}) as stop:
+            with patch.object(u,'children',stop_after_listing):
+                with self.assertRaisesRegex(ws.core.SyncError,'搜索已取消'):
+                    self.manager.search(query,self.ep,self.storage,stop=stop)
+        self.assertNotIn(ident,self.manager.reads)
+        result=self.manager.search({**query,'cached':True},self.ep,self.storage)
+        self.assertEqual([e['path'] for e in result['entries']],['src/a.txt'])
+
     def test_directory_copy_and_search(self):
         self.storage.mkdir('src')
         self.storage.locate('src/a.txt').write_text('hello')

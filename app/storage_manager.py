@@ -1111,6 +1111,20 @@ def manual_storage(console,service,cfg,max_bytes=float('inf'),*,reading=False):
 
 def handle(console,obj,stream_download=False):
     action=obj.get('action')
+    if action=='workspace_cancel_read':
+        import file_workspace as ws
+        return ws.instance(console).cancel_read(obj)
+    if action in ('list','workspace_search') and obj.get('read_id') is not None:
+        import file_workspace as ws
+        with ws.instance(console).read_operation(obj) as stop:
+            result=_handle(console,obj,stream_download,stop=stop)
+            if stop():raise core.SyncError('读取已取消')
+            return result
+    return _handle(console,obj,stream_download)
+
+
+def _handle(console,obj,stream_download=False,stop=None):
+    action=obj.get('action')
     if action=='connections': return connections(console)
     if obj.get('service')=='netdisk' and action in ('list','mkdir','rename','move','delete') and 'destination' not in obj and (action in ('list','mkdir') or obj.get('item_id')):
         # Preserve the fast native ID-bound actions for the interactive manager.
@@ -1118,12 +1132,15 @@ def handle(console,obj,stream_download=False):
         import file_workspace as ws
         for k in ('path','target'):
             if obj.get(k) is not None:ws.path(obj[k],root=k=='path' and action=='list')
-        result=netdisk.manage(console,{'action':action,'profile_id':obj.get('profile_id'),'path':obj.get('path',''),
-                 'item_id':obj.get('item_id'),'target':obj.get('target'),'confirm':obj.get('confirm')})
+        request={'action':action,'profile_id':obj.get('profile_id'),'path':obj.get('path',''),
+                 'item_id':obj.get('item_id'),'target':obj.get('target'),'confirm':obj.get('confirm')}
+        result=netdisk.manage(console,request,stop=stop) if stop is not None else netdisk.manage(console,request)
         if action=='list':result['entries']=[e for e in result['entries'] if not ws.internal_name(e['name'])]
         return result
     import file_workspace as ws
-    if isinstance(action,str) and action.startswith('workspace_'):return ws.instance(console).handle(obj)
+    if isinstance(action,str) and action.startswith('workspace_'):
+        manager=ws.instance(console)
+        return manager.handle(obj,stop=stop) if stop is not None else manager.handle(obj)
     service=obj.get('service')
     if action=='preview_download' and (obj.get('directory') is True or Path(obj.get('path','')).suffix.lower() not in {'.pdf',*IMAGE_PREVIEW_TYPES}):
         raise core.SyncError('不支持此预览格式')

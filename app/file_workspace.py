@@ -496,6 +496,7 @@ class Workspace:
         self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
         if self.root.is_symlink():fail('工作区数据目录无效')
         self.lock=threading.RLock();self.wake=threading.Event();self.active=None;self.signals={};self.rmrf_plans={}
+        self.read_lock=threading.Lock();self.reads={};self.cancelled_reads={}
         with self.db() as db:
             db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_created_idx ON tasks('+TASK_CREATED_SQL+')')
@@ -1194,8 +1195,48 @@ class Workspace:
         verify_namespace(storage,record['path']);rename(storage,record['trash'],record['path'],record['directory'])
         with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
         return {'ok':True}
-    def search(self,obj,ep,storage):
+    @staticmethod
+    def read_id(obj):
+        ident=obj.get('read_id')
+        if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{32}',ident):fail('无效读取请求编号')
+        return ident
+    def prune_cancelled_reads(self):
+        now=time.monotonic()
+        for ident,until in list(self.cancelled_reads.items()):
+            if until<=now:self.cancelled_reads.pop(ident,None)
+    @contextlib.contextmanager
+    def read_operation(self,obj):
+        ident=self.read_id(obj);event=threading.Event()
+        with self.read_lock:
+            self.prune_cancelled_reads()
+            if ident in self.reads:fail('读取请求编号重复')
+            if len(self.reads)>=64:fail('当前读取请求过多，请稍后重试')
+            if ident in self.cancelled_reads:event.set()
+            self.reads[ident]=event
+        try:
+            def stop():return event.is_set() or self.console.stop.is_set()
+            if stop():fail('读取已取消')
+            yield stop
+        finally:
+            with self.read_lock:self.reads.pop(ident,None)
+    def cancel_read(self,obj):
+        ident=self.read_id(obj)
+        # Independent of the storage lock: cancellation can also arrive before
+        # the original request starts or while it waits to acquire a lock.
+        with self.read_lock:
+            self.prune_cancelled_reads()
+            active=self.reads.get(ident)
+            if active is not None:active.set()
+            else:
+                if len(self.cancelled_reads)>=256:self.cancelled_reads.pop(next(iter(self.cancelled_reads)))
+                self.cancelled_reads[ident]=time.monotonic()+120
+        return {'ok':True}
+    def search(self,obj,ep,storage,stop=None):
         import unified_sync as u
+        stop=stop or self.console.stop.is_set
+        def check():
+            if stop():fail('搜索已取消')
+        check()
         root=guarded_path(storage,path(obj.get('path',''),True));term=obj.get('term','')
         if not isinstance(term,str) or len(term)>256:fail('搜索关键词无效')
         mode=obj.get('mode','name');minimum=obj.get('minimum',0)
@@ -1211,14 +1252,18 @@ class Workspace:
         key=fingerprint([ep,seal(self.console,ep)]);todo=[root];seen=set();found=[];all_rows=[];partial=False;duplicates={}
         if mode=='name' and obj.get('cached') is True:
             with self.db() as db:cached=[json.loads(x[0]) for x in db.execute('SELECT payload FROM search_index WHERE scope=? AND root=?',(key,root))]
+            check()
             found=[x for x in cached if term.casefold() in x['name'].casefold()]
             return {'entries':found[:1000],'partial':True,'scanned':len(cached),'cached':True}
         for folder in todo:
             if len(seen)>=MAX_ITEMS or len(todo)>2000:partial=True;break
-            if self.console.stop.is_set():fail('服务正在停止')
-            entries=[x for x in u.children(storage,folder) if not any(internal_name(part) for part in x['path'].split('/'))]
+            check()
+            children=storage.list(folder,fresh=False,stop=stop) if storage.kind=='netdisk' else u.children(storage,folder)
+            check()
+            entries=[x for x in children if not any(internal_name(part) for part in x['path'].split('/'))]
             if not entries and mode=='empty' and folder:found.append({'path':folder,'name':folder.rsplit('/',1)[-1],'directory':True,'size':None})
             for e in entries:
+                check()
                 p=guarded_path(storage,path(e['path']))
                 if p in seen or p.rpartition('/')[0]!=folder:fail('目录返回重复或越界路径')
                 seen.add(p);all_rows.append(e)
@@ -1233,10 +1278,11 @@ class Workspace:
                         def add(chunk):
                             if len(data)+len(chunk)>CHUNK:fail('文件过大')
                             data.extend(chunk)
-                        stream.stream(storage,p,add,self.console.stop.is_set)
+                        stream.stream(storage,p,add,stop)
                         match=b'\x00' not in data and term.casefold() in data.decode('utf-8').casefold()
                     except UnicodeError:pass
-                    except Exception:partial=True
+                    except Exception:
+                        check();partial=True
                 if match:found.append(e)
                 if len(seen)>=MAX_ITEMS:partial=True;break
         if mode=='duplicates':
@@ -1245,13 +1291,17 @@ class Workspace:
                 if len(items)<2:continue
                 for e in items:
                     if checked>=500:partial=True;break
-                    checked+=1;digest=hash_file(storage,e['path'],self.console.stop.is_set);hashes.setdefault(digest,[]).append(e)
+                    check();checked+=1;digest=hash_file(storage,e['path'],stop);hashes.setdefault(digest,[]).append(e)
             found=[{**e,'digest':digest} for digest,items in hashes.items() if len(items)>1 for e in items]
+        check()
+        def index_rows():
+            for e in all_rows:
+                check();yield (key,root,e['path'],canonical(e))
         with self.db() as db:
             db.execute('DELETE FROM search_index WHERE scope=? AND root=?',(key,root))
-            db.executemany('INSERT INTO search_index VALUES(?,?,?,?)',((key,root,e['path'],canonical(e)) for e in all_rows))
+            db.executemany('INSERT INTO search_index VALUES(?,?,?,?)',index_rows());check()
         return {'entries':found[:1000],'partial':partial or len(found)>1000,'scanned':len(seen)}
-    def handle(self,obj):
+    def handle(self,obj,stop=None):
         import unified_stream as stream
         import archive_backup as backup
         import archive_restore as restore
@@ -1284,11 +1334,11 @@ class Workspace:
 
         ep=scope(obj)
         endpoints=[ep]+([scope(obj.get('other',{}))] if action=='workspace_compare' else [])
-        with scope_lock(self.console,*endpoints),self.open(ep) as storage:
+        with scope_lock(self.console,*endpoints,stop=stop if action=='workspace_search' else None),self.open(ep) as storage:
             if action in ('workspace_rmrf_plan','workspace_rmrf_delete'):return self.ssh_delete(obj,ep,storage)
             if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
             p=guarded_path(storage,path(obj.get('path',''),True))
-            if action=='workspace_search':return self.search(obj,ep,storage)
+            if action=='workspace_search':return self.search(obj,ep,storage,stop=stop)
             if action=='workspace_hash':
                 return file_hashes(storage,path(p),lambda *args:None,self.console.stop.is_set)
             if action=='workspace_capacity':
