@@ -35,15 +35,15 @@ with sync_playwright() as p:
     page.evaluate('time=30;gestures.cancelBoost();panel.classList.remove(\'fmVideoControlsVisible\')')
     surface=page.locator('.fmVideoGestureSurface')
     left=page.locator('.fmVideoLock.left')
-    right=page.locator('.fmVideoLock.right')
-    assert not left.is_visible() and not right.is_visible()
+    assert page.locator('.fmVideoLock').count()==1
+    assert page.locator('.fmVideoGestureControls').count()==0
+    assert not left.is_visible()
     surface.click(position={'x':100,'y':80})
-    assert left.is_visible() and right.is_visible()
-    assert page.get_by_role('button',name='快进15秒').is_visible()
-    page.get_by_role('button',name='快进15秒').click()
-    page.get_by_role('button',name='快进15秒').click()
+    assert left.is_visible() and page.evaluate('time')==30
+    surface.dblclick(position={'x':650,'y':80})
+    surface.dblclick(position={'x':650,'y':80})
     assert page.evaluate('time')==60
-    page.get_by_role('button',name='快退15秒').click()
+    surface.dblclick(position={'x':100,'y':80})
     assert page.evaluate('time')==45
     page.evaluate('time=115;gestures.seek(15)')
     assert page.evaluate('time')==120
@@ -58,10 +58,9 @@ with sync_playwright() as p:
     page.wait_for_function('rate===2')
     assert '2×' in page.locator('.fmVideoGestureHint').inner_text()
     assert not left.is_visible()
-    assert not page.get_by_role('button',name='快进15秒').is_visible()
     page.mouse.up()
     assert page.evaluate('rate')==1.25
-    assert not page.get_by_role('button',name='快进15秒').is_visible()
+    assert page.evaluate('time')==30
     assert not left.is_visible()
     assert page.evaluate("!document.querySelector('.fmVideoGestureSurface').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))")
     page.mouse.down()
@@ -74,24 +73,21 @@ with sync_playwright() as p:
     page.evaluate('gestures.cancelBoost()')
     assert page.evaluate('rate')==1.25
     page.mouse.up()
-    assert not left.is_visible() and not right.is_visible()
+    assert not left.is_visible()
     surface.click(position={'x':100,'y':80})
-    assert left.is_visible() and right.is_visible()
+    assert left.is_visible()
     page.wait_for_function("!panel.classList.contains('fmVideoControlsVisible')",timeout=6000)
-    assert not left.is_visible() and not right.is_visible()
+    assert not left.is_visible()
     surface.click(position={'x':100,'y':80})
     left.click()
     assert left.get_attribute('aria-pressed')=='true'
-    assert right.get_attribute('aria-pressed')=='true'
     assert page.evaluate('player.controls') is False
-    assert page.evaluate('document.querySelector(".fmVideoGestureControls").inert') is True
     assert page.evaluate('document.querySelector(".fmVideoBar").inert') is True
     assert not page.locator('.fmVideoBar').is_visible()
     assert page.evaluate('lockChanges')==[True]
     page.evaluate('gestures.seek(15)')
+    surface.dblclick(position={'x':650,'y':80})
     assert page.evaluate('time')==30
-    surface.click(position={'x':100,'y':80})
-    assert not page.get_by_role('button',name='快进15秒').is_visible()
     box=surface.bounding_box()
     page.mouse.move(box['x']+90,box['y']+80)
     page.mouse.down()
@@ -101,20 +97,19 @@ with sync_playwright() as p:
     page.evaluate("player.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}))")
     assert page.evaluate('time')==30 and page.evaluate('paused') is False
     page.wait_for_function("!panel.classList.contains('fmVideoControlsVisible')",timeout=6000)
-    assert not left.is_visible() and not right.is_visible()
+    assert not left.is_visible()
     surface.click(position={'x':100,'y':80})
-    assert right.is_visible() and not page.get_by_role('button',name='快进15秒').is_visible()
-    right.click()
+    assert left.is_visible()
+    left.click()
     assert left.get_attribute('aria-pressed')=='false'
-    assert right.get_attribute('aria-pressed')=='false'
     assert page.evaluate('player.controls') is False
     assert page.locator('.fmVideoBar').is_visible()
     assert page.evaluate('lockChanges')==[True,False]
-    page.get_by_role('button',name='快进15秒').click()
+    surface.dblclick(position={'x':650,'y':80})
     assert page.evaluate('time')==45
     page.keyboard.press('ArrowLeft')
     assert page.evaluate('time')==30
-    page.get_by_role('button',name='视频全屏').click()
+    page.get_by_role('button',name='播放器全屏',exact=True).click()
     page.wait_for_function('document.fullscreenElement===panel')
     page.keyboard.press('ArrowRight')
     assert page.evaluate('time')==45
@@ -123,11 +118,11 @@ with sync_playwright() as p:
     page.keyboard.down('Space');page.wait_for_function('rate===2')
     page.keyboard.up('Space');assert page.evaluate('rate')==1.25 and page.evaluate('paused') is False
     surface.click(position={'x':100,'y':80})
-    right.click()
+    left.click()
     assert left.get_attribute('aria-pressed')=='true'
     assert page.evaluate('player.controls') is False
     left.click()
-    assert right.get_attribute('aria-pressed')=='false'
+    assert left.get_attribute('aria-pressed')=='false'
     page.evaluate('document.exitFullscreen()')
     page.wait_for_function('!document.fullscreenElement')
     page.get_by_role('button',name='播放器全屏',exact=True).click()
@@ -186,23 +181,31 @@ with sync_playwright() as p:
     tap=phone.locator('.fmVideoGestureSurface')
     bounds=tap.bounding_box()
     px,py=bounds['x']+80,bounds['y']+60
+    rx=bounds['x']+bounds['width']-80
+    lock=phone.locator('.fmVideoLock.left')
+    assert phone.locator('.fmVideoLock').count()==1
     phone.touchscreen.tap(px,py)
-    assert phone.get_by_role('button',name='快进15秒').is_visible()
+    assert lock.is_visible()
+    phone.touchscreen.tap(rx,py);phone.touchscreen.tap(rx,py)
+    assert phone.evaluate('time')==45
+    phone.touchscreen.tap(px,py);phone.touchscreen.tap(px,py)
+    assert phone.evaluate('time')==30
     cdp=mobile.new_cdp_session(phone)
     cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':px,'y':py}]})
     phone.wait_for_function('rate===2')
-    assert not phone.get_by_role('button',name='快进15秒').is_visible()
+    assert not lock.is_visible()
     cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
     phone.wait_for_function('rate===1.25')
-    assert not phone.get_by_role('button',name='快进15秒').is_visible()
+    assert not lock.is_visible() and phone.evaluate('time')==30
     phone.touchscreen.tap(px,py)
-    assert phone.locator('.fmVideoLock.left').is_visible()
-    phone.locator('.fmVideoLock.left').tap()
+    assert lock.is_visible()
+    lock.tap()
+    phone.touchscreen.tap(rx,py);phone.touchscreen.tap(rx,py)
+    assert phone.evaluate('time')==30
     phone.wait_for_function("!panel.classList.contains('fmVideoControlsVisible')",timeout=6000)
     phone.touchscreen.tap(px,py)
-    assert phone.locator('.fmVideoLock.right').is_visible()
-    assert not phone.get_by_role('button',name='快进15秒').is_visible()
-    phone.locator('.fmVideoLock.right').tap()
-    assert phone.get_by_role('button',name='快进15秒').is_visible()
+    assert lock.is_visible()
+    lock.tap()
+    assert lock.get_attribute('aria-pressed')=='false'
     mobile.close()
     browser.close()
