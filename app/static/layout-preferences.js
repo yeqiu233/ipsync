@@ -965,7 +965,7 @@ const spacingFieldGroups=[
  {label:'文件管理 · 存储导航与窗口栏',description:'存储连接及底部窗口栏的独立尺寸。',fields:["storagePadX","storagePadY","storageGap","storageGroupGap","storageButtonHeight","storageButtonPadX","storageSelectPadX","storageButtonPadY","storageButtonSize","storageButtonLineHeight","storageIconSize","dockHeight","dockPadX","dockPadY","dockGap","dockLabelInset","dockTabsHeight","dockTabsPadX","dockTabsPadY","dockTabHeight","dockTabPadX","dockTabPadY","dockTabLineHeight"]},
  {label:'文件管理 · 连接选择框',description:'默认宽高、圆角、搜索框和结果行尺寸；拖拽后的个人尺寸优先，可通过恢复默认重新使用此处参数。',fields:["storagePickerWidth","storagePickerHeight","storagePickerRadius","storagePickerRowHeight","storagePickerSearchHeight","storagePickerFooterHeight"]},
  {label:'优选统计 · 工具栏尺寸',description:'数据来源及统计周期控件尺寸。',fields:["toolbarControlHeight","toolbarSourceMinWidth","toolbarPeriodInset"]},
- {label:'分页与自动行高',description:'固定分页容量；剩余高度按数量分配，自动行高下限避免内容遮挡。',fields:["taskPageCount","overviewPageCount","rankRowCount","taskAutoMinHeight"]},
+ {label:'分页与自动行高',description:'桌面按设置固定分页并分配剩余高度；手机任务列表可自行选择分页数量、自然滚动。',fields:["taskPageCount","overviewPageCount","rankRowCount","taskAutoMinHeight"]},
  {label:'排列方式',description:'模块列数、卡片列数和国家分布列数按设置值固定；0 使用固定默认列数。',fields:['moduleColumns','rankColumns']}
 ];
 function spacingGlyph(name){
