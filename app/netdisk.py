@@ -6,6 +6,7 @@ compatible. Tianyi and Quark use their own authenticated website endpoints.
 No CAPTCHA bypass or third-party service for website credentials.
 """
 import html
+import hashlib
 import threading
 from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
@@ -593,20 +594,27 @@ class Client:
                                redirect=redirect,upgrade_http=self.provider=='tianyi')
 
     @contextmanager
-    def open_download_response(self,row,range_header=None,*,stop=lambda:False,timeout=(10,60)):
+    def open_download_response(self,row,range_header=None,*,stop=lambda:False,timeout=(10,60),reuse_link=False):
         """Open a pinned provider GET without buffering; retain byte ranges on redirects."""
         def check():
             if stop():fail('任务已暂停或取消')
         check()
         size=row.get('size')
         if row.get('directory') or type(size) is not int or size<0:fail('请选择普通网盘文件')
-        url,host,known=self._download_destination(self.download_link(row))
         if self._downloads is None:self._downloads=ndl.Transport()
         transport=self._downloads
+        # The transport is private to one compatible-playback source. A short
+        # file capability lease avoids an API link lookup on every range seek.
+        cached=getattr(transport,'media_link',None) if reuse_link else None
+        def fingerprint():
+            return hashlib.sha256((str(self.cfg.get('credential',''))+'\0'+str(self.cfg.get('refresh_token',''))).encode()).digest()
+        hit=bool(cached and cached[0]==row.get('id') and cached[1]>time.monotonic() and cached[3]==fingerprint())
+        original=cached[2] if hit else self.download_link(row)
+        url,host,known=self._download_destination(original)
         # A provider-authenticated chain starts only at an allowlisted origin;
         # once it reaches a signed CDN, never reintroduce account headers,
         # even if a later hop points back to a provider-owned hostname.
-        crossed=False;seen=set()
+        crossed=False;seen=set();refresh_link=False
         try:
             for _ in range(6):
                 check()
@@ -630,8 +638,17 @@ class Client:
                         ndl.clean_url_input(location)
                         url,host,known=self._download_destination(urljoin(url,location),redirect=True)
                         continue
+                    if reuse_link and hit and response.status_code in (401,403,404,410):
+                        transport.media_link=None
+                        # Finish/close the invalid response before using a fresh
+                        # provider link; no credential or redirect checks change.
+                        refresh_link=True;break
+                    if reuse_link and not hit and response.status_code in (200,206):transport.media_link=(row.get('id'),time.monotonic()+30,original,fingerprint())
                     yield response,url
                     return
+            if refresh_link:
+                with self.open_download_response(row,range_header,stop=stop,timeout=timeout,reuse_link=True) as fresh:yield fresh
+                return
             ndl.fail_url(host,'下载重定向过多')
         except (requests.RequestException,urllib3.exceptions.HTTPError) as exc:
             fail('网盘下载连接失败（域名：'+ndl.host_hint(host)+'；'+type(exc).__name__+'）')

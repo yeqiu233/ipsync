@@ -3281,7 +3281,7 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  }
  function stamp(n){if(!Number.isFinite(n)||n<0)n=0;n=Math.floor(n);return (n>=3600?Math.floor(n/3600)+':':'')+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0');}
  function seekWindow(){const v=options?.get()||{};return fmVideoSeekWindow(player,!!v.bufferedStream,v.streamDuration,v.streamOffset||0);}
- function logicalTime(){const v=options?.get()||{};return (Number(player.currentTime)||0)+(v.streamOffset||0);}
+ function logicalTime(){const v=options?.get()||{};return Number.isFinite(v.pendingStreamTime)?v.pendingStreamTime:(Number(player.currentTime)||0)+(v.streamOffset||0);}
  function duration(){return seekWindow().end;}
  function validDuration(){return duration()>0;}
  function syncProgress(){
@@ -3479,15 +3479,19 @@ function fmVideoMp4Mime(bytes){
  }
  return null;
 }
-function fmVideoStreamBuffer(player,path,codec,onFailure,offset=0,total=0){
- const ms=new MediaSource(),url=URL.createObjectURL(ms),controller=new AbortController(),signal=controller.signal;
- let disposed=false,failed=false,reader=null,sb=null,lastProgress=0,positioned=false;
+function fmVideoStreamBuffer(player,path,codec,onFailure,offset=0,total=0,onReady=()=>{}){
+ const ms=new MediaSource(),url=URL.createObjectURL(ms);
+ let disposed=false,sb=null,mimeType='',active=null,serial=Promise.resolve(),lastProgress=0;
+ const FORWARD=180,BACKWARD=180;
  function setDuration(value){if(Number.isFinite(value)&&value>0)total=value;if(total>0&&sb&&!sb.updating&&ms.readyState==='open'&&(!Number.isFinite(ms.duration)||ms.duration<total))try{ms.duration=total;}catch(_){}}
- function fail(){if(disposed||failed)return;failed=true;onFailure();}
- function dispose(){if(disposed)return;disposed=true;controller.abort();reader?.cancel().catch(()=>{});URL.revokeObjectURL(url);}
- function delay(){return new Promise(resolve=>setTimeout(resolve,250));}
- function update(run){
-  if(signal.aborted||!sb||ms.readyState!=='open')return Promise.reject(Error('media closed'));
+ function cancel(job){if(!job)return;job.controller.abort();job.reader?.cancel().catch(()=>{});}
+ function fail(){const job=active;if(!disposed&&job&&!job.failed){job.failed=true;job.onFailure();}}
+ function dispose(){if(disposed)return;disposed=true;cancel(active);URL.revokeObjectURL(url);}
+ function delay(){return new Promise(resolve=>setTimeout(resolve,100));}
+ function current(job){return !disposed&&active===job&&!job.controller.signal.aborted;}
+ function update(job,run){
+  const signal=job.controller.signal;
+  if(!current(job)||!sb||ms.readyState!=='open')return Promise.reject(Error('media closed'));
   return new Promise((resolve,reject)=>{
    const cleanup=()=>{sb.removeEventListener('updateend',done);sb.removeEventListener('error',error);sb.removeEventListener('abort',error);signal.removeEventListener('abort',error);};
    const done=()=>{cleanup();resolve();},error=()=>{cleanup();reject(Error('media buffer failed'));};
@@ -3495,52 +3499,81 @@ function fmVideoStreamBuffer(player,path,codec,onFailure,offset=0,total=0){
    try{run();}catch(e){cleanup();reject(e);}
   });
  }
- async function prune(){
-  // Retain a short rewind window as well as the forward buffer. Eviction
-  // prevents a long film (or pausing the video) from exhausting memory.
-  const old=player.currentTime-45;
-  if(old>0&&sb.buffered.length&&old-sb.buffered.start(0)>5)await update(()=>sb.remove(0,old));
+ function at(time){
+  if(!sb)return null;
+  for(let i=0;i<sb.buffered.length;i++){const a=sb.buffered.start(i),b=sb.buffered.end(i);if(a<=time+.25&&b>=time-.05)return {start:a,end:b};}
+  return null;
  }
- async function capacity(){
-  while(!signal.aborted){await prune();if(fmVideoBufferedEnd(player)-player.currentTime<179)return;await delay();}
+ function center(job){return job.positioned?player.currentTime:job.offset;}
+ async function prune(job,pressure=false,retarget=false){
+  const t=center(job),old=t-(pressure?45:BACKWARD);
+  if(old>0&&sb.buffered.length&&old-sb.buffered.start(0)>(pressure?.5:5))await update(job,()=>sb.remove(0,old));
+  if(retarget&&sb.buffered.length){const end=sb.buffered.end(sb.buffered.length-1),limit=t+FORWARD;if(end>limit+1)await update(job,()=>sb.remove(limit,end));}
  }
- async function append(bytes){
-  while(!signal.aborted){
-   await capacity();if(signal.aborted)return;
-   try{await update(()=>sb.appendBuffer(bytes));setDuration(total);if(!positioned&&sb.buffered.length){positioned=true;if(offset>0&&player.currentTime<offset-.1)try{player.currentTime=Math.max(offset,sb.buffered.start(0));}catch(_){}}if(Date.now()-lastProgress>400){lastProgress=Date.now();player.dispatchEvent(new Event('progress'));}return;}
-   catch(e){if(e.name!=='QuotaExceededError')throw e;await prune();await delay();}
+ async function capacity(job){
+  while(current(job)){
+   await prune(job);if(!job.positioned||(at(center(job))?.end||center(job))-center(job)<FORWARD-1)return;await delay();
   }
  }
- async function start(){
+ async function append(job,bytes){
+  while(current(job)){
+   await capacity(job);if(!current(job))return;
+   try{
+    await update(job,()=>sb.appendBuffer(bytes));setDuration(total);
+    if(!job.positioned){let near=at(job.offset);if(!near){for(let i=0;i<sb.buffered.length;i++){const a=sb.buffered.start(i),b=sb.buffered.end(i);if(a>=job.offset&&(!job.retarget||a<=job.offset+3)){near={start:a,end:b};break;}}}if(near&&near.end>Math.max(job.offset,near.start)+.05){
+      job.positioned=true;if(job.offset>0||job.retarget)try{player.currentTime=Math.max(job.offset,near.start);}catch(_){}
+      job.onReady();
+    }}
+    if(Date.now()-lastProgress>350){lastProgress=Date.now();player.dispatchEvent(new Event('progress'));}return;
+   }catch(e){if(e.name!=='QuotaExceededError')throw e;await prune(job,true);await delay();}
+  }
+ }
+ async function run(job){
   try{
-   const res=await fetch(path,{signal,cache:'no-store'});if(!res.ok||!res.body)throw Error('stream unavailable');
-   reader=res.body.getReader();
+   if(!current(job))return;
+   // Reset only the partial parser state of the previous request, not the
+   // SourceBuffer itself. Complete cached frames survive a new input seek.
+   if(sb&&job.retarget){
+    if(sb.updating)sb.abort();else try{sb.abort();}catch(_){}
+    await prune(job,false,true);
+   }
+   const res=await fetch(job.path,{signal:job.controller.signal,cache:'no-store'});if(!res.ok||!res.body)throw Error('stream unavailable');
+   job.reader=res.body.getReader();
    let mime,first=null;
    if(codec==='default'||codec==='av1')mime='video/webm; codecs="'+(codec==='av1'?'av01.0.05M.08':'vp8')+', opus"';
    else{
-    // The copy path can contain AVC or HEVC; use the actual init segment
-    // rather than assuming the container's advertised compatibility profile.
     first=new Uint8Array(0);
-    while(!mime&&!signal.aborted){
-     const {done,value}=await reader.read();if(done)throw Error('missing MP4 initialization');
+    while(!mime&&current(job)){
+     const {done,value}=await job.reader.read();if(done)throw Error('missing MP4 initialization');
      const joined=new Uint8Array(first.length+value.length);joined.set(first);joined.set(value,first.length);first=joined;
      mime=fmVideoMp4Mime(first);if(!mime&&first.length>4*1024*1024)throw Error('oversized MP4 initialization');
     }
    }
-   if(signal.aborted)return;if(!MediaSource.isTypeSupported(mime))throw Error('unsupported stream codec');
-   sb=ms.addSourceBuffer(mime);if(offset>0)sb.timestampOffset=offset;setDuration(total);
-   if(first)await append(first);
-   while(!signal.aborted){
-    await capacity();if(signal.aborted)return;
-    const {done,value}=await reader.read();if(done)break;
-    // Limit each append so quota checks and time-based throttling are frequent.
-    for(let off=0;off<value.length&&!signal.aborted;off+=64*1024)await append(value.subarray(off,off+64*1024));
+   if(!current(job))return;if(!MediaSource.isTypeSupported(mime))throw Error('unsupported stream codec');
+   if(!sb){sb=ms.addSourceBuffer(mime);mimeType=mime;}
+   else if(mimeType!==mime)throw Error('stream codec changed');
+   sb.timestampOffset=job.offset;setDuration(total);
+   if(first)await append(job,first);
+   while(current(job)){
+    await capacity(job);if(!current(job))return;
+    const {done,value}=await job.reader.read();if(done)break;
+    for(let off=0;off<value.length&&current(job);off+=64*1024)await append(job,value.subarray(off,off+64*1024));
    }
-   if(!signal.aborted&&ms.readyState==='open')ms.endOfStream();
-  }catch(_){if(!signal.aborted)fail();}
+   if(current(job)&&!job.positioned)throw Error('stream did not return playable frames');
+   if(current(job)&&ms.readyState==='open')ms.endOfStream();
+  }catch(_){if(current(job))fail();}
  }
- ms.addEventListener('sourceopen',start,{once:true});
- return {url,dispose,fail,setDuration};
+ function begin(path,offset,onReady,onFailure,retarget=false){
+  cancel(active);
+  const job={path,offset,onReady,onFailure,retarget,positioned:false,failed:false,controller:new AbortController(),reader:null};
+  active=job;serial=serial.catch(()=>{}).then(()=>run(job));
+ }
+ function retarget(path,offset,duration,onReady,onFailure){
+  if(disposed||!sb||ms.readyState!=='open')return false;
+  setDuration(duration);begin(path,offset,onReady,onFailure,true);return true;
+ }
+ ms.addEventListener('sourceopen',()=>{if(!disposed&&!active)begin(path,offset,onReady,onFailure);},{once:true});
+ return {url,dispose,fail,setDuration,retarget};
 }
 function fmMediaPreview(item,scope,items=[]){
  const kind=fmMediaKind(item.name);if(!kind||item.directory)return;if(kind==='audio')return fmQueueAudio([item],scope,true);
@@ -3634,20 +3667,32 @@ function fmMediaPreview(item,scope,items=[]){
  function openStream(target,state){
   if(!liveCompat||!streamPath||closed)return;
   const seq=generation,epoch=++streamEpoch;target=Math.max(0,Math.min(streamDuration>0?Math.max(0,streamDuration-.1):604800,Number(target)||0));
-  const path=streamPath+'?start='+target.toFixed(3);streamBuffer?.dispose();streamBuffer=null;streamOffset=0;
-  restoreTarget={time:target,resume:state.resume,rate:state.rate||1,seq};player.pause();player.removeAttribute('src');player.load();
+  const path=streamPath+'?start='+target.toFixed(3),existing=streamBuffer;let reused=false;streamOffset=0;
+  restoreTarget={time:target,resume:state.resume,rate:state.rate||1,seq};player.pause();
+  const ready=()=>{if(closed||seq!==generation||epoch!==streamEpoch)return;const pending=restoreTarget;restoreTarget=null;if(pending){try{player.playbackRate=pending.rate||state.rate||1;}catch(_){}if(pending.resume)player.play().catch(()=>{});}gestures.refresh();};
   const fallback=()=>{if(closed||seq!==generation||epoch!==streamEpoch)return;streamBuffer?.dispose();streamBuffer=null;streamOffset=target;restoreTarget={time:target,resume:state.resume,rate:state.rate||1,seq};setStatus('正在重新定位流式播放…');player.src=path;player.load();};
-  if(typeof MediaSource==='function'&&typeof ReadableStream==='function'){
-   const failed=()=>{if(closed||seq!==generation||epoch!==streamEpoch)return;
+  const failed=()=>{if(closed||seq!==generation||epoch!==streamEpoch)return;
+    if(reused){streamBuffer?.dispose();streamBuffer=null;openStream(target,state);return;}
     if(compatMethod==='fast'&&codecSupported('avc')){prepare({...state,time:target,duration:streamDuration},'stream');return;}fallback();};
-   streamBuffer=fmVideoStreamBuffer(player,path,outputCodec,failed,target,streamDuration);player.src=streamBuffer.url;
+  // A distant seek refreshes only the upstream fetch and parser. Keep the
+  // existing media source and its backward/forward cached frames.
+  if(existing?.retarget(path,target,streamDuration,ready,failed)){reused=true;gestures.refresh();return;}
+  existing?.dispose();streamBuffer=null;player.removeAttribute('src');player.load();
+  if(typeof MediaSource==='function'&&typeof ReadableStream==='function'){
+   streamBuffer=fmVideoStreamBuffer(player,path,outputCodec,failed,target,streamDuration,ready);player.src=streamBuffer.url;
   }else fallback();
   gestures.refresh();
  }
  function restartStream(target){
   if(!liveCompat||!streamPath||closed)return;
   clearTimeout(restartTimer);const state=snapshot();restoreTarget={...state,time:target,seq:generation};setStatus('正在定位 '+fmFormatMediaDuration(target)+'…');
-  restartTimer=setTimeout(()=>openStream(target,state),160);
+  restartTimer=setTimeout(()=>{
+   if(closed||!liveCompat)return;
+   if(streamBuffer&&Array.from({length:player.buffered.length},(_,i)=>[player.buffered.start(i),player.buffered.end(i)]).some(([a,b])=>a<=target&&target<b-.05)){
+    restoreTarget=null;try{player.currentTime=target;}catch(_){openStream(target,state);return;}if(state.resume)player.play().catch(()=>{});gestures.refresh();return;
+   }
+   openStream(target,state);
+  },80);
  }
  function inspectAudio(manual=false){
   if(closed)return Promise.resolve(null);if(inspectPromise)return inspectPromise;const seq=generation;
@@ -3694,7 +3739,7 @@ function fmMediaPreview(item,scope,items=[]){
   if(routeKey&&routeKey!=='relay')fallbackRoute(target);
   else if(restoreTarget&&restoreTarget.seq===generation)restoreTarget.time=target;
   else setStatus(streamBuffer?'该位置尚未缓存，请等待缓冲后再跳转。':'当前媒体源不支持该位置跳转，可尝试兼容播放。');
- },locked=>{footer.inert=locked;d.classList.toggle('fmVideoDialogLocked',locked);},{get:()=>({...prefs,quality,codec,normalize,queue,index,audioTracks,audioTrack,bufferedStream:liveCompat,streamNative:liveCompat&&!streamBuffer,streamDuration,streamOffset}),audioElement:()=>audioOnly,change,codecSupported,next,select:selectTrack,inspectAudio:()=>inspectAudio(true),audioRepair:repairAudio});
+ },locked=>{footer.inert=locked;d.classList.toggle('fmVideoDialogLocked',locked);},{get:()=>({...prefs,quality,codec,normalize,queue,index,audioTracks,audioTrack,bufferedStream:liveCompat,streamNative:liveCompat&&!streamBuffer,streamDuration,streamOffset,pendingStreamTime:liveCompat&&restoreTarget?.seq===generation?restoreTarget.time:undefined}),audioElement:()=>audioOnly,change,codecSupported,next,select:selectTrack,inspectAudio:()=>inspectAudio(true),audioRepair:repairAudio});
  const compatible=button('兼容播放',()=>mode==='native'?prepare(snapshot(),needsProfile()?profileMethod():quickMethod()):original(snapshot()),'secondary');
  async function loadNative({after='',time=0,resume=false,rate=1}={}){
   const canceled=release();mode='native';busy=false;liveCompat=false;audioBaseline=null;fallbackNote=after?'已自动切换可用线路':'';const seq=++generation;clearTimeout(directTimer);clearTimeout(seekTimer);routeAbort?.abort();routeAbort=new AbortController();

@@ -25,7 +25,10 @@ class NetdiskStorage:
             cfg=nd.saved(self.console,self.ident)
             if revision(cfg)!=self.bound_revision:nd.fail('网盘连接已变更，禁止继续原同步任务')
             self.original=dict(cfg);self.cfg={**cfg,'_profile_id':self.ident}
-        self.client=nd.Client(self.original);self.client.__enter__();return self
+        transport=getattr(self,'media_transport',None)
+        self.client=nd.Client(self.original,browsing=True) if transport is not None else nd.Client(self.original)
+        if transport is not None:self.client._downloads=transport
+        self.client.__enter__();return self
     def __exit__(self,*args):
         try:
             if self.client.cfg!=self.original:
@@ -34,7 +37,9 @@ class NetdiskStorage:
                     if records.get(self.ident)==self.original:
                         cfg=dict(self.client.cfg);cfg['workspace_revision']=revision(self.original)
                         records[self.ident]=cfg;nd.persist(self.console,records)
-        finally:self.client.__exit__(*args)
+        finally:
+            if getattr(self,'media_transport',None) is not None:self.client._downloads=None
+            self.client.__exit__(*args)
     def bounded(self,raw):
         if len(raw)>self.max_bytes:raise core.SyncError('文件超过大小上限')
         return raw

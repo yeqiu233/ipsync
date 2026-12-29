@@ -91,6 +91,24 @@ class MediaTests(unittest.TestCase):
                     self.assertTrue(source.exists())
             finally:console.stop.set()
 
+    def test_compatible_source_cache_reuses_ranges(self):
+        import media_live
+        source=media_live.RangeSource(None,{'service':'netdisk'},'x.mp4',{}, {'size':16*1024**2})
+        source.LIMIT=8;source.PIN=2
+        source.put(0,b'0123')
+        source.put(100,b'4567')
+        self.assertEqual(source.get(1,2),b'12')
+        self.assertEqual(source.get(101,105),b'567')
+        self.assertEqual(source.next_cached(20,120),99)
+        source.put(200,b'89ab')
+        source.put(300,b'cdef')
+        self.assertIsNone(source.get(100,102))
+        self.assertEqual(source.get(0,3),b'0123')
+        self.assertLessEqual(source.used,source.LIMIT)
+        self.assertLessEqual(source.pinned_used,2*source.PIN+2*1024**2)
+        source.close()
+        self.assertIsNone(source.get(0,3))
+
     def test_mislabeled_matroska_and_transport_stream_signatures(self):
         self.assertEqual(media.detect_container(b'\x1a\x45\xdf\xa3'+b'matroska'), 'matroska')
         self.assertEqual(media.detect_container(b'\x1a\x45\xdf\xa3'+b'webm'), 'webm')
