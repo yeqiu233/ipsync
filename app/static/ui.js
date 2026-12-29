@@ -3831,7 +3831,9 @@ const fmState={connections:null,scope:null,connectionService:'webdav',folder:'',
 const fmCall=(action,scope,extra={},signal)=>api('/api/storage/files',{action,...scope,...extra},signal);
 let fmPendingRead=null,fmBackground=null;
 const fmBrowseCache=new Map();
-const fmBrowseKey=(scope,path)=>JSON.stringify([scope.profile_id,path]);
+const fmBrowseKey=(scope,path)=>JSON.stringify([scope.service,scope.profile_id,path]);
+const fmProgressive=scope=>['netdisk','server','webdav'].includes(scope?.service);
+const fmStreamScope=scope=>['server','webdav'].includes(scope?.service);
 const fmReadId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
 const fmEditSupported=p=>fmImageSupported(p)||extText(p)||extOffice(p)||extLegacyOffice(p)||extPreview(p);
 const fmType=e=>e.directory?'文件夹':(e.name.includes('.')?e.name.split('.').pop().toUpperCase()+' 文件':'文件');
@@ -4116,8 +4118,11 @@ function sshHistory(){try{const x=JSON.parse(localStorage.getItem(sshHistoryKey(
 function saveSshHistory(paths){try{localStorage.setItem(sshHistoryKey(),JSON.stringify(paths.slice(0,80)));}catch(_){}}
 function rememberSshPath(path){if(ssh&&fmState.scope)saveSshHistory([path,...sshHistory().filter(p=>p!==path)]);}
 function showSshHistory(){const {d,body,footer}=editorModal('路径历史','当前服务器 · 最近访问',false,'sshHistoryDialog');function render(){body.replaceChildren();for(const path of sshHistory()){const row=el('div',undefined,'sshHistoryRow');row.append(button(path,()=>{d.close();$('fmAddressInput').value=path;$('fmAddressInput').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));},'sshHistoryPath'),button('复制',()=>copy(path)),button('×',()=>{saveSshHistory(sshHistory().filter(p=>p!==path));render();}));body.append(row);}if(!body.children.length)body.append(el('p','暂无历史记录','muted'));}render();footer.append(button('清空列表',()=>{saveSshHistory([]);render();}),button('关闭',()=>d.close()));}
-let sshTree=null,sshTreeGeneration=0;const sshExpanded=new Set(['']),sshTreeCache=new Map();
-function sshTreeDraw(){if(!sshTree||sshTree.hidden||!fmState.scope)return;const generation=++sshTreeGeneration;sshTree.replaceChildren();const current=fmState.folder||'';let parent='';for(const part of current.split('/').filter(Boolean)){sshExpanded.add(parent);parent+=(parent?'/':'')+part;}function branch(path,label,depth){const item=el('div',undefined,'sshTreeBranch'),row=el('div',undefined,'sshTreeRow');row.style.paddingLeft=(depth*10)+'px';const arrow=button(sshExpanded.has(path)?'▾':'▸',()=>{if(sshExpanded.has(path))sshExpanded.delete(path);else sshExpanded.add(path);sshTreeDraw();},'sshTreeArrow');const name=button(label,()=>{if(!fmState.busy)fmNavigate(path);},'sshTreeName');name.classList.toggle('active',path===current);name.title=path||'/';row.append(arrow,name);fmBindMoveTarget(row,path);item.append(row);if(sshExpanded.has(path)&&depth<30){const children=el('div');item.append(children);const fill=entries=>{if(generation!==sshTreeGeneration)return;children.replaceChildren();for(const e of entries.filter(e=>e.directory&&e.path!==path))children.append(branch(e.path,e.name,depth+1));};if(sshTreeCache.has(path))fill(sshTreeCache.get(path));else{children.textContent='读取中…';fmCall('list',fmState.scope,{path}).then(r=>{if(generation!==sshTreeGeneration)return;sshTreeCache.set(path,r.entries||[]);fill(r.entries||[]);}).catch(()=>{if(generation===sshTreeGeneration)children.textContent='读取失败';});}}return item;}sshTree.append(branch('','/',0));}
+let sshTree=null,sshTreeGeneration=0;const sshExpanded=new Set(['']),sshTreeCache=new Map(),sshTreeReads=new Map();
+function sshCacheSet(path,entries){sshTreeCache.delete(path);sshTreeCache.set(path,{at:Date.now(),entries:entries.filter(e=>e.directory)});while(sshTreeCache.size>64)sshTreeCache.delete(sshTreeCache.keys().next().value);}
+function sshCacheGet(path){const v=sshTreeCache.get(path);if(!v||Date.now()-v.at>30000){sshTreeCache.delete(path);return null;}return v.entries;}
+function sshReadTree(path){const scope=fmState.scope;if(sshTreeReads.has(path))return sshTreeReads.get(path);const pending=fmCall('list',scope,{path}).then(r=>{if(fmState.scope===scope)sshCacheSet(path,r.entries||[]);return r.entries||[];}).finally(()=>{if(sshTreeReads.get(path)===pending)sshTreeReads.delete(path);});sshTreeReads.set(path,pending);return pending;}
+function sshTreeDraw(){if(!sshTree||sshTree.hidden||!fmState.scope)return;const generation=++sshTreeGeneration;sshTree.replaceChildren();const current=fmState.folder||'';let parent='';for(const part of current.split('/').filter(Boolean)){sshExpanded.add(parent);parent+=(parent?'/':'')+part;}function branch(path,label,depth){const item=el('div',undefined,'sshTreeBranch'),row=el('div',undefined,'sshTreeRow');row.style.paddingLeft=(depth*10)+'px';const arrow=button(sshExpanded.has(path)?'▾':'▸',()=>{if(sshExpanded.has(path))sshExpanded.delete(path);else sshExpanded.add(path);sshTreeDraw();},'sshTreeArrow');const name=button(label,()=>{if(!fmState.busy)fmNavigate(path);},'sshTreeName');name.classList.toggle('active',path===current);name.title=path||'/';row.append(arrow,name);fmBindMoveTarget(row,path);item.append(row);if(sshExpanded.has(path)&&depth<30){const children=el('div');item.append(children);const fill=entries=>{if(generation!==sshTreeGeneration)return;children.replaceChildren();for(const e of entries.filter(e=>e.directory&&e.path!==path))children.append(branch(e.path,e.name,depth+1));};const cached=sshCacheGet(path);if(cached)fill(cached);else{children.textContent='读取中…';sshReadTree(path).then(entries=>{if(generation===sshTreeGeneration)fill(entries);}).catch(()=>{if(generation===sshTreeGeneration)children.textContent='读取失败';});}}return item;}sshTree.append(branch('','/',0));}
 function sshTreeDivider(split){
  const bar=el('div',undefined,'sshTreeDivider'),key='ssh.treeWidth.'+(matchMedia('(max-width:900px)').matches?'mobile':'desktop');
  bar.tabIndex=0;bar.title='拖动调整目录宽度，双击恢复默认';
@@ -4141,7 +4146,7 @@ function sshTreeDivider(split){
  bar.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();e.stopPropagation();resize(width+(e.key==='ArrowLeft'?-3:3),true);}};
  return bar;
 }
-function sshToggleColumns(){if(!ssh)return false;if(!sshTree){sshTree=el('div',undefined,'sshDirectoryTree');const wrap=root.querySelector('.fmTableWrap'),split=el('div',undefined,'sshFileSplit');wrap.before(split);split.append(sshTree,sshTreeDivider(split),wrap);sshTree.hidden=true;}sshTree.hidden=!sshTree.hidden;sshTree.parentElement.classList.toggle('sshColumns',!sshTree.hidden);if(!sshTree.hidden){sshTreeCache.clear();if(fmState.ready)sshTreeCache.set(fmState.folder,fmState.entries);sshTreeDraw();}return !sshTree.hidden;}
+function sshToggleColumns(){if(!ssh)return false;if(!sshTree){sshTree=el('div',undefined,'sshDirectoryTree');const wrap=root.querySelector('.fmTableWrap'),split=el('div',undefined,'sshFileSplit');wrap.before(split);split.append(sshTree,sshTreeDivider(split),wrap);sshTree.hidden=true;}sshTree.hidden=!sshTree.hidden;sshTree.parentElement.classList.toggle('sshColumns',!sshTree.hidden);if(!sshTree.hidden){if(fmState.ready)sshCacheSet(fmState.folder,fmState.entries);sshTreeDraw();}return !sshTree.hidden;}
 function fmCopyablePath(){const s=fmState;if(!s.scope)return '';const c=(s.connections?.[s.scope.service]||[]).find(x=>x.id===s.scope.profile_id);const base=s.scope.service==='server'?(c?.root||'/'):'/';return (base.replace(/\/+$/,'')+'/'+s.folder.replace(/^\/+/,''))||'/';}
 function fmCrumbs(){const nav=$('fmBreadcrumb');$('fmAddressInput').value=fmCopyablePath();$('fmAddressInput').hidden=true;nav.hidden=false;$('fmEditPath').disabled=!fmState.scope;$('fmCopyPath').disabled=!fmState.scope;nav.parentElement.title=fmCopyablePath();navLocation.textContent=fmCopyablePath()||'根目录';navLocation.title=navLocation.textContent;const home=button(ssh?'根目录':fmState.scope?$('fmSourceTitle').textContent:'根目录',()=>fmNavigate(''),'fmCrumb');fmBindMoveTarget(home,'');nav.replaceChildren(home);let path='';for(const part of fmState.folder.split('/').filter(Boolean)){path+=(path?'/':'')+part;const p=path;const crumb=button(part,()=>fmNavigate(p),'fmCrumb');fmBindMoveTarget(crumb,p);nav.append(el('span','›','muted'),crumb);}}
 function fmConnectionKey(service,id){return service+':'+String(id);}
@@ -4268,7 +4273,7 @@ $('fmManageConnections').addEventListener('click',()=>{const service=fmState.con
 document.addEventListener('pointerdown',e=>{if(!storagePanel.contains(e.target))fmSetConnectionMenu(false);},true);
 function fmSetSide(expanded,persist=true){root.classList.toggle('fmSideCollapsed',!expanded);if(persist&&!ssh)uiRemember(fmLayoutKey+'.expanded',expanded);fmSyncStoragePanel();}
 function fmClearSearch(){const s=fmState;s.searchResults=null;s.searchTerm='';s.searchWarning='';s.readNotice='';s.selected.clear();$('fmSearch').value='';}
-function fmReset(){fmCancelBackground();fmBrowseCache.clear();fmState.browsePartial=false;sshTreeGeneration++;sshTreeCache.clear();sshTree?.replaceChildren();sshExpanded.clear();sshExpanded.add('');fmClearSearch();const s=fmState;s.ready=false;s.entries=[];s.selected.clear();s.folder='';s.history=[''];s.index=0;s.cap=0;s.warning='';s.last='';$('fmSearch').value='';$('fmLimit').textContent='';fmCrumbs();fmRenderRows();}
+function fmReset(){fmCancelBackground();fmBrowseCache.clear();fmState.browsePartial=false;sshTreeGeneration++;sshTreeCache.clear();sshTreeReads.clear();sshTree?.replaceChildren();sshExpanded.clear();sshExpanded.add('');fmClearSearch();const s=fmState;s.ready=false;s.entries=[];s.selected.clear();s.folder='';s.history=[''];s.index=0;s.cap=0;s.warning='';s.last='';$('fmSearch').value='';$('fmLimit').textContent='';fmCrumbs();fmRenderRows();}
 function fmRememberStorage(){if(!ssh&&fmState.scope)uiRemember('fm.lastStorage',{...fmState.scope});}
 function fmCancelRead(reason){
  const read=fmPendingRead;if(!read||read.controller.signal.aborted)return false;
@@ -4333,13 +4338,14 @@ function fmCancelBackground(reason='剩余文件尚未加载，请刷新目录')
  const job=fmBackground;if(!job)return false;
  fmBackground=null;job.controller?.abort();
  if(job.id)fmCall('workspace_cancel_read',{}, {read_id:job.id}).catch(()=>{});
- if(fmState.folder===job.path&&fmState.scope?.profile_id===job.scope.profile_id){
+ if(job.cursor&&fmStreamScope(job.scope))fmCall('browse_cancel',job.scope,{browse_cursor:job.cursor}).catch(()=>{});
+ if(fmState.folder===job.path&&fmState.scope?.service===job.scope.service&&fmState.scope?.profile_id===job.scope.profile_id){
   fmState.browsePartial=true;fmState.warning=reason;
  }
  return true;
 }
 async function fmBackgroundBrowse(job){
- const s=fmState,current=()=>fmBackground===job&&root.isConnected&&s.scope?.service==='netdisk'&&s.scope.profile_id===job.scope.profile_id&&s.folder===job.path;
+ const s=fmState,current=()=>fmBackground===job&&root.isConnected&&s.scope?.service===job.scope.service&&s.scope.profile_id===job.scope.profile_id&&s.folder===job.path;
  let lastPaint=0;
  try{
   while(job.cursor&&current()){
@@ -4351,43 +4357,44 @@ async function fmBackgroundBrowse(job){
    if(!current())return;
    if(result.path!==job.path)throw Error('目录已变化，请刷新');
    const rows=result.entries||[],seen=new Set(s.entries.map(e=>e.path));
-   if(rows.some(e=>seen.has(e.path)))throw Error('网盘目录已变化，请刷新');
+   if(rows.some(e=>seen.has(e.path)))throw Error('目录已变化，请刷新');
    s.entries=s.entries.concat(rows);job.cursor=result.next_cursor||null;
    s.browsePartial=!!job.cursor;s.warning=job.cursor?'正在后台加载剩余文件…':'';
    if(!job.cursor){
     fmRememberBrowse(job.scope,job.path,s.entries);
     break;
    }
-   if(Date.now()-lastPaint>250){lastPaint=Date.now();fmRememberBrowse(job.scope,job.path,s.entries);if(!s.busy)fmRenderRows();}
+   if(Date.now()-lastPaint>250){lastPaint=Date.now();fmRememberBrowse(job.scope,job.path,s.entries);if(sshTree&&!sshTree.hidden){sshCacheSet(job.path,s.entries);sshTreeDraw();}if(!s.busy)fmRenderRows();}
   }
  }catch(e){
   if(current()){s.browsePartial=true;s.warning='剩余文件读取未完成，请刷新目录（'+(e.name==='AbortError'?'读取超时':e.message)+'）';}
+  if(job.cursor&&fmStreamScope(job.scope))fmCall('browse_cancel',job.scope,{browse_cursor:job.cursor}).catch(()=>{});
  }finally{
-  if(fmBackground===job){fmBackground=null;if(root.isConnected&&!s.busy)fmRenderRows();}
+  if(fmBackground===job){fmBackground=null;if(root.isConnected){if(sshTree&&!sshTree.hidden){sshCacheSet(job.path,s.entries);sshTreeDraw();}if(!s.busy)fmRenderRows();}}
  }
 }
 async function fmLoad(path,allowCache=false){
  const s=fmState;fmCancelBackground();
  const previous={ready:s.ready,folder:s.folder,entries:s.entries,cap:s.cap,warning:s.warning,browsePartial:s.browsePartial,page:fmPagerState.page};
- const netdisk=s.scope?.service==='netdisk',scope={...s.scope};
- const cached=netdisk&&allowCache?fmCachedBrowse(scope,path):null;
+ const scope={...s.scope},progressive=fmProgressive(scope);
+ const cached=progressive&&allowCache?fmCachedBrowse(scope,path):null;
  fmPagerState.page=1;fmClearSearch();
  const keepRows=s.ready&&s.folder===path;s.ready=false;
  if(cached)s.entries=cached.slice();else if(!keepRows)s.entries=[];
  s.browsePartial=false;s.warning='';s.selected.clear();s.folder=path;s.last='';$('fmSearch').value='';
  fmCrumbs();fmRenderRows();fmMessage(cached?'已显示缓存，正在刷新目录…':'正在读取目录…');
  let r;
- try{r=await fmReadCall('list',scope,{path,...(netdisk?{browse:true,browse_refresh:!allowCache}:{})});}
+ try{r=await fmReadCall('list',scope,{path,...(progressive?{browse:true,browse_refresh:!allowCache}:{})});}
  catch(e){
   if(e.name==='AbortError'){Object.assign(s,{ready:previous.ready,folder:previous.folder,entries:previous.entries,cap:previous.cap,warning:previous.warning,browsePartial:previous.browsePartial});fmPagerState.page=previous.page;fmCrumbs();}
   else s.entries=[];
   throw e;
  }
- s.folder=r.path;s.entries=r.entries||[];s.cap=r.max_bytes;s.browsePartial=netdisk&&!!r.next_cursor;
+ s.folder=r.path;s.entries=r.entries||[];s.cap=r.max_bytes;s.browsePartial=progressive&&!!r.next_cursor;
  s.warning=s.browsePartial?'正在后台加载剩余文件…':r.truncated||r.github_limit?'目录可能仅显示部分项目':'';
  s.ready=true;$('fmLimit').textContent='';fmCrumbs();rememberSshPath(fmCopyablePath());
- if(sshTree&&!sshTree.hidden){sshTreeCache.set(s.folder,s.entries);sshTreeDraw();}
- if(netdisk){
+ if(sshTree&&!sshTree.hidden){sshCacheSet(s.folder,s.entries);sshTreeDraw();}
+ if(progressive){
   fmRememberBrowse(scope,s.folder,s.entries);
   if(s.browsePartial){const job={scope,path:s.folder,cursor:r.next_cursor,action:'list',controller:null,id:null};fmBackground=job;setTimeout(()=>fmBackgroundBrowse(job),0);}
  }

@@ -392,6 +392,42 @@ class Remote:
     def list(self,p):
         self.verify(p,directory=True)
         return self._list(p)
+
+    def browse_list(self,p,emit,stop):
+        """Progressive interactive listing only, with the same root checks.
+        Mutations and sync still use complete/strict list snapshots."""
+        def check():
+            if stop():raise core.SyncError('读取已取消')
+        check()
+        self.verify(p,directory=True)
+        check()
+        absolute=self.absolute(p);seen=set()
+        def publish(raw):
+            check()
+            for row in self._list(p,raw):
+                if row['path'] in seen:raise core.SyncError('目录返回重复项目，请刷新')
+                seen.add(row['path'])
+                if len(seen)>10000:raise core.SyncError('目录条目超过10000项，请缩小范围')
+                emit(row)
+        if self.sftp:
+            # Paramiko pipelines READDIR requests; unlike listdir_attr the
+            # first response can be shown before the directory is exhausted.
+            for attr in self.conn.listdir_iter(absolute,read_aheads=16):
+                publish([attr])
+        else:
+            # ftplib.mlsd() collects the entire response in memory first.
+            # Consume its identical RFC 3659 facts one line at a time.
+            def on_line(line):
+                facts,sep,name=line.rstrip('\r\n').partition(' ')
+                if not sep:return
+                values={}
+                for fact in facts[:-1].split(';') if facts.endswith(';') else facts.split(';'):
+                    key,eq,value=fact.partition('=')
+                    if eq:values[key.lower()]=value
+                publish([(name,values)])
+            self.conn.retrlines('MLSD '+absolute,on_line)
+        check()
+
     def namespace_entries(self,p):
         """List immediate names (including special entries) without following links."""
         self.verify(p,directory=True)
@@ -564,7 +600,7 @@ class ManualRemotePool:
     Credentials, host key, root and all saved connection settings are part of
     the key. Other jobs keep their original independent connections.
     """
-    def __init__(self,idle_seconds=30,max_idle=4):
+    def __init__(self,idle_seconds=120,max_idle=8):
         self.lock=threading.Lock();self.idle={};self.generation=0
         self.idle_seconds=idle_seconds;self.max_idle=max_idle;self.closed=False
 
