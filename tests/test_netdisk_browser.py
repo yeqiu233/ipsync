@@ -503,7 +503,7 @@ def main():
                 assert len({c['x'] for c in coords})==4 and len({c['y'] for c in coords})==3,coords
                 assert page.locator('#netdiskPageNumber').inner_text()=='1 / 3'
                 assert page.locator('#netdiskPrev').is_disabled()
-                assert_no_quota(7)
+                assert_no_quota(4)
                 page.wait_for_function("() => {const f=document.querySelector('#netdiskPager').getBoundingClientRect();return f.bottom<=innerHeight-3&&f.bottom>=innerHeight-10}")
                 assert page.locator('main').evaluate("m=>getComputedStyle(m).paddingBottom")=='3px'
                 initial_width=cards.first.bounding_box()['width']
@@ -511,7 +511,7 @@ def main():
                 page.wait_for_function("() => document.querySelector('#netdiskPageNumber').textContent==='2 / 3'")
                 second=cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")
                 assert len(second)==12 and not set(first)&set(second)
-                assert_no_quota(7)
+                assert_no_quota(4)
                 page.locator('#netdiskNext').click()
                 page.wait_for_function("() => document.querySelectorAll('.netdiskConnectionCard').length===1")
                 assert page.locator('#netdiskPageNumber').inner_text()=='3 / 3'
@@ -532,7 +532,7 @@ def main():
                 assert page.locator('#netdiskPageNumber').inner_text()=='1 / 8'
                 page.locator('#netdiskNext').click()
                 assert cards.count()==3
-                assert_no_quota(7)
+                assert_no_quota(4)
                 assert not layout_errors,layout_errors
                 assert not errors,errors
                 browser.close()
