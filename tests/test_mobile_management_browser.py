@@ -109,6 +109,9 @@ def main():
                     if width<=650:
                         assert page.locator('.settingsStudio').evaluate('(e)=>getComputedStyle(e).display')=='flex'
                         assert page.locator('.studioFont').bounding_box()['width']>=width-40
+                    else:
+                        a=page.locator('.studioAppearance').bounding_box();b=page.locator('.studioInteraction').bounding_box()
+                        assert a and b and abs(a['width']-b['width'])<=2 and min(a['width'],b['width'])>=width*.4,(a,b)
                     page.locator('.terminalSettingsActions').scroll_into_view_if_needed();capture(page,width,height,'terminal-settings-footer');page.locator('#termMainTab').scroll_into_view_if_needed();capture(page,width,height,'terminal-settings')
                     page.locator('#termMainTab').click();geometry(page,width,'terminal main');capture(page,width,height,'terminal-main')
                     for key in ('webdav','github','cloudflare','monitor','editor','layout','help','advanced'):
