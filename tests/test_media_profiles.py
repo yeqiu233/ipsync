@@ -20,6 +20,15 @@ class VideoProfileTests(unittest.TestCase):
                 self.assertIn('loudnorm',args[args.index('-af')+1])
                 self.assertEqual(compat.video_filename({'codec':codec}),'video.'+container)
                 if streaming and container=='mp4':self.assertIn('empty_moov',args[args.index('-movflags')+1])
+    def test_fast_path_keeps_video_and_converts_selected_audio(self):
+        args=compat.fast_video_args(streaming=True,track='1')
+        self.assertIn('0:a:1?',args)
+        self.assertEqual(args[args.index('-c:v')+1],'copy')
+        self.assertEqual(args[args.index('-c:a')+1],'aac')
+        self.assertEqual(args[args.index('-f')+1],'mp4')
+        self.assertIn('empty_moov',args[args.index('-movflags')+1])
+        self.assertIn('0:a:2?',compat.video_args('720',track='2'))
+        with self.assertRaises(compat.core.SyncError):compat.fast_video_args(track='99')
     def test_invalid_values_rejected(self):
         for values in [('800','default','off'),('720','bad','off'),('720','default','-vf'),([], 'default','off')]:
             with self.assertRaises(compat.core.SyncError):compat.validate_profile(*values)

@@ -138,10 +138,10 @@ def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False,item
         yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,chunks(),status==206 or response.headers.get('Accept-Ranges','').lower()=='bytes')
 
 @contextmanager
-def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=None,stop=lambda:False):
+def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=None,stop=lambda:False,internal_preview=False):
     r=parse_range(range_value)
     service=obj['service']; cfg=frozen_cfg if frozen_cfg is not None else sm.saved(console,obj,service)
-    if service=='server' and frozen_cfg is not None and (not cfg.get('public_links') or sm.saved(console,obj,service)!=cfg):raise core.SyncError('服务器外链播放授权已失效')
+    if service=='server' and frozen_cfg is not None and ((not internal_preview and not cfg.get('public_links')) or sm.saved(console,obj,service)!=cfg):raise core.SyncError('服务器外链播放授权已失效')
     if service=='netdisk' and frozen_cfg is not None:
         from netdisk_storage import revision
         current=sm.saved(console,obj,service)
@@ -153,7 +153,8 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
         if service=='server' and storage.remote.sftp:
             remote=storage.remote;remote.verify(path)
             with remote.conn.open(remote.absolute(path),'rb') as f:
-                total=f.stat().st_size
+                attr=f.stat();total=attr.st_size
+                if internal_preview and expected is not None and (total!=expected.get('size') or attr.st_mtime!=expected.get('modified')):raise core.SyncError('服务器媒体文件已变化，请重新打开')
                 yield file_response(f,total,r)
             return
         if service=='netdisk':
