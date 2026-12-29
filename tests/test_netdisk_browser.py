@@ -142,9 +142,13 @@ def main():
                 assert '2 TB' in card.inner_text() and '1.5 TB' in card.inner_text()
                 # Reloading the real page reads the server snapshot and probes only connectivity.
                 page.reload(wait_until='domcontentloaded')
-                if not page.locator('[data-setting="netdisk"]').is_visible():
-                    page.locator('#settingsNav').click()
-                page.locator('[data-setting="netdisk"]').click()
+                page.wait_for_function("()=>document.getElementById('autoSaveStatus')?.dataset.state==='saved'")
+                # Restored view may already be netdisk; do not toggle the group
+                # during startup while the sidebar transition is in progress.
+                if not page.locator('#netdiskTool').is_visible():
+                    if page.locator('#navOpen').is_visible():page.locator('#navOpen').click()
+                    if page.locator('#settingsNav').get_attribute('aria-expanded')!='true':page.locator('#settingsNav').click()
+                    page.locator('[data-setting="netdisk"]').click()
                 card.get_by_text('512 GB',exact=True).wait_for()
                 card.get_by_text('连接正常',exact=True).wait_for()
                 assert_no_quota(1)
