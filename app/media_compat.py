@@ -56,7 +56,7 @@ def executable(data,install=False):
             os.replace(dest,root)
         return binary(root)
 
-QUALITIES={'360':(640,360,'550k'),'480':(854,480,'900k'),'720':(1280,720,'1800k'),'1080':(1920,1080,'3500k')}
+QUALITIES={'360':(640,360,'550k'),'480':(854,480,'900k'),'720':(1280,720,'1800k'),'1080':(1920,1080,'3500k'),'1440':(2560,1440,'6000k')}
 CODECS={'default':('webm','video/webm','VP8 / Opus'),'avc':('mp4','video/mp4','AVC / AAC'),
         'hevc':('mp4','video/mp4','HEVC / AAC'),'av1':('webm','video/webm','AV1 / Opus')}
 NORMALIZE={'off':None,'standard':'loudnorm=I=-16:TP=-1.5:LRA=7','dynamic':'loudnorm=I=-20:TP=-2:LRA=16'}

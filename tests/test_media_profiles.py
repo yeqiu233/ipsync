@@ -4,7 +4,7 @@ import media_compat as compat
 
 class VideoProfileTests(unittest.TestCase):
     def test_quality_profiles_do_not_enlarge_original(self):
-        for quality,width,height,bitrate in [('360',640,360,'550k'),('480',854,480,'900k'),('720',1280,720,'1800k'),('1080',1920,1080,'3500k')]:
+        for quality,width,height,bitrate in [('360',640,360,'550k'),('480',854,480,'900k'),('720',1280,720,'1800k'),('1080',1920,1080,'3500k'),('1440',2560,1440,'6000k')]:
             with self.subTest(quality=quality):
                 args=compat.video_args(quality)
                 scale=args[args.index('-vf')+1]

@@ -34,16 +34,23 @@ with sync_playwright() as p:
     page.get_by_role('button',name='1.25x',exact=True).click()
     page.evaluate('time=30;gestures.cancelBoost();panel.classList.remove(\'fmVideoControlsVisible\')')
     surface=page.locator('.fmVideoGestureSurface')
-    left=page.locator('.fmVideoLock.left')
-    assert page.locator('.fmVideoLock').count()==1
+    lock=page.locator('.fmVideoLock.left')
+    assert not lock.is_visible()
     assert page.locator('.fmVideoGestureControls').count()==0
-    assert not left.is_visible()
     surface.click(position={'x':100,'y':80})
-    assert left.is_visible() and page.evaluate('time')==30
+    assert not lock.is_visible() and page.evaluate('time')==30
     surface.dblclick(position={'x':650,'y':80})
-    surface.dblclick(position={'x':650,'y':80})
+    assert page.evaluate('time')==45
+    surface.click(position={'x':650,'y':80})
     assert page.evaluate('time')==60
+    surface.click(position={'x':650,'y':80})
+    assert page.evaluate('time')==75
     surface.dblclick(position={'x':100,'y':80})
+    assert page.evaluate('time')==60
+    surface.click(position={'x':100,'y':80})
+    assert page.evaluate('time')==45
+    page.wait_for_timeout(1100)
+    surface.click(position={'x':100,'y':80})
     assert page.evaluate('time')==45
     page.evaluate('time=115;gestures.seek(15)')
     assert page.evaluate('time')==120
@@ -51,17 +58,15 @@ with sync_playwright() as p:
     assert page.evaluate('time')==0
     page.evaluate('seekable=false;gestures.seek(15)')
     assert page.evaluate('unavailable')==[15]
-    page.evaluate('seekable=true;time=30')
+    page.evaluate('seekable=true;time=30;gestures.cancelBoost()')
     box=surface.bounding_box()
     page.mouse.move(box['x']+90,box['y']+80)
     page.mouse.down()
     page.wait_for_function('rate===2')
     assert '2×' in page.locator('.fmVideoGestureHint').inner_text()
-    assert not left.is_visible()
     page.mouse.up()
-    assert page.evaluate('rate')==1.25
-    assert page.evaluate('time')==30
-    assert not left.is_visible()
+    assert page.evaluate('rate')==1.25 and page.evaluate('time')==30
+    assert not lock.is_visible()
     assert page.evaluate("!document.querySelector('.fmVideoGestureSurface').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))")
     page.mouse.down()
     page.wait_for_function('rate===2')
@@ -73,63 +78,23 @@ with sync_playwright() as p:
     page.evaluate('gestures.cancelBoost()')
     assert page.evaluate('rate')==1.25
     page.mouse.up()
-    assert not left.is_visible()
+    page.get_by_role('button',name='音量控制',exact=True).hover()
+    volume=page.locator('.fmVideoMenu[data-kind=volume] .fmVideoVolume')
+    assert volume.is_visible()
+    assert volume.evaluate("e=>getComputedStyle(e).writingMode")=='vertical-lr'
+    volume.evaluate("e=>{e.value=.6;e.dispatchEvent(new Event('input',{bubbles:true}));}")
+    assert page.evaluate('player.volume')==.6
     surface.click(position={'x':100,'y':80})
-    assert left.is_visible()
-    page.wait_for_function("!panel.classList.contains('fmVideoControlsVisible')",timeout=6000)
-    assert not left.is_visible()
-    surface.click(position={'x':100,'y':80})
-    left.click()
-    assert left.get_attribute('aria-pressed')=='true'
-    assert page.evaluate('player.controls') is False
-    assert page.evaluate('document.querySelector(".fmVideoBar").inert') is True
-    assert not page.locator('.fmVideoBar').is_visible()
-    assert page.evaluate('lockChanges')==[True]
-    page.evaluate('gestures.seek(15)')
-    surface.dblclick(position={'x':650,'y':80})
-    assert page.evaluate('time')==30
-    box=surface.bounding_box()
-    page.mouse.move(box['x']+90,box['y']+80)
-    page.mouse.down()
-    page.wait_for_timeout(550)
-    assert page.evaluate('rate')==1.25
-    page.mouse.up()
-    page.evaluate("player.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}))")
-    assert page.evaluate('time')==30 and page.evaluate('paused') is False
-    page.wait_for_function("!panel.classList.contains('fmVideoControlsVisible')",timeout=6000)
-    assert not left.is_visible()
-    surface.click(position={'x':100,'y':80})
-    assert left.is_visible()
-    left.click()
-    assert left.get_attribute('aria-pressed')=='false'
-    assert page.evaluate('player.controls') is False
-    assert page.locator('.fmVideoBar').is_visible()
-    assert page.evaluate('lockChanges')==[True,False]
-    surface.dblclick(position={'x':650,'y':80})
-    assert page.evaluate('time')==45
-    page.keyboard.press('ArrowLeft')
-    assert page.evaluate('time')==30
     page.get_by_role('button',name='播放器全屏',exact=True).click()
     page.wait_for_function('document.fullscreenElement===panel')
+    assert not lock.is_visible()
     page.keyboard.press('ArrowRight')
     assert page.evaluate('time')==45
     page.keyboard.press('Space');assert page.evaluate('paused') is True
     page.keyboard.press('Space');assert page.evaluate('paused') is False
     page.keyboard.down('Space');page.wait_for_function('rate===2')
     page.keyboard.up('Space');assert page.evaluate('rate')==1.25 and page.evaluate('paused') is False
-    surface.click(position={'x':100,'y':80})
-    left.click()
-    assert left.get_attribute('aria-pressed')=='true'
-    assert page.evaluate('player.controls') is False
-    left.click()
-    assert left.get_attribute('aria-pressed')=='false'
-    page.evaluate('document.exitFullscreen()')
-    page.wait_for_function('!document.fullscreenElement')
-    page.get_by_role('button',name='播放器全屏',exact=True).click()
-    page.wait_for_function('document.fullscreenElement===panel')
     page.keyboard.press('ArrowLeft');assert page.evaluate('time')==30
-    page.keyboard.down('Space');page.wait_for_function('rate===2')
-    page.keyboard.up('Space');assert page.evaluate('rate')==1.25
     surface.click(position={'x':100,'y':80})
     page.get_by_role('button',name='退出播放器全屏').click()
     page.wait_for_function('!document.fullscreenElement')
@@ -156,9 +121,15 @@ with sync_playwright() as p:
     const gestures=fmVideoGestures(panel,player,()=>{},()=>{},{get:()=>prefs,change:(k,v)=>prefs[k]=v,codecSupported:k=>k!=='hevc',select:i=>prefs.index=i,next:()=>prefs.index++});
     """)
     settings_page.get_by_role('button',name='清晰度',exact=True).click()
-    assert settings_page.locator('.fmVideoMenu button').count()==5
+    assert settings_page.locator('.fmVideoMenu button').count()==7
     assert not settings_page.locator('.fmVideoMenu strong').count()
     assert not settings_page.locator('.fmVideoMenuNote').count()
+    settings_page.get_by_role('button',name='2K 超高清',exact=True).click()
+    assert settings_page.evaluate('prefs.quality')=='1440'
+    settings_page.get_by_role('button',name='清晰度',exact=True).click()
+    settings_page.get_by_role('button',name='原画',exact=True).click()
+    assert settings_page.evaluate('prefs.quality')=='original'
+    settings_page.get_by_role('button',name='清晰度',exact=True).click()
     settings_page.get_by_role('button',name='480P 标清').click()
     assert settings_page.evaluate('prefs.quality')=='480'
     settings_page.get_by_role('button',name='播放设置',exact=True).click()
@@ -188,7 +159,11 @@ with sync_playwright() as p:
     assert lock.is_visible()
     phone.touchscreen.tap(rx,py);phone.touchscreen.tap(rx,py)
     assert phone.evaluate('time')==45
+    phone.touchscreen.tap(rx,py)
+    assert phone.evaluate('time')==60
     phone.touchscreen.tap(px,py);phone.touchscreen.tap(px,py)
+    assert phone.evaluate('time')==45
+    phone.touchscreen.tap(px,py)
     assert phone.evaluate('time')==30
     cdp=mobile.new_cdp_session(phone)
     cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':px,'y':py}]})
@@ -200,6 +175,8 @@ with sync_playwright() as p:
     phone.touchscreen.tap(px,py)
     assert lock.is_visible()
     lock.tap()
+    assert lock.get_attribute('aria-pressed')=='true'
+    assert phone.evaluate('document.querySelector(".fmVideoBar").inert') is True
     phone.touchscreen.tap(rx,py);phone.touchscreen.tap(rx,py)
     assert phone.evaluate('time')==30
     phone.wait_for_function("!panel.classList.contains('fmVideoControlsVisible')",timeout=6000)
