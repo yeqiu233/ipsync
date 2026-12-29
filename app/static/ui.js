@@ -3619,7 +3619,7 @@ let fmClipboard=null;
 const fmStorageCall=(action,scope={},extra={})=>api('/api/storage/files',{action,...scope,...extra});
 
 // Shared by global transfer/hash dialogs and individual file controllers.
-const fmFormatSize=n=>Number.isFinite(n)?n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB':'—';
+const fmFormatSize=n=>{if(!Number.isFinite(n))return '—';const units=['B','KB','MB','GB','TB','PB','EB'];let unit=0;while(unit<units.length-1&&n>=1024**(unit+1))unit++;return (unit?(n/1024**unit).toFixed(1):String(n))+' '+units[unit];};
 const fmTaskStates={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};
 const fmTaskKinds={upload:'上传',copy:'复制',compress:'压缩',extract:'解压',hash:'文件哈希'};
 const fmArchiveTask=x=>x.kind==='compress'||x.kind==='extract';
@@ -4209,8 +4209,7 @@ function fmRenderRows(){const s=fmState,all=fmVisible(),visible=pageSlice(all,fm
       typeCell.replaceChildren(el('span',type,'fmDesktopAttribute'),el('span',type.slice(0,-3),'fmMobileAttribute'));typeCell.setAttribute('aria-label',type);
     }
     if(!item.directory&&Number.isFinite(item.size)&&item.size>=1024**3){
-      const units=['B','KB','MB','GB','TB','PB','EB'];let unit=3;while(unit<units.length-1&&item.size>=1024**(unit+1))unit++;
-      sizeCell.replaceChildren(el('span',size,'fmDesktopAttribute'),el('span',(item.size/1024**unit).toFixed(1)+' '+units[unit],'fmMobileAttribute'));
+      sizeCell.replaceChildren(el('span',size,'fmDesktopAttribute'),el('span',size,'fmMobileAttribute'));
     }
     if(!item.directory&&Number.isFinite(item.size)){sizeCell.title=item.size.toLocaleString('zh-CN')+' B';sizeCell.setAttribute('aria-label',sizeCell.title);}
     if(ssh)tr.append(td,nameTd,sizeCell,typeCell,dateCell,el('td',item.permissions||'—','fmPermissions'),favorite);else tr.append(td,nameTd,dateCell,typeCell,sizeCell,favorite);}
