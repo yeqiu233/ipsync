@@ -23,8 +23,11 @@ def geometry(page,width,label):
 
 def navigate(page,selector,parent=None,view=None):
     if page.locator('#navOpen').is_visible():page.locator('#navOpen').click()
+    page.wait_for_function("()=>document.getElementById('appSidebar').getAttribute('aria-hidden')==='false'")
     target=page.locator(selector)
-    if parent and not target.is_visible():page.locator(parent).click()
+    # Drawer transition visibility is not the same as a group's expanded state.
+    if parent and page.locator(parent).get_attribute('aria-expanded')!='true':page.locator(parent).click()
+    target.wait_for(state='visible')
     target.click()
     if view:page.locator(view).wait_for(state='visible')
     page.wait_for_timeout(100)
