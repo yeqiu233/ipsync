@@ -173,6 +173,8 @@ class Previews:
         for ident,j in list(self.jobs.items()):
             if j['expires']<=now or self.console.stop.is_set():j['cancel'].set()
             if j['cancel'].is_set() and not j['working'] and not j['readers']:
+                source=j.get('range_source')
+                if source is not None:source.close()
                 try:j['temp'].cleanup()
                 except OSError:continue
                 self.jobs.pop(ident)
@@ -297,17 +299,19 @@ class Previews:
                 actual=media.probe_container(self.console,scope,path)
                 if actual:fmt='matroska' if actual=='webm' else actual
             if row is not None and (method in ('fast','stream','audio') or scope['service']=='netdisk' and row['size']>LIMIT):
-                # Start a private range-backed stream without downloading the whole movie.
+                # Reuse verified source reads and connection pools across seek generations.
+                import media_live
+                range_source=media_live.RangeSource(self.console,scope,path,cfg,row)
                 with self.lock:
                     j.update(state='ready',duration_pending=not audio,message='独立音轨兼容 · 原视频不转封装' if method=='audio' else '快速转封装 · 原画尺寸 / AAC 音轨' if method=='fast' else '流式兼容播放 · 正在启动解码与缓存',streaming=True,
-                             source_scope=scope,source_path=path,source_cfg=cfg,source_row=row,binary=binary,fmt=fmt,expires=time.monotonic()+TTL)
+                             source_scope=scope,source_path=path,source_cfg=cfg,source_row=row,range_source=range_source,binary=binary,fmt=fmt,expires=time.monotonic()+TTL)
                 if not audio:
                     # Duration probing is asynchronous: don't make the first
                     # fragment wait for the source's end-of-file/index lookup.
                     def duration_probe():
                         import media_live
                         try:
-                            with media_live.source_bridge(self.console,scope,path,cfg,row,cancel) as url:
+                            with media_live.source_bridge(self.console,scope,path,cfg,row,cancel,source=range_source) as url:
                                 info=probe_media(binary,url,fmt,remote=True,timeout=12)
                             with self.lock:j['duration']=info.get('duration',0)
                         except Exception:pass
@@ -359,7 +363,7 @@ class Previews:
             if start and (not streaming or j.get('duration',0)>0 and start>=j['duration']):raise core.SyncError('播放位置超出可用范围')
             generation=None
             if streaming and not head:
-                if j['readers']>=2:raise core.SyncError('流式兼容连接正在切换，请稍后重试')
+                if j['readers']>=3:raise core.SyncError('流式兼容连接正在切换，请稍后重试')
                 # Browsers can abandon a preload GET and immediately open a
                 # new one. Replace the obsolete decoder instead of rejecting
                 # the new media request or retaining two live FFmpeg jobs.
@@ -375,7 +379,7 @@ class Previews:
                 def cancel():
                     if j['cancel'].is_set() or self.console.stop.is_set() or j.get('stream_generation')!=generation:return True
                     return False
-                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel,audio=j.get('audio',False),quality=j.get('quality','720'),codec=j.get('codec','default'),normalize=j.get('normalize','off'),method=j.get('method','normal'),track=j.get('track','0'),start=start) as chunks:
+                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel,audio=j.get('audio',False),quality=j.get('quality','720'),codec=j.get('codec','default'),normalize=j.get('normalize','off'),method=j.get('method','normal'),track=j.get('track','0'),start=start,source=j.get('range_source')) as chunks:
                     def live_chunks():
                         for chunk in chunks:
                             if cancel():return

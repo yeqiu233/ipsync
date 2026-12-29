@@ -91,9 +91,9 @@ def header_int(response,key):
 
 
 @contextmanager
-def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False,item_id=None):
+def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False,item_id=None,verified_row=False):
     """Read only requested bytes from the native provider, no temp spool."""
-    row=storage.entry(path,stop=stop)
+    row=expected if verified_row and expected is not None else storage.entry(path,stop=stop)
     if not row or row['directory'] or type(row.get('size')) is not int or row['size']<0:
         raise core.SyncError('网盘媒体文件不存在或大小无效')
     if item_id is not None and row.get('id')!=item_id:raise core.SyncError('网盘文件已变化，请刷新文件列表')
@@ -111,7 +111,7 @@ def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False,item
         # HEAD answers from provider file metadata, not a multi-GB media body.
         yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,(),True);return
     range_header=f'bytes={a}-{b}' if r is not None else None
-    with storage.client.open_download_response(row,range_header,stop=stop) as (response,_):
+    with storage.client.open_download_response(row,range_header,stop=stop,**({'reuse_link':True} if getattr(storage,'media_transport',None) is not None else {})) as (response,_):
         status=response.status_code
         if status not in (200,206):raise core.SyncError(f'网盘媒体读取失败 HTTP {status}，请检查授权、权限或限速')
         mime=response.headers.get('Content-Type','').split(';')[0].strip().lower()
@@ -146,7 +146,7 @@ def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False,item
         yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,chunks(),status==206 or response.headers.get('Accept-Ranges','').lower()=='bytes')
 
 @contextmanager
-def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=None,stop=lambda:False,internal_preview=False,require_range=False):
+def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=None,stop=lambda:False,internal_preview=False,require_range=False,media_transport=None,verified_row=False):
     r=parse_range(range_value)
     service=obj['service']; cfg=frozen_cfg if frozen_cfg is not None else sm.saved(console,obj,service)
     if service=='server' and frozen_cfg is not None and ((not internal_preview and not cfg.get('public_links')) or sm.saved(console,obj,service)!=cfg):raise core.SyncError('服务器外链播放授权已失效')
@@ -157,7 +157,9 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
         cfg=current
     if service=='webdav' and frozen_cfg is not None and internal_preview and sm.saved(console,obj,service)!=cfg:raise core.SyncError('WebDAV 播放授权已失效')
     # Read-only request: do not hold the file write lock during playback.
-    with (sm.manual_storage(console,service,cfg,max_bytes=float('inf')) if service=='netdisk' else sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf'))) as storage:
+    storage_ctx=(sm.manual_storage(console,service,cfg,max_bytes=float('inf')) if service=='netdisk' else sm.manual_storage(console,service,cfg,max_bytes=float('inf'),reading=True) if service=='server' and internal_preview else sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf')))
+    if service=='netdisk' and internal_preview and media_transport is not None:storage_ctx.media_transport=media_transport
+    with storage_ctx as storage:
         # SFTP supports actual random access: do not download the entire video on every seek or HEAD.
         if service=='server' and storage.remote.sftp:
             remote=storage.remote;remote.verify(path)
@@ -167,7 +169,7 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
                 yield file_response(f,total,r)
             return
         if service=='netdisk':
-            with netdisk_media(storage,path,r,head=head,expected=expected,stop=stop,item_id=obj.get('item_id')) as result:yield result
+            with netdisk_media(storage,path,r,head=head,expected=expected,stop=stop,item_id=obj.get('item_id'),verified_row=bool(internal_preview and verified_row)) as result:yield result
             return
         if service in ('github','server'):
             payload=sm.download_payload(storage,path)
