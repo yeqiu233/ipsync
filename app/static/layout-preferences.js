@@ -384,11 +384,11 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   }
   if(!options.moduleGrid&&!options.tasks)minimum(items,'cardMinHeight',owner);
  }
- function tableFitRules(sel,actions=false,files=false){
+ function tableFitRules(sel,actions=false,files=false,owner=scope){
   const table=selector(sel),rows=table+' > tbody > tr',cells=rows+' > td';
   const putRule=(target,css)=>rules.push(target+'{'+css+'}');
-  const setting=(field,prop,target=table,owner=scope)=>{audit(owner,field,target,prop);return spacingEffectiveResolved(values,device,owner,field).value;};
-  const mode=setting('tableRowMode','--fit-row-mode'),fixed=setting('tableRowFixedHeight','--fit-row-fixed'),min=setting('rowMinHeight','height',rows),max=setting('tableRowMaxHeight','--fit-row-max');audit(scope,'rowMinHeight',rows,'height','box');
+  const setting=(field,prop,target=table)=>{audit(owner,field,target,prop);return spacingEffectiveResolved(values,device,owner,field).value;};
+  const mode=setting('tableRowMode','--fit-row-mode'),fixed=setting('tableRowFixedHeight','--fit-row-fixed'),min=setting('rowMinHeight','height',rows),max=setting('tableRowMaxHeight','--fit-row-max');audit(owner,'rowMinHeight',rows,'height','box');
   // The table's intrinsic content height may exceed these targets; never clip text.
   putRule(table,'--fit-row-mode:'+mode+';--fit-row-fixed:'+fixed+'px;--fit-row-min:'+min+'px;--fit-row-max:'+max+'px');
   // A grid-style mobile file row has more than one text line. A table's fixed
@@ -397,7 +397,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   else if(device==='mobile'&&['logsView','terminalHosts','terminalCommands'].includes(scope))putRule(rows,'height:auto!important;min-height:var(--fit-row-min,36px)!important;max-height:none!important');
   else putRule(rows,'height:var(--fit-row-height,'+(mode===0?fixed:min)+'px)!important');
   for(const [field,prop] of [['rowPadX','padding-inline'],['rowPadY','padding-block']]){
-   const alias=spacingAlias(scope,field);if(alias)audit(scope,alias,cells,prop==='padding-inline'?'padding-left':'padding-top');
+   const alias=spacingAlias(owner,field);if(alias)audit(owner,alias,cells,prop==='padding-inline'?'padding-left':'padding-top');
    putRule(cells,prop+':'+setting(field,prop==='padding-inline'?'padding-left':'padding-top',cells)+'px!important');
   }
   putRule(cells,'font-size:calc('+setting('tableRowFontSize','font-size',cells)+'px * var(--system-font-scale,1))!important;vertical-align:middle');
@@ -708,6 +708,9 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   geometry(' > #fmDesktop',scope,true);tableFitRules(' .fmWindow .fmTable',false,true);
  }else if(scope==='terminalMain'){
   geometry(' #termMain',scope,true);
+  // Use the file manager's row-density settings. The terminal does not
+  // stretch rows to fill the pane when the list has spare vertical space.
+  if(device==='desktop')tableFitRules(' .termFileWorkspace .fmTable',false,true,'filesView');
  }else if(scope==='terminalHosts'||scope==='terminalCommands'){
   geometry(scope==='terminalHosts'?' #serverPanel':' #termAux',scope,true);
   tableFitRules(' .termHostTableWrap .termHostTable',true);
