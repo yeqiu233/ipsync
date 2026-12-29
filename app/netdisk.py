@@ -6,7 +6,9 @@ compatible. Tianyi and Quark use their own authenticated website endpoints.
 No CAPTCHA bypass or third-party service for website credentials.
 """
 import html
-from contextlib import contextmanager
+import threading
+from collections import OrderedDict
+from contextlib import contextmanager, nullcontext
 import json
 import os
 import re
@@ -31,6 +33,14 @@ MAX_ENTRIES=20000
 MAX_JSON=8*1024*1024
 MIN_FREE=128*1024*1024
 DOWNLOAD_CHUNK=128*1024
+# Browsing-only state; never used to resolve a write/download target.
+_BROWSE_LOCK=threading.RLock()
+_BROWSE_IDS=OrderedDict()
+_BROWSE_CURSORS=OrderedDict()
+_BROWSE_ADAPTER=requests.adapters.HTTPAdapter(pool_connections=8,pool_maxsize=16)
+_BROWSE_ID_TTL=30
+_BROWSE_CURSOR_TTL=120
+
 OPENLIST_ENDPOINTS={
     'global':'https://api.oplist.org/baiduyun/renewapi',
     'china':'https://api-cn.oplist.org/baiduyun/renewapi',
@@ -244,13 +254,21 @@ def url_secrets(cfg,url,*,block_generic=False):
     return False
 
 class Client:
-    def __init__(self,cfg):
+    def __init__(self,cfg,*,browsing=False):
         if legacy_baidu(cfg):fail('旧版百度应用令牌需要重新授权，请选择 OpenList 公共授权或网页登录 Cookie')
         self.cfg=dict(cfg);self.provider=cfg['provider'];self.session=requests.Session();self._downloads=None;self._cancel_list=lambda:False;self.cache={};self._bdstoken=None;self.online=openlist_baidu(cfg)
         self.session.headers.update({'User-Agent':cfg.get('user_agent') or 'Mozilla/5.0','Accept':'application/json'})
+        self._browsing=browsing
+        if browsing:
+            # Pool TLS/TCP connections only: each request owns its cookies,
+            # headers and Session, including when different accounts browse.
+            self.session.adapters['https://'].close()
+            self.session.mount('https://',_BROWSE_ADAPTER)
     def __enter__(self):return self
     def __exit__(self,*_):
-        try:self.session.close()
+        try:
+            if self._browsing:self.session.adapters.pop('https://',None)
+            self.session.close()
         finally:
             if self._downloads is not None:self._downloads.close()
 
@@ -394,41 +412,47 @@ class Client:
     def quark(self,method,action,**kw):
         return self.request(method,'https://drive.quark.cn/1/clouddrive/'+action,**kw)
 
+    def _list_page(self,parent,remote,page,previous_count=0,*,browsing=False):
+        if self._cancel_list():fail('任务已暂停或取消')
+        if self.provider=='baidu':
+            size=100 if browsing else 1000
+            params={'dir':remote,'order':'name','desc':0}
+            params.update({'start':(page-1)*size,'limit':size,'web':'web'} if self.online else {'page':page,'num':size,'showempty':0})
+            batch=obj_list(self.baidu('GET','list',params=params).get('list'))
+            rows=[]
+            for x in batch:
+                if number(x.get('isdir')) not in (0,1):fail('百度网盘返回无效文件类型')
+                name=x.get('server_filename')
+                if x.get('path')!=remote.rstrip('/')+'/'+str(name):fail('百度网盘返回越界路径')
+                rows.append(entry(parent,name,x.get('fs_id'),number(x.get('isdir'))==1,number(x.get('size')),timestamp(x.get('server_mtime'))))
+            end=len(batch)<size
+        elif self.provider=='tianyi':
+            x=self.tianyi('GET','file/listFiles',params={'pageNum':page,'pageSize':60,'folderId':remote,'mediaType':0,'iconOption':0,'orderBy':'lastOpTime','descending':'false'}).get('fileListAO')
+            if not isinstance(x,dict):fail('天翼云盘未返回文件列表，凭据可能已失效')
+            folders=obj_list(x.get('folderList') or []);files=obj_list(x.get('fileList') or [])
+            rows=[entry(parent,y.get('name'),y.get('id'),True,None,timestamp(y.get('lastOpTime'))) for y in folders]
+            rows.extend(entry(parent,y.get('name'),y.get('id'),False,number(y.get('size')),timestamp(y.get('lastOpTime'))) for y in files)
+            # Tianyi count may be page count or total depending on account.
+            end=not rows or (len(rows)<60 and number(x.get('count'),len(rows))<=previous_count+len(rows))
+        else:
+            x=self.quark('GET','file/sort',params={'pdir_fid':remote,'_page':page,'_size':100,'_fetch_total':1,'fetch_all_file':1,'fetch_risk_file_name':1,'_sort':'file_type:asc,file_name:asc'})
+            data=x.get('data');meta=x.get('metadata')
+            if not isinstance(data,dict) or not isinstance(meta,dict):fail('夸克网盘未返回文件列表')
+            batch=obj_list(data.get('list'));rows=[]
+            for y in batch:
+                if type(y.get('file')) is not bool:fail('夸克网盘返回无效文件类型')
+                rows.append(entry(parent,html.unescape(y['file_name']) if isinstance(y.get('file_name'),str) else None,y.get('fid'),not y['file'],number(y.get('size')),timestamp(y.get('updated_at'),True)))
+            total=number(meta.get('_total'))
+            if total is None or total<0:fail('夸克网盘文件分页信息异常')
+            end=page*100>=total
+            if not rows and not end:fail('夸克网盘目录列表不完整')
+        if not rows and not end:fail('网盘目录列表不完整')
+        return rows,end
+
     def _list(self,parent,remote):
         all_rows=[];seen=set()
         for page in range(1,MAX_ENTRIES+1):
-            if self._cancel_list():fail('任务已暂停或取消')
-            if self.provider=='baidu':
-                params={'dir':remote,'order':'name','desc':0}
-                params.update({'start':(page-1)*1000,'limit':1000,'web':'web'} if self.online else {'page':page,'num':1000,'showempty':0})
-                batch=obj_list(self.baidu('GET','list',params=params).get('list'))
-                rows=[]
-                for x in batch:
-                    if number(x.get('isdir')) not in (0,1):fail('百度网盘返回无效文件类型')
-                    name=x.get('server_filename')
-                    if x.get('path')!=remote.rstrip('/')+'/'+str(name):fail('百度网盘返回越界路径')
-                    rows.append(entry(parent,name,x.get('fs_id'),number(x.get('isdir'))==1,number(x.get('size')),timestamp(x.get('server_mtime'))))
-                end=len(batch)<1000
-            elif self.provider=='tianyi':
-                x=self.tianyi('GET','file/listFiles',params={'pageNum':page,'pageSize':60,'folderId':remote,'mediaType':0,'iconOption':0,'orderBy':'lastOpTime','descending':'false'}).get('fileListAO')
-                if not isinstance(x,dict):fail('天翼云盘未返回文件列表，凭据可能已失效')
-                folders=obj_list(x.get('folderList') or []);files=obj_list(x.get('fileList') or [])
-                rows=[entry(parent,y.get('name'),y.get('id'),True,None,timestamp(y.get('lastOpTime'))) for y in folders]
-                rows.extend(entry(parent,y.get('name'),y.get('id'),False,number(y.get('size')),timestamp(y.get('lastOpTime'))) for y in files)
-                # Tianyi count may be page count or total depending on account.
-                end=not rows or (len(rows)<60 and number(x.get('count'),len(rows))<=len(all_rows)+len(rows))
-            else:
-                x=self.quark('GET','file/sort',params={'pdir_fid':remote,'_page':page,'_size':100,'_fetch_total':1,'fetch_all_file':1,'fetch_risk_file_name':1,'_sort':'file_type:asc,file_name:asc'})
-                data=x.get('data');meta=x.get('metadata')
-                if not isinstance(data,dict) or not isinstance(meta,dict):fail('夸克网盘未返回文件列表')
-                batch=obj_list(data.get('list'));rows=[]
-                for y in batch:
-                    if type(y.get('file')) is not bool:fail('夸克网盘返回无效文件类型')
-                    rows.append(entry(parent,html.unescape(y['file_name']) if isinstance(y.get('file_name'),str) else None,y.get('fid'),not y['file'],number(y.get('size')),timestamp(y.get('updated_at'),True)))
-                total=number(meta.get('_total'))
-                if total is None or total<0:fail('夸克网盘文件分页信息异常')
-                end=page*100>=total
-                if not rows and not end:fail('夸克网盘目录列表不完整')
+            rows,end=self._list_page(parent,remote,page,len(all_rows))
             for row in rows:
                 key=row['name']
                 if key in seen:fail('网盘目录存在重复名称或分页异常，请刷新')
@@ -687,6 +711,110 @@ class Client:
         except BaseException:
             payload.close();raise
 
+def _browse_get(cache,key,ttl):
+    with _BROWSE_LOCK:
+        value=cache.get(key)
+        if value is None:return None
+        if time.monotonic()-value[0]>ttl:
+            del cache[key];return None
+        cache.move_to_end(key)
+        return value[1]
+
+def _browse_put(cache,key,value,limit):
+    with _BROWSE_LOCK:
+        cache[key]=(time.monotonic(),value);cache.move_to_end(key)
+        while len(cache)>limit:cache.popitem(last=False)
+
+def _browse_clear(console,ident,*,ids_only=False):
+    with _BROWSE_LOCK:
+        for cache in ((_BROWSE_IDS,) if ids_only else (_BROWSE_IDS,_BROWSE_CURSORS)):
+            for key in list(cache):
+                if key[:2]==(id(console),ident):del cache[key]
+
+def _browse_directory(client,path,key,refresh):
+    cfg=client.cfg;remote=cfg['root']
+    if not path:return remote
+    if client.provider=='baidu' and '%' not in path:return remote.rstrip('/')+'/'+path
+    # Only use cached directory IDs for account-wide roots. A restricted
+    # root must still verify the actual ancestry rather than trusting an ID.
+    cache_ids=cfg['root']==ROOTS[client.provider] and client.provider!='baidu'
+    if cache_ids and not refresh:
+        cached=_browse_get(_BROWSE_IDS,(*key,path),_BROWSE_ID_TTL)
+        if cached is not None:return cached
+    parent=''
+    for name in path.split('/'):
+        child=join(parent,name)
+        cached=_browse_get(_BROWSE_IDS,(*key,child),_BROWSE_ID_TTL) if cache_ids and not refresh else None
+        if cached is not None:
+            remote=cached;parent=child;continue
+        seen=set();row=None
+        for page in range(1,MAX_ENTRIES+1):
+            rows,end=client._list_page(parent,remote,page,len(seen))
+            for item in rows:
+                if item['name'] in seen:fail('网盘目录存在重复名称或分页异常，请刷新')
+                seen.add(item['name'])
+                if cache_ids and item['directory']:_browse_put(_BROWSE_IDS,(*key,item['path']),item['id'],4096)
+            if len(seen)>MAX_ENTRIES:fail('网盘目录超过20000项，请缩小范围')
+            row=next((item for item in rows if item['name']==name),None)
+            if row or end:break
+        if not row or not row['directory']:fail('网盘目录不存在：'+child)
+        remote=cfg['root'].rstrip('/')+'/'+child if client.provider=='baidu' else row['id']
+        parent=child
+    return remote
+
+def browse_page(console,ident,cfg,obj,stop):
+    from netdisk_storage import revision
+    path=relative(obj.get('path',''),True)
+    cursor=obj.get('browse_cursor')
+    if cursor is not None and (not isinstance(cursor,str) or not re.fullmatch(r'[a-f0-9]{32}',cursor)):fail('网盘分页标识无效')
+    refresh=obj.get('browse_refresh') is True
+    # Tianyi and Baidu Cookie browse calls do not rotate saved credentials.
+    # Read-only listing may run alongside search/transfer without holding
+    # the write lock. Quark/OpenList retain credential-update serialization.
+    independent=cfg['provider']=='tianyi' or cfg['provider']=='baidu' and not openlist_baidu(cfg)
+    lock=nullcontext() if independent else storage_locks.acquire(console,('netdisk',cfg),stop=stop)
+    with lock:
+        fresh=saved(console,ident)
+        if revision(fresh)!=revision(cfg):fail('连接配置已变化，请重新操作')
+        cfg=fresh;key=(id(console),ident,revision(cfg))
+        if refresh and cursor is None:_browse_clear(console,ident,ids_only=True)
+        with Client(cfg,browsing=True) as c:
+            c._cancel_list=stop or (lambda:False)
+            try:
+                if cursor:
+                    state=_browse_get(_BROWSE_CURSORS,(*key,cursor),_BROWSE_CURSOR_TTL)
+                    if state is None or state[0]!=path:fail('目录分页已失效，请刷新')
+                    _,remote,page,previous=state
+                    # Restricted roots must retain fresh ancestry checks.
+                    if cfg['root']!=ROOTS[c.provider] and _browse_directory(c,path,key,True)!=remote:
+                        fail('目录已变化，请刷新')
+                else:
+                    remote=_browse_directory(c,path,key,refresh);page=1;previous=frozenset()
+                rows,end=c._list_page(path,remote,page,len(previous),browsing=True)
+                names={row['name'] for row in rows}
+                if len(names)!=len(rows) or names & previous:fail('网盘目录已变化或分页异常，请刷新')
+                seen=previous|names
+                if len(seen)>MAX_ENTRIES or page>=MAX_ENTRIES and not end:fail('网盘目录超过20000项，请缩小范围')
+                if c._cancel_list():fail('读取已取消')
+                if revision(saved(console,ident))!=revision(cfg):fail('连接配置已变化，请重新操作')
+                if cfg['root']==ROOTS[c.provider] and c.provider!='baidu':
+                    for row in rows:
+                        if row['directory']:_browse_put(_BROWSE_IDS,(*key,row['path']),row['id'],4096)
+                if cursor:
+                    with _BROWSE_LOCK:_BROWSE_CURSORS.pop((*key,cursor),None)
+                next_cursor=None
+                if not end:
+                    next_cursor=secrets.token_hex(16)
+                    _browse_put(_BROWSE_CURSORS,(*key,next_cursor),(path,remote,page+1,frozenset(seen)),32)
+                return {'path':path,'entries':rows,'next_cursor':next_cursor}
+            finally:
+                if c.cfg!=cfg and not independent:
+                    with console.lock:
+                        all_cfg=records(console)
+                        if all_cfg.get(ident)==cfg:
+                            c.cfg['workspace_revision']=revision(cfg)
+                            all_cfg[ident]=c.cfg;persist(console,all_cfg)
+
 def manage(console,obj,stop=None):
     action=obj.get('action')
     if action=='connections':return {'entries':connections(console)}
@@ -712,6 +840,8 @@ def manage(console,obj,stop=None):
                 all_cfg=records(console);all_cfg[ident]=cfg;persist(console,all_cfg)
         return {'ok':True,'entry':public(ident,cfg)}
     ident=obj.get('id',obj.get('profile_id'));cfg=saved(console,ident)
+    if action=='list' and obj.get('browse') is True:return browse_page(console,ident,cfg,obj,stop)
+    if action in ('mkdir','rename','move','delete','remove_connection'):_browse_clear(console,ident)
     if action=='save_web_cookie':
         if obj.get('confirm') is not True:fail('请确认保存或清除网页 Cookie')
         if 'clear' in obj and type(obj['clear']) is not bool:fail('清除标记无效')
