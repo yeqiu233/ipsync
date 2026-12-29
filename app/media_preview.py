@@ -11,6 +11,7 @@ import storage_manager as sm
 import webdav_read
 
 NETDISK_RANGE_WINDOW=32*1024**2
+VIDEO_CONTAINERS={'matroska':'video/x-matroska','webm':'video/webm','mov':'video/mp4','mpegts':'video/mp2t'}
 
 TYPES = {
     'mp4':'video/mp4','m4v':'video/mp4','webm':'video/webm','ogv':'video/ogg',
@@ -24,8 +25,8 @@ TYPES = {
 
 
 def request_args(query):
-    values = parse_qs(query, keep_blank_values=True, max_num_fields=9)
-    if set(values)-{'service','profile_id','owner','repo','branch','path','download','item_id','buffer_id'} or any(len(v)!=1 for v in values.values()):
+    values = parse_qs(query, keep_blank_values=True, max_num_fields=10)
+    if set(values)-{'service','profile_id','owner','repo','branch','path','download','item_id','buffer_id','container'} or any(len(v)!=1 for v in values.values()):
         raise core.SyncError('媒体请求参数无效')
     obj = {k:v[0] for k,v in values.items()}
     if obj.get('service') not in ('webdav','github','server','netdisk') or obj.get('download','0') not in ('0','1'):
@@ -34,6 +35,9 @@ def request_args(query):
     name = PurePosixPath(p).name
     kind = TYPES.get(PurePosixPath(p).suffix.lower().lstrip('.'))
     if not kind: raise core.SyncError('仅支持音频和视频文件预览')
+    if 'container' in obj:
+        if not kind.startswith('video/') or obj.get('container') not in VIDEO_CONTAINERS or obj.get('download')=='1':raise core.SyncError('视频容器参数无效')
+        kind=VIDEO_CONTAINERS[obj['container']]
     if 'buffer_id' in obj and (not kind.startswith('video/') or obj.get('download')=='1' or not re.fullmatch(r'[0-9a-f]{32}',obj['buffer_id'])):raise core.SyncError('视频缓存标识无效')
     return obj,p,name,kind
 
@@ -142,7 +146,7 @@ def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False,item
         yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,chunks(),status==206 or response.headers.get('Accept-Ranges','').lower()=='bytes')
 
 @contextmanager
-def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=None,stop=lambda:False,internal_preview=False):
+def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=None,stop=lambda:False,internal_preview=False,require_range=False):
     r=parse_range(range_value)
     service=obj['service']; cfg=frozen_cfg if frozen_cfg is not None else sm.saved(console,obj,service)
     if service=='server' and frozen_cfg is not None and ((not internal_preview and not cfg.get('public_links')) or sm.saved(console,obj,service)!=cfg):raise core.SyncError('服务器外链播放授权已失效')
@@ -151,6 +155,7 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
         current=sm.saved(console,obj,service)
         if revision(current)!=revision(frozen_cfg):raise core.SyncError('网盘播放授权已失效')
         cfg=current
+    if service=='webdav' and frozen_cfg is not None and internal_preview and sm.saved(console,obj,service)!=cfg:raise core.SyncError('WebDAV 播放授权已失效')
     # Read-only request: do not hold the file write lock during playback.
     with (sm.manual_storage(console,service,cfg,max_bytes=float('inf')) if service=='netdisk' else sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf'))) as storage:
         # SFTP supports actual random access: do not download the entire video on every seek or HEAD.
@@ -202,6 +207,8 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
                 a,b,total=map(int,m.groups())
                 if bounds(r,total)!=(a,b) or length not in (None,b-a+1): raise core.SyncError('WebDAV 范围响应与请求不一致')
                 length=b-a+1
+                if expected is not None and total!=expected.get('size'):raise core.SyncError('WebDAV 媒体文件大小已变化')
+            if require_range and r is not None and status!=206:raise core.SyncError('WebDAV 不支持原生字节范围读取')
             # Some WebDAV gateways ignore Range. Slice a known-length full response
             # instead of sending 200 to a player expecting random access.
             if status==200 and r is not None and length is not None:
@@ -312,3 +319,27 @@ def buffered_media(console,obj,path,range_value,owner,ident):
         # Upstream I/O may still be unwinding; its owning thread closes the
         # context and releases the slot, not the HTTP handler.
         worker.join(timeout=.1)
+
+def detect_container(raw):
+    # Only recognize positive, allowlisted signatures, not file names. EBML
+    # DocType distinguishes Matroska from WebM without downloading the movie.
+    if raw.startswith(b'\x1a\x45\xdf\xa3'):
+        return 'webm' if b'webm' in raw[:4096].lower() and b'matroska' not in raw[:4096].lower() else 'matroska'
+    if len(raw)>=12 and raw[4:8]==b'ftyp':return 'mov'
+    # MPEG-TS packets may be 188, 192 (M2TS, 4-byte timestamp) or 204 bytes.
+    for stride in (188,192,204):
+        for offset in (0,4):
+            if len(raw)>offset+stride*3 and all(raw[offset+i*stride]==0x47 for i in range(4)):return 'mpegts'
+    return ''
+
+def probe_container(console,scope,path):
+    service=scope['service']
+    if service=='github' or service=='server' and sm.saved(console,scope,service).get('protocol')!='sftp':return ''
+    deadline=time.monotonic()+10
+    stop=lambda:console.stop.is_set() or time.monotonic()>deadline
+    with open_media(console,scope,path,'bytes=0-4095',stop=stop) as (_,_,_,chunks,_):
+        data=bytearray()
+        for chunk in chunks:
+            data.extend(chunk[:4096-len(data)])
+            if len(data)>=4096 or stop():break
+    return detect_container(bytes(data))

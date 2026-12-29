@@ -1527,7 +1527,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.75'
+        server_version = 'SyncConsole/1.14.76'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1676,7 +1676,7 @@ def make_handler(console, username, password):
             started=False
             try:
                 obj,p,name,kind=media_preview.request_args(query)
-                ident=obj.pop('buffer_id',None)
+                ident=obj.pop('buffer_id',None);obj.pop('container',None)
                 opened=(media_preview.buffered_media(console,obj,p,self.headers.get('Range'),self.session_id() or 'basic-auth',ident)
                         if ident and not head and frozen_cfg is None else media_preview.open_media(console,obj,p,self.headers.get('Range'),frozen_cfg=frozen_cfg,head=head))
                 with opened as (status,length,content_range,chunks,seekable):
@@ -1713,10 +1713,15 @@ def make_handler(console, username, password):
             if self.headers.get('Sec-Fetch-Site')=='cross-site':self.send(403,{'error':'请求来源校验失败'});return
             ident=path.rsplit('/',1)[-1];started=False
             try:
-                if not re.fullmatch(r'[A-Za-z0-9_-]{43}',ident) or urlsplit(self.path).query:raise core.SyncError('播放地址无效')
+                if not re.fullmatch(r'[A-Za-z0-9_-]{43}',ident):raise core.SyncError('播放地址无效')
+                query=urlsplit(self.path).query;start=0
+                if query:
+                    match=re.fullmatch(r'start=(\d{1,6}(?:\.\d{1,3})?)',query)
+                    if not match or not 0<=float(match[1])<=604800:raise core.SyncError('播放位置无效')
+                    start=float(match[1])
                 owner=self.session_id() or 'basic-auth'
                 mime=compatible_media.content_type(ident,owner)
-                with compatible_media.open(ident,owner,self.headers.get('Range'),head=head) as (status,length,content_range,chunks,seekable):
+                with compatible_media.open(ident,owner,self.headers.get('Range'),head=head,start=start) as (status,length,content_range,chunks,seekable):
                     self.send_response(status)
                     self.send_header('Content-Type',mime)
                     if length is not None:self.send_header('Content-Length',str(length))
