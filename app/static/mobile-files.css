@@ -278,3 +278,13 @@
  #terminalView .termFileWorkspace .fmTable tbody tr td:nth-child(5){font-variant-numeric:tabular-nums;letter-spacing:-.15px;line-height:1.05!important}
  #terminalView .termFileWorkspace .sshColumns .fmTable{min-width:300px}
 }
+
+/* Keep file-name text on one line in the compact mobile tables too. */
+@media(max-width:900px){
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody .fmFileName>span.fmNameLabel:last-child{
+  display:block;min-width:0;max-width:100%;overflow:hidden;
+ }
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody .fmFileName .fmNameText{
+  display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;word-break:normal;
+ }
+}
