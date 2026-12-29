@@ -136,4 +136,25 @@ with sync_playwright() as p:
     assert dlg.locator('input').count()==2
     page.keyboard.press('Escape')
     page.evaluate('window.task')
+    # Use the production divider with the current folder already loaded.
+    page.add_script_tag(content=source[source.index('let sshTree=null'):source.index('function fmCopyablePath()')])
+    page.evaluate('''()=>{
+        document.body.id='terminalView';root.classList.add('termFileWorkspace');
+        ssh={};fmState.ready=true;fmState.folder='';fmState.entries=[];
+        sshToggleColumns();Object.assign(sshTree.parentElement.style,{position:'fixed',top:'60px',left:'20px',width:'800px',height:'400px',zIndex:100});
+    }''')
+    bar=page.locator('.sshTreeDivider')
+    tree=page.locator('.sshDirectoryTree')
+    rect=bar.bounding_box()
+    initial=tree.bounding_box()['width']
+    page.mouse.move(rect['x']+4,rect['y']+4)
+    page.mouse.down()
+    page.mouse.move(rect['x']+54,rect['y']+4)
+    page.mouse.up()
+    assert tree.bounding_box()['width']>initial+40
+    bar.focus()
+    page.keyboard.press('ArrowLeft')
+    assert tree.bounding_box()['width']<initial+45
+    page.evaluate('sshToggleColumns()')
+    assert not bar.is_visible()
     browser.close()

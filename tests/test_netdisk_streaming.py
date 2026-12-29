@@ -91,6 +91,17 @@ class StreamTests(unittest.TestCase):
         self.assertGreaterEqual((old-new)/old,.8)
         print(f'deep path metadata fixture: {old} -> {new} HTTP listings ({(old-new)/old:.1%} fewer)')
 
+    def test_preview_checks_id_once_before_stream_and_rechecks_after(self):
+        response=Response(length=3,generator=lambda _:iter((b'abc',)))
+        with patch.object(nd.ndl.Transport,'get',return_value=response) as get:
+            payload=sm.download_payload(self.storage,self.path,False,item_id=self.file_id)
+            self.addCleanup(payload.close)
+            self.assertEqual(payload.file.read(),b'abc')
+            self.assertEqual(self.list_calls,list(range(self.depth+1))*2)
+            with self.assertRaises(nd.core.SyncError):
+                sm.download_payload(self.storage,self.path,False,item_id='replaced')
+            self.assertEqual(get.call_count,1)
+
     def test_grouped_siblings_snapshot(self):
         self.siblings=150
         prefix=self.path.rpartition('/')[0]

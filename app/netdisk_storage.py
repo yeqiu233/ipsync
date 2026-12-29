@@ -121,7 +121,7 @@ class NetdiskStorage:
         if total!=row['size'] or not self._same_row(after,row):
             nd.fail('网盘文件读取期间发生变化')
         return total
-    def stream_read(self,p,write,limit=float('inf'),*,expected=None,stop=lambda:False):
+    def stream_read(self,p,write,limit=float('inf'),*,expected=None,item_id=None,stop=lambda:False):
         p=nd.relative(p)
         self._check_stop(stop)
         if expected is None:
@@ -137,6 +137,7 @@ class NetdiskStorage:
             with self._listing_stop(stop):
                 row=next((r for r in self.client.list(parent) if r['name']==name),None)
             if not self._same_row(row,expected):nd.fail('网盘源文件已变化')
+        if item_id is not None and (not row or row['id']!=item_id):nd.fail('网盘项目已变化，请刷新')
         return self._stream_row(p,row,write,limit,stop)
     def read(self,p,missing=False,*,item_id=None):
         p=nd.relative(p)

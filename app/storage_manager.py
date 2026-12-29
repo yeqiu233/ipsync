@@ -828,7 +828,7 @@ def image_preview(console,obj):
     if obj.get('directory') is True or Path(p).suffix.lower() not in IMAGE_PREVIEW_TYPES:raise core.SyncError('不支持此图片格式')
     limit=min(IMAGE_PREVIEW_LIMIT,8*1024*1024) if obj.get('thumbnail') is True else IMAGE_PREVIEW_LIMIT
     cfg=ws.configuration(console,ep)
-    adapter=ws.adapter(console,ep) if ep['service']=='local' else manual_storage(console,ep['service'],cfg,max_bytes=limit) if ep['service']=='netdisk' else ManagedStorage(ep['service'],cfg,console.data,max_bytes=limit)
+    adapter=ws.adapter(console,ep) if ep['service']=='local' else manual_storage(console,ep['service'],cfg,max_bytes=limit,reading=True)
     with adapter as storage:
         storage._workspace_data=console.data;ws.guarded_path(storage,p)
         result=download_payload(storage,p,False,limit,item_id=obj.get('item_id'))
@@ -846,9 +846,7 @@ def download_payload(storage,p,directory=False,limit=float('inf'),*,item_id=None
     try:
         if not directory:
             if storage.kind=='netdisk' and item_id is not None:
-                row=storage.entry(p)
-                if not row or row.get('id')!=item_id or row.get('directory'):raise core.SyncError('网盘项目已变化，请刷新')
-                storage.stream_read(p,result.file.write,limit,expected=row)
+                storage.stream_read(p,result.file.write,limit,item_id=item_id)
             else:stream_file(storage,p,result.file.write,limit)
         else:
             entry=find_entry(storage,p)
