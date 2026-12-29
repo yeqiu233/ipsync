@@ -151,7 +151,7 @@ assert.deepEqual(sidebarChanges,[],'manual sidebar width is not silently rewritt
 const preserveChanges=[],preserveSidebar=migrationFns({'spacing.desktop.global.navWidth':230},preserveChanges);
 assert.equal(preserveSidebar.spacingMigrateCompactSidebar(),0);
 const compactDefaultChanges=[],compactDefault=migrationFns({},compactDefaultChanges);
-assert.equal(compactDefault.spacingEnsureCompactDefault(),1,'defaults are inherited at runtime');assert.deepEqual(compactDefaultChanges,[{'spacing.schemaVersion':4}]);
+assert.equal(compactDefault.spacingEnsureCompactDefault(),1,'defaults are inherited at runtime');assert.deepEqual(compactDefaultChanges,[{'spacing.schemaVersion':5}]);
 assert.equal(f.spacingResolved({},'desktop','overviewSync','headingPadY').value,5);
 assert.equal(f.spacingResolved({},'desktop','overview','moduleGap').value,4);
 assert.equal(f.spacingResolved({},'desktop','overviewMetrics','cardColumns').value,4);
@@ -165,10 +165,20 @@ assert.equal(migrationChanges[0]['spacing.desktop.global.top'],null);
 assert.equal(migrationChanges[0]['spacing.desktop.overviewMetrics.cardColumns'],null);
 assert.equal(migrationChanges[0]['spacing.desktop.overviewSync.headingPadY'],undefined);
 assert.equal(migrationChanges[0]['spacing.globalPreset.1'],undefined);
-assert.equal(migrationFns({...seeded,'spacing.schemaVersion':4},[]).spacingEnsureCompactDefault(),0);
+assert.equal(migrationFns({...seeded,'spacing.schemaVersion':5},[]).spacingEnsureCompactDefault(),0);
 const customChanges=[],preserveCustom=migrationFns({'spacing.desktop.global.top':5,'spacing.globalPreset.1':{name:'旧全局方案'},'spacing.mobile.global.top':6},customChanges);
 preserveCustom.spacingEnsureCompactDefault();
-assert.deepEqual(customChanges,[{'spacing.schemaVersion':4}],'manual global archives and custom settings survive reload');
+assert.deepEqual(customChanges,[{'spacing.schemaVersion':5}],'manual global archives and custom settings survive reload');
+const oldQuality={...compactBuiltin,'spacing.schemaVersion':4,'spacing.mobile.qualityMetrics.cardColumns':2};
+delete oldQuality['spacing.mobile.qualityMetrics.cardPaddingX'];delete oldQuality['spacing.mobile.qualityMetrics.cardPaddingY'];
+const legacyQualityChanges=[];migrationFns(oldQuality,legacyQualityChanges).spacingEnsureCompactDefault();
+assert.deepEqual(legacyQualityChanges,[{'spacing.schemaVersion':5,'spacing.mobile.qualityMetrics.cardColumns':3,'spacing.mobile.qualityMetrics.cardPaddingX':6,'spacing.mobile.qualityMetrics.cardPaddingY':6}]);
+const customizedQualityChanges=[];migrationFns({...oldQuality,'spacing.mobile.qualityMetrics.cardPaddingX':9},customizedQualityChanges).spacingEnsureCompactDefault();
+assert.deepEqual(customizedQualityChanges,[{'spacing.schemaVersion':5}]);
+const manualTwoColumns=[];migrationFns({'spacing.schemaVersion':4,'spacing.mobile.qualityMetrics.cardColumns':2},manualTwoColumns).spacingEnsureCompactDefault();
+assert.deepEqual(manualTwoColumns,[{'spacing.schemaVersion':5}]);
+assert.equal(f.spacingResolved({},'mobile','qualityMetrics','cardColumns').value,3);
+
 assert.ok(source.includes("ipSharedDisplayLoaded',()=>{spacingMigrateCompactSidebar();spacingEnsureCompactDefault();spacingRefresh();"));
 assert.equal(builtinFns.spacingBuiltinSnapshot('standard')['spacing.desktop.global.top'],8);
 assert.equal(builtinFns.spacingBuiltinSnapshot('relaxed')['spacing.desktop.global.top'],16);
@@ -474,7 +484,7 @@ assert.ok(!allControls.spacingEditableFields('tasksView','desktop').includes('ca
 assert.ok(allControls.spacingCSS({'spacing.desktop.tasksView.cardHeight':180},'desktop','tasksView').includes('height:180px!important;min-height:0!important;max-height:180px!important'));
 
 const taskMigrationChanges=[];migrationFns({'spacing.schemaVersion':2,'spacing.desktop.tasksView.cardColumns':3,'spacing.desktop.dnsView.cardColumns':2,'spacing.desktop.tasksView.cardHeight':200},taskMigrationChanges).spacingEnsureCompactDefault();
-assert.deepEqual(taskMigrationChanges,[{'spacing.schemaVersion':4,'spacing.desktop.tasksView.cardColumns':1,'spacing.desktop.dnsView.cardColumns':1}]);
+assert.deepEqual(taskMigrationChanges,[{'spacing.schemaVersion':5,'spacing.desktop.tasksView.cardColumns':1,'spacing.desktop.dnsView.cardColumns':1}]);
 assert.ok(allControls.spacingCSS({},'desktop','tasksView').includes('grid-template-columns:minmax(215px,1fr) minmax(0,3.2fr) 172px!important'));
 assert.ok(!allControls.spacingCSS({},'mobile','tasksView').includes('grid-template-columns:minmax(215px,1fr) minmax(0,3.2fr) 172px!important'));
 
@@ -483,7 +493,7 @@ assert.equal(f.spacingResolved({},'desktop','dnsView','bottom').value,3);
 
 for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){assert.equal(f.spacingResolved({},'desktop',scope,'cardColumns').value,1);assert.equal(f.spacingResolved({},'desktop',scope,'bottom').value,3);assert.ok(f.spacingCSS({},'desktop',scope).includes('grid-template-columns:minmax(150px,1fr) minmax(0,2.4fr)'));}
 const unifiedMigrationChanges=[];migrationFns({'spacing.schemaVersion':3,'spacing.desktop.tasksView.cardColumns':2,'spacing.desktop.unifiedArchiveView.cardColumns':3,'spacing.desktop.unifiedOnewayView.cardColumns':2},unifiedMigrationChanges).spacingEnsureCompactDefault();
-assert.deepEqual(unifiedMigrationChanges,[{'spacing.schemaVersion':4,'spacing.desktop.unifiedArchiveView.cardColumns':1,'spacing.desktop.unifiedOnewayView.cardColumns':1}]);
+assert.deepEqual(unifiedMigrationChanges,[{'spacing.schemaVersion':5,'spacing.desktop.unifiedArchiveView.cardColumns':1,'spacing.desktop.unifiedOnewayView.cardColumns':1}]);
 
 for(const scope of ['tasksView','dnsView','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
  assert.equal(f.spacingResolved({},'desktop',scope,'bottom').value,3);
@@ -615,7 +625,7 @@ const compact64Fingerprints={
   "desktop:settingAdvanced": "519a578b",
   "desktop:logsView": "1c7c1cc8",
   "mobile:overview": "0e72aaac",
-  "mobile:quality": "ea61f7c9",
+  "mobile:quality": "1d4b4cce", // V1.14.56: three compact mobile summary cards on one row.
   "mobile:tasksView": "f2b31430",
   "mobile:dnsView": "fb107486",
   "mobile:filesView": "31f2b676",

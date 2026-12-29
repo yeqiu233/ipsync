@@ -127,7 +127,7 @@ function spacingScalarValid(key,value,activeOnly=false){
  return value===null||(validNumber&&value>=lo&&value<=hi);
 }
 function spacingValid(key,value){
- if(key==='spacing.schemaVersion')return value===null||value===2||value===3||value===4;
+ if(key==='spacing.schemaVersion')return value===null||value===2||value===3||value===4||value===5;
  if(/^spacing\.globalPreset\.[123]$/.test(key))return value===null||(spacingObject(value)&&Object.keys(value).length<=4097&&(!Object.hasOwn(value,'name')||spacingProfileNameValid(value.name))&&Object.entries(value).filter(([k])=>k!=='name').length<=4096&&Object.entries(value).filter(([k])=>k!=='name').every(([k,v])=>v!==null&&spacingScalarValid(k,v,true)));
  const page=/^spacing\.pagePreset\.(desktop|mobile)\.([A-Za-z0-9]+)\.([123])$/.exec(key);
  if(page){
@@ -161,7 +161,7 @@ function spacingBuiltinSnapshot(mode){
   if(device==='mobile')put('global',{taskPageCount:6});
   if(device==='desktop'&&mode==='compact'){put('overview',{bottom:3});put('quality',{bottom:3});}
   put('overviewMetrics',{cardColumns:device==='mobile'?2:mode==='relaxed'?3:4,cardMinHeight:metricHeight});
-  put('qualityMetrics',{cardColumns:device==='mobile'?2:3,cardMinHeight:metricHeight});
+  put('qualityMetrics',{cardColumns:3,cardMinHeight:metricHeight,...(device==='mobile'?{cardPaddingX:6,cardPaddingY:6}:{})});
   if(device==='desktop'&&mode==='compact')put('qualityToolbar',{modulePadX:8,modulePadY:4,toolbarGap:6});
   if(device==='desktop')put('filesView',{headingMinHeight:mode==='compact'?32:42,headingPadY:mode==='compact'?2:0,headingActionHeight:mode==='compact'?26:28});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
@@ -694,8 +694,8 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   }
  }else if(scope==='quality'){
   geometry(' #qualityStatusModule .qualityMetrics','qualityMetrics');
-  grid(' #qualityStatusModule .qualityMetrics',' #qualityStatusModule .qualityMetrics > .qualityMetric','qualityMetrics',device==='mobile'?110:180,8,{resetPlacement:true,autoColumns:device==='mobile'?2:3,maxAutoColumns:device==='mobile'?2:3});
-  if(device==='mobile'){rule(' #qualityStatusModule .qualityMetrics > .qualityMetric.leader','grid-column:1/-1!important');rule(' #qualityStatusModule .qualityToolbar','padding:8px!important;gap:6px!important');}
+  grid(' #qualityStatusModule .qualityMetrics',' #qualityStatusModule .qualityMetrics > .qualityMetric','qualityMetrics',device==='mobile'?72:180,8,{resetPlacement:true,autoColumns:3,maxAutoColumns:3});
+  if(device==='mobile')rule(' #qualityStatusModule .qualityToolbar','padding:8px!important;gap:6px!important');
   geometry(' #qualityStatusModule .qualityToolbar','qualityToolbar');
   audit('qualityRank','workHeight',selector(' #qualityStatusModule .qualityRankGrid'),'height','box');audit('qualityRank','rankColumns',selector(' #qualityStatusModule .qualityRankGrid'),'grid-template-columns','columns');audit('qualityRank','rowMinHeight',selector(' #qualityStatusModule .qualityRankRow'),'height','box');
   for(const field of ['workHeight','rankColumns','rowMinHeight']){const value=layoutValue(field,'qualityRank');if(value!==null)declarations.push('--layout-qualityRank-'+field+':'+value);}
@@ -941,9 +941,26 @@ function spacingSave(changes){
 // Migrate the previous built-in compact sidebar width only. Other custom widths and saved profiles remain untouched.
 function spacingMigrateCompactSidebar(){return 0;}
 function spacingEnsureCompactDefault(){
- const values=spacingRead();if(values['spacing.schemaVersion']===4)return 0;
- const changes={'spacing.schemaVersion':4};
- if(![2,3].includes(values['spacing.schemaVersion'])){
+ const values=spacingRead(),version=values['spacing.schemaVersion'];if(version===5)return 0;
+ const changes={'spacing.schemaVersion':5};
+ // V1.14.56: a saved built-in layout used to explicitly store two mobile
+ // quality columns. Recognize the historical snapshot, not a standalone
+ // user-selected two-column override or a customized quality metrics page.
+ const prefix='spacing.mobile.qualityMetrics.',column=prefix+'cardColumns';
+ if(values[column]===2){
+  for(const mode of ['compact','standard','relaxed']){
+   const old=spacingBuiltinSnapshot(mode);old[column]=2;delete old[prefix+'cardPaddingX'];delete old[prefix+'cardPaddingY'];
+   const untouched=Object.keys(values).filter(k=>k.startsWith(prefix)).every(k=>values[k]===old[k]);
+   const matching=Object.keys(old).filter(k=>Object.hasOwn(values,k)&&values[k]===old[k]);
+   if(untouched&&matching.length>=70){
+    changes[column]=3;
+    for(const field of ['cardPaddingX','cardPaddingY'])if(values['spacing.mobile.global.'+field]===old['spacing.mobile.global.'+field])changes[prefix+field]=6;
+    break;
+   }
+  }
+ }
+ if(version===4){spacingSave(changes);return Object.keys(changes).length;}
+ if(![2,3].includes(version)){
   const snapshot=spacingBuiltinSnapshot('compact');
   const matching=Object.keys(snapshot).filter(k=>Object.hasOwn(values,k)&&values[k]===snapshot[k]);
   if(matching.length>=70)for(const k of matching)changes[k]=null;

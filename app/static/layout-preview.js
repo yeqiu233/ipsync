@@ -239,7 +239,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  const root=spacingPages[target]?.root;if(!root||!doc.querySelector(root))throw Error('预览页面不存在');
  // Only the static stylesheet links are allowed. Scripts and executable/embed elements are removed.
  doc.querySelectorAll('script,iframe,object,embed,dialog,base,meta[http-equiv],link:not([rel="stylesheet"])').forEach(n=>n.remove());
- doc.querySelectorAll('link[rel="stylesheet"]').forEach(n=>{if(!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files|mobile-management)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
+ doc.querySelectorAll('link[rel="stylesheet"]').forEach(n=>{if(!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files|mobile-management|mobile-pagination)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
  const policy=doc.createElement('meta');policy.httpEquiv='Content-Security-Policy';policy.content="default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'";doc.head.prepend(policy);
  for(const n of doc.querySelectorAll('*'))for(const a of [...n.attributes])if(/^on/i.test(a.name)||['srcdoc','formaction','action','ping'].includes(a.name))n.removeAttribute(a.name);
  doc.documentElement.dataset.layoutPreview=target;
@@ -291,7 +291,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
    if(!snap)set('qualityResults',lpEmpty(live.error||'暂无已读取的统计数据'));
    else{
     const lead=live.countries.find(c=>!c.unknown);
-    set('qualityResults','<div class="qualityMetrics">'+[['优选 IP 总数',snap.total],['国家 / 地区',snap.country_count],['IP 数最多的地区',lead?.name||'—']].map(([n,v])=>'<article class="qualityMetric qualityMetricModern"><div class="qualityMetricInfo"><span class="qualityMetricLabel">'+lpEscape(n)+'</span><div class="qualityMetricValue"><strong>'+lpEscape(v)+'</strong></div></div></article>').join('')+'</div><div class="qualityListing"><div class="qualityListHead"><h3>国家 / 地区分布</h3><span class="muted">'+lpEscape(snap.days)+' 天 · '+lpEscape(snap.total)+' 个 IP</span></div><div class="qualityRankGrid"></div><div class="listPager qualityAutoPager"><span class="muted">'+live.countries.length+' 个地区</span><span class="qualityPagerControls">'+lpButtons('‹','›')+'</span></div></div>');
+    set('qualityResults','<div class="qualityMetrics">'+[['优选 IP 总数',snap.total],['国家 / 地区',snap.country_count],['IP 数最多的地区',lead?.name||'—']].map(([n,v])=>'<article class="qualityMetric qualityMetricModern"><div class="qualityMetricInfo"><span class="qualityMetricLabel">'+lpEscape(n)+'</span><div class="qualityMetricValue"><strong>'+lpEscape(v)+'</strong></div></div></article>').join('')+'</div><div class="qualityListing"><div class="qualityListHead"><h3>国家 / 地区分布</h3><span class="muted">'+lpEscape(snap.days)+' 天 · '+lpEscape(snap.total)+' 个 IP</span></div><div class="qualityRankGrid"></div><div class="listPager qualityAutoPager"><div class="statusPagerNote qualityPagerNote"><i class="dot"></i><span>表格可按周期或全部数据统计，TXT 按全量统计。结果仅在手动读取或删除成功后更新。</span></div><div class="qualityPagerControls"><div class="pagerMeta"><span class="muted qualityPagerCount pagerCount">共 '+live.countries.length+' 项</span><select aria-label="每页数量"><option value="auto">自动</option><option value="5">5项/页</option><option value="10">10项/页</option><option value="20">20项/页</option><option value="50">50项/页</option><option value="100">100项/页</option></select></div><div class="pagerNavigation"><button class="secondary pagerPrev" aria-label="上一页">‹</button><strong class="qualityPagerDesktopPage pagerDesktopPage">1 / 1</strong><button class="secondary pagerNext" aria-label="下一页">›</button><span class="muted qualityPagerJumpLabel pagerJumpLabel">前往</span><input type="number" class="pagerPageInput" aria-label="跳转页码" min="1" value="1"><span class="muted qualityPagerJumpLabel pagerJumpLabel">页</span><span class="qualityPagerMobileTotal pagerMobileTotal">/ 1</span></div></div></div></div>');
    }
   }
  }else if(target==='tasksView'||target==='dnsView')copy(target==='tasksView'?'tasks':'dnsTasks',lpEmpty('暂无任务'));
@@ -327,7 +327,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  else if(target==='logsView'){copy('logs','<tr><td colspan="5">暂无日志</td></tr>');copy('logCount');copy('logPager');}
  // Scrub copied live markup as well as the original static template.
  doc.querySelectorAll('script,iframe,object,embed,dialog,canvas,video,audio,base,meta[http-equiv]:not([http-equiv="Content-Security-Policy"])').forEach(n=>n.remove());
- doc.querySelectorAll('link').forEach(n=>{if(n.rel!=='stylesheet'||!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files|mobile-management)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
+ doc.querySelectorAll('link').forEach(n=>{if(n.rel!=='stylesheet'||!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files|mobile-management|mobile-pagination)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
  for(const n of doc.querySelectorAll('*'))for(const a of [...n.attributes])if(/^on/i.test(a.name)||['srcdoc','formaction','action','ping','href','src','srcset'].includes(a.name)&&!n.matches('link[rel=stylesheet]'))n.removeAttribute(a.name);
  // Make the preview inert without changing the visual disabled states of actual controls.
  doc.body.setAttribute('inert','');
@@ -366,8 +366,11 @@ function layoutPreviewRank(doc,win,values,device,height,live){
  const visible=live.countries.slice(start,start+size),used=Math.max(1,Math.ceil(visible.length/g.capacity.columns)),cap={...g.capacity,size};
  grid.style.setProperty('--rank-cols',String(cap.columns));grid.style.setProperty('--rank-rows',String(Math.max(cap.rows,used)));grid.style.setProperty('--rank-row-height',g.rowHeight+'px');grid.style.height=device==='mobile'?'auto':g.gridHeight+'px';grid.style.minHeight='0';grid.innerHTML=lpRealRankRows(cap,visible,live.total,start);
  const count=pager.querySelector('.qualityPagerDesktopPage');if(count)count.textContent=page+' / '+pages;
+ const totalLabel=pager.querySelector('.pagerMobileTotal');if(totalLabel)totalLabel.textContent='/ '+pages;
+ pager.querySelector('.pagerNavigation')?.style.setProperty('--pager-page-digits',String(String(pages).length));
+ const prev=pager.querySelector('.pagerPrev'),next=pager.querySelector('.pagerNext');if(prev)prev.disabled=page<=1;if(next)next.disabled=page>=pages;
  const jump=pager.querySelector('input[type=number]');if(jump){jump.value=page;jump.max=pages;}
- const select=pager.querySelector('select');if(select&&device!=='mobile'){const option=doc.createElement('option');option.value='auto';option.textContent=cap.columns*cap.rows+' 项/页';select.replaceChildren(option);select.value='auto';select.disabled=true;}else{const auto=pager.querySelector('option[value=auto]');if(auto)auto.textContent='自动 · '+cap.columns*cap.rows+' 项/页';}
+ const select=pager.querySelector('select');if(select&&device!=='mobile'){const option=doc.createElement('option');option.value='auto';option.textContent=cap.columns*cap.rows+' 项/页';select.replaceChildren(option);select.value='auto';select.disabled=true;}else{const auto=pager.querySelector('option[value=auto]');if(auto){auto.textContent='自动·'+cap.columns*cap.rows+'项';auto.title='自动 · '+cap.columns*cap.rows+' 项/页';}if(select){if(![...select.options].some(o=>o.value===String(mode))){const option=doc.createElement('option');option.value=String(mode);option.textContent=mode+'项/页';select.append(option);}select.value=String(mode);}}
 }
 function layoutPreviewOverviewPagination(doc,win){
  if(win.innerWidth>900)for(const id of ['statusList','dnsStatusList']){
@@ -377,7 +380,7 @@ function layoutPreviewOverviewPagination(doc,win){
   rows.forEach((n,i)=>n.hidden=i<(page-1)*size||i>=page*size);
   if(!pager?.classList.contains('listPager'))continue;
   const select=pager.querySelector('select');if(select){const options=mobile?[...new Set([5,10,15,20,50,100,size])].sort((a,b)=>a-b):[size];select.replaceChildren();for(const value of options){const option=doc.createElement('option');option.value=String(value);option.textContent=value+'条/页';select.append(option);}if(mobile){const option=doc.createElement('option');option.value='custom';option.textContent='自定义…';select.append(option);}select.value=String(size);select.disabled=!mobile;}
-  const count=pager.querySelector('strong');if(count)count.textContent=page+' / '+pages;
+  const count=pager.querySelector('strong');if(count)count.textContent=page+' / '+pages;const total=pager.querySelector('.pagerMobileTotal');if(total)total.textContent='/ '+pages;pager.querySelector('.pagerNavigation')?.style.setProperty('--pager-page-digits',String(String(pages).length));
   const input=pager.querySelector('input[type=number]');if(input){input.value=String(page);input.max=String(pages);}
   const buttons=pager.querySelectorAll('button');if(buttons[0])buttons[0].disabled=page<=1;if(buttons[1])buttons[1].disabled=page>=pages;
  }
@@ -390,7 +393,7 @@ function layoutPreviewTaskPagination(doc,win,target){
  if(!rows.length)return;
  let pager=root.nextElementSibling;
  if(!pager?.classList.contains('listPager')){
-  pager=doc.createElement('div');pager.className='listPager';pager.innerHTML='<span class="muted">共 '+rows.length+' 条</span><select aria-label="每页数量"></select><button>‹</button><strong>1 / 1</strong><button>›</button><span class="muted">前往</span><input type="number" aria-label="跳转页码" min="1" value="1"><span class="muted">页</span>';root.after(pager);
+  pager=doc.createElement('div');pager.className='listPager listPagerWithTotal';pager.innerHTML='<div class="pagerMeta"><span class="muted pagerCount">共 '+rows.length+' 条</span><select aria-label="每页数量"></select></div><div class="pagerNavigation"><button class="secondary pagerPrev" aria-label="上一页">‹</button><strong class="pagerDesktopPage">1 / 1</strong><button class="secondary pagerNext" aria-label="下一页">›</button><span class="muted pagerJumpLabel">前往</span><input class="pagerPageInput" type="number" aria-label="跳转页码" min="1" value="1"><span class="muted pagerJumpLabel">页</span><span class="pagerMobileTotal">/ 1</span></div>';root.after(pager);
  }
  const first=Math.max(0,rows.findIndex(n=>!n.hidden)),mobile=win.innerWidth<=900,defaultSize=taskPageFit(root,pager,win);
  const key=target.startsWith('unified')?'unifiedContent.'+({unifiedArchiveView:'archive',unifiedOnewayView:'oneway',unifiedTwowayView:'twoway'}[target]):root.id;
@@ -399,7 +402,7 @@ function layoutPreviewTaskPagination(doc,win,target){
  const page=Math.floor(first/size)+1,pages=Math.max(1,Math.ceil(rows.length/size));
  rows.forEach((n,i)=>n.hidden=i<(page-1)*size||i>=page*size);
  const select=pager.querySelector('select');if(select){const options=mobile?[...new Set([5,10,15,20,50,100,size])].sort((a,b)=>a-b):[size];select.replaceChildren();for(const value of options){const option=doc.createElement('option');option.value=String(value);option.textContent=value+'条/页';select.append(option);}if(mobile){const option=doc.createElement('option');option.value='custom';option.textContent='自定义…';select.append(option);}select.value=String(size);select.disabled=!mobile;}
- const count=pager.querySelector('strong');if(count)count.textContent=page+' / '+pages;
+ const count=pager.querySelector('strong');if(count)count.textContent=page+' / '+pages;const total=pager.querySelector('.pagerMobileTotal');if(total)total.textContent='/ '+pages;pager.querySelector('.pagerNavigation')?.style.setProperty('--pager-page-digits',String(String(pages).length));
  const input=pager.querySelector('input[type=number]');if(input){input.value=String(page);input.max=String(pages);}
  const buttons=pager.querySelectorAll('button');if(buttons[0])buttons[0].disabled=page<=1;if(buttons[1])buttons[1].disabled=page>=pages;
  taskPageFooter(root,pager,win);

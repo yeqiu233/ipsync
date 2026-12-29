@@ -15,11 +15,11 @@ import yaml
 ROOT=Path(__file__).resolve().parents[1]
 FILES=[f'目录 {i:02d}' for i in range(30)]
 LONG='一个很长的无空格文件名称用于检验移动端完整换行及后续文件不重叠' * 2+'.txt'
-SIZES={'容量样例-3.5GB.bin':int(3.5*1024**3),'容量样例-12TB.bin':12*1024**4,LONG:9_000_000_000_000_000}
+SIZES={'容量样例-3.5GB.bin':int(3.5*1024**3),'容量样例-12TB.bin':12*1024**4,LONG:9_000_000_000_000_000,'大小未知.bin':None}
 SHOTS=Path(os.environ.get('MOBILE_FILE_DENSITY_SHOTS',str(Path(tempfile.gettempdir())/'ipsync-mobile-file-density')))
 
 def screenshot(page,name,width):
-    if width in (379,390):
+    if width in (370,390):
         SHOTS.mkdir(parents=True,exist_ok=True)
         page.screenshot(path=str(SHOTS/(name+'-'+str(width)+'.png')),animations='disabled')
 
@@ -34,6 +34,8 @@ def column_geometry(win,width,label):
           date=cells[2],dateStyle=getComputedStyle(date),dateX=c[2].left+parseFloat(dateStyle.paddingLeft);
         if(!near(label.left,dateX)||Math.abs(c[2].top-c[1].bottom)>2||icon.right>label.left+1)
           errors.push(['name/date alignment',i,label.left,dateX,c[2].top,c[1].bottom,icon.right]);
+        if(!near(mid(icon),mid(r(row))))errors.push(['icon vertically centered',i,mid(icon),mid(r(row))]);
+
         if(!near(h[1].left+parseFloat(getComputedStyle(header[1]).paddingLeft),label.left)||!near(h[2].left+parseFloat(getComputedStyle(header[2]).paddingLeft),dateX))
           errors.push(['identity header alignment',i]);
         for(const index of [3,4,5]){
@@ -42,8 +44,13 @@ def column_geometry(win,width,label):
           if(cells[index].scrollWidth>cells[index].clientWidth+2)errors.push(['attribute overflow',i,index,cells[index].textContent]);
         }
         if(!near(center(favorite),center(h[5])))errors.push(['favorite centering',i,center(favorite),center(h[5])]);
-        if(!near(center(h[3]),center(r(header[3].querySelector('button'))))||getComputedStyle(header[4]).textAlign!=='right'||getComputedStyle(cells[4]).textAlign!=='right')
-          errors.push(['type/size alignment',i]);
+        const missing=cells[4].textContent==='—',sizeAlign=getComputedStyle(cells[4]).textAlign;
+        if(!near(center(h[3]),center(r(header[3].querySelector('button'))))||getComputedStyle(header[4]).textAlign!=='right'||sizeAlign!==(missing?'center':'right'))
+          errors.push(['type/size alignment',i,missing,sizeAlign]);
+        if(missing){
+          const range=document.createRange();range.selectNodeContents(cells[4]);
+          if(!near(center(range.getBoundingClientRect()),center(c[4])))errors.push(['dash alignment',i,center(range.getBoundingClientRect()),center(c[4])]);
+        }
         if(date.scrollWidth>date.clientWidth+2)errors.push(['date overflows',i,date.textContent]);
       }
       return {count:table.tBodies[0].rows.length,errors};
@@ -78,6 +85,8 @@ def check_panel(page,win,width,terminal=False):
     more.click();assert win.locator('[data-fm-id="fmDelete"]').is_visible()
     more.click();assert not win.locator('[data-fm-id="fmDelete"]').is_visible()
     first=win.locator('.fmTable tbody tr').first
+    first.locator('.fmDocIcon').scroll_into_view_if_needed()
+    assert first.locator('.fmDocIcon').evaluate('e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!hit&&hit.closest(".fmFileName")===e.closest(".fmFileName")}'),(width,label)
     first.locator('input').check()
     assert first.locator('input').is_checked()
     first.locator('input').uncheck()
@@ -90,7 +99,7 @@ def check_panel(page,win,width,terminal=False):
     assert pager.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),(width,label)
     pager.locator('select').select_option('20')
     pager.get_by_role('button',name='›').click()
-    assert win.locator('.fmTable tbody tr').count()==13
+    assert win.locator('.fmTable tbody tr').count()==14
     long=win.get_by_text(LONG,exact=True)
     long.scroll_into_view_if_needed()
     assert long.evaluate('e=>e.scrollHeight<=e.clientHeight+2'),width
@@ -107,6 +116,8 @@ def check_panel(page,win,width,terminal=False):
       const main=e.closest('.fmMain'),footer=main.querySelector('.fmFooter').getBoundingClientRect();
       return {date:date.bottom,favorite:fav.bottom,bottom:Math.min(box.bottom,footer.top,main.getBoundingClientRect().bottom,innerHeight),remaining:e.scrollHeight-e.scrollTop-e.clientHeight};
     }""")
+    unknown=win.locator('.fmTable tbody tr').filter(has=page.get_by_text('大小未知.bin',exact=True)).locator('.fmSize')
+    assert unknown.inner_text()=='—' and unknown.evaluate('e=>getComputedStyle(e).textAlign')=='center'
     assert reach['remaining']<=2 and reach['date']<=reach['bottom']+2 and reach['favorite']<=reach['bottom']+2,(width,label,reach)
     screenshot(page,label+'-long-name',width)
     for sort in ('size','type','modified','name'):
@@ -115,8 +126,8 @@ def check_panel(page,win,width,terminal=False):
         assert order in ('ascending','descending')
         if sort=='size':
             paths=win.locator('.fmTable tbody tr').evaluate_all('rows=>rows.map(r=>r.dataset.sshPath)')
-            values=[SIZES[path] for path in paths if path in SIZES]
-            assert len(values)==3 and values==sorted(values,reverse=order=='descending'),(width,label,values,order)
+            values=[SIZES[path] if SIZES[path] is not None else -1 for path in paths if path in SIZES]
+            assert len(values)==4 and values==sorted(values,reverse=order=='descending'),(width,label,values,order)
 
 def main():
     with tempfile.TemporaryDirectory() as temp:
@@ -131,7 +142,7 @@ def main():
         try:
             with sync_playwright() as p:
                 browser=p.chromium.launch(args=['--no-sandbox','--disable-dev-shm-usage'])
-                for width,height in ((320,740),(360,780),(379,780),(390,844),(430,932),(844,390)):
+                for width,height in ((320,740),(360,780),(370,780),(379,780),(390,844),(430,932),(844,390)):
                     ctx=browser.new_context(viewport={'width':width,'height':height},is_mobile=True,has_touch=True,device_scale_factor=1)
                     assert ctx.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
                     page=ctx.new_page();page.goto(url+'/',wait_until='domcontentloaded')
@@ -169,6 +180,19 @@ def main():
                         return min(a['x']+a['width'],b['x']+b['width'])-x>1 and min(a['y']+a['height'],b['y']+b['height'])-y>1
                     assert not intersects(menu.bounding_box(),count.bounding_box()),(width,menu.bounding_box(),count.bounding_box())
                     assert not intersects(menu.bounding_box(),jump.bounding_box()),(width,menu.bounding_box(),jump.bounding_box())
+                    dock=page.locator('#fmDock');tab=dock.locator('.fmWindowTab').first
+                    d,t,c,m=dock.bounding_box(),tab.bounding_box(),count.bounding_box(),menu.bounding_box()
+                    left=t['x']-d['x'];right=d['x']+d['width']-c['x']-c['width']
+                    assert 6<=left<=18 and 4<=right<=18,(width,left,right)
+                    assert m['x']+m['width']<=c['x']+1 and t['x']+t['width']<=m['x']+1,(width,t,c,m)
+                    screenshot(page,'dock-default',width)
+                    # A saved/user-positioned button isn't relocated by the
+                    # dock rule, and releases its tab-width reservation.
+                    page.evaluate("()=>{localStorage.setItem('ipsync.navFloatPosition',JSON.stringify({x:20,y:150}));window.dispatchEvent(new Event('ipSharedDisplayLoaded'))}")
+                    assert menu.bounding_box()['x']==20
+                    assert count.evaluate("e=>parseFloat(getComputedStyle(e).marginInlineStart)<8"),count.evaluate("e=>getComputedStyle(e).marginInlineStart")
+                    screenshot(page,'dock-custom-nav',width)
+                    page.evaluate("()=>{localStorage.removeItem('ipsync.navFloatPosition');window.dispatchEvent(new Event('ipSharedDisplayLoaded'))}")
 
                     # Use the actual terminal-file template and controller, with
                     # fake list responses rather than creating a real SSH session.
@@ -202,6 +226,6 @@ def main():
                 browser.close()
         finally:
             console.stop.set();server.shutdown();server.server_close();thread.join(timeout=3)
-    print('Mobile file manager and terminal 320/360/379/390/430/844 compact content and controls passed')
+    print('Mobile file manager and terminal 320/360/370/379/390/430/844 compact content and controls passed')
 
 if __name__=='__main__':main()
