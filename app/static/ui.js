@@ -189,11 +189,16 @@ function button(text,fn,cls='secondary'){const b=el('button',text,cls);b.type='b
 const settingTitles={webdav:'WebDAV 配置',netdisk:'网盘配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置',monitor:'定时监控配置',editor:'编辑器配置',layout:'界面布局',help:'帮助设置',advanced:'系统设置'};
 let activeSetting='webdav';
 const navMedia=matchMedia('(min-width:901px)');
-let navPinned=true,navDrawerOpen=false;
+let navPinned=true,navDrawerOpen=false,overviewDrawerScroll=null;
 try{navPinned=localStorage.getItem('ipsync.navPinned')!=='false';}catch(_){}
 function drawerIconPath(id,path){$(id).querySelector('path').setAttribute('d',path);}
 function drawNavigation(){
   const pinned=navMedia.matches&&navPinned,open=pinned||navDrawerOpen;
+  const overlay=open&&!pinned,mobileOverview=!navMedia.matches&&activeView==='overview';
+  if(mobileOverview&&overlay&&!document.body.classList.contains('navOverlayOpen')){overviewDrawerScroll=window.scrollY;document.documentElement.dataset.overviewDrawerScroll='1';}
+  const restoreOverview=mobileOverview&&!overlay?overviewDrawerScroll:null;
+  if(!overlay||!mobileOverview)overviewDrawerScroll=null;
+  if(!mobileOverview)delete document.documentElement.dataset.overviewDrawerScroll;
   document.body.classList.toggle('navPinned',pinned);document.body.classList.toggle('navOverlayOpen',open&&!pinned);
   $('appSidebar').inert=!open;$('appSidebar').setAttribute('aria-hidden',String(!open));
   $('navOpen').hidden=open;$('navOpen').setAttribute('aria-expanded',String(open));$('navBackdrop').hidden=!open||pinned;
@@ -201,6 +206,11 @@ function drawNavigation(){
   $('navPin').setAttribute('aria-pressed',String(pinned));$('navPin').title=pinned?'取消固定':'固定功能栏';$('navPin').setAttribute('aria-label',$('navPin').title);
   $('settingsNav').classList.toggle('active',activeView==='settings');
   $('unifiedSidebarNav').classList.toggle('active',Object.hasOwn(unifiedViewRoutes,activeView));
+  if(restoreOverview!==null){
+   const request=viewRequest;
+   window.scrollTo(0,restoreOverview);
+   requestAnimationFrame(()=>requestAnimationFrame(()=>{if(request===viewRequest&&activeView==='overview'&&!navDrawerOpen){window.scrollTo(0,restoreOverview);delete document.documentElement.dataset.overviewDrawerScroll;}}));
+  }
 }
 function setNavPinned(value){navPinned=value;try{localStorage.setItem('ipsync.navPinned',String(value));}catch(_){}queueDisplayPreferences({navPinned:value});}
 function closeNavigation(){if(navMedia.matches)setNavPinned(false);navDrawerOpen=false;drawNavigation();$('navOpen').focus({preventScroll:true});}
@@ -241,7 +251,7 @@ async function view(name,setting){
   const request=++viewRequest;
   if((name!==activeView||nextSetting!==activeSetting)&&cfg&&(dirty||saving)){try{await ensureSaved();}catch(e){fail(e);return;}if(request!==viewRequest)return;}
   if(activeView==='settings'&&activeSetting==='layout'&&(name!=='settings'||nextSetting!=='layout'))spacingDiscardDrafts();
-  layoutPreviewCaptureCurrent();activeView=name;sessionWrite('activeView',name);
+  layoutPreviewCaptureCurrent();overviewDrawerScroll=null;delete document.documentElement.dataset.overviewDrawerScroll;activeView=name;sessionWrite('activeView',name);
   const unifiedMode=unifiedViewRoutes[name];
   for(const key of Object.keys(titles)){if(!Object.hasOwn(unifiedViewRoutes,key))$(key).hidden=key!==name;}
   $('unifiedView').hidden=!unifiedMode;
@@ -642,10 +652,7 @@ function taskRunProtectionCard(settings,{checks=null,actions=null}={}){
 const mobileDialogs=matchMedia('(max-width:900px)');
 function updateMobileDialogViewport(){
  const v=window.visualViewport,root=document.documentElement,mobile=mobileDialogs.matches;
- root.style.setProperty('--dialog-vh',(mobile&&v?v.height:innerHeight)+'px');
- root.style.setProperty('--dialog-vtop',(mobile&&v?v.offsetTop:0)+'px');
- root.style.setProperty('--dialog-vw',(mobile&&v?v.width:innerWidth)+'px');
- root.style.setProperty('--dialog-vleft',(mobile&&v?v.offsetLeft:0)+'px');
+ for(const [name,value] of [['--dialog-vh',mobile&&v?v.height:innerHeight],['--dialog-vtop',mobile&&v?v.offsetTop:0],['--dialog-vw',mobile&&v?v.width:innerWidth],['--dialog-vleft',mobile&&v?v.offsetLeft:0]]){const pixels=value+'px';if(root.style.getPropertyValue(name)!==pixels)root.style.setProperty(name,pixels);}
  const keyboard=mobile&&v&&Math.abs(v.scale-1)<.01&&innerHeight-v.height-v.offsetTop>100;
  root.toggleAttribute('data-mobile-keyboard',!!keyboard);
 }
@@ -1506,7 +1513,7 @@ function drawQualityRank(){
   const mobile=qualityMobile.matches,layout=spacingRead(),g=layoutQualityGeometry(document,window,x.listing,x.rows,x.pager,layout,mobile,x.countries.length),{capacity,rowGap,rowHeight,gridHeight}=g,{columns,rows}=capacity,size=rankPageSize(qualityRankSize,capacity,!mobile);
   const pages=Math.max(1,Math.ceil(x.countries.length/size));qualityRankPage=Math.min(pages,Math.max(1,qualityRankPage));
   const start=(qualityRankPage-1)*size,visible=x.countries.slice(start,start+size),usedRows=Math.max(1,Math.ceil(visible.length/columns));
-  const signature=[columns,rows,usedRows,rowHeight,gridHeight,rowGap,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
+  const signature=[columns,rows,usedRows,mobile?'natural':rowHeight,mobile?'natural':gridHeight,rowGap,size,qualityRankSize,qualityRankPage].join('/');if(x.signature===signature)return;x.signature=signature;
   const preservedScrollTop=x.lastRenderedPage===qualityRankPage?x.rows.scrollTop:0;
   x.rows.style.setProperty('--rank-cols',String(columns));
   x.rows.style.setProperty('--rank-rows',String(Math.max(rows,usedRows)));x.rows.style.setProperty('--rank-row-height',rowHeight+'px');x.rows.style.height=mobile?'auto':gridHeight+'px';x.rows.style.minHeight='0';x.rows.replaceChildren();
@@ -1780,17 +1787,46 @@ async function previewDnsOverview(name){
   try{const r=await api('/api/dns/preview',{name});if(request!==dnsOverviewPreviewRequest)return;$('dnsStatusPreviewText').textContent=`日期 ${r.from.replaceAll('-','/')} ~ ${r.to.replaceAll('-','/')}\n筛选 IP ${r.ips.length} · 原有记录 ${r.old_count} · 预计新增 ${r.added} · 删除 ${r.removed} · 修改 ${r.patched}\n\n${r.detail?r.detail+'\n最终记录 '+r.total+' 条':dnsSelectionText(r)}`;}catch(e){if(request===dnsOverviewPreviewRequest)$('dnsStatusPreviewText').textContent=e.message;}
 }
 function renderDnsOverview(status){
-  const entries=Object.entries(status||{});$('dnsTaskBadge').textContent=entries.length+' 个';const signature=JSON.stringify(entries);if(signature===lastDnsOverview)return;lastDnsOverview=signature;
-  const root=$('dnsStatusList');root.replaceChildren();if(!entries.length){root.append(el('p','当前没有启用的 DNS 任务','empty'));return;}
+  const entries=Object.entries(status||{});setOverviewText('dnsTaskBadge',entries.length+' 个');const signature=JSON.stringify(entries);if(signature===lastDnsOverview)return;lastDnsOverview=signature;
+  const root=$('dnsStatusList'),rows=[];if(!entries.length){reconcileOverviewRows(root,[el('p','当前没有启用的 DNS 任务','empty')]);return;}
   for(const [name,t] of entries){const row=el('div',undefined,'stateRow'),desc=el('div',undefined,'stateName'),txt=el('div');row.dataset.historyName=name;txt.append(el('strong',name),el('p','Cloudflare DNS','muted'));const timing=t.poll_interval!=null?'轮询 '+minuteValue(t.poll_interval)+' 分钟':t.schedule_kind==='unavailable'?'等待关联任务启用':'手动执行';const next=t.next_run?' · 下次 '+fmt(t.next_run,'time')+(t.schedule_kind==='estimated'?'（预计）':''):t.schedule_kind==='linked_running'?' · 等待关联任务完成':t.schedule_kind==='running'?' · 正在执行':'';txt.append(el('p',timing+next,'muted'));desc.append(el('span','◎','taskIcon'),txt);const cls=t.state==='error'?'bad':['running','retrying'].includes(t.state)?'busy':['synced','unchanged','baseline'].includes(t.state)?'good':['empty','no_records'].includes(t.state)?'warn':'';
     const acts=el('div',undefined,'actions');acts.append(button('执行',async()=>{await ensureSaved();if(!(await uiConfirm('立即执行 DNS 任务「'+name+'」？新 IP 优先，不足时保留可用旧记录补足；数量充足时会替换不需要的旧记录。',{"title":"执行 DNS 任务","confirmText":"立即执行","tone":"warning"})))return;await api('/api/dns/run',{name,confirm:true});notice('DNS 执行请求已加入队列。');await refresh();}),button('预览',()=>previewDnsOverview(name)),button('历史记录',()=>showHistory(name,1,true,'dns')));
-    row.append(desc,el('span',taskStatusText(t,'等待'),'tag taskStatusBadge '+cls),el('span',t.finished?fmt(t.finished):'尚未完成','muted stateFinished'),ipMetric('筛选 IP 数',t.selected_count??t.total),ipMetric('原有记录',t.old_count),ipMetric('删除记录',t.removed),ipMetric('新增记录',t.added),ipMetric('最终记录',t.total),acts);root.append(row);
+    row.append(desc,el('span',taskStatusText(t,'等待'),'tag taskStatusBadge '+cls),el('span',t.finished?fmt(t.finished):'尚未完成','muted stateFinished'),ipMetric('筛选 IP 数',t.selected_count??t.total),ipMetric('原有记录',t.old_count),ipMetric('删除记录',t.removed),ipMetric('新增记录',t.added),ipMetric('最终记录',t.total),acts);rows.push(row);
   }
-  
+  reconcileOverviewRows(root,rows);
 }
-async function refresh(){if(refreshBusy)return;refreshBusy=true;try{const s=await api('/api/status');syncStatuses=s.tasks||{};updateDnsStatus(s.dns_tasks||{});refreshTaskCards();renderDnsOverview(s.dns_tasks||{});const tasks=Object.entries(s.tasks||{});$('running').textContent=s.error?'异常':s.running?'运行中':'等待轮询';$('runningHint').textContent=s.error?'请查看运行日志':s.running?'正在处理到期任务':'后台监控服务已响应';$('sideStatus').textContent=s.error?'监控异常':'服务已连接';$('sideDot').className='dot '+(s.error?'offline':'online');$('count').textContent=tasks.length;$('errorCount').textContent=tasks.filter(([,t])=>t.state==='error').length;$('taskBadge').textContent=tasks.length+' 个';$('last').textContent=fmt(s.last_cycle,'time');$('lastDate').textContent=s.last_cycle?fmt(s.last_cycle,'date'):'尚未执行';
-  const signature=JSON.stringify([s.error,tasks]);if(signature===lastStatus)return;lastStatus=signature;const root=$('statusList');root.replaceChildren();if(!tasks.length)root.append(el('p','当前没有启用的任务','empty'));for(const [name,t] of tasks){const row=el('div',undefined,'stateRow'),desc=el('div',undefined,'stateName'),txt=el('div');row.dataset.historyName=name;txt.append(el('strong',name),el('p',t.sync_type==='local_table'?'本地表格汇总':t.sync_type==='webdav_table'?'WebDAV 表格汇总':'GitHub 文本同步','muted'));if(t.monitor)txt.append(el('p','轮询 '+minuteValue(t.monitor.interval)+' 分钟'+(t.next_run?' · 下次 '+fmt(t.next_run,'time'):''),'muted'));desc.append(el('span','▤','taskIcon'),txt);const cls=t.state==='error'?'bad':['running','retrying'].includes(t.state)?'busy':['synced','unchanged','baseline'].includes(t.state)?'good':t.state==='empty'?'warn':'';const acts=el('div',undefined,'actions');acts.append(button('同步',()=>run(name)),button('预览',()=>previewSync(name)),button('历史记录',()=>showHistory(name,1,true,'sync')));if(t.sync_type==='local_table')acts.append(button('下载表格',()=>downloadTable(name)));row.append(desc,el('span',taskStatusText(t,'等待'),'tag taskStatusBadge '+cls),el('span',t.finished?fmt(t.finished):'尚未完成','muted stateFinished'),ipMetric('本地提取',t.extracted),ipMetric('去重',t.deduplicated),ipMetric('新增 IP 数',t.new_ips),ipMetric('总 IP 数',t.total_ips),acts);root.append(row);}}
-  catch(e){$('sideStatus').textContent='连接异常';$('sideDot').className='dot offline';$('running').textContent='连接异常';$('runningHint').textContent='无法获取最新状态';throw e;}finally{refreshBusy=false;}}
+// Retain the browser's scroll anchor and action controls across mobile status polls.
+// Only structural task-list changes trigger the root MutationObserver/paginator.
+function setOverviewText(id,value){const node=$(id),next=String(value??'');if(node.textContent!==next)node.textContent=next;}
+function reconcileOverviewRows(root,rows){
+ if(typeof window==='undefined'||window.innerWidth>900||rows.some(n=>!n.dataset.historyName)){root.replaceChildren(...rows);return;}
+ const wanted=new Set(rows.map(n=>n.dataset.historyName));
+ for(const row of [...root.children])if(!wanted.has(row.dataset.historyName))row.remove();
+ const existing=new Map([...root.children].map(n=>[n.dataset.historyName,n]));
+ function actionsEqual(a,b){
+  const labels=n=>[...n.querySelectorAll(':scope > button:not(.ipHelpAfterAction)')].map(button=>button.textContent);
+  return JSON.stringify(labels(a))===JSON.stringify(labels(b));
+ }
+ for(const [index,fresh] of rows.entries()){
+  const current=existing.get(fresh.dataset.historyName);
+  const row=current||fresh;
+  if(current){
+   // Preserve each unchanged element (including the name used as the native
+   // scroll anchor); the help system may have appended inline action icons.
+   const children=[...fresh.children];
+   for(const [i,child] of children.entries()){
+    const old=current.children[i];
+    if(!old)current.append(child);
+    else if(!(old.matches('.actions')&&child.matches('.actions')&&actionsEqual(old,child))&&!old.isEqualNode(child))old.replaceWith(child);
+   }
+   while(current.children.length>children.length&&current.lastElementChild)current.lastElementChild.remove();
+  }
+  if(root.children[index]!==row)root.insertBefore(row,root.children[index]||null);
+ }
+}
+async function refresh(){if(refreshBusy)return;refreshBusy=true;try{const s=await api('/api/status');syncStatuses=s.tasks||{};updateDnsStatus(s.dns_tasks||{});refreshTaskCards();renderDnsOverview(s.dns_tasks||{});const tasks=Object.entries(s.tasks||{});setOverviewText('running',s.error?'异常':s.running?'运行中':'等待轮询');setOverviewText('runningHint',s.error?'请查看运行日志':s.running?'正在处理到期任务':'后台监控服务已响应');setOverviewText('sideStatus',s.error?'监控异常':'服务已连接');$('sideDot').className='dot '+(s.error?'offline':'online');setOverviewText('count',tasks.length);setOverviewText('errorCount',tasks.filter(([,t])=>t.state==='error').length);setOverviewText('taskBadge',tasks.length+' 个');setOverviewText('last',fmt(s.last_cycle,'time'));setOverviewText('lastDate',s.last_cycle?fmt(s.last_cycle,'date'):'尚未执行');
+  const signature=JSON.stringify([s.error,tasks]);if(signature===lastStatus)return;lastStatus=signature;const root=$('statusList'),rows=[];if(!tasks.length)rows.push(el('p','当前没有启用的任务','empty'));for(const [name,t] of tasks){const row=el('div',undefined,'stateRow'),desc=el('div',undefined,'stateName'),txt=el('div');row.dataset.historyName=name;txt.append(el('strong',name),el('p',t.sync_type==='local_table'?'本地表格汇总':t.sync_type==='webdav_table'?'WebDAV 表格汇总':'GitHub 文本同步','muted'));if(t.monitor)txt.append(el('p','轮询 '+minuteValue(t.monitor.interval)+' 分钟'+(t.next_run?' · 下次 '+fmt(t.next_run,'time'):''),'muted'));desc.append(el('span','▤','taskIcon'),txt);const cls=t.state==='error'?'bad':['running','retrying'].includes(t.state)?'busy':['synced','unchanged','baseline'].includes(t.state)?'good':t.state==='empty'?'warn':'';const acts=el('div',undefined,'actions');acts.append(button('同步',()=>run(name)),button('预览',()=>previewSync(name)),button('历史记录',()=>showHistory(name,1,true,'sync')));if(t.sync_type==='local_table')acts.append(button('下载表格',()=>downloadTable(name)));row.append(desc,el('span',taskStatusText(t,'等待'),'tag taskStatusBadge '+cls),el('span',t.finished?fmt(t.finished):'尚未完成','muted stateFinished'),ipMetric('本地提取',t.extracted),ipMetric('去重',t.deduplicated),ipMetric('新增 IP 数',t.new_ips),ipMetric('总 IP 数',t.total_ips),acts);rows.push(row);}reconcileOverviewRows(root,rows);}
+  catch(e){setOverviewText('sideStatus','连接异常');$('sideDot').className='dot offline';setOverviewText('running','连接异常');setOverviewText('runningHint','无法获取最新状态');throw e;}finally{refreshBusy=false;}}
 let historyName=null, historyPage=1, historyRequest=0, historyKind='sync';
 async function showHistory(name,page=1,scroll=false,kind=historyKind){
   if(!name)return;
@@ -3829,7 +3865,17 @@ function fmRenderRows(){const s=fmState,all=fmVisible(),visible=pageSlice(all,fm
  if(detail){const favorite=el('td',undefined,'fmFavoriteCell'),star=fmFavoriteStar(item,null,savedStars);favorite.append(star);
     td.addEventListener('click',e=>{if(matchMedia('(max-width:900px)').matches&&e.target===td&&!check.disabled){e.stopPropagation();check.click();}});
     favorite.addEventListener('click',e=>{if(matchMedia('(max-width:900px)').matches&&e.target===favorite&&!star.disabled){e.stopPropagation();star.click();}});
-    tr.append(td,nameTd,el('td',modified,'muted'),el('td',type,'muted'),el('td',size,'fmSize'),favorite);}
+    const dateCell=el('td',modified,'muted'),typeCell=el('td',type,'muted'),sizeCell=el('td',size,'fmSize');
+    dateCell.title=modified;typeCell.title=type;
+    if(!item.directory&&type.endsWith(' 文件')&&type!=='文件'){
+      typeCell.replaceChildren(el('span',type,'fmDesktopAttribute'),el('span',type.slice(0,-3),'fmMobileAttribute'));typeCell.setAttribute('aria-label',type);
+    }
+    if(!item.directory&&Number.isFinite(item.size)&&item.size>=1024**3){
+      const units=['B','KB','MB','GB','TB','PB','EB'];let unit=3;while(unit<units.length-1&&item.size>=1024**(unit+1))unit++;
+      sizeCell.replaceChildren(el('span',size,'fmDesktopAttribute'),el('span',(item.size/1024**unit).toFixed(1)+' '+units[unit],'fmMobileAttribute'));
+    }
+    if(!item.directory&&Number.isFinite(item.size)){sizeCell.title=item.size.toLocaleString('zh-CN')+' B';sizeCell.setAttribute('aria-label',sizeCell.title);}
+    tr.append(td,nameTd,dateCell,typeCell,sizeCell,favorite);}
  else{tr.append(td,nameTd,fmFavoriteStar(item,null,savedStars));if(viewMode==='tiles'||viewMode==='content'){const meta=el('small',undefined,'fmCardMeta');meta.append(el('span',type),el('span',item.directory?'':size));fileLabel.append(meta);if(viewMode==='content')tr.append(el('span',modified,'fmCardDate muted'));}}
     {tr.dataset.sshPath=item.path;tr.draggable=!s.busy&&matchMedia('(any-pointer: fine)').matches;tr.addEventListener('dragstart',e=>{if(s.busy||tr.dataset.fmDragPointer==='touch'||tr.dataset.fmDragPointer==='pen'||!tr.draggable){e.preventDefault();return;}localDrag={scope:{...s.scope},items:fmTopItems(s.selected.has(item.path)?fmChosen():[item])};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-ipsync-local-move','1');});tr.addEventListener('dragend',()=>{localDrag=null;for(const n of root.querySelectorAll('.fmDropActive'))n.classList.remove('fmDropActive');});if(item.directory)fmBindMoveTarget(tr,item.path);}check.addEventListener('change',()=>{if(check.checked)s.selected.add(item.path);else s.selected.delete(item.path);fmRenderRows();});tr.addEventListener('click',e=>{if(s.busy||e.target.closest('button,input,label'))return;if(e.ctrlKey||e.metaKey){if(s.selected.has(item.path))s.selected.delete(item.path);else s.selected.add(item.path);}else{s.selected=new Set([item.path]);}fmRenderRows();});(detail?body:cards).append(tr);if(['xl','large','medium','tiles','content'].includes(viewMode))requestThumb(icon,item);}
   drawViewPane();

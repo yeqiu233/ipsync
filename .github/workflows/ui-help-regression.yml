@@ -23,6 +23,7 @@ on:
       - 'tests/test_mobile_task_pagination.js'
       - 'tests/test_mobile_files_browser.py'
       - 'tests/test_mobile_file_density_browser.py'
+      - 'tests/test_mobile_terminal_bar_browser.py'
       - 'tests/test_mobile_management_browser.py'
       - 'tests/test_mobile_editor_browser.py'
       - 'app/static/external-editor.js'
@@ -95,6 +96,7 @@ on:
       - 'tests/test_mobile_task_pagination.js'
       - 'tests/test_mobile_files_browser.py'
       - 'tests/test_mobile_file_density_browser.py'
+      - 'tests/test_mobile_terminal_bar_browser.py'
       - 'tests/test_mobile_management_browser.py'
       - 'tests/test_mobile_editor_browser.py'
       - 'app/static/external-editor.js'
@@ -203,10 +205,11 @@ jobs:
           MOBILE_VISUAL_DIR: ${{ runner.temp }}/ipsync-mobile-visuals
           NETDISK_SCREENSHOT_DIR: ${{ runner.temp }}/ipsync-mobile-visuals/netdisk
           MOBILE_FILE_DENSITY_SHOTS: ${{ runner.temp }}/ipsync-mobile-visuals/files
+          MOBILE_TERMBAR_VISUAL_DIR: ${{ runner.temp }}/ipsync-mobile-visuals/terminal-bar
           MOBILE_MANAGEMENT_VISUAL_DIR: ${{ runner.temp }}/ipsync-mobile-visuals/management
         run: |
           result=0
-          for test in test_login_responsive_browser.py test_mobile_task_browser.py test_mobile_files_browser.py test_mobile_file_density_browser.py test_mobile_management_browser.py test_mobile_editor_browser.py test_mobile_console_browser.py test_mobile_overview_browser.py test_netdisk_mobile_pagination.py test_mobile_content_browser.py browser_v11017_storage_picker.py test_layout_browser_parity.py; do
+          for test in test_login_responsive_browser.py test_mobile_task_browser.py test_mobile_files_browser.py test_mobile_file_density_browser.py test_mobile_terminal_bar_browser.py test_mobile_management_browser.py test_mobile_editor_browser.py test_mobile_console_browser.py test_mobile_overview_browser.py test_netdisk_mobile_pagination.py test_mobile_content_browser.py browser_v11017_storage_picker.py test_layout_browser_parity.py; do
             echo "::group::$test"
             python "tests/$test" || result=1
             echo '::endgroup::'

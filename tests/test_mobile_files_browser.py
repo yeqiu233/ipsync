@@ -71,7 +71,13 @@ def main():
             page.locator('.fmWindow #fmRows tr').nth(1).locator('input').check()
             assert page.evaluate('fmState.selected.size')==2
             page.evaluate('fmState.selected.clear();fmRenderRows()')
+        page.evaluate("fmState.entries[0].size=12*1024**4;fmRenderRows()")
+        assert page.locator('.fmWindow .fmTable tbody tr').first.locator('.fmMobileAttribute').inner_text()=='12.0 TB'
         page.set_viewport_size({'width':1280,'height':900})
+        large=page.locator('.fmWindow .fmTable tbody tr').first.locator('.fmSize')
+        assert not large.locator('.fmMobileAttribute').is_visible()
+        assert large.locator('.fmDesktopAttribute').inner_text()==str(12*1024**4)+' B'
+
         assert page.locator('.fmWindow .fmTable').evaluate('e=>getComputedStyle(e).display')=='table'
         assert not page.locator('.fmWindow .fmMobileNavToggle').is_visible()
         assert page.locator('.fmWindow .fmPathBar').is_visible()

@@ -44,32 +44,37 @@ def check_shortcut_toolbar(browser, modules, src):
         }""")
         assert result['rows']>0 and result['cols']>0 and result['screenFits'] and result['toolbarFits'],result
         assert result['hostHeight']>result['toolbarHeight'],result
-    page.wait_for_function("document.getElementById('termMoreKeys').textContent==='隐藏 ▴'")
+    page.wait_for_function("document.getElementById('termMoreKeys').dataset.keyAction==='hide'")
     assert bar.evaluate("n=>n.scrollWidth<=n.clientWidth+1")
     assert toggle.evaluate("n=>n.getBoundingClientRect().left-n.previousElementSibling.getBoundingClientRect().right<=8")
     assert toggle.get_attribute('aria-expanded')=='true'
     verify_fit()
-    toggle.click();assert bar.is_hidden() and toggle.inner_text()=='显示按键'
-    toggle.click();assert bar.is_visible() and toggle.inner_text()=='隐藏 ▴'
-    for width,height in ((390,844),(640,420),(320,480)):
+    toggle.click();assert bar.is_hidden() and toggle.get_attribute('data-key-action')=='show'
+    toggle.click();assert bar.is_visible() and toggle.get_attribute('data-key-action')=='hide'
+    for width,height in ((320,568),(360,740),(379,729),(390,844),(430,932),(640,420),(320,480)):
         page.set_viewport_size({'width':width,'height':height})
-        page.wait_for_function("document.getElementById('termMoreKeys').textContent==='展开 ▾'")
+        page.wait_for_function("document.getElementById('termMoreKeys').dataset.keyAction==='expand'")
         assert toggle.get_attribute('aria-expanded')=='false'
         assert bar.evaluate("n=>n.scrollWidth>n.clientWidth")
         verify_fit()
         toggle.click()
-        page.wait_for_function("document.getElementById('termMoreKeys').textContent==='隐藏 ▴'")
+        page.wait_for_function("document.getElementById('termMoreKeys').dataset.keyAction==='hide'")
         assert toggle.get_attribute('aria-expanded')=='true'
         assert bar.evaluate("n=>getComputedStyle(n).flexWrap==='wrap'")
         assert bar.evaluate("n=>[...n.querySelectorAll('.termCustomKey')].every(b=>b.getBoundingClientRect().right<=n.getBoundingClientRect().right+1)")
         bar.get_by_role('button',name='~',exact=True).scroll_into_view_if_needed()
         bar.get_by_role('button',name='~',exact=True).click()
         assert page.evaluate('sent.at(-1)')=='~'
+        bar.get_by_role('button',name='Ctrl',exact=True).click();assert page.evaluate("keyButtons.get('Ctrl').getAttribute('aria-pressed')")=='true'
+        bar.get_by_role('button',name='Alt',exact=True).click();assert page.evaluate("keyButtons.get('Alt').getAttribute('aria-pressed')")=='true'
+        bar.get_by_role('button',name='↑',exact=True).click()
+        assert page.evaluate('sent.at(-1)')=='\x1b\x1b[A'
+        assert page.evaluate("['Ctrl','Alt'].every(k=>keyButtons.get(k).getAttribute('aria-pressed')==='false')")
         verify_fit()
         toggle.click();assert bar.is_hidden()
         toggle.click();assert bar.is_visible()
     page.set_viewport_size({'width':1920,'height':900})
-    page.wait_for_function("document.getElementById('termMoreKeys').textContent==='隐藏 ▴'")
+    page.wait_for_function("document.getElementById('termMoreKeys').dataset.keyAction==='hide'")
     verify_fit()
     page.close()
     print('Terminal keyboard shortcut toolbar: desktop adjacency, truthful expand/hide, mobile/short viewports, key dispatch and xterm fit passed')

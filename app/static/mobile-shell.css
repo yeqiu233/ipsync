@@ -205,15 +205,22 @@
 /* Mobile content must define its own height. Desktop equal-height overview
    panels and fixed table tracks cannot be carried onto two-line phone cards. */
 @media(max-width:900px){
- body:has(#overview:not([hidden])){overflow:hidden!important}
+ /* Let Chrome own the page scroll and address-bar gesture. Resizing an inner
+    100dvh/visualViewport scroller while the browser chrome collapses feeds
+    its changed height back into the same active scroll gesture. The home
+    surface has no viewport-derived height; dialogs still use --dialog-vh. */
+ html:has(#overview:not([hidden])){overflow-x:hidden;overflow-y:auto;scroll-padding-bottom:52px}
+ html[data-overview-drawer-scroll]{overflow-anchor:none}
+ body:has(#overview:not([hidden])){overflow:visible!important}
  body:has(#overview:not([hidden])) .workspace{
-  height:var(--dialog-vh,100dvh)!important;max-height:var(--dialog-vh,100dvh)!important;min-height:0!important;
-  display:block!important;overflow-x:hidden!important;overflow-y:auto!important;
-  scrollbar-gutter:auto;overscroll-behavior-y:contain;scroll-padding-bottom:52px;
+  height:auto!important;max-height:none!important;min-height:0!important;
+  display:block!important;overflow:visible!important;
+  scrollbar-gutter:auto;overscroll-behavior:auto;
  }
- /* The inert layout preview must measure its iframe, not a copied live visual viewport. */
- html[data-layout-preview] body:has(#overview:not([hidden])) .workspace{height:100dvh!important;max-height:100dvh!important}
- body.navOverlayOpen:has(#overview:not([hidden])) .workspace{overflow:hidden!important}
+ html:has(body.navOverlayOpen #overview:not([hidden])),
+ html:has(#overview:not([hidden])):has(dialog[open]){
+  overflow:hidden!important;overscroll-behavior:none;
+ }
  body:has(#overview:not([hidden])) main,
  body:has(#overview:not([hidden])) #overview{
   height:auto!important;min-height:0!important;max-height:none!important;flex:0 0 auto!important;
@@ -287,4 +294,65 @@
   background:var(--surface2)!important;border:1px solid var(--line)!important;
   border-radius:9px!important;min-height:0!important;flex-direction:row!important;align-items:center!important;
  }
+}
+
+
+/* A phone command field needs the available width, and the key toggle belongs
+   beside the send action, not beside (and squeezing) the entire keyboard.
+   Contents keeps the DOM and desktop shortcut grouping unchanged. */
+@media(max-width:900px){
+ #terminalView #termMain .termCommandBar{
+  display:grid;
+  grid-template-columns:clamp(calc(82px * var(--system-font-scale,1)),24%,112px) minmax(0,1fr) max-content max-content;
+  align-items:center;padding:4px;gap:4px;grid-auto-rows:auto;
+ }
+ #terminalView #termMain .termCommandBar>#termQuick{grid-column:1;grid-row:1}
+ #terminalView #termMain .termCommandBar>#termCommand{grid-column:2;grid-row:1}
+ #terminalView #termMain .termCommandBar>#termSend{grid-column:3;grid-row:1}
+ #terminalView #termMain .termKeyboard{display:contents}
+ #terminalView #termMain .termCommandBar :is(#termQuick,#termCommand,#termSend,#termMoreKeys){
+  width:100%;min-width:0;max-width:none;height:32px;min-height:32px;padding:4px 6px;
+  font-size:calc(13px * var(--system-font-scale,1));line-height:1.25;white-space:nowrap;
+ }
+ #terminalView #termMain .termCommandBar>#termCommand::placeholder{font-size:inherit;opacity:.85}
+ #terminalView #termMain .termCommandBar #termMoreKeys{grid-column:4;grid-row:1;margin:0;order:0;min-width:40px;padding-inline:4px;font-size:calc(12px * var(--system-font-scale,1))}
+ #terminalView #termMain #termKeyBar{
+  grid-column:1/-1;grid-row:2;min-width:0;width:100%;max-width:100%;align-items:center;
+ }
+ #terminalView #termMain #termKeyBar.keysCollapsed{
+  display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:none;
+  padding-bottom:1px;
+ }
+ #terminalView #termMain #termKeyBar:not(.keysCollapsed):not(.termKeysHidden){
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(max(42px,calc(40px * var(--system-font-scale,1)),calc((100% - 18px)/7 - .1px)),1fr));
+  gap:3px;align-content:start;max-height:min(32dvh,175px);overflow:auto;scrollbar-gutter:auto;
+ }
+ #terminalView #termMain #termKeyBar>.termBatchControl,
+ #terminalView #termMain #termKeyBar>.termCustomKey{
+  min-width:0;max-width:100%;height:30px;min-height:30px;padding:3px 4px;
+  font-size:calc(12px * var(--system-font-scale,1));line-height:1.2;white-space:nowrap;
+ }
+ #terminalView #termMain #termKeyBar.keysCollapsed>.termCustomKey{min-width:32px}
+ #terminalView #termMain #termKeyBar:not(.keysCollapsed)>.termBatchControl,
+ #terminalView #termMain #termKeyBar:not(.keysCollapsed)>.termWideKey{grid-column:span 2}
+ #terminalView #termMain #termKeyBar:not(.keysCollapsed)>.termCustomKey{width:100%;justify-self:stretch}
+ #terminalView #termMain #termKeyBar.termKeysHidden{display:none!important}
+}
+/* iOS WebKit zooms low-font-size focused text inputs. Keep the short hint,
+   but raise the focused input size there to avoid involuntary viewport zoom. */
+@supports (-webkit-touch-callout:none){
+ @media(max-width:900px){
+  #terminalView #termMain .termCommandBar>#termCommand:focus{font-size:max(16px,calc(13px * var(--system-font-scale,1)))}
+ }
+}
+@media(min-width:560px) and (max-width:900px){
+ #terminalView #termMain #termKeyBar:not(.keysCollapsed):not(.termKeysHidden){
+  grid-template-columns:repeat(auto-fill,minmax(max(42px,calc(40px * var(--system-font-scale,1)),calc((100% - 30px)/11 - .1px)),1fr));
+ }
+}
+@media(max-width:900px) and (max-height:500px){
+ #terminalView #termMain #termKeyBar:not(.keysCollapsed):not(.termKeysHidden){max-height:66px}
+}
+@media(max-width:900px){
+ :root[data-mobile-keyboard] #terminalView #termMain #termKeyBar:not(.keysCollapsed):not(.termKeysHidden){max-height:66px}
 }

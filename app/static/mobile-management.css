@@ -76,10 +76,15 @@
  #terminalView #serverContent .termHostTable tbody td::before{color:var(--muted);font-size:11px}
  #terminalView #serverContent .termHostTable tbody td .actions{flex-wrap:wrap}
  #terminalView #serverContent .termHostTable tbody td:first-child[colspan]{grid-column:1/-1;grid-row:auto}
- /* Reserve the floating trigger's default dock slot only while it has not
-    been deliberately dragged. Its remembered inline position wins. */
- body:has(#navOpen:not([hidden]):not([style*="left:"])) #terminalView #termMain .termCommandBar{padding-right:54px}
- :root[data-mobile-keyboard] body:has(#navOpen:not([hidden]):not([style*="left:"])) #terminalView #termMain .termCommandBar{padding-right:6px}
+ /* The terminal's default floating navigation docks in the header, rather
+    than covering keyboard and command controls. A deliberately dragged
+    position remains untouched. Keep the reserved slot in the header only. */
+ body:has(#terminalView:not([hidden]) #termMain:not([hidden])) #navOpen.navFloat:not([hidden]):not([style*="left:"]){
+  top:calc(var(--dialog-vtop,0px) + max(6px,var(--mobile-safe-top)));bottom:auto
+ }
+ body[data-spacing-active]:not(#layoutPriorityA):not(#layoutPriorityB):not(#layoutPriorityC):has(#terminalView:not([hidden]) #termMain:not([hidden])):has(#navOpen:not([hidden]):not([style*="left:"])) #terminalView>.modulePageNav{
+  padding-right:max(54px,calc(44px + var(--mobile-safe-right)))!important;min-height:48px!important
+ }
  #settings:not([data-setting-page=netdisk]) :is(.systemPrefCard,.configCard,.monitorSettingsCard,.editorStudioCard,.helpPrefCard,.spacingManagementCard){min-width:0}
  #settings :is(.systemPrefGrid,.configCardFields,.editorSettingsGrid,.monitorTopGrid,.monitorManagementGrid){align-content:start}
  #settings .spacingStudio .spacingManagementBody{min-height:0;max-height:none}
