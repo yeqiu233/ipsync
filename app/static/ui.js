@@ -3211,11 +3211,8 @@ function fmImagePreview(item,scope,items=[item]){
 }
 function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>{},options=null){
  // The same custom controls are used in normal and stage fullscreen playback.
- const touch=el('div',undefined,'fmVideoGestureSurface'),overlay=el('div',undefined,'fmVideoGestureControls'),hint=el('span','','fmVideoGestureHint');
- const back=button('↶ 15',()=>seek(-15)),forward=button('15 ↷',()=>seek(15)),play=button('▶',togglePlay),full=button('⛶',toggleFull),bottomFull=button('⛶',toggleFull,'fmVideoBottomFull');
- back.setAttribute('aria-label','快退15秒');forward.setAttribute('aria-label','快进15秒');play.setAttribute('aria-label','播放或暂停');full.setAttribute('aria-label','视频全屏');
- const locks=['左侧','右侧'].map((side,i)=>{const control=button('',toggleLock,'fmVideoLock '+(i?'right':'left'));control.type='button';control.dataset.side=side;return control;});
- overlay.append(back,play,forward,full);
+ const touch=el('div',undefined,'fmVideoGestureSurface'),hint=el('span','','fmVideoGestureHint');
+ const bottomFull=button('⛶',toggleFull,'fmVideoBottomFull'),lock=button('',toggleLock,'fmVideoLock left');lock.type='button';
  const bar=el('div',undefined,'fmVideoBar'),timeline=el('input',undefined,'fmVideoTimeline'),row=el('div',undefined,'fmVideoBarRow'),left=el('div',undefined,'fmVideoBarGroup'),right=el('div',undefined,'fmVideoBarGroup right'),clock=el('span','00:00 / 00:00','fmVideoClock'),resolution=el('span','','fmVideoResolution'),speed=button('倍速',()=>showMenu('speed'),'fmVideoTextButton fmVideoSpeed'),captions=el('select',undefined,'fmVideoCaptions'),volume=el('input',undefined,'fmVideoVolume');
  const barPlay=button('',togglePlay,'fmVideoBarButton'),mute=button('',()=>{player.muted=!player.muted;if(!player.muted&&player.volume===0)player.volume=.5;},'fmVideoBarButton'),pip=button('',async()=>{try{if(document.pictureInPictureElement===player)await document.exitPictureInPicture();else await player.requestPictureInPicture();}catch(_){feedback('当前视频不支持画中画');}},'fmVideoBarButton fmVideoPip');
  for(const b of [barPlay,mute,pip,bottomFull])b.type='button';
@@ -3229,11 +3226,11 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  menu.hidden=true;menu.setAttribute('role','dialog');menu.setAttribute('aria-label','播放设置');
  for(const [b,label] of [[qualityButton,'清晰度'],[settingButton,'播放设置'],[listButton,'播放列表']]){b.type='button';b.setAttribute('aria-label',label);b.setAttribute('aria-expanded','false');b.title=label;b.hidden=!options;}
  nextButton.type='button';nextButton.hidden=!options;nextButton.setAttribute('aria-label','下一个视频');
- left.append(barPlay,nextButton,clock);right.append(resolution,qualityButton,speed,captions,settingButton,listButton,pip,mute,volume,bottomFull);row.append(left,right);bar.append(timeline,row,menu);panel.append(touch,overlay,hint,bar,...locks);if(options)resolution.hidden=true;
+ left.append(barPlay,nextButton,clock);right.append(resolution,qualityButton,speed,captions,settingButton,listButton,pip,mute,volume,bottomFull);row.append(left,right);bar.append(timeline,row,menu);panel.append(touch,hint,bar,lock);if(options)resolution.hidden=true;
  // Native controls are replaced, not covered by a second fake control strip.
  // Native-only fullscreen on older mobile Safari can restore them temporarily.
  player.controls=false;panel.classList.add('fmVideoCustomBar');
- let timer=0,holdTimer=0,press=null,boost=false,originalRate=1,disposed=false,accumulated=0,feedbackAt=0,feedbackTimer=0,locked=false,priorControls=false,priorTabIndex=null,scrubbing=false,activeMenu='',playlistPage=0;
+ let timer=0,holdTimer=0,press=null,lastTap=null,boost=false,originalRate=1,disposed=false,accumulated=0,feedbackAt=0,feedbackTimer=0,locked=false,priorControls=false,priorTabIndex=null,scrubbing=false,activeMenu='',playlistPage=0;
  const iconPaths={play:'M8 5l12 7-12 7z',pause:'M8 5v14M16 5v14',volume:'M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6 M18 6a8 8 0 0 1 0 12',muted:'M3 9h4l5-4v14l-5-4H3z M16 9l5 6m0-6-5 6',full:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',exit:'M3 9h6V3m6 0v6h6M9 21v-6H3m18 0h-6v6',pip:'M3 4h18v16H3z M12 12h7v6h-7z',settings:'M12 3l2 2h3l1 3 3 2v4l-3 2-1 3h-3l-2 2-2-2H7l-1-3-3-2v-4l3-2 1-3h3z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',list:'M4 5h16M4 11h16M4 17h10m3-2 4 3-4 3z',next:'M5 5l10 7-10 7z M18 5v14'};
  function icon(b,key,label){
   if(b.dataset.icon!==key){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill',key==='play'?'currentColor':'none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width',key==='pause'?'3':'1.9');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');p.setAttribute('d',iconPaths[key]);svg.append(p);b.replaceChildren(svg);b.dataset.icon=key;}
@@ -3305,9 +3302,9 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  for(const type of ['pointercancel','blur'])timeline.addEventListener(type,()=>{scrubbing=false;syncProgress();});
  volume.addEventListener('input',()=>{try{player.volume=Number(volume.value);player.muted=player.volume===0;}catch(_){feedback('当前设备请使用系统音量键');}syncBar();reveal();});
  captions.addEventListener('change',()=>{textTracks().forEach((t,i)=>{t.mode=String(i)===captions.value?'showing':'disabled';});syncCaptions();reveal();});
- function syncLocks(){for(const control of locks){const label=control.dataset.side+(locked?'解锁视频':'锁定视频');control.setAttribute('aria-label',label);control.setAttribute('aria-pressed',String(locked));control.title=label;const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');path.setAttribute('d','M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z M12 15v2 '+(locked?'M7 11V7a5 5 0 0 1 10 0v4':'M7 11V7a5 5 0 0 1 9.5-2'));svg.append(path);control.replaceChildren(svg);}}
+ function syncLocks(){const control=lock,label=locked?'解锁视频':'锁定视频';control.setAttribute('aria-label',label);control.setAttribute('aria-pressed',String(locked));control.title=label;const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');path.setAttribute('d','M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z M12 15v2 '+(locked?'M7 11V7a5 5 0 0 1 10 0v4':'M7 11V7a5 5 0 0 1 9.5-2'));svg.append(path);control.replaceChildren(svg);}
  function toggleLock(){if(disposed)return;setLocked(!locked);}
- function setLocked(value){if(locked===value)return;cancelAllBoost();closeMenu();locked=value;hideControls();panel.classList.toggle('fmVideoLocked',locked);if(locked){priorControls=player.controls;priorTabIndex=player.getAttribute('tabindex');player.controls=false;player.setAttribute('tabindex','-1');touch.setAttribute('tabindex','0');overlay.inert=true;bar.inert=true;touch.setAttribute('aria-label','视频已锁定，轻点画面显示解锁按钮');}else{player.controls=priorControls;if(priorTabIndex===null)player.removeAttribute('tabindex');else player.setAttribute('tabindex',priorTabIndex);touch.setAttribute('tabindex','0');overlay.inert=false;bar.inert=false;touch.setAttribute('aria-label','视频画面，点击显示控制，播放时长按2倍速');}syncLocks();onLockChange(locked);if(!disposed){reveal();feedback(locked?'已锁定 · 轻点画面显示解锁按钮':'已解锁');}}
+ function setLocked(value){if(locked===value)return;cancelAllBoost();closeMenu();locked=value;hideControls();panel.classList.toggle('fmVideoLocked',locked);if(locked){priorControls=player.controls;priorTabIndex=player.getAttribute('tabindex');player.controls=false;player.setAttribute('tabindex','-1');touch.setAttribute('tabindex','0');bar.inert=true;touch.setAttribute('aria-label','视频已锁定，轻点画面显示解锁按钮');}else{player.controls=priorControls;if(priorTabIndex===null)player.removeAttribute('tabindex');else player.setAttribute('tabindex',priorTabIndex);touch.setAttribute('tabindex','0');bar.inert=false;touch.setAttribute('aria-label','视频画面，点击显示控制，双击左侧快退15秒，双击右侧快进15秒，播放时长按2倍速');}syncLocks();onLockChange(locked);if(!disposed){reveal();feedback(locked?'已锁定 · 轻点画面显示解锁按钮':'已解锁');}}
  function hideControls(){clearTimeout(timer);timer=0;panel.classList.remove('fmVideoControlsVisible');}
  function reveal(){if(disposed||boost||keyboardBoost)return;panel.classList.add('fmVideoControlsVisible');clearTimeout(timer);timer=setTimeout(hideControls,3500);}
  function feedback(message){hint.textContent=message;hint.classList.add('visible');clearTimeout(feedbackTimer);feedbackTimer=setTimeout(()=>{if(!boost&&!keyboardBoost)hint.classList.remove('visible');},1000);}
@@ -3343,9 +3340,9 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
   if(active){hideControls();feedback('2× 倍速播放');clearTimeout(feedbackTimer);}
   else{clearTimeout(feedbackTimer);hint.classList.remove('visible');}
  }});
- function cancelAllBoost(){stopBoost();spaceKeys.cancel();}
+ function cancelAllBoost(){lastTap=null;stopBoost();spaceKeys.cancel();}
 
- const HOLD_MS=450,MOVE_LIMIT=14;
+ const HOLD_MS=450,MOVE_LIMIT=14,DOUBLE_MS=450;
  function stopBoost(){
   clearTimeout(holdTimer);holdTimer=0;const active=press;press=null;
   if(boost){boost=false;try{player.playbackRate=originalRate;}catch(_){}clearTimeout(feedbackTimer);hint.classList.remove('visible');}
@@ -3354,29 +3351,35 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  function suppress(e){if(e.cancelable)e.preventDefault();}
  function down(e){
   if(disposed||e.button!==0)return;
-  if(activeMenu){closeMenu();suppress(e);return;}
+  if(activeMenu){lastTap=null;closeMenu();suppress(e);return;}
   spaceKeys.cancel();suppress(e);
-  if(!e.isPrimary||press){stopBoost();return;}
-  press={id:e.pointerId,x:e.clientX,y:e.clientY,started:performance.now(),held:false};
+  if(!e.isPrimary||press){lastTap=null;stopBoost();return;}
+  touch.focus({preventScroll:true});press={id:e.pointerId,x:e.clientX,y:e.clientY,started:performance.now(),held:false};
   try{touch.setPointerCapture(e.pointerId);}catch(_){}
   const active=press;
   holdTimer=setTimeout(()=>{
    if(press!==active||disposed)return;
-   active.held=true;
+   active.held=true;lastTap=null;
    if(locked||player.paused||player.readyState<2)return;
    hideControls();originalRate=player.playbackRate;
    try{player.playbackRate=2;boost=true;feedback('2× 倍速播放');clearTimeout(feedbackTimer);}catch(_){}
   },HOLD_MS);
  }
  function moved(e){return Math.hypot(e.clientX-press.x,e.clientY-press.y)>MOVE_LIMIT;}
- function move(e){if(press&&press.id===e.pointerId&&moved(e)){suppress(e);stopBoost();}}
+ function move(e){if(press&&press.id===e.pointerId&&moved(e)){lastTap=null;suppress(e);stopBoost();}}
  function up(e){
   if(!press||press.id!==e.pointerId)return;
   suppress(e);
-  const tap=!press.held&&!moved(e)&&performance.now()-press.started<HOLD_MS;
-  stopBoost();if(tap)reveal();
+  const now=performance.now(),tap=!press.held&&!moved(e)&&now-press.started<HOLD_MS;
+  stopBoost();if(!tap){lastTap=null;return;}
+  reveal();if(locked){lastTap=null;return;}
+  const rect=touch.getBoundingClientRect();if(!rect.width){lastTap=null;return;}
+  const side=e.clientX<rect.left+rect.width/2?-1:1,type=e.pointerType||'';
+  const prior=lastTap,near=prior&&Math.hypot(e.clientX-prior.x,e.clientY-prior.y)<=(type==='touch'?72:40);
+  if(prior&&now-prior.at<=DOUBLE_MS&&prior.side===side&&prior.type===type&&near){lastTap=null;seek(side*15);}
+  else lastTap={at:now,x:e.clientX,y:e.clientY,side,type};
  }
- function cancel(e){if(e?.pointerId!==undefined&&press&&e.pointerId!==press.id)return;if(e?.pointerId!==undefined)stopBoost();else cancelAllBoost();}
+ function cancel(e){if(e?.type==='lostpointercapture'&&!press)return;if(e?.pointerId!==undefined&&press&&e.pointerId!==press.id)return;lastTap=null;if(e?.pointerId!==undefined)stopBoost();else cancelAllBoost();}
  function fullChange(){cancelAllBoost();const active=isFull(),native=fullElement()===player||!!player.webkitDisplayingFullscreen;player.controls=!!native&&!locked;bottomFull.setAttribute('aria-pressed',String(active));syncBar();if(fullElement()===panel){touch.focus({preventScroll:true});reveal();}else if(native){player.focus({preventScroll:true});}else reveal();}
  function swallowClick(e){suppress(e);e.stopPropagation();}
  function key(e){
@@ -3389,13 +3392,13 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
   if(e.target.closest?.('.fmVideoLock')&&!['ArrowLeft','ArrowRight'].includes(e.key))return;
   if(e.target===touch&&e.key==='Enter'){e.preventDefault();reveal();return;}
   if(locked){if(e.target===touch&&e.key===' '){e.preventDefault();reveal();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' ','Enter','Home','End','k','j','l','f','m'].includes(e.key)){e.preventDefault();e.stopPropagation();}return;}
-  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();e.stopImmediatePropagation();seek(e.key==='ArrowLeft'?-15:15);}
-  else if(e.code==='Space'||e.key===' '||e.key==='Spacebar'){stopBoost();spaceKeys.down(e);}
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){lastTap=null;e.preventDefault();e.stopImmediatePropagation();seek(e.key==='ArrowLeft'?-15:15);}
+  else if(e.code==='Space'||e.key===' '||e.key==='Spacebar'){lastTap=null;stopBoost();spaceKeys.down(e);}
  }
  const keyUp=e=>spaceKeys.up(e);
- const onState=()=>{play.textContent=player.paused?'▶':'Ⅱ';if(player.paused)cancelAllBoost();syncBar();};
+ const onState=()=>{if(player.paused)cancelAllBoost();syncBar();};
  const hoverMove=e=>{if(isFull()&&e.pointerType==='mouse'&&!press&&!locked&&!boost&&!keyboardBoost)reveal();};
- touch.setAttribute('tabindex','0');touch.setAttribute('aria-label','视频画面，点击显示控制，播放时长按2倍速');
+ touch.setAttribute('tabindex','0');touch.setAttribute('aria-label','视频画面，点击显示控制，双击左侧快退15秒，双击右侧快进15秒，播放时长按2倍速');
  touch.setAttribute('role','button');
  touch.addEventListener('pointerdown',down);touch.addEventListener('pointermove',move);touch.addEventListener('pointerup',up);touch.addEventListener('pointercancel',cancel);touch.addEventListener('lostpointercapture',cancel);
  // Pointer-up is the only pointer tap path. Never treat the synthetic click after a hold as a tap.
