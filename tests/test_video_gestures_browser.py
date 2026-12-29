@@ -27,9 +27,11 @@ with sync_playwright() as p:
     assert page.locator('.fmVideoClock').inner_text()=='00:30 / 02:00'
     page.locator('.fmVideoTimeline').evaluate("e=>{e.value=36;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));}")
     assert page.evaluate('time')==36
-    page.locator('.fmVideoSpeed').select_option('1.5')
+    page.get_by_role('button',name='播放倍速',exact=True).click()
+    page.get_by_role('button',name='1.5x',exact=True).click()
     assert page.evaluate('rate')==1.5
-    page.locator('.fmVideoSpeed').select_option('1.25')
+    page.get_by_role('button',name='播放倍速',exact=True).click()
+    page.get_by_role('button',name='1.25x',exact=True).click()
     page.evaluate('time=30;gestures.cancelBoost();panel.classList.remove(\'fmVideoControlsVisible\')')
     surface=page.locator('.fmVideoGestureSurface')
     left=page.locator('.fmVideoLock.left')
@@ -159,6 +161,9 @@ with sync_playwright() as p:
     const gestures=fmVideoGestures(panel,player,()=>{},()=>{},{get:()=>prefs,change:(k,v)=>prefs[k]=v,codecSupported:k=>k!=='hevc',select:i=>prefs.index=i,next:()=>prefs.index++});
     """)
     settings_page.get_by_role('button',name='清晰度',exact=True).click()
+    assert settings_page.locator('.fmVideoMenu button').count()==5
+    assert not settings_page.locator('.fmVideoMenu strong').count()
+    assert not settings_page.locator('.fmVideoMenuNote').count()
     settings_page.get_by_role('button',name='480P 标清').click()
     assert settings_page.evaluate('prefs.quality')=='480'
     settings_page.get_by_role('button',name='播放设置',exact=True).click()
