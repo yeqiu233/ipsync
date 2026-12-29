@@ -230,7 +230,7 @@ assert.equal(rankFns.rankCapacity(510,500,20,true,0,2,0,0).columns,2);
 assert.equal(rankFns.rankCapacity(1600,300,20,false,0,2,0).rowHeight,30);
 assert.ok(ui.includes("String(Math.max(rows,usedRows))"));
 assert.ok(ui.includes("row.style.gridRow=String(index%usedRows+1)"));
-assert.ok(ui.includes("x.rows.style.height=gridHeight+'px'"));
+assert.ok(ui.includes("x.rows.style.height=mobile?'auto':gridHeight+'px'"),"mobile rankings use intrinsic content height; desktop keeps measured height");
 assert.ok(ui.includes('layoutQualityGeometry(document,window,x.listing,x.rows,x.pager,layout,mobile,x.countries.length)'));
 assert.ok(layoutPreview.includes("const actualHeight=requested||(mobile?Math.max(460,height-240):Math.max(0,Math.floor(available*64)/64));"),'quality rank shares viewport sizing and respects explicit height');
 assert.ok(layoutPreview.includes("spacingResolved(values,device,'qualityRank','rankColumns').value||(mobile?1:2)"),'quality rank preview uses the configured fixed column count');

@@ -64,8 +64,9 @@ async ({html,target,width,height,pinned,theme,density,custom})=>{
   const pr=panel.getBoundingClientRect(),sr=sync.getBoundingClientRect(),dr=dns.getBoundingClientRect(),mr=main.getBoundingClientRect(),bottom=parseFloat(w.getComputedStyle(main).paddingBottom);
   const navRect=nav.getBoundingClientRect(),metricsRect=metrics.getBoundingClientRect(),tabs=[...nav.querySelectorAll('.moduleNavButton')].map(n=>n.textContent.trim()),metricCount=metrics.querySelectorAll('.metric').length;
   if(w.getComputedStyle(nav).display==='none'||w.getComputedStyle(metrics).display==='none'||navRect.height<1||metricsRect.height<1||tabs.length!==2||metricCount!==4)diffs.push({overviewChrome:'overview tabs and four live KPI cards must remain visible',nav:w.getComputedStyle(nav).display,metrics:w.getComputedStyle(metrics).display,navHeight:navRect.height,metricsHeight:metricsRect.height,tabs,metricCount});
-  if(Math.abs(sr.height-dr.height)>1.1)diffs.push({statusSplit:'sync and DNS modules must be equal height',sync:sr.height,dns:dr.height});
-  if(Math.abs(bottom-3)>0.1||Math.abs(mr.bottom-pr.bottom-3)>1.1)diffs.push({bottomInset:'overview must leave 3px at the bottom',padding:bottom,mainBottom:mr.bottom,panelBottom:pr.bottom});
+  if(device==='desktop'&&Math.abs(sr.height-dr.height)>1.1)diffs.push({statusSplit:'sync and DNS modules must be equal height',sync:sr.height,dns:dr.height});
+  if(device==='desktop'&&(Math.abs(bottom-3)>0.1||Math.abs(mr.bottom-pr.bottom-3)>1.1))diffs.push({bottomInset:'overview must leave 3px at the bottom',padding:bottom,mainBottom:mr.bottom,panelBottom:pr.bottom});
+  if(device==='mobile'&&(pr.bottom>mr.bottom+1.1||sr.bottom>dr.top+1.1))diffs.push({mobileOverview:'status modules must flow without overlapping',syncBottom:sr.bottom,dnsTop:dr.top,panelBottom:pr.bottom,mainBottom:mr.bottom});
  }
  frame.remove();style.remove();
  return diffs;

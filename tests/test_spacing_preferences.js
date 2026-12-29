@@ -591,7 +591,7 @@ assert.equal(fixedTaskPaging.taskPageFit({},null,{innerWidth:2048,getComputedSty
 assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',0));
 assert.ok(!f.spacingValid('spacing.desktop.tasksView.taskPageCount',8.5));
 
-// Immutable V1.13.64 desktop/mobile default CSS baseline (FNV-1a regression fingerprints).
+// Desktop baseline remains immutable; V1.14.52 intentionally changes three mobile scopes (FNV-1a).
 const compact64Fingerprints={
   "desktop:overview": "643a4f82",
   "desktop:quality": "986ea080",
@@ -614,11 +614,11 @@ const compact64Fingerprints={
   "desktop:settingHelp": "375f047a",
   "desktop:settingAdvanced": "519a578b",
   "desktop:logsView": "1c7c1cc8",
-  "mobile:overview": "c7e382d0",
-  "mobile:quality": "72bec8c0",
+  "mobile:overview": "0e72aaac",
+  "mobile:quality": "ea61f7c9",
   "mobile:tasksView": "5e13122f",
   "mobile:dnsView": "4317739d",
-  "mobile:filesView": "0c2dcc80",
+  "mobile:filesView": "ad1eb99d",
   "mobile:terminalMain": "eba1156e",
   "mobile:terminalHosts": "a0f3a475",
   "mobile:terminalCommands": "01464e35",
@@ -637,7 +637,7 @@ const compact64Fingerprints={
   "mobile:logsView": "bf579268"
 };
 function compactFingerprint(s){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619)>>>0;return h.toString(16).padStart(8,'0');}
-for(const [key,expected] of Object.entries(compact64Fingerprints)){const [device,scope]=key.split(':');assert.equal(compactFingerprint(f.spacingCSS({},device,scope)),expected,'V1.13.64 default layout changed: '+key);}
+for(const [key,expected] of Object.entries(compact64Fingerprints)){const [device,scope]=key.split(':');assert.equal(compactFingerprint(f.spacingCSS({},device,scope)),expected,'Default layout changed unexpectedly: '+key);}
 const startup=fs.readFileSync(path.join(__dirname,'../app/static/compact-startup.css'),'utf8');
 for(const device of ['desktop','mobile'])assert.ok(startup.includes(f.spacingCSS({},device,'overview').replaceAll('body[data-spacing-active]','body[data-spacing-bootstrap][data-spacing-active="overview"]')),'startup CSS differs from the compact baseline');
 console.log('V1.13.64 default layout baseline: '+Object.keys(compact64Fingerprints).length+' exact fingerprints passed');

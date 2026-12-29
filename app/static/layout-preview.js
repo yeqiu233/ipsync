@@ -364,7 +364,7 @@ function layoutPreviewRank(doc,win,values,device,height,live){
  const g=layoutQualityGeometry(doc,win,listing,grid,pager,values,device==='mobile',live.countries.length,height);
  const mode=live.rankSize||'auto',size=rankPageSize(mode,g.capacity,device!=='mobile'),pages=Math.max(1,Math.ceil(live.countries.length/size)),page=Math.min(pages,live.rankPage||1),start=(page-1)*size;
  const visible=live.countries.slice(start,start+size),used=Math.max(1,Math.ceil(visible.length/g.capacity.columns)),cap={...g.capacity,size};
- grid.style.setProperty('--rank-cols',String(cap.columns));grid.style.setProperty('--rank-rows',String(Math.max(cap.rows,used)));grid.style.setProperty('--rank-row-height',g.rowHeight+'px');grid.style.height=g.gridHeight+'px';grid.style.minHeight='0';grid.innerHTML=lpRealRankRows(cap,visible,live.total,start);
+ grid.style.setProperty('--rank-cols',String(cap.columns));grid.style.setProperty('--rank-rows',String(Math.max(cap.rows,used)));grid.style.setProperty('--rank-row-height',g.rowHeight+'px');grid.style.height=device==='mobile'?'auto':g.gridHeight+'px';grid.style.minHeight='0';grid.innerHTML=lpRealRankRows(cap,visible,live.total,start);
  const count=pager.querySelector('.qualityPagerDesktopPage');if(count)count.textContent=page+' / '+pages;
  const jump=pager.querySelector('input[type=number]');if(jump){jump.value=page;jump.max=pages;}
  const select=pager.querySelector('select');if(select&&device!=='mobile'){const option=doc.createElement('option');option.value='auto';option.textContent=cap.columns*cap.rows+' 项/页';select.replaceChildren(option);select.value='auto';select.disabled=true;}else{const auto=pager.querySelector('option[value=auto]');if(auto)auto.textContent='自动 · '+cap.columns*cap.rows+' 项/页';}
@@ -373,7 +373,7 @@ function layoutPreviewOverviewPagination(doc,win){
  if(win.innerWidth>900)for(const id of ['statusList','dnsStatusList']){
   const list=doc.getElementById(id);if(!list)continue;
   const rows=[...list.children].filter(n=>n.matches('.stateRow')),pager=list.nextElementSibling;
-  const size=overviewPageFit(list,win),first=Math.max(0,rows.findIndex(n=>!n.hidden)),page=Math.floor(first/size)+1,pages=Math.max(1,Math.ceil(rows.length/size));
+  const mobile=false,size=overviewPageFit(list,win),first=Math.max(0,rows.findIndex(n=>!n.hidden)),page=Math.floor(first/size)+1,pages=Math.max(1,Math.ceil(rows.length/size));
   rows.forEach((n,i)=>n.hidden=i<(page-1)*size||i>=page*size);
   if(!pager?.classList.contains('listPager'))continue;
   const select=pager.querySelector('select');if(select){const options=mobile?[...new Set([5,10,15,20,50,100,size])].sort((a,b)=>a-b):[size];select.replaceChildren();for(const value of options){const option=doc.createElement('option');option.value=String(value);option.textContent=value+'条/页';select.append(option);}if(mobile){const option=doc.createElement('option');option.value='custom';option.textContent='自定义…';select.append(option);}select.value=String(size);select.disabled=!mobile;}
