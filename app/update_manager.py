@@ -6,7 +6,7 @@ import re
 import tempfile
 import time
 
-VERSION = '1.14.65'
+VERSION = '1.14.66'
 
 
 def render_console_version(template):

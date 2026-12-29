@@ -4222,3 +4222,28 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
  #terminalView .termFileWorkspace .fmTable tbody td{padding:6px 8px;vertical-align:middle}
  #terminalView .termFileWorkspace .fmTable tbody .fmFileName{gap:7px;font-size:inherit;min-height:0;height:auto;padding-block:0}
 }
+/* Explorer-style desktop column dividers; the mobile grid is unchanged. */
+.fmColumnResize,.fmResizeColumns{display:none}
+@media(min-width:901px){
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns .fmColumnResize{
+  display:block;position:absolute;inset-block:0;inset-inline-end:0;width:10px;z-index:2;cursor:col-resize;touch-action:none;user-select:none;outline:none;
+ }
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns .fmColumnResize::after{
+  content:'';position:absolute;inset-block:5px;inset-inline-end:1px;width:1px;background:var(--line);pointer-events:none;
+ }
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns .fmColumnResize:is(:hover,:focus-visible)::after,
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmColumnsDragging .fmColumnResize:hover::after{width:2px;background:var(--accent)}
+ .fmColumnsDragging,.fmColumnsDragging *{cursor:col-resize!important;user-select:none!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns[data-fm-custom-columns]{
+  table-layout:fixed;width:max(100%,var(--fm-columns-width));min-width:0;max-width:none;
+ }
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns[data-fm-custom-columns] .fmResizeColumns{display:table-column-group}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns[data-fm-custom-columns] .fmResizeColumns col{width:var(--fm-column-width)}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns[data-fm-custom-columns] :is(th,td){width:auto!important;min-width:0;max-width:none}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns[data-fm-custom-columns] tbody td{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+ }
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmResizableColumns[data-fm-custom-columns] th button{
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+ }
+}
