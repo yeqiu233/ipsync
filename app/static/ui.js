@@ -217,7 +217,7 @@ function closeNavigation(){if(navMedia.matches)setNavPinned(false);navDrawerOpen
 function dismissOverlay(){if(navMedia.matches&&navPinned)return;const wasOpen=navDrawerOpen;navDrawerOpen=false;drawNavigation();if(wasOpen)$('navOpen').focus({preventScroll:true});}
 function toggleUnifiedNav(expand){$('unifiedNavChildren').hidden=!expand;$('unifiedSidebarNav').setAttribute('aria-expanded',String(expand));}
 function toggleSettingsNav(expand){$('settingsNavChildren').hidden=!expand;$('settingsNav').setAttribute('aria-expanded',String(expand));}
-function initFloatingNav(){const b=$('navOpen');let position=null,drag=null,suppress=false;try{const saved=JSON.parse(localStorage.getItem('ipsync.navFloatPosition')||'null');if(saved&&Number.isFinite(saved.x)&&Number.isFinite(saved.y))position=saved;}catch(_){}function bounds(x,y){return {x:Math.max(6,Math.min(innerWidth-b.offsetWidth-6,x)),y:Math.max(6,Math.min(innerHeight-b.offsetHeight-6,y))};}function place(){if(!position||b.hidden)return;const p=bounds(position.x,position.y);b.style.left=p.x+'px';b.style.top=p.y+'px';b.style.right='auto';b.style.bottom='auto';}function finish(e){if(!drag||e.pointerId!==drag.id)return;if(drag.moved){suppress=true;try{localStorage.setItem('ipsync.navFloatPosition',JSON.stringify(position));}catch(_){}queueDisplayPreferences({navFloatPosition:position});setTimeout(()=>suppress=false,350);}drag=null;}b.addEventListener('pointerdown',e=>{if(e.button!==0)return;const q=b.getBoundingClientRect();drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:q.left,top:q.top,moved:false};b.setPointerCapture(e.pointerId);});b.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)<6)return;drag.moved=true;position=bounds(drag.left+dx,drag.top+dy);place();});b.addEventListener('pointerup',finish);b.addEventListener('pointercancel',finish);b.addEventListener('lostpointercapture',finish);b.addEventListener('click',e=>{if(suppress){e.preventDefault();e.stopImmediatePropagation();suppress=false;}},true);window.addEventListener('resize',place);window.addEventListener('ipSharedDisplayLoaded',()=>{try{position=JSON.parse(localStorage.getItem('ipsync.navFloatPosition')||'null');}catch(_){position=null;}if(!position){for(const k of ['left','top','right','bottom'])b.style.removeProperty(k);}else place();});new MutationObserver(place).observe(b,{attributes:true,attributeFilter:['hidden']});place();}
+function initFloatingNav(){const b=$('navOpen');let position=null,drag=null,suppress=false;try{const saved=JSON.parse(localStorage.getItem('ipsync.navFloatPosition')||'null');if(saved&&Number.isFinite(saved.x)&&Number.isFinite(saved.y))position=saved;}catch(_){}function bounds(x,y){return {x:Math.max(6,Math.min(innerWidth-b.offsetWidth-6,x)),y:Math.max(6,Math.min(innerHeight-b.offsetHeight-6,y))};}function place(){document.body.classList.toggle('navFloatCustomPosition',!!position);if(!position||b.hidden)return;const p=bounds(position.x,position.y);b.style.left=p.x+'px';b.style.top=p.y+'px';b.style.right='auto';b.style.bottom='auto';}function finish(e){if(!drag||e.pointerId!==drag.id)return;if(drag.moved){suppress=true;try{localStorage.setItem('ipsync.navFloatPosition',JSON.stringify(position));}catch(_){}queueDisplayPreferences({navFloatPosition:position});setTimeout(()=>suppress=false,350);}drag=null;}b.addEventListener('pointerdown',e=>{if(e.button!==0)return;const q=b.getBoundingClientRect();drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:q.left,top:q.top,moved:false};b.setPointerCapture(e.pointerId);});b.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)<6)return;drag.moved=true;position=bounds(drag.left+dx,drag.top+dy);place();});b.addEventListener('pointerup',finish);b.addEventListener('pointercancel',finish);b.addEventListener('lostpointercapture',finish);b.addEventListener('click',e=>{if(suppress){e.preventDefault();e.stopImmediatePropagation();suppress=false;}},true);window.addEventListener('resize',place);window.addEventListener('ipSharedDisplayLoaded',()=>{try{position=JSON.parse(localStorage.getItem('ipsync.navFloatPosition')||'null');}catch(_){position=null;}if(!position){for(const k of ['left','top','right','bottom'])b.style.removeProperty(k);}place();});new MutationObserver(place).observe(b,{attributes:true,attributeFilter:['hidden']});place();}
 function initNavigation(){initFloatingNav();
   $('navOpen').addEventListener('click',()=>{navDrawerOpen=true;drawNavigation();$('navClose').focus({preventScroll:true});});
   $('navClose').addEventListener('click',closeNavigation);$('navBackdrop').addEventListener('click',dismissOverlay);
@@ -1280,7 +1280,29 @@ function bindPageSizeSelect(select,initial,onChange,unit='条/页',fixed=false){
  });
  return select;
 }
-function listPager(total,state,redraw,showTotal=true){const n=el('div',undefined,'listPager'),size=el('select'),page=el('input');state.size=state.fixedSize||(validPageSize(state.size)?state.size:20);const pages=Math.max(1,Math.ceil(total/state.size));state.page=Math.max(1,Math.min(pages,state.page||1));bindPageSizeSelect(size,state.size,value=>{state.size=value;state.page=1;if(state.storageKey){try{localStorage.setItem(state.storageKey,String(state.size));}catch(_){}}if(state.preferenceKey){uiRemember('pageSize.'+state.preferenceKey,state.size);uiRemember('page.'+state.preferenceKey,1);}redraw();},'条/页',!!state.fixedSize);const persistPage=()=>{if(state.preferenceKey&&readSystemPreferences().rememberPage)uiRemember('page.'+state.preferenceKey,state.page);};const prev=button('‹',()=>{state.page--;persistPage();redraw();}),next=button('›',()=>{state.page++;persistPage();redraw();});prev.disabled=state.page<=1;next.disabled=state.page>=pages;page.type='number';page.min=1;page.max=pages;page.value=state.page;page.setAttribute('aria-label','跳转页码');page.addEventListener('change',()=>{state.page=Math.max(1,Math.min(pages,Math.trunc(Number(page.value)||1)));persistPage();redraw();});if(showTotal)n.append(el('span','共 '+total+' 条','muted'));n.append(size,prev,el('strong',state.page+' / '+pages),next,el('span','前往','muted'),page,el('span','页','muted'));return n;}
+function listPager(total,state,redraw,showTotal=true){
+ const n=el('div',undefined,'listPager'),size=el('select'),page=el('input');
+ state.size=state.fixedSize||(validPageSize(state.size)?state.size:20);
+ const pages=Math.max(1,Math.ceil(total/state.size));state.page=Math.max(1,Math.min(pages,state.page||1));
+ bindPageSizeSelect(size,state.size,value=>{state.size=value;state.page=1;if(state.storageKey){try{localStorage.setItem(state.storageKey,String(state.size));}catch(_){}}if(state.preferenceKey){uiRemember('pageSize.'+state.preferenceKey,state.size);uiRemember('page.'+state.preferenceKey,1);}redraw();},'条/页',!!state.fixedSize);
+ const persistPage=()=>{if(state.preferenceKey&&readSystemPreferences().rememberPage)uiRemember('page.'+state.preferenceKey,state.page);};
+ const prev=button('‹',()=>{state.page--;persistPage();redraw();}),next=button('›',()=>{state.page++;persistPage();redraw();});
+ prev.disabled=state.page<=1;next.disabled=state.page>=pages;prev.setAttribute('aria-label','上一页');next.setAttribute('aria-label','下一页');
+ page.type='number';page.min=1;page.max=pages;page.value=state.page;page.setAttribute('aria-label','跳转页码');page.addEventListener('change',()=>{state.page=Math.max(1,Math.min(pages,Math.trunc(Number(page.value)||1)));persistPage();redraw();});
+ const current=el('strong',state.page+' / '+pages),jumpLabel=el('span','前往','muted'),jumpUnit=el('span','页','muted');
+ // Keep the file-manager footer's existing compact structure intact.
+ if(!showTotal){n.append(size,prev,current,next,jumpLabel,page,jumpUnit);return n;}
+ n.classList.add('listPagerWithTotal');
+ const count=el('span','共 '+total+' 条','muted pagerCount');
+ current.classList.add('pagerDesktopPage');jumpLabel.classList.add('pagerJumpLabel');jumpUnit.classList.add('pagerJumpLabel');
+ prev.classList.add('pagerPrev');next.classList.add('pagerNext');page.classList.add('pagerPageInput');
+ const mobileTotal=el('span','/ '+pages,'pagerMobileTotal');
+ mobileTotal.setAttribute('aria-label','共 '+pages+' 页');
+ const meta=el('div',undefined,'pagerMeta'),navigation=el('div',undefined,'pagerNavigation');
+ meta.append(count,size);navigation.append(prev,current,next,jumpLabel,page,jumpUnit,mobileTotal);
+ navigation.style.setProperty('--pager-page-digits',String(String(pages).length));
+ n.append(meta,navigation);return n;
+}
 function pageSlice(items,state){state.size=state.fixedSize||(validPageSize(state.size)?state.size:20);state.page=Math.max(1,Math.min(Math.max(1,Math.ceil(items.length/state.size)),state.page||1));return items.slice((state.page-1)*state.size,state.page*state.size);}
 const sharedPageState={};
 function syncTaskPageSize(id,state,root,pager,win){
@@ -1480,7 +1502,7 @@ function renderQuality(){
   const metrics=el('div',undefined,'qualityMetrics');const top=snap.countries.find(c=>!c.unknown);
   for(const [kind,title,value,desc] of [['ip','优选 IP 总数',String(snap.total),'全局 IP 去重'],['regions','覆盖国家 / 地区',String(snap.country_count),'不含未填写国家'],['leader','IP 数最多的地区',top?.name||'—',top?top.count+' 个 IP':'暂无有效地区']]){
     const card=el('article',undefined,'qualityMetric qualityMetricModern '+kind),info=el('div',undefined,'qualityMetricInfo'),label=el('span',title,'qualityMetricLabel'),valueLine=el('div',undefined,'qualityMetricValue');
-    label.replaceChildren(el('span',title,'qualityMetricFullLabel'),el('span',({ip:'优选 IP',regions:'国家 / 地区',leader:'最多 IP 地区'})[kind],'qualityMetricShortLabel'));label.title=title;
+    label.replaceChildren(el('span',title,'qualityMetricFullLabel'),el('span',({ip:'优选 IP',regions:'国家地区',leader:'最多地区'})[kind],'qualityMetricShortLabel'));label.title=title;
     valueLine.append(el('strong',value),el('small',desc,'qualityMetricCaption'));info.append(label,valueLine);card.append(qualityMetricIcon(kind),info);metrics.append(card);
   }results.append(metrics);
   const listing=el('div',undefined,'qualityListing'),head=el('div',undefined,'qualityListHead'),periodLabel=snap.days==null?'全部数据':'最近 '+snap.days+' 天';head.append(el('h3','国家 / 地区分布'),el('span',periodLabel+' · '+snap.total+' 个 IP','muted'));listing.append(head);
@@ -1531,10 +1553,14 @@ function drawQualityRank(){
   prev.disabled=qualityRankPage<=1;next.disabled=qualityRankPage>=pages;prev.setAttribute('aria-label','上一页');next.setAttribute('aria-label','下一页');
   jump.type='number';jump.min=1;jump.max=pages;jump.value=qualityRankPage;jump.setAttribute('aria-label','跳转页码');jump.onchange=()=>go(Number(jump.value));
   const sizeSelect=el('select');sizeSelect.setAttribute('aria-label','每页数量');
-  for(const value of mobile?qualityPageSizes:['auto']){const option=el('option',value==='auto'?(mobile?'自动 · ':'')+capacity.size+' 项/页':value+' 项/页');option.value=value;sizeSelect.append(option);}
+  for(const value of mobile?qualityPageSizes:['auto']){const option=el('option',value==='auto'?(mobile?'自动·'+capacity.size+'项':capacity.size+' 项/页'):value+'项/页');if(value==='auto'&&mobile)option.title='自动 · '+capacity.size+' 项/页';option.value=value;sizeSelect.append(option);}
   sizeSelect.value=mobile?qualityRankSize:'auto';sizeSelect.disabled=!mobile;sizeSelect.onchange=()=>{qualityRankSize=sizeSelect.value;qualityRankPage=1;try{localStorage.setItem('ipsync.qualityRankSize',qualityRankSize);}catch(_){}queueDisplayPreferences({qualityRankSize});drawQualityRank();};
   const count=el('span','共 '+x.countries.length+' 项','muted qualityPagerCount'),desktopPage=el('strong',qualityRankPage+' / '+pages,'qualityPagerDesktopPage'),jumpLabel=el('span','前往','muted qualityPagerJumpLabel'),jumpUnit=el('span','页','muted qualityPagerJumpLabel'),mobileTotal=el('span','/ '+pages,'qualityPagerMobileTotal');
-  const controls=el('div',undefined,'qualityPagerControls');controls.append(count,sizeSelect,prev,desktopPage,next,jumpLabel,jump,jumpUnit,mobileTotal);
+  count.classList.add('pagerCount');desktopPage.classList.add('pagerDesktopPage');jumpLabel.classList.add('pagerJumpLabel');jumpUnit.classList.add('pagerJumpLabel');mobileTotal.classList.add('pagerMobileTotal');
+  mobileTotal.setAttribute('aria-label','共 '+pages+' 页');prev.classList.add('pagerPrev');next.classList.add('pagerNext');jump.classList.add('pagerPageInput');
+  const controls=el('div',undefined,'qualityPagerControls'),meta=el('div',undefined,'pagerMeta'),navigation=el('div',undefined,'pagerNavigation');
+  meta.append(count,sizeSelect);navigation.append(prev,desktopPage,next,jumpLabel,jump,jumpUnit,mobileTotal);
+  navigation.style.setProperty('--pager-page-digits',String(String(pages).length));controls.append(meta,navigation);
   x.pager.replaceChildren(qualityPagerNote(),controls);
 }
 window.addEventListener('resize',scheduleQualityRank);qualityMobile.addEventListener('change',()=>{closeQualitySourceMenu();drawQualitySourceLabels();scheduleQualityRank();});
@@ -1568,7 +1594,7 @@ async function openLinkTablePicker(destination){
   for(const x of [latency,speed]){x.i.min='0';x.i.step='any';}limit.i.min='1';limit.i.max='1000';limit.i.step='1';search.i.placeholder='输入 IP 关键词';latency.i.placeholder='不限';speed.i.placeholder='不限';
   const append=el('input');append.type='checkbox';const appendLabel=el('label',undefined,'check');appendLabel.append(append,el('span','追加到已有列表（默认替换）'));
   const read=button('读取表格',load,'primary'),apply=button('导入筛选 IP',()=>{try{if(!data||!selected.length)throw Error('没有可导入的 IP');const text=selected.map(r=>r.ip).join('\n');const value=append.checked&&destination.value.trim()?destination.value.trim()+'\n'+text:text;const parsed=parsePastedLinkIps(value);if(parsed.invalid.length)throw Error('已有列表含无效 IP，请先修正或取消追加');destination.value=parsed.valid.join('\n');destination.dispatchEvent(new Event('input',{bubbles:true}));d.close();}catch(e){showError(e.message);}},'primary');
-  const prev=button('上一页',()=>{page--;drawRows();}),next=button('下一页',()=>{page++;drawRows();}),pageLabel=el('span','','muted');pager.append(pageLabel,prev,next);
+  const prev=button('上一页',()=>{page--;drawRows();}),next=button('下一页',()=>{page++;drawRows();}),pageLabel=el('span','','muted dialogPagerInfo'),navigation=el('div',undefined,'dialogPagerButtons');navigation.append(prev,next);pager.append(pageLabel,navigation);
   function showError(message){error.textContent=message;error.hidden=!message;}
   function clear(){++serial;data=null;loading=false;read.disabled=!source.i.value;page=1;filtered=[];selected=[];list.replaceChildren();status.textContent='请选择表格并读取。';apply.disabled=true;filters.hidden=true;pager.hidden=true;showError('');}
   function drawDirect(){directBox.replaceChildren();directBox.hidden=source.i.value!=='direct';if(directBox.hidden)return;task.sync_type=kind.i.value;directBox.append(kind.w);if(task.sync_type==='webdav_table'){const profile=qualityInput('WebDAV 连接组',task.webdav_profile,'select',profileOptions('webdav'));profile.i.addEventListener('change',()=>{task.webdav_profile=profile.i.value;task.target='';clear();drawDirect();});directBox.append(profile.w);}directBox.append(sheet.w,pathField('表格路径',task,'target',null,'target',clear));}
@@ -1706,7 +1732,10 @@ async function qualityCountryDialog(source,country,label,deleteFocus=false){
   function go(){const n=Number(jump.value);page=Number.isFinite(n)?Math.max(1,Math.min(pages,Math.trunc(n))):page;draw();}
   jump.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
   const first=button('首页',()=>{page=1;draw();}),last=button('末页',()=>{page=pages;draw();}),goBtn=button('跳转',go);
-  controls.append(size,first,prev,next,last,el('label','前往','muted'),jump,goBtn);pager.append(pageLabel,controls);
+  const navigation=el('div',undefined,'qualityDetailNav'),jumping=el('div',undefined,'qualityDetailJump');
+  for(const [b,label,icon] of [[first,'首页','«'],[prev,'上一页','‹'],[next,'下一页','›'],[last,'末页','»']]){b.dataset.pagerIcon=icon;b.setAttribute('aria-label',label);b.title=label;}
+  navigation.append(first,prev,next,last);jumping.append(el('label','前往','muted qualityDetailJumpLabel'),jump,goBtn);
+  controls.append(size,navigation,jumping);pager.append(pageLabel,controls);
   const close=button('关闭',()=>d.close()),
     copyAll=button('复制全部 IP',()=>copy(rows.map(x=>x.ip).join('\n'))),
     copyRegion=button('复制所选地区 IP',()=>{const selected=rowsForRegion(selectedRegion);copy(selected.map(row=>row.ip).join('\n'));notice('已复制 '+selected.length+' 个 IP。');}),
@@ -3865,7 +3894,7 @@ function fmRenderRows(){const s=fmState,all=fmVisible(),visible=pageSlice(all,fm
  if(detail){const favorite=el('td',undefined,'fmFavoriteCell'),star=fmFavoriteStar(item,null,savedStars);favorite.append(star);
     td.addEventListener('click',e=>{if(matchMedia('(max-width:900px)').matches&&e.target===td&&!check.disabled){e.stopPropagation();check.click();}});
     favorite.addEventListener('click',e=>{if(matchMedia('(max-width:900px)').matches&&e.target===favorite&&!star.disabled){e.stopPropagation();star.click();}});
-    const dateCell=el('td',modified,'muted'),typeCell=el('td',type,'muted'),sizeCell=el('td',size,'fmSize');
+    const dateCell=el('td',modified,'muted'),typeCell=el('td',type,'muted'),sizeCell=el('td',size,'fmSize'+(size==='—'?' fmSizeMissing':''));
     dateCell.title=modified;typeCell.title=type;
     if(!item.directory&&type.endsWith(' 文件')&&type!=='文件'){
       typeCell.replaceChildren(el('span',type,'fmDesktopAttribute'),el('span',type.slice(0,-3),'fmMobileAttribute'));typeCell.setAttribute('aria-label',type);

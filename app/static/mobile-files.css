@@ -120,7 +120,7 @@
  #filesView .fmWindow .fmFooter>.listPager :is(select,input,button){min-height:32px;height:auto}
  #filesView .fmWindow .fmTable .fmFavoriteCell{white-space:nowrap!important;word-break:keep-all;overflow-wrap:normal}
  #filesView .fmWindow .fmTable th:nth-child(6){font-size:10px!important}
- #filesView #fmDock{padding-inline-start:48px!important}
+
 }
 
 @media(max-width:900px){
@@ -197,10 +197,11 @@
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager button{width:27px;min-width:27px;flex:none}
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmFooter>.listPager span{font-size:10px;white-space:nowrap}
  #filesView #fmDock{min-height:34px!important;height:auto!important;padding-block:2px!important;padding-inline-end:4px!important;gap:3px!important}
- #filesView #fmDock .fmWindowTabs{min-height:0!important;padding:0!important;gap:3px!important}
+ #filesView #fmDock .fmDockLabel{display:none}
+ #filesView #fmDock .fmWindowTabs{min-height:0!important;padding:0!important;gap:3px!important;margin-inline-start:7px}
  #filesView #fmDock .fmWindowTab{min-height:28px!important;height:auto!important;line-height:1.2!important;padding:3px 6px!important;font-size:11px}
  #filesView #fmDock .fmWindowTab svg{width:14px;height:14px}
- #filesView #fmDock .fmDockCount{font-size:10px;padding:2px 4px}
+ #filesView #fmDock .fmDockCount{font-size:10px;padding:2px 4px;margin-inline-end:4px!important}
 }
 @media(max-width:900px) and (orientation:landscape){
  #terminalView .termFileWorkspace .fmSearchBox{flex:1 1 180px}
@@ -210,10 +211,11 @@
 }
 
 @media(max-width:900px){
- /* Default floating menu shares the dock's corner, not the pager controls.
+ /* Leave the count at the dock's right edge. The default floating menu
+    sits immediately BEFORE it, not between the count and the edge.
     A deliberately dragged menu keeps its saved position. */
- body:has(#filesView:not([hidden])) #navOpen.navFloat:not([style*="left:"]){width:34px;height:34px;bottom:max(5px,env(safe-area-inset-bottom,0px));right:max(5px,env(safe-area-inset-right,0px))}
- body:has(#navOpen:not([hidden]):not([style*="left:"])) #filesView #fmDockCount{margin-inline-end:42px!important}
+ body:not(.navFloatCustomPosition):has(#filesView:not([hidden])) #navOpen.navFloat{width:34px;height:34px;bottom:max(5px,env(safe-area-inset-bottom,0px));right:calc(34px + env(safe-area-inset-right,0px))}
+ body:not(.navFloatCustomPosition):has(#navOpen:not([hidden])) #filesView #fmDockCount{margin-inline-start:44px!important}
 }
 
 @media(max-width:900px){
@@ -229,11 +231,20 @@
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable :is(th:nth-child(2),th:nth-child(3),td:nth-child(3)){
   margin-inline-start:var(--fm-mobile-name-indent);min-width:0;text-align:left;
  }
- :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmFileName{align-items:flex-start;gap:var(--fm-mobile-icon-gap)}
- :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable .fmFileName .fmDocIcon{width:var(--fm-mobile-icon);flex-basis:var(--fm-mobile-icon);align-self:flex-start}
+ /* Anchor the graphic to the full row, rather than the first name line.
+    The name and date still use the same horizontal indentation. */
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody tr{position:relative}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody .fmFileName{
+  position:static;align-items:flex-start;gap:var(--fm-mobile-icon-gap);padding-inline-start:var(--fm-mobile-name-indent)!important;box-sizing:border-box;
+ }
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody .fmFileName .fmDocIcon{
+  position:absolute;inset-inline-start:33px;top:50%;transform:translateY(-50%);
+  width:var(--fm-mobile-icon);flex-basis:var(--fm-mobile-icon);
+ }
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable td:nth-child(3){font-variant-numeric:tabular-nums;white-space:normal!important;overflow-wrap:anywhere}
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable :is(td,th):nth-child(4){text-align:center}
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable :is(td,th):nth-child(5){text-align:right;overflow-wrap:anywhere;white-space:normal!important}
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable td.fmSizeMissing{text-align:center!important}
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable :is(td,th):nth-child(6){justify-self:stretch;justify-items:center;text-align:center}
  /* Avoid per-cell background smearing due to the indentation on metadata. */
  :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable thead th{background:transparent}

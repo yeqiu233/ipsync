@@ -128,6 +128,17 @@ class DisplayPreferencesPersistenceTests(unittest.TestCase):
             store.update({"action": "reset"})
             self.assertEqual(store.read()["settings"], {})
 
+    def test_mobile_quality_summary_migration_version_is_persisted(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "prefs.json"
+            store = DisplayPreferencesStore(path)
+            old = {"spacing.schemaVersion": 4, "spacing.mobile.qualityMetrics.cardColumns": 2}
+            store.update({"action": "save", "changes": old})
+            migrated = {"spacing.schemaVersion": 5, "spacing.mobile.qualityMetrics.cardColumns": 3,
+                        "spacing.mobile.qualityMetrics.cardPaddingX": 6, "spacing.mobile.qualityMetrics.cardPaddingY": 6}
+            store.update({"action": "save", "changes": migrated})
+            self.assertEqual(DisplayPreferencesStore(path).read()["settings"], migrated)
+
     def test_netdisk_layout_scope_is_persisted(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "prefs.json"

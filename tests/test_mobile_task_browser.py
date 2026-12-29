@@ -17,7 +17,7 @@ def main():
         def route(r):
             name=r.request.url.split('?',1)[0].removeprefix('http://ipsync.test/')
             if not name:r.fulfill(status=200,content_type='text/html',body=HTML)
-            elif name in {'ui.css','help-ui.css','mobile-shell.css','mobile-tasks.css','mobile-files.css','mobile-management.css'} and (STATIC/name).exists():r.fulfill(status=200,content_type='text/css',body=(STATIC/name).read_text(encoding='utf-8'))
+            elif name in {'ui.css','help-ui.css','mobile-shell.css','mobile-tasks.css','mobile-files.css','mobile-management.css','mobile-pagination.css'} and (STATIC/name).exists():r.fulfill(status=200,content_type='text/css',body=(STATIC/name).read_text(encoding='utf-8'))
             else:r.fulfill(status=404)
         page.route('**/*',route)
         page.goto('http://ipsync.test/')
@@ -54,7 +54,7 @@ def main():
             pager.scroll_into_view_if_needed()
             assert page.locator('.workspace').evaluate("n=>n.scrollTop>0")
             assert pager.is_visible()
-            pager.get_by_role('button',name='›').click()
+            pager.get_by_role('button',name='下一页',exact=True).click()
             assert root.evaluate("n=>[...n.children].filter(x=>!x.hidden).length")==4
             page.set_viewport_size({'width':1280,'height':844})
             page.evaluate("scope=>{document.getElementById('testSpacing').textContent=spacingCSS({},'desktop',scope);scheduleTaskPagination();}",scope)

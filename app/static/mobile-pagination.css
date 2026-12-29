@@ -1,0 +1,136 @@
+/* Desktop layout and existing file/terminal paging remain exactly as before.
+   Groups become boxes only in the mobile pages which need the common layout. */
+.pagerMeta,.pagerNavigation,.dialogPagerButtons,.dialogPagerRow,.qualityDetailNav,.qualityDetailJump{display:contents}
+.pagerMobileTotal:not(.qualityPagerMobileTotal){display:none}
+
+@media(max-width:900px){
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#terminalView) .listPagerWithTotal,
+ #statusPanel .statusPagerControls,#qualityStatusModule .qualityPagerControls{
+  display:flex;align-items:center;justify-content:space-between!important;flex-wrap:wrap!important;
+  width:100%;max-width:100%;min-width:0;gap:4px 6px;margin:0!important;box-sizing:border-box;
+  flex:0 1 auto;font-size:calc(11px * var(--system-font-scale,1))
+ }
+ :is(#tasksView,#dnsView,#unifiedView) .listPagerWithTotal{padding:4px 6px;margin-top:4px!important}
+ #statusPanel .statusPager,#qualityStatusModule .qualityAutoPager{
+  display:flex;flex-wrap:wrap!important;align-items:center;justify-content:space-between!important;
+  width:100%;box-sizing:border-box;gap:4px;padding:4px 6px
+ }
+ #statusPanel .statusPagerNote,#qualityStatusModule .qualityPagerNote{flex:1 1 100%;min-width:0;margin:0}
+ #qualityStatusModule .qualityAutoPager{padding-inline:4px}
+ #qualityStatusModule .qualityPagerControls{column-gap:3px}
+ #qualityStatusModule .qualityPagerControls .pagerMeta{gap:3px}
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerMeta,
+ #qualityStatusModule .qualityPagerControls .pagerMeta{
+  display:flex;flex:0 1 auto;align-items:center;gap:4px;max-width:100%;min-width:0
+ }
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerNavigation,
+ #qualityStatusModule .qualityPagerControls .pagerNavigation{
+  display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end;flex-wrap:nowrap;
+  gap:3px;margin-inline-start:auto;max-width:100%;min-width:0
+ }
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerCount,
+ #qualityStatusModule .qualityPagerControls .pagerCount{
+  flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:inherit
+ }
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerMeta select,
+ #qualityStatusModule .qualityPagerControls .pagerMeta select{
+  flex:0 0 auto;width:auto;min-width:0;max-width:min(130px,100%);
+  height:30px!important;min-height:30px!important;padding:3px 4px;margin:0;
+  font-size:calc(11px * var(--system-font-scale,1));line-height:1.2
+ }
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerNavigation button,
+ #qualityStatusModule .qualityPagerControls .pagerNavigation button{
+  flex:0 0 30px;width:30px;min-width:30px;height:30px!important;min-height:30px!important;
+  padding:2px 4px;margin:0;font-size:calc(14px * var(--system-font-scale,1));line-height:1
+ }
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerNavigation input,
+ #qualityStatusModule .qualityPagerControls .pagerNavigation input{
+  order:1;flex:none;width:max(34px,calc(var(--pager-page-digits,1) * 1ch + 12px));
+  min-width:0;max-width:none;height:30px!important;min-height:30px!important;padding:2px 3px;margin:0;
+  font-size:calc(11px * var(--system-font-scale,1));line-height:1.2;text-align:center;appearance:textfield
+ }
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerNavigation input::-webkit-inner-spin-button,
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerNavigation input::-webkit-outer-spin-button,
+ #qualityStatusModule .qualityPagerControls .pagerNavigation input::-webkit-inner-spin-button,
+ #qualityStatusModule .qualityPagerControls .pagerNavigation input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal :is(.pagerDesktopPage,.pagerJumpLabel),
+ #qualityStatusModule .qualityPagerControls :is(.pagerDesktopPage,.pagerJumpLabel){display:none}
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerNavigation .pagerMobileTotal,
+ #qualityStatusModule .qualityPagerControls .pagerNavigation .pagerMobileTotal{
+  display:inline;order:2;flex:none;white-space:nowrap;font-size:calc(11px * var(--system-font-scale,1))
+ }
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerNavigation .pagerPrev,
+ #qualityStatusModule .qualityPagerControls .pagerNavigation .pagerPrev{order:0}
+ :is(#tasksView,#dnsView,#unifiedView,#logsView,#statusPanel,#terminalView) .listPagerWithTotal .pagerNavigation .pagerNext,
+ #qualityStatusModule .qualityPagerControls .pagerNavigation .pagerNext{order:3}
+ /* Notes in runtime logs and overview are not part of the actual page controls. */
+ body:has(#navOpen:not([hidden]):not([style*="left:"])) #logsView .logFooter,
+ #logsView .logFooter{padding:4px 6px;gap:4px}
+ body:has(#navOpen:not([hidden]):not([style*="left:"])) #terminalView :is(#serverContent,.terminalCommandsPage)>.listPagerWithTotal,
+ #terminalView :is(#serverContent,.terminalCommandsPage)>.listPagerWithTotal{padding:4px 6px;margin:0!important}
+ #logsView .logFooter>span,#logsView #logPager{flex:1 1 100%;min-width:0}
+ #logsView #logPager .listPagerWithTotal{width:100%;padding:0}
+ /* Netdisk pagination has no page-size or jump API. Keep its count and
+    existing navigation visible, and align its two groups to the edges. */
+ #netdiskTool .netdiskPager{
+  display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;
+  margin-top:4px;padding:4px 6px;gap:4px 6px;font-size:calc(11px * var(--system-font-scale,1))
+ }
+ #netdiskTool .netdiskPager[hidden]{display:none}
+ #netdiskTool #netdiskPageInfo{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
+ #netdiskTool .netdiskPagerActions{margin-inline-start:auto;flex:0 0 auto;gap:4px;white-space:nowrap}
+ #netdiskTool .netdiskPagerActions button{min-height:30px;height:30px;padding:2px 7px;font-size:calc(11px * var(--system-font-scale,1))}
+ /* A movable navigation button must not cover the rightmost page control.
+    Reserve ordinary end-scroll clearance (not a permanent right-hand strip).
+    The overview already owns its native end-scroll clearance. */
+ body:has(#navOpen:not([hidden]):not([style*="left:"])):has(:is(#tasksView,#dnsView,#unifiedView,#logsView,#settings[data-setting-page=netdisk],#overview:not([hidden]) #qualityStatusModule,#terminalView:not([hidden]) :is(#serverPanel,#termAux.terminalCommandsPage)):not([hidden])) main::after{
+  content:"";display:block;height:calc(52px + env(safe-area-inset-bottom,0px));flex:0 0 auto;pointer-events:none
+ }
+ /* Mobile detail dialogs retain their extra first/last and refresh controls,
+    but count/controls are aligned rather than independently clumping left. */
+ dialog .externalEditorFoot .dialogPagerRow{
+  display:flex;align-items:center;justify-content:space-between;order:-1;gap:4px 6px;
+  width:100%;min-width:0;flex:1 1 100%;flex-wrap:wrap;font-size:calc(11px * var(--system-font-scale,1))
+ }
+ dialog .qualityDetailPager,dialog .historyPager{min-width:0;max-width:100%;gap:4px 6px;flex-wrap:wrap;justify-content:space-between}
+ dialog :is(.qualityDetailPager,.externalEditorFoot) .dialogPagerInfo{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+ dialog :is(.qualityDetailPager,.externalEditorFoot) .dialogPagerButtons{display:flex;align-items:center;gap:4px;margin-inline-start:auto}
+ dialog .qualityDetailPager .qualityPageControls{justify-content:space-between;gap:4px;flex-wrap:wrap;width:100%}
+ dialog .qualityDetailPager .qualityPageControls :is(select,input,button),dialog .historyPager button,dialog :is(.qualityDetailPager,.externalEditorFoot) .dialogPagerButtons button{
+  min-height:30px;padding:3px 6px;font-size:calc(11px * var(--system-font-scale,1));max-width:100%
+ }
+ dialog .qualityDetailPager .qualityPageControls input{width:48px}
+ dialog .qualityDetailPager .qualityPageControls select{max-width:105px}
+}
+
+
+@media(max-width:900px){
+ dialog #historyPanel .historyPager{padding:4px 6px!important;gap:4px 6px;margin-top:4px;font-size:calc(11px * var(--system-font-scale,1))}
+ dialog #historyPanel .historyPager>.actions{margin-inline-start:auto;flex:0 0 auto;gap:4px}
+ dialog .qualityDetailPager .qualityDetailNav,dialog .qualityDetailPager .qualityDetailJump{display:flex;align-items:center;gap:3px;min-width:0}
+ dialog .qualityDetailPager .qualityDetailNav button[data-pager-icon]{
+  font-size:0;width:30px;min-width:30px;height:30px;min-height:30px;padding:2px 4px
+ }
+ dialog .qualityDetailPager .qualityDetailNav button[data-pager-icon]::before{content:attr(data-pager-icon);font-size:calc(14px * var(--system-font-scale,1))}
+ dialog .qualityDetailPager .qualityDetailJumpLabel{display:none}
+ dialog .qualityDetailPager .qualityDetailJump input{width:42px;min-width:0}
+ dialog .qualityDetailPager .qualityPageControls{gap:4px;width:auto}
+}
+@media(max-width:680px){
+ dialog .qualityDetailPager:has(.qualityDetailNav){display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:4px;align-items:center}
+ dialog .qualityDetailPager .qualityPageLabel{grid-column:1;grid-row:1;width:auto;min-width:0;overflow-wrap:anywhere;font-size:calc(11px * var(--system-font-scale,1))}
+ dialog .qualityDetailPager .qualityPageControls{display:contents}
+ dialog .qualityDetailPager .qualityPageControls>select{grid-row:1;grid-column:2;justify-self:end;width:auto;max-width:110px}
+ dialog .qualityDetailPager .qualityDetailNav{grid-row:2;grid-column:1}
+ dialog .qualityDetailPager .qualityDetailJump{grid-row:2;grid-column:2;justify-self:end}
+}
+
+/* A wide, short phone can show the entire last card and pager without
+   scrolling its bottom clearance into view. In that particular geometry
+   reserve the default menu's dock slot so the next-page action remains
+   tappable even before a further swipe. Portrait paging stays full width. */
+@media(min-width:651px) and (max-width:900px) and (max-height:500px){
+ :root:not([data-mobile-keyboard]) body:has(#navOpen:not([hidden]):not([style*="left:"])) #netdiskTool .netdiskPager{
+  padding-inline-end:calc(54px + env(safe-area-inset-right,0px))
+ }
+}

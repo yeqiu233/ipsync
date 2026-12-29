@@ -272,11 +272,33 @@
  #qualityStatusModule .qualityRankStats{flex:0 0 auto;gap:4px}
  #qualityStatusModule .qualityRankActions{flex-wrap:nowrap!important}
  #qualityStatusModule .qualityRankActions button{min-height:34px!important;height:auto!important;white-space:nowrap}
- #qualityStatusModule .qualityMetricModern .qualityMetricLabel{white-space:normal}
- #statusPanel #qualityStatusModule .qualityMetricModern{min-height:0!important;height:auto!important;flex-direction:row!important;align-items:center!important;gap:8px;padding:10px!important;border:1px solid var(--line);border-radius:9px;background:var(--surface2)}
- #statusPanel #qualityStatusModule .qualityMetricModern.leader{grid-column:1/-1!important}
- #qualityStatusModule .qualityMetricValue strong{font-size:clamp(17px,5vw,22px);white-space:normal;overflow:visible;overflow-wrap:anywhere}
- #qualityStatusModule .qualityMetrics{background:transparent;border:0;overflow:visible}
+ /* Three equal KPI cards in one row. Put the small icon beside the label,
+    then give the number or a long region name the full card width. */
+ #qualityStatusModule .qualityMetrics{grid-template-columns:repeat(3,minmax(0,1fr));background:transparent;border:0;overflow:visible}
+ #statusPanel #qualityStatusModule .qualityMetricModern,
+ #statusPanel #qualityStatusModule .qualityMetricModern.leader{
+  display:grid!important;grid-template-columns:18px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
+  grid-column:auto;align-items:center!important;align-content:start;gap:3px 4px;
+  min-width:0;min-height:0!important;height:auto!important;padding:6px!important;
+  border:1px solid var(--line);border-radius:9px;background:var(--surface2);
+  overflow:visible;
+ }
+ #qualityStatusModule .qualityMetricIcon{width:18px;height:18px;border-radius:5px}
+ #qualityStatusModule .qualityMetricIcon svg{width:12px;height:12px}
+ #qualityStatusModule .qualityMetricInfo{display:contents}
+ #qualityStatusModule .qualityMetricModern .qualityMetricLabel{
+  grid-column:2;min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:calc(10px * var(--system-font-scale,1));line-height:1.2;
+ }
+ #qualityStatusModule .qualityMetricModern:not(:has(.qualityMetricIcon)) .qualityMetricLabel{grid-column:1/-1}
+ #qualityStatusModule .qualityMetricValue{
+  grid-column:1/-1;min-width:0;max-width:100%;display:flex;flex-direction:column;align-items:start;align-self:start;gap:1px;
+ }
+ #qualityStatusModule .qualityMetricValue strong{
+  min-width:0;max-width:100%;font-size:clamp(17px,calc(19px * var(--system-font-scale,1)),24px);
+  white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.1;
+ }
+ #qualityStatusModule .qualityMetricModern.leader .qualityMetricValue strong{font-size:clamp(15px,calc(16px * var(--system-font-scale,1)),21px)}
+ #qualityStatusModule .qualityMetricCaption{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
  #qualityStatusModule .qualityToolbar{padding:8px!important;gap:6px!important}
  #qualityStatusModule .qualitySourceField{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px}
  #qualityStatusModule .qualitySourceControl,#qualityStatusModule #qualitySource{min-width:0;width:100%}
@@ -289,12 +311,6 @@
  #qualityStatusModule .qualityRankActions{grid-column:2;justify-content:flex-end}
 }
 
-@media(max-width:900px){
- #statusPanel #qualityStatusModule .qualityMetricModern.leader{
-  background:var(--surface2)!important;border:1px solid var(--line)!important;
-  border-radius:9px!important;min-height:0!important;flex-direction:row!important;align-items:center!important;
- }
-}
 
 
 /* A phone command field needs the available width, and the key toggle belongs
