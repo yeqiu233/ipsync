@@ -122,8 +122,9 @@ def main():
                     page.wait_for_timeout(100)
                     geometry(page,width,'file manager populated')
                     check_rows(page,'.fmWindow.fmFocused .fmTable tbody tr',f'{width} files',10)
-                    assert page.locator('#filesView .fmPageHead').evaluate("""e=>[...e.querySelectorAll('.ipHelpAfterAction:not([hidden])')].every(q=>{const a=q.previousElementSibling.getBoundingClientRect(),b=q.getBoundingClientRect();return Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<3})"""),width
                     screenshot(page,'05-files',width)
+                    help_positions=page.locator('#filesView .fmPageHead').evaluate("""e=>[...e.querySelectorAll('.ipHelpAfterAction')].filter(q=>q.getClientRects().length).map(q=>{const a=q.previousElementSibling.getBoundingClientRect(),b=q.getBoundingClientRect();return {name:q.dataset.ipHelpName,delta:Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)}})""")
+                    assert all(x['delta']<3 for x in help_positions),(width,help_positions)
                     win.locator('.fmTable tbody tr').last.scroll_into_view_if_needed()
                     screenshot(page,'06-files-bottom',width)
                     ctx.close()
