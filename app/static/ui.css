@@ -3547,6 +3547,9 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 .fmMediaStage.video{position:relative;isolation:isolate}
 .fmVideoGestureSurface{position:absolute;inset:0 0 52px;z-index:1;touch-action:none;user-select:none;cursor:pointer;outline:none}
 .fmVideoGestureSurface:focus-visible{outline:2px solid #fff;outline-offset:-3px}
+/* Fullscreen focuses the video gesture surface for keyboard shortcuts; do not outline the entire picture. */
+.fmMediaStage.video:fullscreen>.fmVideoGestureSurface:focus-visible{outline:none}
+.fmMediaStage.video:-webkit-full-screen>.fmVideoGestureSurface:focus-visible{outline:none}
 .fmVideoGestureControls{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;display:flex;align-items:center;gap:clamp(8px,3vw,24px);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .15s}
  .fmVideoControlsVisible:not(.fmVideoLocked)>.fmVideoGestureControls{opacity:1;visibility:visible}
 .fmVideoGestureControls button{pointer-events:auto;border:1px solid #ffffff50;border-radius:50%;width:clamp(42px,8vw,64px);height:clamp(42px,8vw,64px);padding:0;color:white;background:#0009;font-weight:650;font-size:clamp(14px,2vw,20px);box-shadow:0 2px 12px #0003}
