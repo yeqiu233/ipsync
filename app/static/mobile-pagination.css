@@ -1,6 +1,6 @@
 /* Desktop layout and existing file/terminal paging remain exactly as before.
    Groups become boxes only in the mobile pages which need the common layout. */
-.pagerMeta,.pagerNavigation,.dialogPagerButtons,.qualityDetailNav,.qualityDetailJump{display:contents}
+.pagerMeta,.pagerNavigation,.dialogPagerButtons,.dialogPagerRow,.qualityDetailNav,.qualityDetailJump{display:contents}
 .pagerMobileTotal:not(.qualityPagerMobileTotal){display:none}
 
 @media(max-width:900px){
@@ -88,6 +88,10 @@
  }
  /* Mobile detail dialogs retain their extra first/last and refresh controls,
     but count/controls are aligned rather than independently clumping left. */
+ dialog .externalEditorFoot .dialogPagerRow{
+  display:flex;align-items:center;justify-content:space-between;order:-1;gap:4px 6px;
+  width:100%;min-width:0;flex:1 1 100%;flex-wrap:wrap;font-size:calc(11px * var(--system-font-scale,1))
+ }
  dialog .qualityDetailPager,dialog .historyPager{min-width:0;max-width:100%;gap:4px 6px;flex-wrap:wrap;justify-content:space-between}
  dialog :is(.qualityDetailPager,.externalEditorFoot) .dialogPagerInfo{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
  dialog :is(.qualityDetailPager,.externalEditorFoot) .dialogPagerButtons{display:flex;align-items:center;gap:4px;margin-inline-start:auto}

@@ -76,7 +76,7 @@
  function syncRow(title,description){const row=el('section',undefined,'taskConfigCard');row.append(el('strong',title),el('p',description,'muted'));return row;}
  function syncPager(footer,draw){
   let page=1,pages=1;const info=el('span','','muted dialogPagerInfo'),prev=button('上一页',()=>draw(page-1)),next=button('下一页',()=>draw(page+1)),navigation=el('div',undefined,'dialogPagerButtons');
-  navigation.append(prev,next);footer.append(info,navigation);return data=>{page=data.page;pages=data.pages;info.textContent='共 '+data.total+' 项 · '+page+' / '+pages+' 页';prev.disabled=page<=1;next.disabled=page>=pages;};
+  navigation.append(prev,next);const pagerRow=el('div',undefined,'dialogPagerRow');pagerRow.append(info,navigation);footer.append(pagerRow);return data=>{page=data.page;pages=data.pages;info.textContent='共 '+data.total+' 项 · '+page+' / '+pages+' 页';prev.disabled=page<=1;next.disabled=page>=pages;};
  }
  async function openSyncManagement(j){
   const {d,body,footer}=editorModal('同步管理 · '+j.name,'文件级冲突处理、传输历史与连接健康检查。',false,'archiveHistoryDialog');
@@ -199,7 +199,7 @@
     count.textContent='共 '+r.total+' 条 · '+page+' / '+pages+' 页';
    }finally{prev.disabled=page<=1;next.disabled=page>=pages;reload.disabled=false;}
   }
-  navigation.append(prev,next);footer.append(count,navigation,reload,button('完成',()=>d.close(),'primary'));await draw();
+  navigation.append(prev,next);const pagerRow=el('div',undefined,'dialogPagerRow');pagerRow.append(count,navigation);footer.append(pagerRow,reload,button('完成',()=>d.close(),'primary'));await draw();
  }
  async function openSyncHistory(j){
   const data=await call('sync_history',{id:j.id}),{d,body,footer}=editorModal('同步保护历史','历史版本、回收文件及冲突副本保存在 IP Sync 服务端。恢复前请暂停任务，只能恢复到不存在的文件。',false,'archiveHistoryDialog');

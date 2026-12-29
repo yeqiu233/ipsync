@@ -97,7 +97,13 @@ def main():
                     page.route('**/api/quality-summary',quality_route)
                     page.route('**/api/history',lambda r:r.fulfill(json={'page':r.request.post_data_json.get('page',1),'pages':3,'total':30,'retention_days':30,'records':[{'result':'synced','finished':'2026-12-29T08:25:06+08:00','target':'test.xlsx','extracted':24}]}))
                     page.route('**/api/server-connections',lambda r:r.fulfill(json={'entries':HOSTS,'groups':['生产服务器'],'sftp':True}) if r.request.post_data_json.get('action')=='list' else r.continue_())
-                    page.route('**/api/unified-sync',lambda r:r.fulfill(json={'jobs':JOBS,'groups':{}}) if r.request.post_data_json.get('action')=='list' else r.continue_())
+                    def unified_route(r):
+                        a=r.request.post_data_json.get('action')
+                        if a=='list':r.fulfill(json={'jobs':JOBS,'groups':{}})
+                        elif a=='sync_queue':r.fulfill(json={'counts':{'waiting':0,'running':0,'success':30,'error':0},'rows':[]})
+                        elif a=='sync_details':r.fulfill(json={'page':r.request.post_data_json['page'],'pages':3,'total':30,'rows':[{'state':'success','path':'test.txt','operation':'a','time':1766985900}]})
+                        else:r.continue_()
+                    page.route('**/api/unified-sync',unified_route)
                     page.goto(url+'/',wait_until='domcontentloaded')
                     page.wait_for_function("()=>document.getElementById('autoSaveStatus')?.dataset.state==='saved'")
                     page.evaluate("scale=>document.documentElement.style.setProperty('--system-font-scale',String(scale))",scale)
@@ -127,6 +133,15 @@ def main():
                     for key in ('unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'):
                         navigate(page,f'[data-view="{key}"]','#unifiedSidebarNav','#unifiedView')
                         pager=page.locator('#unifiedContent + .listPager');check(pager,width,height,key);exercise(pager)
+                        if width==320 and key=='unifiedOnewayView':
+                            page.locator('.unifiedCard:not([hidden])').first.get_by_role('button',name='传输队列',exact=True).click()
+                            page.locator('dialog[open]').last.get_by_role('button',name='文件级同步明细',exact=True).click()
+                            modal=page.locator('dialog[open]').last;footer=modal.locator('.externalEditorFoot')
+                            row=footer.locator('.dialogPagerRow');row.wait_for();page.wait_for_function("()=>document.querySelector('dialog[open] .dialogPagerInfo')?.textContent.includes('1 / 3')")
+                            check(footer,width,height,'unified-detail',False)
+                            row.get_by_role('button',name='下一页',exact=True).click()
+                            page.wait_for_function("()=>document.querySelector('dialog[open] .dialogPagerInfo')?.textContent.includes('2 / 3')")
+                            modal.evaluate('d=>d.close()')
                     navigate(page,'[data-view="logsView"]',None,'#logsView')
                     pager=page.locator('#logPager .listPager');check(pager,width,height,'logs');exercise(pager)
                     # Actual pager factory, with a counter and current/total page longer than
