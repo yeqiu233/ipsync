@@ -3232,7 +3232,7 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  // Native controls are replaced, not covered by a second fake control strip.
  // Native-only fullscreen on older mobile Safari can restore them temporarily.
  player.controls=false;panel.classList.add('fmVideoCustomBar');
- let timer=0,holdTimer=0,press=null,lastTap=null,seekChain=null,boost=false,originalRate=1,disposed=false,accumulated=0,feedbackAt=0,feedbackTimer=0,locked=false,priorControls=false,priorTabIndex=null,scrubbing=false,activeMenu='',playlistPage=0,volumeHoverTimer=0,volumeDragging=false;
+ let timer=0,holdTimer=0,press=null,lastTap=null,seekChain=null,boost=false,originalRate=1,disposed=false,accumulated=0,feedbackAt=0,feedbackTimer=0,locked=false,priorControls=false,priorTabIndex=null,scrubbing=false,activeMenu='',playlistPage=0,volumeHoverTimer=0,volumeDragging=false,hoverOpened=false;
  const iconPaths={play:'M8 5l12 7-12 7z',pause:'M8 5v14M16 5v14',volume:'M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6 M18 6a8 8 0 0 1 0 12',muted:'M3 9h4l5-4v14l-5-4H3z M16 9l5 6m0-6-5 6',full:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6',exit:'M3 9h6V3m6 0v6h6M9 21v-6H3m18 0h-6v6',pip:'M3 4h18v16H3z M12 12h7v6h-7z',settings:'M12 3l2 2h3l1 3 3 2v4l-3 2-1 3h-3l-2 2-2-2H7l-1-3-3-2v-4l3-2 1-3h3z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',list:'M4 5h16M4 11h16M4 17h10m3-2 4 3-4 3z',next:'M5 5l10 7-10 7z M18 5v14'};
  function icon(b,key,label){
   if(b.dataset.icon!==key){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill',key==='play'?'currentColor':'none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width',key==='pause'?'3':'1.9');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');p.setAttribute('d',iconPaths[key]);svg.append(p);b.replaceChildren(svg);b.dataset.icon=key;}
@@ -3240,12 +3240,12 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  }
  icon(pip,'pip','画中画');icon(settingButton,'settings','播放设置');icon(listButton,'list','播放列表');icon(nextButton,'next','下一个视频');
  const qualityLabels={original:'原画',auto:'自动',1440:'2K 超高清',1080:'1080P 高清',720:'720P 准高清',480:'480P 标清',360:'360P 流畅'};
- function closeMenu(){clearTimeout(volumeHoverTimer);volumeDragging=false;activeMenu='';menu.hidden=true;panel.classList.remove('fmVideoMenuOpen');for(const b of [qualityButton,speed,settingButton,listButton,mute])b.setAttribute('aria-expanded','false');}
+ function closeMenu(){clearTimeout(volumeHoverTimer);volumeDragging=false;hoverOpened=false;activeMenu='';menu.hidden=true;panel.classList.remove('fmVideoMenuOpen');for(const b of [qualityButton,speed,settingButton,listButton,mute])b.setAttribute('aria-expanded','false');}
  function rateLabel(rate){return (Number.isInteger(rate)?rate.toFixed(1):String(rate))+'x';}
  function placeMenu(){if(!activeMenu||menu.hidden)return;const trigger=activeMenu==='quality'?qualityButton:activeMenu==='speed'?speed:activeMenu==='volume'?mute:activeMenu==='list'?listButton:settingButton,base=bar.getBoundingClientRect(),anchor=trigger.getBoundingClientRect(),width=menu.getBoundingClientRect().width;
   menu.style.left=Math.max(4,Math.min(Math.max(4,base.width-width-4),anchor.left-base.left+(anchor.width-width)/2))+'px';menu.style.right='auto';
  }
- function showMenu(type){if((!options&&!['speed','volume'].includes(type))||locked||disposed)return;if(activeMenu===type){closeMenu();return;}activeMenu=type;if(type==='list')playlistPage=Math.floor(options.get().index/80);panel.classList.add('fmVideoMenuOpen');menu.hidden=false;menu.dataset.kind=type;menu.setAttribute('aria-label',({quality:'清晰度',speed:'播放倍速',volume:'音量',list:'播放列表',settings:'播放设置',more:'更多播放设置'})[type]||'播放设置');for(const [b,k] of [[qualityButton,'quality'],[speed,'speed'],[mute,'volume'],[settingButton,'settings'],[listButton,'list']])b.setAttribute('aria-expanded',String(type===k||k==='settings'&&type==='more'));renderMenu();reveal();}
+ function showMenu(type,fromHover=false){if((!options&&!['speed','volume'].includes(type))||locked||disposed)return;clearTimeout(volumeHoverTimer);if(activeMenu===type){if(fromHover||hoverOpened)return;closeMenu();return;}hoverOpened=fromHover||(!mobile&&hoverOpened&&type==='more');activeMenu=type;if(type==='list')playlistPage=Math.floor(options.get().index/80);panel.classList.add('fmVideoMenuOpen');menu.hidden=false;menu.dataset.kind=type;menu.setAttribute('aria-label',({quality:'清晰度',speed:'播放倍速',volume:'音量',list:'播放列表',settings:'播放设置',more:'更多播放设置'})[type]||'播放设置');for(const [b,k] of [[qualityButton,'quality'],[speed,'speed'],[mute,'volume'],[settingButton,'settings'],[listButton,'list']])b.setAttribute('aria-expanded',String(type===k||k==='settings'&&type==='more'));renderMenu();reveal();}
  function renderMenu(){
   if(!activeMenu)return;const v=options?.get()||{};menu.replaceChildren();menu.style.maxHeight=Math.max(72,panel.clientHeight-bar.offsetHeight-14)+'px';
   const choose=(label,on,run,disabled=false)=>{const b=button(label,run,'fmVideoMenuChoice'+(on?' active':''));b.type='button';b.disabled=disabled;b.setAttribute('aria-pressed',String(on));return b;};
@@ -3267,7 +3267,10 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
    group('视频比例','ratio',[['auto','自动'],['4:3','4:3'],['16:9','16:9']],v.ratio);
    group('播放策略','codec',[['default','默认'],['av1','AV1',!options.codecSupported('av1')],['hevc','HEVC',!options.codecSupported('hevc')],['avc','AVC',!options.codecSupported('avc')]],v.codec);
    group('音量均衡','normalize',[['standard','标准'],['dynamic','高动态'],['off','关闭']],v.normalize);
-   toggle('显示缓冲进度','buffer',v.buffer,!v.buffer);menu.append(el('small','编码与音量均衡需要服务端转码；不支持的浏览器编码不可选。','fmVideoMenuNote'));
+   toggle('显示缓冲进度','buffer',v.buffer,!v.buffer);
+   if(Array.isArray(v.audioTracks)&&v.audioTracks.length>1)group('音轨','audioTrack',v.audioTracks.map(t=>[String(t.index),'音轨 '+(t.index+1)+' '+String(t.codec||'').toUpperCase()]),v.audioTrack);
+   if(options.inspectAudio){const inspect=button('检测音轨',()=>options.inspectAudio(),'fmVideoMenuChoice');inspect.type='button';menu.append(inspect);}
+   if(options.audioRepair){const repair=button('声音兼容 / 快速修复',()=>{closeMenu();options.audioRepair();},'fmVideoMenuChoice');repair.type='button';menu.append(repair);}
   }else if(activeMenu==='list'){
    menu.append(el('strong','播放列表 · '+v.queue.length+' 项'));
    const pages=Math.max(1,Math.ceil(v.queue.length/80));playlistPage=Math.max(0,Math.min(pages-1,playlistPage));const offset=playlistPage*80;
@@ -3309,10 +3312,12 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
   volumeValue.textContent=String(percent);volumeValue.setAttribute('aria-label',silent?'取消静音':'静音');volumeValue.title=silent?'点击取消静音':'点击静音';
  }
  function toggleMute(){try{player.muted=!player.muted;if(!player.muted&&player.volume===0)player.volume=.5;}catch(_){}syncVolume();reveal();}
- function delayVolumeClose(){clearTimeout(volumeHoverTimer);if(activeMenu==='volume'&&!volumeDragging)volumeHoverTimer=setTimeout(()=>{if(activeMenu==='volume'&&!volumeDragging)closeMenu();},300);}
- mute.addEventListener('pointerenter',e=>{if(!mobile&&e.pointerType==='mouse'&&!locked){clearTimeout(volumeHoverTimer);if(!activeMenu)showMenu('volume');}});
- mute.addEventListener('pointerleave',e=>{if(!mobile&&e.pointerType==='mouse')delayVolumeClose();});
- menu.addEventListener('pointerenter',()=>clearTimeout(volumeHoverTimer));menu.addEventListener('pointerleave',e=>{if(!mobile&&e.pointerType==='mouse')delayVolumeClose();});
+ function delayHoverClose(){clearTimeout(volumeHoverTimer);if(activeMenu&&hoverOpened&&!volumeDragging)volumeHoverTimer=setTimeout(()=>{if(activeMenu&&hoverOpened&&!volumeDragging)closeMenu();},350);}
+ for(const [anchor,type] of [[qualityButton,'quality'],[speed,'speed'],[settingButton,'settings'],[listButton,'list'],[mute,'volume']]){
+  anchor.addEventListener('pointerenter',e=>{if(!mobile&&e.pointerType==='mouse'&&!locked){clearTimeout(volumeHoverTimer);showMenu(type,true);}});
+  anchor.addEventListener('pointerleave',e=>{if(!mobile&&e.pointerType==='mouse')delayHoverClose();});
+ }
+ menu.addEventListener('pointerenter',()=>clearTimeout(volumeHoverTimer));menu.addEventListener('pointerleave',e=>{if(!mobile&&e.pointerType==='mouse')delayHoverClose();});
  volume.addEventListener('pointerdown',()=>{volumeDragging=true;clearTimeout(volumeHoverTimer);});for(const event of ['pointerup','pointercancel','blur'])volume.addEventListener(event,()=>{volumeDragging=false;});
  volume.addEventListener('input',()=>{try{player.volume=Number(volume.value);player.muted=player.volume===0;}catch(_){feedback('当前设备请使用系统音量键');}syncVolume();reveal();});
  captions.addEventListener('change',()=>{textTracks().forEach((t,i)=>{t.mode=String(i)===captions.value?'showing':'disabled';});syncCaptions();reveal();});
@@ -3433,7 +3438,7 @@ function fmMediaPreview(item,scope,items=[]){
  let index=queue.findIndex(e=>e.path===item.path);item=queue[index];
  const stored=uiPreference('fm.video.settings',{})||{},prefs={mirror:stored.mirror===true,loop:['none','single','list'].includes(stored.loop)?stored.loop:'none',autoNext:stored.autoNext===true,ratio:['auto','4:3','16:9'].includes(stored.ratio)?stored.ratio:'auto',buffer:stored.buffer!==false};
  if(prefs.loop==='list')prefs.autoNext=true;
- let quality='auto',codec='default',normalize='off';
+ let quality='auto',codec='default',normalize='off',audioTrack='0',audioTracks=[],inspectPromise=null,audioTried=false,audioBaseline=null,compatMethod='normal',outputCodec='default',fallbackNote='';
  const {d,body,footer}=editorModal('视频预览',item.name,true,'fmMediaDialog fmVisualDialog'),player=el('video');
  body.classList.add('fmVisualBody');footer.classList.add('fmVisualFooter');
  player.controls=true;player.preload='metadata';player.playsInline=true;player.className='fmMediaPlayer';
@@ -3442,7 +3447,7 @@ function fmMediaPreview(item,scope,items=[]){
  let params,url;function source(){params=new URLSearchParams();for(const k of ['service','profile_id','owner','repo','branch'])if(scope[k]!=null)params.set(k,scope[k]);params.set('path',item.path);if(scope.service==='netdisk'&&item.id!=null)params.set('item_id',String(item.id));url='/api/storage/media?'+params.toString();}
  source();
  let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directTimer=0,seekTimer=0,restoreTarget=null,route='',routeKey='',routeAbort=null,liveCompat=false;
- const routeSelect=fmPlaybackSelect(scope.service,()=>original(snapshot()));routeSelect.classList.add('fmVisualRoute');
+ const routeSelect=fmPlaybackSelect(scope.service,()=>{const state=snapshot();if(quality!=='original')quality='auto';codec='default';normalize='off';attempted=quality==='original';audioTried=false;audioBaseline=null;inspectPromise=null;gestures.refresh();loadNative(state);});routeSelect.classList.add('fmVisualRoute');
  const request=(action,extra={})=>api('/api/storage/compatible',{action,...extra});
  function release(){clearTimeout(timer);const old=id;id='';return old?request('cancel',{id:old}).catch(()=>{}):Promise.resolve();}
  function setStatus(message,error=false){status.textContent=message;status.classList.toggle('errorText',error);stageStatus.textContent=message;stageStatus.hidden=!(mode==='preparing'||error);stageStatus.classList.toggle('error',error);}
@@ -3460,7 +3465,23 @@ function fmMediaPreview(item,scope,items=[]){
   try{return !!mime&&!!player.canPlayType(mime);}catch(_){return false;}
  }
  function needsProfile(){return !['auto','original'].includes(quality)||codec!=='default'||normalize!=='off';}
- function canConvert(){return scope.service==='netdisk'||!(Number(item.size)>2*1024**3);}
+ function isTS(){return /\.(?:ts|m2ts|mts)$/i.test(item.name);}
+ function profileMethod(){return isTS()&&['netdisk','server'].includes(scope.service)?'stream':'normal';}
+ function canConvert(method='normal'){return scope.service==='netdisk'||!(Number(item.size)>2*1024**3)||scope.service==='server'&&method!=='normal';}
+ function quickMethod(){return codecSupported('avc')?'fast':'stream';}
+ function inspectAudio(manual=false){
+  if(closed)return Promise.resolve(null);if(inspectPromise)return inspectPromise;const seq=generation;
+  const pending=request('inspect',Object.fromEntries(params)).then(r=>{if(closed||seq!==generation)return null;audioTracks=Array.isArray(r.audio_tracks)?r.audio_tracks.filter(t=>Number.isInteger(t.index)&&t.index>=0&&t.index<16):[];gestures.refresh();if(manual)setStatus(r.known?(audioTracks.length?'检测到 '+audioTracks.length+' 条音轨，可在更多播放设置中切换或启用声音兼容。':'未检测到音轨'):'暂无法检测音轨，可直接尝试声音兼容。');return r;}).catch(()=>{if(manual&&!closed&&seq===generation)setStatus('音轨检测不可用，可直接尝试声音兼容。');return null;}).finally(()=>{if(inspectPromise===pending)inspectPromise=null;});inspectPromise=pending;return pending;
+ }
+ function repairAudio(){if(closed)return;const state=snapshot();audioTried=true;const method=needsProfile()?profileMethod():quickMethod();if(quality==='original')quality='auto';gestures.refresh();prepare(state,method);}
+ function watchAudio(){
+  if(closed||mode!=='native'||quality!=='auto'||player.paused||player.muted||player.volume===0||audioTried)return;
+  const bytes=player.webkitAudioDecodedByteCount;if(!Number.isFinite(bytes))return;
+  if(!audioBaseline){audioBaseline={bytes,time:player.currentTime};return;}
+  if(player.currentTime<audioBaseline.time||bytes>audioBaseline.bytes){audioBaseline={bytes,time:player.currentTime};return;}
+  if(player.currentTime-audioBaseline.time<3)return;
+  audioTried=true;const seq=generation;inspectAudio().then(r=>{if(closed||seq!==generation||mode!=='native'||quality!=='auto'||player.muted||player.volume===0)return;if((r?.known&&audioTracks.length||player.audioTracks?.length>0)&&player.webkitAudioDecodedByteCount===bytes){repairAudio();}});
+ }
  function change(key,value){
   if(closed)return;
   if(['mirror','loop','autoNext','ratio','buffer'].includes(key)){
@@ -3470,51 +3491,53 @@ function fmMediaPreview(item,scope,items=[]){
    uiRemember('fm.video.settings',{...prefs});visual();return;
   }
   if(key==='quality'&&!['original','auto','360','480','720','1080','1440'].includes(value)||key==='codec'&&!codecSupported(value)||key==='normalize'&&!['off','standard','dynamic'].includes(value))return;
+  if(key==='audioTrack'){if(audioTracks.some(t=>String(t.index)===value)){audioTrack=value;repairAudio();}return;}
   if(!['quality','codec','normalize'].includes(key))return;
   const previous={quality,codec,normalize};
   if(previous[key]===value&&!(mode==='preparing'&&!busy)&&!player.error)return;
   const state=snapshot();if(key==='quality'){quality=value;if(value==='original'){codec='default';normalize='off';}}else if(key==='codec'){codec=value;if(quality==='original'&&value!=='default')quality='auto';}else{normalize=value;if(quality==='original'&&value!=='off')quality='auto';}
-  if(needsProfile()&&!canConvert()){({quality,codec,normalize}=previous);setStatus('此连接的文件超过 2 GiB，暂不支持服务端预览转码。请使用原画或外部播放器。',true);return;}
-  if(needsProfile())prepare(state);else{attempted=quality==='original';loadNative(state);}
+  if(needsProfile()&&!canConvert(profileMethod())){({quality,codec,normalize}=previous);setStatus('此连接的文件超过 2 GiB，暂不支持服务端预览转码。请使用原画或外部播放器。',true);return;}
+  if(needsProfile())prepare(state,profileMethod());else{attempted=quality==='original';loadNative(state);}
  }
  function next(){if(index+1<queue.length){selectTrack(index+1);return;}if(prefs.loop==='list'){if(queue.length===1)repeatTrack();else selectTrack(0);}}
  function repeatTrack(){if(liveCompat){player.load();player.play().catch(()=>{});}else{try{player.currentTime=0;}catch(_){}player.play().catch(()=>{});}}
  function selectTrack(i){
   if(closed||!Number.isInteger(i)||i<0||i>=queue.length||i===index)return;
-  const rate=snapshot().rate;index=i;item=queue[index];source();name.textContent=item.name;name.title=item.path;
+  const rate=snapshot().rate;index=i;item=queue[index];audioTrack='0';audioTracks=[];audioTried=false;audioBaseline=null;inspectPromise=null;source();name.textContent=item.name;name.title=item.path;
   const subtitle=d.querySelector('.externalEditorHead p');if(subtitle)subtitle.textContent=item.name;
   player.dispatchEvent(new Event('fmtrackchange'));attempted=quality==='original';gestures.refresh();
-  if(needsProfile()&&canConvert())prepare({time:0,resume:true,rate});
-  else{if(needsProfile()&&!canConvert()){quality='auto';codec='default';normalize='off';gestures.refresh();}loadNative({time:0,resume:true,rate});}
+  if(needsProfile()&&canConvert(profileMethod()))prepare({time:0,resume:true,rate},profileMethod());
+  else{if(needsProfile()&&!canConvert(profileMethod())){quality='auto';codec='default';normalize='off';gestures.refresh();}loadNative({time:0,resume:true,rate});}
  }
  const gestures=fmVideoGestures(panel,player,target=>{
   if(routeKey&&routeKey!=='relay')fallbackRoute(target);
   else if(restoreTarget&&restoreTarget.seq===generation)restoreTarget.time=target;
   else setStatus('当前媒体源不支持该位置跳转，可尝试兼容播放。');
- },locked=>{footer.inert=locked;d.classList.toggle('fmVideoDialogLocked',locked);},{get:()=>({...prefs,quality,codec,normalize,queue,index}),change,codecSupported,next,select:selectTrack});
- const compatible=button('兼容播放',()=>mode==='native'?prepare(snapshot()):original(snapshot()),'secondary');
+ },locked=>{footer.inert=locked;d.classList.toggle('fmVideoDialogLocked',locked);},{get:()=>({...prefs,quality,codec,normalize,queue,index,audioTracks,audioTrack}),change,codecSupported,next,select:selectTrack,inspectAudio:()=>inspectAudio(true),audioRepair:repairAudio});
+ const compatible=button('兼容播放',()=>mode==='native'?prepare(snapshot(),needsProfile()?profileMethod():quickMethod()):original(snapshot()),'secondary');
  async function loadNative({after='',time=0,resume=false,rate=1}={}){
-  const canceled=release();mode='native';busy=false;liveCompat=false;const seq=++generation;clearTimeout(directTimer);clearTimeout(seekTimer);routeAbort?.abort();routeAbort=new AbortController();
+  if(!after&&quality==='auto'&&!needsProfile()&&!attempted&&isTS()&&!player.canPlayType('video/mp2t')&&canConvert(quickMethod())){prepare({time,resume,rate},quickMethod());return;}
+  const canceled=release();mode='native';busy=false;liveCompat=false;audioBaseline=null;fallbackNote=after?'已自动切换可用线路':'';const seq=++generation;clearTimeout(directTimer);clearTimeout(seekTimer);routeAbort?.abort();routeAbort=new AbortController();
   gestures.cancelBoost();routeKey='';route='';restoreTarget={time,resume,rate,seq};compatible.textContent='兼容播放';player.pause();player.removeAttribute('src');player.load();
   setStatus(after?'当前线路不可用，正在尝试下一条线路…':'正在获取播放地址…');await canceled;if(closed||seq!==generation)return;
   const chosen=routeSelect.value;let reason='';const selected={...scope,...(scope.service==='netdisk'&&item.id!=null?{item_id:String(item.id)}:{})};
-  const found=await fmResolvePlayback(selected,item.path,url,chosen,after,routeAbort.signal,msg=>{reason=msg;});
+  let found=await fmResolvePlayback(selected,item.path,url,chosen,chosen==='relay'?'':after,routeAbort.signal,msg=>{reason=msg;});
   if(closed||seq!==generation||mode!=='native')return;
+  if(!found&&chosen!=='relay'){found={key:'relay',url};fallbackNote='直连或代理不可用，已回退 IP Sync 中转';routeSelect.value='relay';}
   if(!found){setStatus(reason||fmPlaybackUnavailable(chosen),true);return;}
   routeKey=found.key;route=fmPlaybackLabels[routeKey];player.src=found.url;player.load();
   if(routeKey!=='relay')directTimer=setTimeout(()=>{if(seq===generation&&player.readyState<1)fallbackRoute();},15000);
  }
  function fallbackRoute(target=player.currentTime){
   if(routeKey==='relay'||!routeKey)return false;
-  if(routeSelect.value!=='auto'){setStatus(fmPlaybackUnavailable(routeKey)+' 可手动切换线路。',true);return false;}
-  const old=routeKey,pending=snapshot();loadNative({after:old,time:target===0?pending.time:target,resume:pending.resume,rate:pending.rate});return true;
+  const old=routeKey,pending=snapshot();if(routeSelect.value!=='auto')routeSelect.value='relay';loadNative({after:old,time:target===0?pending.time:target,resume:pending.resume,rate:pending.rate});return true;
  }
- function original(state=snapshot()){quality='original';codec='default';normalize='off';attempted=true;gestures.refresh();loadNative(state);}
- async function prepare(state=snapshot()){
-  if(closed)return;if(!canConvert()){setStatus('当前存储的文件超过 2 GiB，建议用外部播放器播放原画。',true);return;}
-  const canceled=release();attempted=true;busy=true;mode='preparing';routeKey='';routeAbort?.abort();clearTimeout(directTimer);clearTimeout(seekTimer);const seq=++generation;
+ function original(state=snapshot()){quality='original';codec='default';normalize='off';attempted=true;audioTried=true;gestures.refresh();loadNative(state);}
+ async function prepare(state=snapshot(),method=profileMethod()){
+  if(closed)return;if(!canConvert(method)){setStatus('当前存储的文件超过 2 GiB，建议用外部播放器播放原画。',true);return;}
+  const canceled=release();attempted=true;audioTried=true;busy=true;mode='preparing';compatMethod=method;outputCodec=method==='fast'?'avc':method==='stream'&&codec==='default'&&codecSupported('avc')?'avc':codec;routeKey='';routeAbort?.abort();clearTimeout(directTimer);clearTimeout(seekTimer);const seq=++generation;
   restoreTarget={...state,seq};compatible.textContent='返回原画';player.pause();player.removeAttribute('src');player.load();
-  if(quality==='original'){quality='auto';gestures.refresh();}const profile={quality:quality==='auto'?'720':quality,codec,normalize};setStatus('正在准备 '+profile.quality+'P 转码，首次可能自动安装解码组件…');
+  if(quality==='original'){quality='auto';gestures.refresh();}const profile={quality:quality==='auto'?'720':quality,codec:outputCodec,normalize,method,audio_track:audioTrack};setStatus(method==='fast'?'正在准备快速转封装 / AAC 声音兼容…':'正在准备 '+profile.quality+'P 转码，首次可能自动安装解码组件…');
   try{
    await canceled;if(closed||seq!==generation)return;
    const r=await request('prepare',{...Object.fromEntries(params),...profile});
@@ -3523,19 +3546,20 @@ function fmMediaPreview(item,scope,items=[]){
    async function poll(result){
     if(closed||seq!==generation)return;
     setStatus(result.message||'正在准备转码视频…',result.state==='error');
-    if(result.state==='ready'){busy=false;mode='compatible';liveCompat=!!result.streaming;if(liveCompat&&restoreTarget){restoreTarget.time=0;setStatus('大文件流式转码 · 从头播放，暂不支持任意拖动。');}player.src=result.path;player.load();return;}
-    if(result.state==='error'){busy=false;return;}
+    if(result.state==='ready'){busy=false;mode='compatible';liveCompat=!!result.streaming;if(liveCompat&&restoreTarget){restoreTarget.time=0;setStatus(method==='fast'?'正在启动流式转封装 · 暂不支持任意拖动':'正在启动流式转码 · 暂不支持任意拖动');}player.src=result.path;player.load();return;}
+    if(result.state==='error'){busy=false;if(method==='fast'){prepare(state,'stream');return;}return;}
     timer=setTimeout(async()=>{try{await poll(await request('status',{id}));}catch(e){if(!closed&&seq===generation){busy=false;setStatus(e.message||'转码状态读取失败',true);}}},1500);
    }
    await poll(r);
-  }catch(e){if(!closed&&seq===generation){busy=false;setStatus(e.message||'转码准备失败，可返回原画播放。',true);}}
+  }catch(e){if(!closed&&seq===generation){busy=false;if(method==='fast'){prepare(state,'stream');return;}setStatus(e.message||'转码准备失败，可返回原画播放。',true);}}
  }
  const download=button('下载原文件',()=>{const a=el('a');a.href=url+'&download=1';a.download=item.name;document.body.append(a);a.click();a.remove();},'secondary');
  footer.append(routeSelect,button('最小化',()=>fmMinimizeMedia(d,player,()=>item.name,'video'),'secondary'),compatible,button('外部播放器',()=>fmExternalMedia(params,item.name),'secondary'),download,button('关闭',()=>d.close(),'primary'));
  const chrome=d.querySelector('.dialogWindowBar');if(chrome){const min=button('−',()=>fmMinimizeMedia(d,player,()=>item.name,'video'),'dialogWindowMax');min.title='最小化并继续播放';min.setAttribute('aria-label',min.title);dialogWindowIcon(min,'minimize');chrome.insertBefore(min,chrome.querySelector('.dialogWindowMax'));}
- const modeLabel=()=>mode==='compatible'?(liveCompat?'流式转码 · 暂不支持拖动':'服务端转码 · '+(quality==='auto'?'最高 720P':quality+'P')+' · '+({default:'VP8',avc:'AVC',hevc:'HEVC',av1:'AV1'}[codec])):'原画播放 · '+route;
+ const modeLabel=()=>mode==='compatible'?(compatMethod==='fast'?'快速转封装 · 原画 / AAC':('服务端转码 · '+(quality==='auto'?'最高 720P':quality+'P')+' · '+({default:'VP8',avc:'AVC',hevc:'HEVC',av1:'AV1'}[outputCodec])))+(liveCompat?' · 流式暂不支持拖动':''):'原画播放 · '+route+(fallbackNote?' · '+fallbackNote:'');
  player.addEventListener('waiting',()=>{if(mode!=='preparing')setStatus('正在缓冲媒体…');});
  player.addEventListener('playing',()=>setStatus(modeLabel()+' · '+fmFormatMediaDuration(player.duration)));
+ player.addEventListener('timeupdate',watchAudio);
  player.addEventListener('loadedmetadata',()=>{
   clearTimeout(directTimer);setStatus(modeLabel()+' · '+fmFormatMediaDuration(player.duration));visual();
   const pending=restoreTarget;restoreTarget=null;
@@ -3547,10 +3571,10 @@ function fmMediaPreview(item,scope,items=[]){
  player.addEventListener('seeking',()=>{clearTimeout(seekTimer);if(routeKey&&routeKey!=='relay'){const target=player.currentTime;seekTimer=setTimeout(()=>{if(!closed&&routeKey&&routeKey!=='relay'&&player.seeking)fallbackRoute(target);},8000);}});
  player.addEventListener('seeked',()=>clearTimeout(seekTimer));
  player.addEventListener('ended',()=>{if(closed)return;if(prefs.loop==='single')repeatTrack();else if(prefs.autoNext||prefs.loop==='list')next();});
- player.addEventListener('error',async()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='native'&&routeKey&&routeKey!=='relay'){fallbackRoute();return;}
+ player.addEventListener('error',async()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='compatible'&&compatMethod==='fast'){prepare(snapshot(),'stream');return;}if(mode==='native'&&routeKey&&routeKey!=='relay'){fallbackRoute();return;}
   const seq=generation,code=player.error?.code;
   if(mode==='native'&&scope.service==='netdisk'){const detail=await fmMediaFailure(url,routeAbort?.signal);if(closed||seq!==generation)return;if(detail){setStatus(detail,true);return;}}
-  if(mode==='native'&&quality!=='original'&&!attempted&&routeSelect.value==='auto'&&code!==2){prepare(snapshot());return;}setStatus(code===2?'媒体读取或字节范围请求失败，请检查连接授权、限速或尝试外部播放器。':'无法播放（媒体错误 '+(code||'未知')+'），可返回原画、切换编码或使用外部播放器。',true);
+  if(mode==='native'&&quality!=='original'&&!attempted&&code!==2){prepare(snapshot(),needsProfile()?profileMethod():quickMethod());return;}setStatus(code===2?'媒体读取或字节范围请求失败，请检查连接授权、限速或尝试外部播放器。':'无法播放（媒体错误 '+(code||'未知')+'），可返回原画、切换编码或使用外部播放器。',true);
  });
  d.addEventListener('close',()=>{gestures.cancelBoost();if(d.dataset.mediaMinimized==='true')return;closed=true;generation++;routeAbort?.abort();gestures.dispose();visualObserver?.disconnect();clearTimeout(directTimer);clearTimeout(seekTimer);restoreTarget=null;player.pause();player.removeAttribute('src');player.load();release();});
  loadNative();

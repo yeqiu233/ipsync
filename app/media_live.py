@@ -46,13 +46,13 @@ def source_bridge(console,scope,path,cfg,row,stop):
                     self.send_header('Connection','close');self.end_headers();started=True
                 if head:
                     # Check authorization and identity via metadata, no body.
-                    with media.open_media(console,scope,path,None,frozen_cfg=cfg,head=True,expected=row,stop=stop):respond()
+                    with media.open_media(console,scope,path,None,frozen_cfg=cfg,head=True,expected=row,stop=stop,**({'internal_preview':True} if scope['service']=='server' else {})):respond()
                     return
                 pos=start
                 while pos<=end and not stop():
                     # The upstream may return a short capped range; stitch
                     # verified contiguous ranges to answer FFmpeg's request.
-                    with media.open_media(console,scope,path,f'bytes={pos}-{end}',frozen_cfg=cfg,expected=row,stop=stop) as (status,length,cr,chunks,_):
+                    with media.open_media(console,scope,path,f'bytes={pos}-{end}',frozen_cfg=cfg,expected=row,stop=stop,**({'internal_preview':True} if scope['service']=='server' else {})) as (status,length,cr,chunks,_):
                         if status!=206 or type(length) is not int or length<=0 or length>end-pos+1 or cr!=f'bytes {pos}-{pos+length-1}/{total}':
                             raise core.SyncError('网盘媒体段读取不完整')
                         if not started:respond()
@@ -74,22 +74,24 @@ def source_bridge(console,scope,path,cfg,row,stop):
 
 
 @contextmanager
-def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False,quality='720',codec='default',normalize='off'):
+def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False,quality='720',codec='default',normalize='off',method='normal',track='0'):
     stopped=threading.Event()
     stop=lambda: stopped.is_set() or cancel()
     # The forced demuxer excludes playlists and does not enable MOV external
     # data references. FFmpeg receives no provider URL, cookie or account token.
     with source_bridge(console,scope,path,cfg,row,stop) as url:
         cmd=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','http,tcp',
-             '-rw_timeout','60000000','-f',fmt]
+             '-rw_timeout','60000000']
+        if fmt=='mpegts' or method=='fast':cmd+=['-probesize','2097152','-analyzeduration','2000000','-fflags','+genpts']
+        cmd+=['-f',fmt]
         if fmt=='mov':cmd+=['-enable_drefs','0']
         cmd+=['-i',url]
         if audio:
             cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
                   '-c:a','libopus','-b:a','160k','-ac','2','-f','ogg','-flush_packets','1','pipe:1']
         else:
-            from media_compat import video_args
-            cmd+=video_args(quality,codec,normalize,streaming=True)+['pipe:1']
+            from media_compat import video_args,fast_video_args
+            cmd+=(fast_video_args(streaming=True,track=track) if method=='fast' else video_args(quality,codec,normalize,streaming=True,track=track))+['pipe:1']
         with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
             started=time.monotonic();ready=threading.Event()
             def kill():

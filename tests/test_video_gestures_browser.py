@@ -120,7 +120,8 @@ with sync_playwright() as p:
     const prefs={quality:'auto',codec:'default',normalize:'off',loop:'none',autoNext:false,ratio:'auto',mirror:false,buffer:true,index:0,queue:[{name:'a.mp4'},{name:'b.mp4'}]};
     const gestures=fmVideoGestures(panel,player,()=>{},()=>{},{get:()=>prefs,change:(k,v)=>prefs[k]=v,codecSupported:k=>k!=='hevc',select:i=>prefs.index=i,next:()=>prefs.index++});
     """)
-    settings_page.get_by_role('button',name='清晰度',exact=True).click()
+    settings_page.get_by_role('button',name='清晰度',exact=True).hover()
+    assert settings_page.locator('.fmVideoMenu[data-kind=quality]').is_visible()
     assert settings_page.locator('.fmVideoMenu button').count()==7
     assert not settings_page.locator('.fmVideoMenu strong').count()
     assert not settings_page.locator('.fmVideoMenuNote').count()
