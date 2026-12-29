@@ -150,6 +150,28 @@ with sync_playwright() as p:
     page.keyboard.press('ArrowRight')
     assert page.evaluate('time')==15
     page.locator('dialog').evaluate('d=>d.close()')
+    # Production settings menu uses callbacks; unsupported codecs are disabled.
+    settings_page=browser.new_page(viewport={'width':1000,'height':700})
+    settings_page.set_content('<div class="fmMediaStage video" style="width:800px;height:450px"><video></video></div>')
+    settings_page.add_style_tag(path=str(STATIC/'ui.css'))
+    settings_page.add_script_tag(content=helpers+space_source+source[start:end]+"""
+    const prefs={quality:'auto',codec:'default',normalize:'off',loop:'none',autoNext:false,ratio:'auto',mirror:false,buffer:true,index:0,queue:[{name:'a.mp4'},{name:'b.mp4'}]};
+    const gestures=fmVideoGestures(panel,player,()=>{},()=>{},{get:()=>prefs,change:(k,v)=>prefs[k]=v,codecSupported:k=>k!=='hevc',select:i=>prefs.index=i,next:()=>prefs.index++});
+    """)
+    settings_page.get_by_role('button',name='清晰度',exact=True).click()
+    settings_page.get_by_role('button',name='480P 标清').click()
+    assert settings_page.evaluate('prefs.quality')=='480'
+    settings_page.get_by_role('button',name='播放设置',exact=True).click()
+    settings_page.get_by_role('switch',name='单集循环').click()
+    assert settings_page.evaluate('prefs.loop')=='single'
+    settings_page.get_by_role('button',name='更多播放设置 ›').click()
+    assert settings_page.get_by_role('button',name='HEVC',exact=True).is_disabled()
+    settings_page.get_by_role('button',name='16:9',exact=True).click()
+    assert settings_page.evaluate('prefs.ratio')=='16:9'
+    settings_page.get_by_role('button',name='播放列表',exact=True).click()
+    settings_page.get_by_role('button',name='2. b.mp4').click()
+    assert settings_page.evaluate('prefs.index')==1
+    settings_page.close()
     # Exercise a genuine Chromium touch sequence, not a synthetic click.
     mobile=browser.new_context(viewport={'width':390,'height':700},has_touch=True,is_mobile=True)
     phone=mobile.new_page()

@@ -74,7 +74,7 @@ def source_bridge(console,scope,path,cfg,row,stop):
 
 
 @contextmanager
-def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False):
+def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False,quality='720',codec='default',normalize='off'):
     stopped=threading.Event()
     stop=lambda: stopped.is_set() or cancel()
     # The forced demuxer excludes playlists and does not enable MOV external
@@ -88,10 +88,8 @@ def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False):
             cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
                   '-c:a','libopus','-b:a','160k','-ac','2','-f','ogg','-flush_packets','1','pipe:1']
         else:
-            cmd+=['-map','0:v:0','-map','0:a:0?','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
-                  '-vf',"scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-                  '-c:v','libvpx','-deadline','realtime','-cpu-used','6','-b:v','1800k','-pix_fmt','yuv420p','-threads','2',
-                  '-c:a','libopus','-b:a','96k','-ac','2','-f','webm','-live','1','-cluster_time_limit','1000','-flush_packets','1','pipe:1']
+            from media_compat import video_args
+            cmd+=video_args(quality,codec,normalize,streaming=True)+['pipe:1']
         with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
             started=time.monotonic();ready=threading.Event()
             def kill():
