@@ -46,13 +46,13 @@ def source_bridge(console,scope,path,cfg,row,stop):
                     self.send_header('Connection','close');self.end_headers();started=True
                 if head:
                     # Check authorization and identity via metadata, no body.
-                    with media.open_media(console,scope,path,None,frozen_cfg=cfg,head=True,expected=row,stop=stop,**({'internal_preview':True} if scope['service']=='server' else {})):respond()
+                    with media.open_media(console,scope,path,None,frozen_cfg=cfg,head=True,expected=row,stop=stop,require_range=scope['service']=='webdav',**({'internal_preview':True} if scope['service'] in ('server','webdav') else {})):respond()
                     return
                 pos=start
                 while pos<=end and not stop():
                     # The upstream may return a short capped range; stitch
                     # verified contiguous ranges to answer FFmpeg's request.
-                    with media.open_media(console,scope,path,f'bytes={pos}-{end}',frozen_cfg=cfg,expected=row,stop=stop,**({'internal_preview':True} if scope['service']=='server' else {})) as (status,length,cr,chunks,_):
+                    with media.open_media(console,scope,path,f'bytes={pos}-{end}',frozen_cfg=cfg,expected=row,stop=stop,require_range=scope['service']=='webdav',**({'internal_preview':True} if scope['service'] in ('server','webdav') else {})) as (status,length,cr,chunks,_):
                         if status!=206 or type(length) is not int or length<=0 or length>end-pos+1 or cr!=f'bytes {pos}-{pos+length-1}/{total}':
                             raise core.SyncError('网盘媒体段读取不完整')
                         if not started:respond()
@@ -74,7 +74,7 @@ def source_bridge(console,scope,path,cfg,row,stop):
 
 
 @contextmanager
-def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False,quality='720',codec='default',normalize='off',method='normal',track='0'):
+def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False,quality='720',codec='default',normalize='off',method='normal',track='0',start=0):
     stopped=threading.Event()
     stop=lambda: stopped.is_set() or cancel()
     # The forced demuxer excludes playlists and does not enable MOV external
@@ -83,10 +83,15 @@ def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False,quality='
         cmd=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','http,tcp',
              '-rw_timeout','60000000']
         if fmt=='mpegts' or method=='fast':cmd+=['-probesize','2097152','-analyzeduration','2000000','-fflags','+genpts']
+        if start:cmd+=['-ss',f'{start:.3f}']
         cmd+=['-f',fmt]
         if fmt=='mov':cmd+=['-enable_drefs','0']
         cmd+=['-i',url]
-        if audio:
+        if method=='audio':
+            from media_compat import audio_index
+            cmd+=['-map',f'0:a:{audio_index(track)}','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
+                  '-c:a','aac','-b:a','160k','-ac','2','-ar','48000','-movflags','+frag_keyframe+empty_moov+default_base_moof','-frag_duration','1000000','-f','mp4','-flush_packets','1','pipe:1']
+        elif audio:
             cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
                   '-c:a','libopus','-b:a','160k','-ac','2','-f','ogg','-flush_packets','1','pipe:1']
         else:

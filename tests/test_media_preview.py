@@ -91,6 +91,15 @@ class MediaTests(unittest.TestCase):
                     self.assertTrue(source.exists())
             finally:console.stop.set()
 
+    def test_mislabeled_matroska_and_transport_stream_signatures(self):
+        self.assertEqual(media.detect_container(b'\x1a\x45\xdf\xa3'+b'matroska'), 'matroska')
+        self.assertEqual(media.detect_container(b'\x1a\x45\xdf\xa3'+b'webm'), 'webm')
+        self.assertEqual(media.detect_container((b'\x47'+bytes(187))*4),'mpegts')
+        self.assertEqual(media.detect_container((bytes(4)+b'\x47'+bytes(187))*4),'mpegts')
+        self.assertEqual(media.detect_container(b'not a video'),'')
+        self.assertEqual(media.request_args('service=netdisk&path=movie.mkv.m2ts&container=matroska')[3],'video/x-matroska')
+        with self.assertRaises(Exception):media.request_args('service=netdisk&path=movie.m2ts&container=concat')
+
     def test_video_read_ahead_preserves_range_and_session_budget(self):
         from contextlib import contextmanager
         owner='read-ahead-test';ident='a'*32

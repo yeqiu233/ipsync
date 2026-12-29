@@ -100,7 +100,7 @@ def fast_video_args(streaming=False,track='0'):
     if streaming:args+=['-frag_duration','1000000','-flush_packets','1']
     return args+['-f','mp4']
 
-def probe_media(binary,source,fmt,remote=False):
+def probe_media(binary,source,fmt,remote=False,timeout=15):
     """Bounded metadata inspection, without returning raw FFmpeg diagnostics."""
     cmd=[binary,'-nostdin','-hide_banner','-loglevel','info','-protocol_whitelist','http,tcp' if remote else 'file,pipe',
          '-probesize','2097152','-analyzeduration','2000000','-f',fmt]
@@ -108,11 +108,14 @@ def probe_media(binary,source,fmt,remote=False):
     cmd+=['-i',str(source)]
     try:
         with tempfile.TemporaryFile() as log:
-            subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,timeout=15,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,timeout=timeout,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             log.seek(0);raw=log.read(256*1024).decode('utf-8',errors='replace')
     except (OSError,subprocess.SubprocessError):return {'known':False,'audio_tracks':[]}
-    video='';found={}
+    video='';found={};duration=0
     for line in raw.splitlines():
+        dm=re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)',line)
+        if dm:
+            h,mi,sec=dm.groups();duration=min(604800,int(h)*3600+int(mi)*60+float(sec))
         match=re.match(r'^\s*Stream #0:(\d+)(?:\[[^\]]+\])?(?:\([^)]*\))?:\s*(Video|Audio):\s*([a-zA-Z0-9_]+)',line)
         if not match:continue
         index,kind,codec=match.groups();found[int(index)]=(kind,codec.lower())
@@ -120,17 +123,19 @@ def probe_media(binary,source,fmt,remote=False):
     for kind,codec in (found[k] for k in sorted(found)):
         if kind=='Video' and not video:video=codec
         if kind=='Audio' and len(tracks)<16:tracks.append({'index':len(tracks),'codec':codec})
-    return {'known':bool(video or tracks),'video_codec':video,'audio_tracks':tracks}
+    return {'known':bool(video or tracks),'video_codec':video,'audio_tracks':tracks,'duration':duration}
 
 def video_filename(job):
-    return 'audio.ogg' if job.get('audio') else 'video.'+CODECS[job.get('codec','default')][0]
+    return 'audio.mp4' if job.get('method')=='audio' else 'audio.ogg' if job.get('audio') else 'video.'+CODECS[job.get('codec','default')][0]
 
 def convert(binary,source,target,fmt,cancel,audio=False,quality='720',codec='default',normalize='off',method='normal',track='0'):
     # Force container demuxer; never allow playlist/network protocols.
     cmd=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe']
     if fmt=='mpegts':cmd+=['-fflags','+genpts']
     cmd+=['-f',fmt,'-i',str(source)]
-    if audio:
+    if method=='audio':
+        cmd+=['-map',f'0:a:{audio_index(track)}','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-c:a','aac','-b:a','160k','-ac','2','-movflags','+faststart','-f','mp4']
+    elif audio:
         cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-c:a','libopus','-b:a','160k','-ac','2','-f','ogg']
     elif method=='fast':cmd+=fast_video_args(track=track)
     else:cmd+=video_args(quality,codec,normalize,track=track)
@@ -185,7 +190,7 @@ class Previews:
         return j
 
     def public(self,ident,j):
-        return dict(id=ident,state=j['state'],message=j['message'],streaming=bool(j.get('streaming')),quality=j.get('quality','720'),codec=j.get('codec','default'),method=j.get('method','normal'),path='/api/storage/compatible/'+ident if j['state']=='ready' else '')
+        return dict(id=ident,state=j['state'],message=j['message'],streaming=bool(j.get('streaming')),duration=j.get('duration',0),duration_pending=bool(j.get('duration_pending')),quality=j.get('quality','720'),codec=j.get('codec','default'),method=j.get('method','normal'),path='/api/storage/compatible/'+ident if j['state']=='ready' else '')
 
     def manage(self,obj,owner):
         action=obj.get('action')
@@ -195,21 +200,31 @@ class Previews:
                 if action=='cancel':
                     j['cancel'].set();self.clean();return {'ok':True}
                 return self.public(obj['id'],j)
+        if action=='format':
+            if set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id'}:raise core.SyncError('媒体格式参数无效')
+            args={k:v for k,v in obj.items() if k!='action'}
+            if any(not isinstance(v,str) for v in args.values()):raise core.SyncError('媒体格式参数无效')
+            scope,path,_,mime=media.request_args(urlencode(args))
+            if not mime.startswith('video/'):raise core.SyncError('仅支持视频格式识别')
+            if not self.inspect_slots.acquire(blocking=False):return {'container':''}
+            try:return {'container':media.probe_container(self.console,scope,path)}
+            finally:self.inspect_slots.release()
         if action=='inspect':
             if not self.inspect_slots.acquire(blocking=False):raise core.SyncError('正在检测其他音轨，请稍后重试')
             try:return self.inspect(obj)
             finally:self.inspect_slots.release()
-        if action!='prepare' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id','quality','codec','normalize','method','audio_track'}:raise core.SyncError('兼容播放参数无效')
+        if action!='prepare' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id','quality','codec','normalize','method','audio_track','container'}:raise core.SyncError('兼容播放参数无效')
         args={k:v for k,v in obj.items() if k not in ('action','quality','codec','normalize','method','audio_track')}
         if any(not isinstance(v,str) for v in args.values()):raise core.SyncError('兼容播放参数无效')
         scope,path,name,mime=media.request_args(urlencode(args))
-        audio=mime.startswith('audio/')
+        source_audio=mime.startswith('audio/');audio=source_audio or obj.get('method')=='audio'
         quality,codec,normalize=validate_profile(obj.get('quality','720'),obj.get('codec','default'),obj.get('normalize','off'))
         method=obj.get('method','normal');track=obj.get('audio_track','0');audio_index(track)
-        if method not in ('normal','fast','stream'):raise core.SyncError('兼容播放方式无效')
+        if method not in ('normal','fast','stream','audio'):raise core.SyncError('兼容播放方式无效')
         if method=='fast':codec='avc';normalize='off'
-        if audio and any(k in obj for k in ('quality','codec','normalize','method','audio_track')):raise core.SyncError('音频不支持视频转码设置')
-        fmt=(AUDIO_FORMATS if audio and scope['service']=='netdisk' else FORMATS).get(Path(name).suffix.lower().lstrip('.'))
+        if source_audio and any(k in obj for k in ('quality','codec','normalize','method','audio_track','container')):raise core.SyncError('音频不支持视频转码设置')
+        fmt=('matroska' if scope.get('container')=='webm' else scope.get('container')) or (AUDIO_FORMATS if source_audio and scope['service']=='netdisk' else FORMATS).get(Path(name).suffix.lower().lstrip('.'))
+        container_hint=scope.pop('container',None)
         if not fmt:raise core.SyncError('兼容播放仅支持普通视频或原生网盘音频文件')
         cfg=sm.saved(self.console,scope,scope['service'])
         with self.lock:
@@ -217,7 +232,7 @@ class Previews:
             if len(self.jobs)>=2:raise core.SyncError('兼容播放最多同时准备或保留两个视频，请先关闭其他视频窗口')
             ident=secrets.token_urlsafe(32)
             temp=tempfile.TemporaryDirectory(prefix='preview-',dir=self.root)
-            j=dict(owner=owner,temp=temp,audio=audio,quality=quality,codec=codec,normalize=normalize,method=method,track=track,state='preparing',message='正在准备解码组件…',working=True,readers=0,cancel=threading.Event(),expires=time.monotonic()+TTL)
+            j=dict(owner=owner,temp=temp,audio=audio,container_hint=container_hint,quality=quality,codec=codec,normalize=normalize,method=method,track=track,state='preparing',message='正在准备解码组件…',working=True,readers=0,cancel=threading.Event(),expires=time.monotonic()+TTL)
             self.jobs[ident]=j
             threading.Thread(target=self.worker,args=(ident,j,scope,path,cfg,fmt),daemon=True,name='media-preview').start()
             return self.public(ident,j)
@@ -234,13 +249,18 @@ class Previews:
                 attr=storage.remote.sftp_attributes(path,directory=False)
                 if attr.st_size is None or attr.st_size<0:raise core.SyncError('服务器媒体文件大小无效')
                 return {'size':attr.st_size,'modified':attr.st_mtime}
+        if scope['service']=='webdav':
+            try:
+                with media.open_media(self.console,scope,path,'bytes=0-0',stop=stop,require_range=True) as (status,_,cr,__,___):
+                    if status==206 and cr:return {'size':int(cr.rsplit('/',1)[-1])}
+            except Exception:pass
         return None
 
     def inspect(self,obj):
-        if set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id'}:raise core.SyncError('媒体检测参数无效')
+        if set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id','container'}:raise core.SyncError('媒体检测参数无效')
         args={k:v for k,v in obj.items() if k!='action'}
         if any(not isinstance(v,str) for v in args.values()):raise core.SyncError('媒体检测参数无效')
-        scope,path,name,mime=media.request_args(urlencode(args));fmt=FORMATS.get(Path(name).suffix.lower().lstrip('.'))
+        scope,path,name,mime=media.request_args(urlencode(args));fmt=('matroska' if scope.get('container')=='webm' else scope.get('container')) or FORMATS.get(Path(name).suffix.lower().lstrip('.'));scope.pop('container',None)
         if not fmt:raise core.SyncError('仅支持视频音轨检测')
         cfg=sm.saved(self.console,scope,scope['service']);binary=executable(self.console.data,False)
         if not binary:return {'known':False,'audio_tracks':[]}
@@ -272,13 +292,30 @@ class Previews:
             if not binary:raise core.SyncError('FFmpeg 组件未安装')
             if cancel():raise core.SyncError('兼容播放已取消')
             method=j.get('method','normal')
-            row=self.source_row(scope,path,cfg,cancel) if scope['service']=='netdisk' or method in ('fast','stream') else None
-            if row is not None and (method in ('fast','stream') or scope['service']=='netdisk' and row['size']>LIMIT):
+            row=self.source_row(scope,path,cfg,cancel) if scope['service']=='netdisk' or method in ('fast','stream','audio') else None
+            if fmt=='mpegts' and row is not None and not j.get('container_hint'):
+                actual=media.probe_container(self.console,scope,path)
+                if actual:fmt='matroska' if actual=='webm' else actual
+            if row is not None and (method in ('fast','stream','audio') or scope['service']=='netdisk' and row['size']>LIMIT):
                 # Start a private range-backed stream without downloading the whole movie.
                 with self.lock:
-                    j.update(state='ready',message='快速转封装 · 原画尺寸 / AAC 音轨' if method=='fast' else '流式兼容播放 · 正在启动解码与缓存',streaming=True,
+                    j.update(state='ready',duration_pending=not audio,message='独立音轨兼容 · 原视频不转封装' if method=='audio' else '快速转封装 · 原画尺寸 / AAC 音轨' if method=='fast' else '流式兼容播放 · 正在启动解码与缓存',streaming=True,
                              source_scope=scope,source_path=path,source_cfg=cfg,source_row=row,binary=binary,fmt=fmt,expires=time.monotonic()+TTL)
+                if not audio:
+                    # Duration probing is asynchronous: don't make the first
+                    # fragment wait for the source's end-of-file/index lookup.
+                    def duration_probe():
+                        import media_live
+                        try:
+                            with media_live.source_bridge(self.console,scope,path,cfg,row,cancel) as url:
+                                info=probe_media(binary,url,fmt,remote=True,timeout=12)
+                            with self.lock:j['duration']=info.get('duration',0)
+                        except Exception:pass
+                        finally:
+                            with self.lock:j['duration_pending']=False
+                    threading.Thread(target=duration_probe,daemon=True,name='media-duration').start()
                 return
+            if method=='audio':raise core.SyncError('当前存储不支持独立音轨流式读取，请尝试兼容播放')
             status('正在读取原音频准备兼容解码…' if audio else '正在读取原视频准备兼容解码…')
             with (sm.manual_storage(self.console,scope['service'],cfg,max_bytes=LIMIT) if scope['service']=='netdisk' else sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=LIMIT)) as storage,source.open('xb') as out:
                 def write(chunk):
@@ -289,6 +326,9 @@ class Previews:
                 else:sm.stream_file(storage,path,write,LIMIT)
             if shutil.disk_usage(root).free<min(LIMIT,max(256*1024**2,source.stat().st_size))+256*1024**2:raise core.SyncError('视频转换磁盘空间不足')
             status('正在转换音频编码…' if audio else '正在快速转封装并转换 AAC 音轨…' if method=='fast' else '正在转换 '+j['quality']+'P · '+CODECS[j['codec']][2]+'，完成后可拖动进度条…')
+            if fmt=='mpegts':
+                with source.open('rb') as f:actual=media.detect_container(f.read(4096))
+                if actual:fmt='matroska' if actual=='webm' else actual
             convert(binary,source,target,fmt,cancel,audio=audio,quality=j['quality'],codec=j['codec'],normalize=j['normalize'],method=method,track=j.get('track','0'))
             with self.lock:
                 j.update(state='ready',message='兼容播放 · Ogg / Opus' if audio else '快速转封装完成 · 原画 / AAC' if method=='fast' else '转码完成 · 最高 '+j['quality']+'P · '+CODECS[j['codec']][2],expires=time.monotonic()+TTL)
@@ -307,14 +347,16 @@ class Previews:
     def content_type(self,ident,owner):
         with self.lock:
             j=self.find(ident,owner)
-            return 'audio/ogg' if j.get('audio') else CODECS[j.get('codec','default')][1]
+            return 'audio/mp4' if j.get('method')=='audio' else 'audio/ogg' if j.get('audio') else CODECS[j.get('codec','default')][1]
 
     @contextlib.contextmanager
-    def open(self,ident,owner,range_value,head=False):
+    def open(self,ident,owner,range_value,head=False,start=0):
+        if type(start) not in (int,float) or not 0<=start<=604800:raise core.SyncError('播放位置无效')
         with self.lock:
             j=self.find(ident,owner)
             if j['state']!='ready':raise core.SyncError('兼容视频尚未准备完成')
             streaming=j.get('streaming',False)
+            if start and (not streaming or j.get('duration',0)>0 and start>=j['duration']):raise core.SyncError('播放位置超出可用范围')
             generation=None
             if streaming and not head:
                 if j['readers']>=2:raise core.SyncError('流式兼容连接正在切换，请稍后重试')
@@ -333,7 +375,7 @@ class Previews:
                 def cancel():
                     if j['cancel'].is_set() or self.console.stop.is_set() or j.get('stream_generation')!=generation:return True
                     return False
-                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel,audio=j.get('audio',False),quality=j.get('quality','720'),codec=j.get('codec','default'),normalize=j.get('normalize','off'),method=j.get('method','normal'),track=j.get('track','0')) as chunks:
+                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel,audio=j.get('audio',False),quality=j.get('quality','720'),codec=j.get('codec','default'),normalize=j.get('normalize','off'),method=j.get('method','normal'),track=j.get('track','0'),start=start) as chunks:
                     def live_chunks():
                         for chunk in chunks:
                             if cancel():return
