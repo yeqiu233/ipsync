@@ -1126,6 +1126,27 @@ def handle(console,obj,stream_download=False):
 def _handle(console,obj,stream_download=False,stop=None):
     action=obj.get('action')
     if action=='connections': return connections(console)
+    if action=='browse_cancel' and obj.get('service') in ('server','webdav'):
+        import storage_browse
+        return storage_browse.cancel(console,obj.get('service'),obj.get('profile_id','default'),obj.get('browse_cursor'))
+    if action=='list' and obj.get('browse') is True and obj.get('service') in ('server','webdav'):
+        import file_workspace as ws
+        import storage_browse
+        service=obj['service'];folder=ws.path(obj.get('path',''),root=True)
+        cfg=saved(console,obj,service)
+        def produce(emit,stopped):
+            def visible(row):
+                if not ws.internal_name(row['name']):emit(row)
+            if service=='server':
+                with manual_storage(console,service,cfg,max_bytes=limit_for(service,cfg),reading=True) as storage:
+                    storage.remote.browse_list(folder,visible,stopped)
+            else:browse.webdav_browse(cfg,folder,visible,stopped)
+        token=obj.get('browse_cursor');profile=obj.get('profile_id','default')
+        result=storage_browse.page(console,service,profile,folder,cfg,token,produce,stop=stop)
+        if saved(console,obj,service)!=cfg:
+            if result['next_cursor']:storage_browse.cancel(console,service,profile,result['next_cursor'])
+            raise core.SyncError('存储配置已变化，请重新操作')
+        return result
     if obj.get('service')=='netdisk' and action in ('list','mkdir','rename','move','delete') and 'destination' not in obj and (action in ('list','mkdir') or obj.get('item_id')):
         # Preserve the fast native ID-bound actions for the interactive manager.
         import netdisk
