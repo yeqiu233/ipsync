@@ -1527,7 +1527,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.74'
+        server_version = 'SyncConsole/1.14.75'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1676,7 +1676,10 @@ def make_handler(console, username, password):
             started=False
             try:
                 obj,p,name,kind=media_preview.request_args(query)
-                with media_preview.open_media(console,obj,p,self.headers.get('Range'),frozen_cfg=frozen_cfg,head=head) as (status,length,content_range,chunks,seekable):
+                ident=obj.pop('buffer_id',None)
+                opened=(media_preview.buffered_media(console,obj,p,self.headers.get('Range'),self.session_id() or 'basic-auth',ident)
+                        if ident and not head and frozen_cfg is None else media_preview.open_media(console,obj,p,self.headers.get('Range'),frozen_cfg=frozen_cfg,head=head))
+                with opened as (status,length,content_range,chunks,seekable):
                     self.send_response(status)
                     self.send_header('Content-Type',kind)
                     if length is not None: self.send_header('Content-Length',str(length))
@@ -1919,7 +1922,7 @@ def make_handler(console, username, password):
                 if path in static:
                     filename, kind = static[path]
                     # xterm's DOM renderer creates runtime style elements for glyph metrics and cursor colors.
-                    page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https:; media-src 'self' https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
+                    page_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https:; media-src 'self' blob: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" if path == '/' else None
                     content = (ROOT/'static'/filename).read_bytes()
                     if path == '/': content = update_manager.render_console_version(content)
                     self.send(200, content, kind+'; charset=utf-8', csp=page_csp)
@@ -2059,6 +2062,7 @@ def make_handler(console, username, password):
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj,console.data))
                 elif path == '/api/storage/media-link': self.send(200,self.media_link(obj))
                 elif path == '/api/storage/compatible': self.send(200,compatible_media.manage(obj,self.session_id() or 'basic-auth'))
+                elif path == '/api/storage/media-buffer': self.send(200,media_preview.update_buffer(self.session_id() or 'basic-auth',obj))
                 elif path == '/api/unified-sync': self.send(200,console.unified.handle(obj))
                 elif path == '/api/storage/files':
                     if obj.get('action')=='download_ticket':

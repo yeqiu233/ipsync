@@ -1,5 +1,8 @@
 """Authenticated, read-only media response from an existing saved storage scope."""
 from contextlib import contextmanager
+from collections import deque
+import threading
+import time
 from pathlib import PurePosixPath
 import re
 from urllib.parse import parse_qs
@@ -21,8 +24,8 @@ TYPES = {
 
 
 def request_args(query):
-    values = parse_qs(query, keep_blank_values=True, max_num_fields=8)
-    if set(values)-{'service','profile_id','owner','repo','branch','path','download','item_id'} or any(len(v)!=1 for v in values.values()):
+    values = parse_qs(query, keep_blank_values=True, max_num_fields=9)
+    if set(values)-{'service','profile_id','owner','repo','branch','path','download','item_id','buffer_id'} or any(len(v)!=1 for v in values.values()):
         raise core.SyncError('媒体请求参数无效')
     obj = {k:v[0] for k,v in values.items()}
     if obj.get('service') not in ('webdav','github','server','netdisk') or obj.get('download','0') not in ('0','1'):
@@ -31,6 +34,7 @@ def request_args(query):
     name = PurePosixPath(p).name
     kind = TYPES.get(PurePosixPath(p).suffix.lower().lstrip('.'))
     if not kind: raise core.SyncError('仅支持音频和视频文件预览')
+    if 'buffer_id' in obj and (not kind.startswith('video/') or obj.get('download')=='1' or not re.fullmatch(r'[0-9a-f]{32}',obj['buffer_id'])):raise core.SyncError('视频缓存标识无效')
     return obj,p,name,kind
 
 
@@ -215,3 +219,96 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
                         if not remaining:break
                 yield (206,b-a+1,f'bytes {a}-{b}/{length}',sliced(),True);return
             yield (status,length,cr,response.iter_content(64*1024),status==206 or response.headers.get('Accept-Ranges','').lower()=='bytes')
+
+# Per-playback relay read-ahead. The native element still handles the actual
+# container / Range requests. Only read the currently requested range and
+# never spool the movie or perform a second independent provider download.
+# The byte budget approximates timeline seconds using average bitrate, minus
+# the browser's reported forward buffer. Hard cap regardless of bitrate.
+_READ_AHEAD_MAX=48*1024**2
+_READ_AHEAD_SLOTS=threading.BoundedSemaphore(4)
+_read_ahead_lock=threading.Lock()
+_read_ahead_info={}
+
+def update_buffer(owner,obj):
+    ident=obj.get('id');duration=obj.get('duration');ahead=obj.get('ahead')
+    if set(obj)!={'id','duration','ahead'} or not isinstance(ident,str) or not re.fullmatch(r'[0-9a-f]{32}',ident) or type(duration) not in (int,float) or type(ahead) not in (int,float) or not .01<=duration<=604800 or not 0<=ahead<=120:
+        raise core.SyncError('视频缓存参数无效')
+    with _read_ahead_lock:
+        now=time.monotonic()
+        for key,value in list(_read_ahead_info.items()):
+            if now-value[2]>60:_read_ahead_info.pop(key,None)
+        if len(_read_ahead_info)>=32 and (owner,ident) not in _read_ahead_info:
+            _read_ahead_info.pop(min(_read_ahead_info,key=lambda k:_read_ahead_info[k][2]),None)
+        _read_ahead_info[(owner,ident)]=(duration,ahead,now)
+    return {'ok':True}
+
+def read_ahead_budget(owner,ident,total):
+    with _read_ahead_lock:info=_read_ahead_info.get((owner,ident))
+    if not info or not total or time.monotonic()-info[2]>60:return 2*1024**2
+    duration,ahead,_=info
+    return max(0,int(min(_READ_AHEAD_MAX,total/duration*max(0,120-ahead))))
+
+@contextmanager
+def buffered_media(console,obj,path,range_value,owner,ident):
+    # No prefetch for already staged GitHub/FTP payloads or concurrent excess
+    # sessions. This is an optimization, never a prerequisite for playback.
+    if obj['service']=='github' or obj['service']=='server' and sm.saved(console,obj,'server').get('protocol')!='sftp' or not _READ_AHEAD_SLOTS.acquire(blocking=False):
+        with open_media(console,obj,path,range_value) as result:yield result
+        return
+    condition=threading.Condition();stopped=threading.Event();queue=deque()
+    state={'meta':None,'done':False,'error':None,'bytes':0}
+    def cancel():return stopped.is_set() or console.stop.is_set()
+    def produce():
+        try:
+            with open_media(console,obj,path,range_value,stop=cancel) as (status,length,cr,chunks,seekable):
+                total=length
+                if cr and '/' in cr:
+                    suffix=cr.rsplit('/',1)[-1]
+                    if suffix.isdigit():total=int(suffix)
+                with condition:
+                    state['meta']=(status,length,cr,seekable);condition.notify_all()
+                for chunk in chunks:
+                    if not chunk:continue
+                    data=bytes(chunk)
+                    with condition:
+                        # Always allow one incoming chunk for forward progress.
+                        # The producer then waits for consumption or a changed
+                        # time budget, instead of fetching the whole file.
+                        while not cancel() and state['bytes'] and state['bytes']+len(data)>read_ahead_budget(owner,ident,total):
+                            condition.wait(.25)
+                        if cancel():return
+                        queue.append(data);state['bytes']+=len(data);condition.notify_all()
+        except Exception as exc:
+            with condition:state['error']=exc
+        finally:
+            with condition:state['done']=True;condition.notify_all()
+            _READ_AHEAD_SLOTS.release()
+    worker=threading.Thread(target=produce,daemon=True,name='media-read-ahead')
+    try:worker.start()
+    except Exception:
+        _READ_AHEAD_SLOTS.release();raise
+    try:
+        with condition:
+            while state['meta'] is None and not state['done'] and not cancel():condition.wait(.25)
+            if state['meta'] is None:
+                if state['error']:raise state['error']
+                raise core.SyncError('媒体缓存读取已取消')
+            status,length,cr,seekable=state['meta']
+        def buffered_chunks():
+            while not cancel():
+                with condition:
+                    while not queue and not state['done'] and not cancel():condition.wait(.25)
+                    if cancel():return
+                    if not queue:
+                        if state['error']:raise state['error']
+                        return
+                    data=queue.popleft();state['bytes']-=len(data);condition.notify_all()
+                yield data
+        yield status,length,cr,buffered_chunks(),seekable
+    finally:
+        stopped.set()
+        with condition:queue.clear();state['bytes']=0;condition.notify_all()
+        # Upstream I/O may still be unwinding; its owning thread closes the
+        # context and releases the slot, not the HTTP handler.
+        worker.join(timeout=.1)

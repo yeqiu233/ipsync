@@ -3274,19 +3274,20 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
   }else if(activeMenu==='list'){
    menu.append(el('strong','播放列表 · '+v.queue.length+' 项'));
    const pages=Math.max(1,Math.ceil(v.queue.length/80));playlistPage=Math.max(0,Math.min(pages-1,playlistPage));const offset=playlistPage*80;
-   v.queue.slice(offset,offset+80).forEach((item,j)=>{const i=offset+j,b=choose((i+1)+'. '+item.name,i===v.index,()=>{closeMenu();options.select(i);syncBar();});b.title=item.name;menu.append(b);});
+   v.queue.slice(offset,offset+80).forEach((item,j)=>{const i=offset+j,b=choose((i+1)+'. '+item.name,i===v.index,()=>{closeMenu();options.select(i);syncBar();});b.title=item.name;b.classList.add('fmVideoPlaylistItem');menu.append(b);});
    if(pages>1){const nav=el('div',undefined,'fmVideoMenuChips');nav.append(choose('上一页',false,()=>{playlistPage--;renderMenu();},playlistPage===0),el('small',(playlistPage+1)+' / '+pages),choose('下一页',false,()=>{playlistPage++;renderMenu();},playlistPage>=pages-1));menu.append(nav);}
   }
   placeMenu();
  }
  function stamp(n){if(!Number.isFinite(n)||n<0)n=0;n=Math.floor(n);return (n>=3600?Math.floor(n/3600)+':':'')+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0');}
- function validDuration(){return Number.isFinite(player.duration)&&player.duration>0;}
+ function duration(){return fmVideoSeekWindow(player,!!options?.get().bufferedStream).end;}
+ function validDuration(){return duration()>0;}
  function syncProgress(){
-  const ready=validDuration(),duration=ready?player.duration:0,time=ready?Math.max(0,Math.min(duration,scrubbing?Number(timeline.value):player.currentTime||0)):0;
-  timeline.disabled=!ready;timeline.max=String(ready?duration:1);if(!scrubbing)timeline.value=String(time);
-  let buffered=0;try{for(let i=0;i<player.buffered.length;i++)buffered=Math.max(buffered,player.buffered.end(i));}catch(_){}
-  timeline.style.setProperty('--fm-played',(ready?time/duration*100:0)+'%');timeline.style.setProperty('--fm-buffered',(ready&&(!options||options.get().buffer)?Math.min(100,buffered/duration*100):0)+'%');
-  clock.textContent=stamp(time)+' / '+(ready?stamp(duration):'--:--');timeline.setAttribute('aria-valuetext',stamp(time)+' / '+(ready?stamp(duration):'时长未知'));
+  const win=fmVideoSeekWindow(player,!!options?.get().bufferedStream),ready=win.end>win.start,span=win.end-win.start,time=Math.max(win.start,Math.min(win.end,scrubbing?Number(timeline.value):player.currentTime||0));
+  timeline.disabled=!ready;timeline.min=String(win.start);timeline.max=String(ready?win.end:win.start+1);if(!scrubbing)timeline.value=String(time);
+  const cached=fmVideoBufferedEnd(player);
+  timeline.style.setProperty('--fm-played',(ready?(time-win.start)/span*100:0)+'%');timeline.style.setProperty('--fm-buffered',(ready&&(!options||options.get().buffer)?Math.max(0,Math.min(100,(cached-win.start)/span*100)):0)+'%');
+  const ending=ready?stamp(win.end):'--:--';clock.textContent=stamp(player.currentTime)+' / '+ending;timeline.setAttribute('aria-valuetext',stamp(player.currentTime)+' / '+(win.live?'缓存至 '+ending:ending));timeline.title=win.live?'可跳转已缓存的区间':'当前前方已缓冲 '+Math.floor(Math.max(0,cached-player.currentTime))+' 秒';
  }
  function textTracks(){return Array.from(player.textTracks||[]).filter(t=>['captions','subtitles'].includes(t.kind));}
  function syncCaptions(){
@@ -3329,7 +3330,7 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  function feedback(message){hint.textContent=message;hint.classList.add('visible');clearTimeout(feedbackTimer);feedbackTimer=setTimeout(()=>{if(!boost&&!keyboardBoost)hint.classList.remove('visible');},1000);}
  function seekTo(target){
   if(locked||disposed)return null;reveal();if(!validDuration()||player.readyState<1||!Number.isFinite(target)){feedback('视频尚未就绪');return null;}
-  target=Math.max(0,Math.min(player.duration,target));const ranges=player.seekable;
+  const window=fmVideoSeekWindow(player,!!options?.get().bufferedStream);if(window.live&&target>window.end+.05){feedback('前方视频正在缓存');return null;}target=Math.max(window.start,Math.min(window.live?Math.max(window.start,window.end-.05):window.end,target));const ranges=window.live?player.buffered:player.seekable;
   if(!ranges.length||!Array.from({length:ranges.length},(_,i)=>[ranges.start(i),ranges.end(i)]).some(([a,b])=>target>=a-.05&&target<=b+.05)){
    feedback('当前源不支持该位置跳转');onSeekUnavailable(target);return null;
   }
@@ -3430,6 +3431,113 @@ function fmVideoGestures(panel,player,onSeekUnavailable=()=>{},onLockChange=()=>
  const barEvents=['timeupdate','durationchange','loadedmetadata','progress','volumechange','ratechange','ended','emptied','seeked'];for(const event of barEvents)player.addEventListener(event,syncBar);for(const event of ['addtrack','removetrack','change'])player.textTracks?.addEventListener?.(event,syncCaptions);panel.addEventListener('pointermove',hoverMove);window.addEventListener('resize',placeMenu);syncBar();
  return {seek,reveal,refresh(){syncBar();if(activeMenu)renderMenu();},cancelBoost:cancelAllBoost,dispose(){disposed=true;closeMenu();setLocked(false);cancelAllBoost();hideControls();clearTimeout(feedbackTimer);hint.classList.remove('visible');window.removeEventListener('keydown',key,true);window.removeEventListener('keyup',keyUp,true);window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',cancel,true);window.removeEventListener('blur',cancel);document.removeEventListener('visibilitychange',cancel);document.removeEventListener('fullscreenchange',fullChange);document.removeEventListener('webkitfullscreenchange',fullChange);player.removeEventListener('webkitbeginfullscreen',fullChange);player.removeEventListener('webkitendfullscreen',fullChange);for(const type of ['contextmenu','selectstart','dragstart'])panel.removeEventListener(type,suppress);for(const type of ['touchstart','touchmove'])touch.removeEventListener(type,suppress);player.removeEventListener('pause',onState);player.removeEventListener('play',onState);player.removeEventListener('emptied',cancel);for(const event of barEvents)player.removeEventListener(event,syncBar);for(const event of ['addtrack','removetrack','change'])player.textTracks?.removeEventListener?.(event,syncCaptions);panel.removeEventListener('pointermove',hoverMove);window.removeEventListener('resize',placeMenu);}};
 }
+// Native media remains native (no forced demuxing). For fragmented compatibility
+// streams, Media Source Extensions let us bound the buffered timeline and seek
+// decoded fragments rather than relying on an unseekable HTTP response.
+function fmVideoBufferedEnd(player){
+ const t=Number(player.currentTime)||0;let end=t;
+ try{for(let i=0;i<player.buffered.length;i++){if((player.buffered.start(i)<=t+.25||t===0&&i===0)&&player.buffered.end(i)>=t-.25){end=player.buffered.end(i);break;}}}catch(_){}
+ return end;
+}
+function fmVideoSeekWindow(player,live=false){
+ if(!live){const end=Number.isFinite(player.duration)&&player.duration>0?player.duration:0;return {start:0,end,live:false};}
+ try{
+  const r=player.buffered,t=Number(player.currentTime)||0;
+  for(let i=0;i<r.length;i++)if(r.start(i)<=t+.25&&r.end(i)>=t-.25)return {start:r.start(i),end:r.end(i),live:true};
+  if(r.length)return {start:r.start(0),end:r.end(0),live:true};
+ }catch(_){}
+ return {start:0,end:0,live:true};
+}
+function fmVideoMp4Mime(bytes){
+ // Inspect the complete initialization moov; never scan arbitrary mdat data.
+ const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ const tag=i=>String.fromCharCode(...bytes.subarray(i,i+4));
+ for(let p=0;p+8<=bytes.length;){
+  let n=v.getUint32(p),h=8;if(n===1){if(p+16>bytes.length)return null;n=v.getUint32(p+8)*4294967296+v.getUint32(p+12);h=16;}
+  if(n<h||p+n>bytes.length)return null;
+  if(tag(p+4)==='moov'){
+   let video='',audio=false,hevc='hvc1';
+   for(let i=p+h+4;i+8<=p+n;i++){
+    const t=tag(i);if(t==='hev1')hevc='hev1';
+    if(t==='mp4a')audio=true;
+    const size=v.getUint32(i-4);if(size<8||i-4+size>p+n)continue;
+    if(t==='avcC'&&size>=12&&bytes[i+4]===1)video='avc1.'+Array.from(bytes.subarray(i+5,i+8),x=>x.toString(16).padStart(2,'0')).join('');
+    if(t==='hvcC'&&size>=21&&bytes[i+4]===1){
+     const profile=bytes[i+5],spaces=['','A','B','C'],compat=v.getUint32(i+6);let reversed=0;
+     for(let k=0;k<32;k++)reversed=(reversed*2+((compat>>>k)&1))>>>0;
+     const constraints=Array.from(bytes.subarray(i+10,i+16));while(constraints.length&&constraints.at(-1)===0)constraints.pop();
+     video=hevc+'.'+spaces[profile>>>6]+(profile&31)+'.'+reversed.toString(16)+'.'+(profile&32?'H':'L')+bytes[i+16]+constraints.map(x=>'.'+x.toString(16).padStart(2,'0')).join('');
+    }
+   }
+   if(!video)throw Error('unsupported MP4 video sample entry');
+   return 'video/mp4; codecs="'+video+(audio?', mp4a.40.2':'')+'"';
+  }
+  p+=n;
+ }
+ return null;
+}
+function fmVideoStreamBuffer(player,path,codec,onFailure){
+ const ms=new MediaSource(),url=URL.createObjectURL(ms),controller=new AbortController(),signal=controller.signal;
+ let disposed=false,failed=false,reader=null,sb=null,lastProgress=0;
+ function fail(){if(disposed||failed)return;failed=true;onFailure();}
+ function dispose(){if(disposed)return;disposed=true;controller.abort();reader?.cancel().catch(()=>{});URL.revokeObjectURL(url);}
+ function delay(){return new Promise(resolve=>setTimeout(resolve,250));}
+ function update(run){
+  if(signal.aborted||!sb||ms.readyState!=='open')return Promise.reject(Error('media closed'));
+  return new Promise((resolve,reject)=>{
+   const cleanup=()=>{sb.removeEventListener('updateend',done);sb.removeEventListener('error',error);sb.removeEventListener('abort',error);signal.removeEventListener('abort',error);};
+   const done=()=>{cleanup();resolve();},error=()=>{cleanup();reject(Error('media buffer failed'));};
+   sb.addEventListener('updateend',done,{once:true});sb.addEventListener('error',error,{once:true});sb.addEventListener('abort',error,{once:true});signal.addEventListener('abort',error,{once:true});
+   try{run();}catch(e){cleanup();reject(e);}
+  });
+ }
+ async function prune(){
+  // Retain a short rewind window as well as the forward buffer. Eviction
+  // prevents a long film (or pausing the video) from exhausting memory.
+  const old=player.currentTime-45;
+  if(old>0&&sb.buffered.length&&old-sb.buffered.start(0)>5)await update(()=>sb.remove(0,old));
+ }
+ async function capacity(){
+  while(!signal.aborted){await prune();if(fmVideoBufferedEnd(player)-player.currentTime<179)return;await delay();}
+ }
+ async function append(bytes){
+  while(!signal.aborted){
+   await capacity();if(signal.aborted)return;
+   try{await update(()=>sb.appendBuffer(bytes));if(Date.now()-lastProgress>400){lastProgress=Date.now();player.dispatchEvent(new Event('progress'));}return;}
+   catch(e){if(e.name!=='QuotaExceededError')throw e;await prune();await delay();}
+  }
+ }
+ async function start(){
+  try{
+   const res=await fetch(path,{signal,cache:'no-store'});if(!res.ok||!res.body)throw Error('stream unavailable');
+   reader=res.body.getReader();
+   let mime,first=null;
+   if(codec==='default'||codec==='av1')mime='video/webm; codecs="'+(codec==='av1'?'av01.0.05M.08':'vp8')+', opus"';
+   else{
+    // The copy path can contain AVC or HEVC; use the actual init segment
+    // rather than assuming the container's advertised compatibility profile.
+    first=new Uint8Array(0);
+    while(!mime&&!signal.aborted){
+     const {done,value}=await reader.read();if(done)throw Error('missing MP4 initialization');
+     const joined=new Uint8Array(first.length+value.length);joined.set(first);joined.set(value,first.length);first=joined;
+     mime=fmVideoMp4Mime(first);if(!mime&&first.length>4*1024*1024)throw Error('oversized MP4 initialization');
+    }
+   }
+   if(signal.aborted)return;if(!MediaSource.isTypeSupported(mime))throw Error('unsupported stream codec');
+   sb=ms.addSourceBuffer(mime);
+   if(first)await append(first);
+   while(!signal.aborted){
+    await capacity();if(signal.aborted)return;
+    const {done,value}=await reader.read();if(done)break;
+    // Limit each append so quota checks and time-based throttling are frequent.
+    for(let off=0;off<value.length&&!signal.aborted;off+=64*1024)await append(value.subarray(off,off+64*1024));
+   }
+   if(!signal.aborted&&ms.readyState==='open')ms.endOfStream();
+  }catch(_){if(!signal.aborted)fail();}
+ }
+ ms.addEventListener('sourceopen',start,{once:true});
+ return {url,dispose,fail};
+}
 function fmMediaPreview(item,scope,items=[]){
  const kind=fmMediaKind(item.name);if(!kind||item.directory)return;if(kind==='audio')return fmQueueAudio([item],scope,true);
  const queue=[],seen=new Set(),parent=String(item.path).split('/').slice(0,-1).join('/');
@@ -3441,15 +3549,15 @@ function fmMediaPreview(item,scope,items=[]){
  let quality='auto',codec='default',normalize='off',audioTrack='0',audioTracks=[],inspectPromise=null,audioTried=false,audioBaseline=null,compatMethod='normal',outputCodec='default',fallbackNote='';
  const {d,body,footer}=editorModal('视频预览',item.name,true,'fmMediaDialog fmVisualDialog'),player=el('video');
  body.classList.add('fmVisualBody');footer.classList.add('fmVisualFooter');
- player.controls=true;player.preload='metadata';player.playsInline=true;player.className='fmMediaPlayer';
+ player.controls=true;player.preload='auto';player.playsInline=true;player.className='fmMediaPlayer';
  const panel=el('div',undefined,'fmMediaStage video'),status=el('p','正在读取媒体信息…','fmMediaStatus muted'),stageStatus=el('span','','fmVideoStageStatus');stageStatus.hidden=true;stageStatus.setAttribute('role','status');panel.append(player,stageStatus);
  const name=el('strong',item.name,'fmImageName');name.title=item.path;body.append(name,panel,status);
  let params,url;function source(){params=new URLSearchParams();for(const k of ['service','profile_id','owner','repo','branch'])if(scope[k]!=null)params.set(k,scope[k]);params.set('path',item.path);if(scope.service==='netdisk'&&item.id!=null)params.set('item_id',String(item.id));url='/api/storage/media?'+params.toString();}
  source();
- let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directTimer=0,seekTimer=0,restoreTarget=null,route='',routeKey='',routeAbort=null,liveCompat=false;
+ let id='',mode='native',closed=false,busy=false,attempted=false,generation=0,timer=0,directTimer=0,seekTimer=0,restoreTarget=null,route='',routeKey='',routeAbort=null,liveCompat=false,streamBuffer=null,relayBuffer='',lastBufferReport=0;
  const routeSelect=fmPlaybackSelect(scope.service,()=>{const state=snapshot();if(quality!=='original')quality='auto';codec='default';normalize='off';attempted=quality==='original';audioTried=false;audioBaseline=null;inspectPromise=null;gestures.refresh();loadNative(state);});routeSelect.classList.add('fmVisualRoute');
  const request=(action,extra={})=>api('/api/storage/compatible',{action,...extra});
- function release(){clearTimeout(timer);const old=id;id='';return old?request('cancel',{id:old}).catch(()=>{}):Promise.resolve();}
+ function release(){clearTimeout(timer);if(streamBuffer){streamBuffer.dispose();streamBuffer=null;}relayBuffer='';const old=id;id='';return old?request('cancel',{id:old}).catch(()=>{}):Promise.resolve();}
  function setStatus(message,error=false){status.textContent=message;status.classList.toggle('errorText',error);stageStatus.textContent=message;stageStatus.hidden=!(mode==='preparing'||error);stageStatus.classList.toggle('error',error);}
  function snapshot(){gestures.cancelBoost();const pending=restoreTarget?.seq===generation?restoreTarget:null;return {time:pending?.time??(Number.isFinite(player.currentTime)?player.currentTime:0),resume:pending?.resume??!player.paused,rate:pending?.rate??player.playbackRate};}
  function visual(){
@@ -3500,7 +3608,7 @@ function fmMediaPreview(item,scope,items=[]){
   if(needsProfile())prepare(state,profileMethod());else{attempted=quality==='original';loadNative(state);}
  }
  function next(){if(index+1<queue.length){selectTrack(index+1);return;}if(prefs.loop==='list'){if(queue.length===1)repeatTrack();else selectTrack(0);}}
- function repeatTrack(){if(liveCompat){player.load();player.play().catch(()=>{});}else{try{player.currentTime=0;}catch(_){}player.play().catch(()=>{});}}
+ function repeatTrack(){if(liveCompat){if(streamBuffer&&player.buffered.length&&player.buffered.start(0)<.1){try{player.currentTime=0;player.play().catch(()=>{});}catch(_){}}else prepare({time:0,resume:true,rate:player.playbackRate},compatMethod);}else{try{player.currentTime=0;}catch(_){}player.play().catch(()=>{});}}
  function selectTrack(i){
   if(closed||!Number.isInteger(i)||i<0||i>=queue.length||i===index)return;
   const rate=snapshot().rate;index=i;item=queue[index];audioTrack='0';audioTracks=[];audioTried=false;audioBaseline=null;inspectPromise=null;source();name.textContent=item.name;name.title=item.path;
@@ -3512,8 +3620,8 @@ function fmMediaPreview(item,scope,items=[]){
  const gestures=fmVideoGestures(panel,player,target=>{
   if(routeKey&&routeKey!=='relay')fallbackRoute(target);
   else if(restoreTarget&&restoreTarget.seq===generation)restoreTarget.time=target;
-  else setStatus('当前媒体源不支持该位置跳转，可尝试兼容播放。');
- },locked=>{footer.inert=locked;d.classList.toggle('fmVideoDialogLocked',locked);},{get:()=>({...prefs,quality,codec,normalize,queue,index,audioTracks,audioTrack}),change,codecSupported,next,select:selectTrack,inspectAudio:()=>inspectAudio(true),audioRepair:repairAudio});
+  else setStatus(streamBuffer?'该位置尚未缓存，请等待缓冲后再跳转。':'当前媒体源不支持该位置跳转，可尝试兼容播放。');
+ },locked=>{footer.inert=locked;d.classList.toggle('fmVideoDialogLocked',locked);},{get:()=>({...prefs,quality,codec,normalize,queue,index,audioTracks,audioTrack,bufferedStream:!!streamBuffer}),change,codecSupported,next,select:selectTrack,inspectAudio:()=>inspectAudio(true),audioRepair:repairAudio});
  const compatible=button('兼容播放',()=>mode==='native'?prepare(snapshot(),needsProfile()?profileMethod():quickMethod()):original(snapshot()),'secondary');
  async function loadNative({after='',time=0,resume=false,rate=1}={}){
   if(!after&&quality==='auto'&&!needsProfile()&&!attempted&&isTS()&&!player.canPlayType('video/mp2t')&&canConvert(quickMethod())){prepare({time,resume,rate},quickMethod());return;}
@@ -3525,7 +3633,9 @@ function fmMediaPreview(item,scope,items=[]){
   if(closed||seq!==generation||mode!=='native')return;
   if(!found&&chosen!=='relay'){found={key:'relay',url};fallbackNote='直连或代理不可用，已回退 IP Sync 中转';routeSelect.value='relay';}
   if(!found){setStatus(reason||fmPlaybackUnavailable(chosen),true);return;}
-  routeKey=found.key;route=fmPlaybackLabels[routeKey];player.src=found.url;player.load();
+  routeKey=found.key;route=fmPlaybackLabels[routeKey];
+  if(routeKey==='relay'){relayBuffer=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');lastBufferReport=0;player.src=found.url+'&buffer_id='+relayBuffer;}else player.src=found.url;
+  player.load();
   if(routeKey!=='relay')directTimer=setTimeout(()=>{if(seq===generation&&player.readyState<1)fallbackRoute();},15000);
  }
  function fallbackRoute(target=player.currentTime){
@@ -3546,7 +3656,17 @@ function fmMediaPreview(item,scope,items=[]){
    async function poll(result){
     if(closed||seq!==generation)return;
     setStatus(result.message||'正在准备转码视频…',result.state==='error');
-    if(result.state==='ready'){busy=false;mode='compatible';liveCompat=!!result.streaming;if(liveCompat&&restoreTarget){restoreTarget.time=0;setStatus(method==='fast'?'正在启动流式转封装 · 暂不支持任意拖动':'正在启动流式转码 · 暂不支持任意拖动');}player.src=result.path;player.load();return;}
+    if(result.state==='ready'){
+     busy=false;mode='compatible';liveCompat=!!result.streaming;
+     if(liveCompat&&restoreTarget){restoreTarget.time=0;setStatus(method==='fast'?'正在启动流式转封装 · 预缓存最多 3 分钟':'正在启动流式转码 · 预缓存最多 3 分钟');}
+     if(liveCompat&&typeof MediaSource==='function'&&typeof ReadableStream==='function'){
+      const failed=()=>{if(closed||seq!==generation||!streamBuffer)return;streamBuffer.dispose();streamBuffer=null;
+       if(method==='fast'&&codecSupported('avc')){prepare(state,'stream');return;}
+       // Older browsers or unsupported SourceBuffer codecs still get the original native streaming fallback.
+       setStatus('当前浏览器不支持可跳转流式缓存，尝试普通流式播放…');restoreTarget={time:0,resume:state.resume,rate:state.rate,seq};player.src=result.path;player.load();};
+      streamBuffer=fmVideoStreamBuffer(player,result.path,outputCodec,failed);player.src=streamBuffer.url;
+     }else{player.src=result.path;player.load();}return;
+    }
     if(result.state==='error'){busy=false;if(method==='fast'){prepare(state,'stream');return;}return;}
     timer=setTimeout(async()=>{try{await poll(await request('status',{id}));}catch(e){if(!closed&&seq===generation){busy=false;setStatus(e.message||'转码状态读取失败',true);}}},1500);
    }
@@ -3556,10 +3676,16 @@ function fmMediaPreview(item,scope,items=[]){
  const download=button('下载原文件',()=>{const a=el('a');a.href=url+'&download=1';a.download=item.name;document.body.append(a);a.click();a.remove();},'secondary');
  footer.append(routeSelect,button('最小化',()=>fmMinimizeMedia(d,player,()=>item.name,'video'),'secondary'),compatible,button('外部播放器',()=>fmExternalMedia(params,item.name),'secondary'),download,button('关闭',()=>d.close(),'primary'));
  const chrome=d.querySelector('.dialogWindowBar');if(chrome){const min=button('−',()=>fmMinimizeMedia(d,player,()=>item.name,'video'),'dialogWindowMax');min.title='最小化并继续播放';min.setAttribute('aria-label',min.title);dialogWindowIcon(min,'minimize');chrome.insertBefore(min,chrome.querySelector('.dialogWindowMax'));}
- const modeLabel=()=>mode==='compatible'?(compatMethod==='fast'?'快速转封装 · 原画 / AAC':('服务端转码 · '+(quality==='auto'?'最高 720P':quality+'P')+' · '+({default:'VP8',avc:'AVC',hevc:'HEVC',av1:'AV1'}[outputCodec])))+(liveCompat?' · 流式暂不支持拖动':''):'原画播放 · '+route+(fallbackNote?' · '+fallbackNote:'');
+ const modeLabel=()=>mode==='compatible'?(compatMethod==='fast'?'快速转封装 · 原画 / AAC':('服务端转码 · '+(quality==='auto'?'最高 720P':quality+'P')+' · '+({default:'VP8',avc:'AVC',hevc:'HEVC',av1:'AV1'}[outputCodec])))+(liveCompat?(streamBuffer?' · 流式预缓存（缓存内可跳转）':' · 普通流式播放'):''):'原画播放 · '+route+(fallbackNote?' · '+fallbackNote:'');
  player.addEventListener('waiting',()=>{if(mode!=='preparing')setStatus('正在缓冲媒体…');});
  player.addEventListener('playing',()=>setStatus(modeLabel()+' · '+fmFormatMediaDuration(player.duration)));
+ function reportBuffer(){
+  if(closed||!relayBuffer||mode!=='native'||routeKey!=='relay'||!Number.isFinite(player.duration)||player.duration<=0||Date.now()-lastBufferReport<4000)return;
+  lastBufferReport=Date.now();requestBuffer();
+ }
+ function requestBuffer(){api('/api/storage/media-buffer',{id:relayBuffer,duration:player.duration,ahead:Math.max(0,Math.min(120,fmVideoBufferedEnd(player)-player.currentTime))}).catch(()=>{});}
  player.addEventListener('timeupdate',watchAudio);
+ for(const event of ['timeupdate','progress','loadedmetadata','seeking'])player.addEventListener(event,reportBuffer);
  player.addEventListener('loadedmetadata',()=>{
   clearTimeout(directTimer);setStatus(modeLabel()+' · '+fmFormatMediaDuration(player.duration));visual();
   const pending=restoreTarget;restoreTarget=null;
@@ -3571,7 +3697,7 @@ function fmMediaPreview(item,scope,items=[]){
  player.addEventListener('seeking',()=>{clearTimeout(seekTimer);if(routeKey&&routeKey!=='relay'){const target=player.currentTime;seekTimer=setTimeout(()=>{if(!closed&&routeKey&&routeKey!=='relay'&&player.seeking)fallbackRoute(target);},8000);}});
  player.addEventListener('seeked',()=>clearTimeout(seekTimer));
  player.addEventListener('ended',()=>{if(closed)return;if(prefs.loop==='single')repeatTrack();else if(prefs.autoNext||prefs.loop==='list')next();});
- player.addEventListener('error',async()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(mode==='compatible'&&compatMethod==='fast'){prepare(snapshot(),'stream');return;}if(mode==='native'&&routeKey&&routeKey!=='relay'){fallbackRoute();return;}
+ player.addEventListener('error',async()=>{if(closed||mode==='preparing'||!player.getAttribute('src'))return;if(streamBuffer){streamBuffer.fail();return;}if(mode==='compatible'&&compatMethod==='fast'){prepare(snapshot(),'stream');return;}if(mode==='native'&&routeKey&&routeKey!=='relay'){fallbackRoute();return;}
   const seq=generation,code=player.error?.code;
   if(mode==='native'&&scope.service==='netdisk'){const detail=await fmMediaFailure(url,routeAbort?.signal);if(closed||seq!==generation)return;if(detail){setStatus(detail,true);return;}}
   if(mode==='native'&&quality!=='original'&&!attempted&&code!==2){prepare(snapshot(),needsProfile()?profileMethod():quickMethod());return;}setStatus(code===2?'媒体读取或字节范围请求失败，请检查连接授权、限速或尝试外部播放器。':'无法播放（媒体错误 '+(code||'未知')+'），可返回原画、切换编码或使用外部播放器。',true);

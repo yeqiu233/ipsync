@@ -4393,3 +4393,7 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
 }
 .fmVideoBar .fmVideoMenu input.fmVideoVolume::-webkit-slider-thumb{width:13px;height:13px;margin:0 0 0 -5px;border-radius:50%;background:#fb7299}
 .fmVideoBar .fmVideoMenu input.fmVideoVolume::-moz-range-thumb{width:13px;height:13px}
+
+/* Playlist rows must never shrink or wrap into adjacent entries. */
+.fmVideoMenu[data-kind=list]>.fmVideoPlaylistItem{display:block;flex:0 0 auto;box-sizing:border-box;width:100%;height:34px;min-height:34px;max-height:34px;line-height:22px;padding:6px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;text-align:left}
+.fmVideoMenu[data-kind=list]>strong,.fmVideoMenu[data-kind=list]>.fmVideoMenuChips{flex-shrink:0}
