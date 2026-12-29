@@ -5,6 +5,8 @@ STATIC=Path(__file__).resolve().parents[1]/'app/static'
 source=(STATIC/'ui.js').read_text(encoding='utf-8')
 start=source.index('let fmPagerNode=null;')
 end=source.index('async function fmProperties',start)
+resize_start=source.index('function fmAdjustedColumnWidths(')
+resize_end=source.index('function createFileController(',resize_start)
 helpers=r"""
 const root=document.querySelector('.fmWorkspace'),$=id=>root.querySelector('[id="'+id+'"]');
 const fmLayoutKey='fm.files.1',fmPagerState={size:20};let ssh=null;
@@ -27,7 +29,7 @@ with sync_playwright() as p:
     # Use the production file-window sizing context, not the standalone legacy 220px storage column.
     page.locator('.fmWorkspace').evaluate("e=>{e.style.gridTemplateColumns='minmax(0,1fr)';e.style.width='980px'}")
     page.locator('.fmMain').evaluate("e=>{e.style.width='100%';e.style.minWidth='0'}")
-    page.add_script_tag(content=helpers+source[start:end]+';fmRenderRows();')
+    page.add_script_tag(content=helpers+source[resize_start:resize_end]+source[start:end]+';fmRenderRows();')
     assert page.evaluate("fmModifiedTime('20231114221320.000')===fmModifiedTime(1700000000) && fmModifiedTime(1700000000000)===Date.parse('2023-11-14T22:13:20Z')")
     assert page.evaluate("fmModifiedLabel(null)==='—' && fmModifiedLabel(0)!=='—'")
     for mode,label in [('xl','超大图标'),('large','大图标'),('medium','中图标'),('small','小图标'),('list','列表'),('tiles','平铺'),('content','内容'),('details','详细信息')]:
