@@ -3580,7 +3580,7 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
 .fmVideoBar :is(button,input,select):focus-visible{outline:2px solid #fb7299;outline-offset:1px}
 .fmVideoClock{font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums;color:#fffe}
 .fmVideoResolution{white-space:nowrap;font-size:12px;font-weight:650;color:#fff}
-.fmVideoBar :is(.fmVideoSpeed,.fmVideoCaptions){
+.fmVideoBar .fmVideoCaptions{
  width:auto;max-width:104px;min-width:0;height:30px;min-height:0;padding:2px 4px;border:0;border-radius:5px;
  background:transparent;color:white;font-size:12px;box-shadow:none;cursor:pointer;
 }
@@ -3615,7 +3615,7 @@ dialog.overviewInspectDialog[data-inspect-kind=logs] .oiTable td:first-child{wid
  .fmVideoBar .fmVideoBarButton{width:30px;height:30px;flex-basis:30px}
  .fmVideoBar .fmVideoBarButton svg{width:19px;height:19px}
  .fmVideoBar .fmVideoClock{font-size:11px}
- .fmVideoBar .fmVideoSpeed,.fmVideoBar .fmVideoCaptions{max-width:65px;font-size:11px;padding:2px}
+ .fmVideoBar .fmVideoCaptions{max-width:65px;font-size:11px;padding:2px}
  .fmVideoBar .fmVideoResolution,.fmVideoBar .fmVideoPip{display:none!important}
  .fmVideoBar input.fmVideoVolume{width:40px;max-width:40px;flex-basis:40px}
  .fmMediaStage.video.fmVideoCustomBar:is(:fullscreen,:-webkit-full-screen)>.fmVideoBar{padding:6px max(8px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
@@ -4348,4 +4348,22 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
  .fmVideoMenu[data-kind=quality]{width:min(174px,calc(100% - 12px))}
  .fmVideoMenu[data-kind=settings]{width:min(198px,calc(100% - 12px))}
  .fmVideoMenu[data-kind=list]{width:min(310px,calc(100% - 12px))}
+}
+/* Compact direct-choice popups, centred over their own toolbar buttons. */
+.fmVideoBar .fmVideoSpeed{min-width:40px;text-align:center}
+.fmVideoBar .fmVideoSpeed[aria-expanded=true],.fmVideoBar .fmVideoQuality[aria-expanded=true]{color:#fb7299}
+.fmVideoMenu[data-kind=quality],.fmVideoMenu[data-kind=speed]{
+ padding:4px;gap:0;border-radius:5px;background:#171717eb;border-color:#ffffff0e;
+}
+.fmVideoMenu[data-kind=quality]{width:min(133px,calc(100% - 12px))}
+.fmVideoMenu[data-kind=speed]{width:min(96px,calc(100% - 12px))}
+.fmVideoMenu:is([data-kind=quality],[data-kind=speed]) .fmVideoMenuChoice{
+ min-height:42px;padding:8px 10px;font-size:14px;font-weight:550;white-space:nowrap;
+}
+.fmVideoMenu[data-kind=speed] .fmVideoMenuChoice{text-align:center}
+.fmVideoMenu:is([data-kind=quality],[data-kind=speed]) .fmVideoMenuChoice.active{background:transparent;color:#fb7299}
+.fmVideoMenu:is([data-kind=quality],[data-kind=speed]) .fmVideoMenuChoice:hover{background:#ffffff10}
+@media(max-width:680px){
+ .fmVideoMenu:is([data-kind=quality],[data-kind=speed]) .fmVideoMenuChoice{min-height:36px;font-size:13px;padding:5px 8px}
+ .fmVideoBar .fmVideoSpeed{min-width:34px;padding-inline:3px}
 }
