@@ -3,6 +3,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 STATIC=Path(__file__).resolve().parents[1]/'app/static'
 source=(STATIC/'ui.js').read_text(encoding='utf-8')
+space_source=source[source.index('function fmMediaSpaceKeys('):source.index('function fmCreateAudioQueue(')]
 start=source.index('function fmVideoGestures(')
 end=source.index('function fmMediaPreview(',start)
 helpers=r"""
@@ -20,7 +21,7 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={'width':1000,'height':800})
     page.set_content('<div class="fmMediaStage video" style="width:800px;height:450px"><video></video></div>')
     page.add_style_tag(path=str(STATIC/'ui.css'))
-    page.add_script_tag(content=helpers+source[start:end]+";const gestures=fmVideoGestures(panel,player,t=>unavailable.push(t),v=>lockChanges.push(v));")
+    page.add_script_tag(content=helpers+space_source+source[start:end]+";const gestures=fmVideoGestures(panel,player,t=>unavailable.push(t),v=>lockChanges.push(v));")
     surface=page.locator('.fmVideoGestureSurface')
     left=page.locator('.fmVideoLock.left')
     right=page.locator('.fmVideoLock.right')
@@ -103,18 +104,34 @@ with sync_playwright() as p:
     page.wait_for_function('document.fullscreenElement===panel')
     page.keyboard.press('ArrowRight')
     assert page.evaluate('time')==45
+    page.keyboard.press('Space');assert page.evaluate('paused') is True
+    page.keyboard.press('Space');assert page.evaluate('paused') is False
+    page.keyboard.down('Space');page.wait_for_function('rate===2')
+    page.keyboard.up('Space');assert page.evaluate('rate')==1.25 and page.evaluate('paused') is False
     right.click()
     assert left.get_attribute('aria-pressed')=='true'
     assert page.evaluate('player.controls') is False
     left.click()
     assert right.get_attribute('aria-pressed')=='false'
     page.evaluate('document.exitFullscreen()')
+    page.wait_for_function('!document.fullscreenElement')
+    page.get_by_role('button',name='播放器全屏',exact=True).click()
+    page.wait_for_function('document.fullscreenElement===panel')
+    page.keyboard.press('ArrowLeft');assert page.evaluate('time')==30
+    page.keyboard.down('Space');page.wait_for_function('rate===2')
+    page.keyboard.up('Space');assert page.evaluate('rate')==1.25
+    page.get_by_role('button',name='退出播放器全屏').click()
+    page.wait_for_function('!document.fullscreenElement')
     page.evaluate('gestures.dispose()')
     page.evaluate("""()=>{const d=document.createElement('dialog');d.innerHTML='<button>播放</button><input>';document.body.append(d);d.showModal();}""")
-    page.add_script_tag(content="{const d=document.querySelector('dialog'),status={},active=()=>true,fmFormatMediaDuration=String;time=30;"+
+    page.add_script_tag(content="{const d=document.querySelector('dialog'),status={},active=()=>true,start=()=>player.play(),fmFormatMediaDuration=String;time=30;"+
                         source[source.index(' function seekAudio(delta)'):source.index(' tools.append(routeSelect,modeSelect')]+'}')
     page.keyboard.press('ArrowLeft')
     assert page.evaluate('time')==15
+    page.keyboard.press('Space');assert page.evaluate('paused') is True
+    page.keyboard.press('Space');assert page.evaluate('paused') is False
+    page.keyboard.down('Space');page.wait_for_function('rate===2')
+    page.keyboard.up('Space');assert page.evaluate('rate')==1.25
     page.locator('dialog input').focus()
     page.keyboard.press('ArrowRight')
     assert page.evaluate('time')==15
@@ -124,7 +141,7 @@ with sync_playwright() as p:
     phone=mobile.new_page()
     phone.set_content('<meta name="viewport" content="width=device-width, initial-scale=1"><div class="fmMediaStage video" style="width:360px;height:300px"><video></video></div>')
     phone.add_style_tag(path=str(STATIC/'ui.css'))
-    phone.add_script_tag(content=helpers+source[start:end]+";const gestures=fmVideoGestures(panel,player,t=>unavailable.push(t),v=>lockChanges.push(v));")
+    phone.add_script_tag(content=helpers+space_source+source[start:end]+";const gestures=fmVideoGestures(panel,player,t=>unavailable.push(t),v=>lockChanges.push(v));")
     tap=phone.locator('.fmVideoGestureSurface')
     bounds=tap.bounding_box()
     px,py=bounds['x']+80,bounds['y']+60
