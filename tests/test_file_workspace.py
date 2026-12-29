@@ -342,11 +342,11 @@ class WorkspaceTests(unittest.TestCase):
         ep={'service':'server','profile_id':'test'}
         cfg={'root':str(root),'protocol':'sftp','host':'example.test'}
         self.console.file_workspace=self.manager;self.console.lock=threading.RLock()
-        listing=[];opens=[]
+        listing=[];opens=[];attrs=[];normalizes=[]
         class FakeSFTP:
             def close(self):pass
-            def normalize(self,p):return str(Path(p).resolve())
-            def lstat(self,p):return os.lstat(p)
+            def normalize(self,p):normalizes.append(p);return str(Path(p).resolve())
+            def lstat(self,p):attrs.append(p);return os.lstat(p)
             def listdir_attr(self,p):
                 listing.append(p)
                 return [SimpleNamespace(filename=x.name,st_mode=v.st_mode,st_size=v.st_size,st_mtime=v.st_mtime)
@@ -363,9 +363,15 @@ class WorkspaceTests(unittest.TestCase):
         with patch.object(ss,'saved',return_value=cfg),patch.object(ss.Remote,'__enter__',connect):
             call('mkdir',path='a/b/c/d/newdir',confirm=True)
             self.assertEqual(listing,[str(parent)])
-            listing.clear()
+            # Parent canonicalized once for name collision checks; no second
+            # traversal/target lstat before atomic SFTP mkdir.
+            self.assertEqual(normalizes.count(str(parent)),1)
+            self.assertNotIn(str(parent/'newdir'),attrs)
+            listing.clear();attrs.clear();normalizes.clear()
             call('create',path='a/b/c/d/new.txt',confirm=True)
             self.assertEqual(listing,[str(parent)])
+            self.assertEqual(normalizes.count(str(parent)),1)
+            self.assertEqual(attrs.count(str(parent/'new.txt')),1) # post-create only
             self.assertEqual(opens,[(str(parent/'new.txt'),'wx')])
             listing.clear()
             version=call('stat',path='a/b/c/d/new.txt',native_move=True)['version']

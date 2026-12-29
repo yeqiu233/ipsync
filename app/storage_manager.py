@@ -149,7 +149,7 @@ def existing(storage, p, obj):
 def create(storage, p, raw):
     if storage.kind!='local':storage.bounded(raw)
     if storage.kind=='server' and storage.remote.sftp and raw==b'':
-        storage.remote.create_empty(p);return
+        storage.remote.create_empty(p,namespace_checked=getattr(storage,'_new_namespace_checked',None)==p);return
     current, _ = storage.read(p, True)
     if current is not None:
         raise core.SyncError('目标已存在，不允许覆盖')
@@ -1068,7 +1068,9 @@ def operate(storage, obj):
     if action == 'mkdir':
         if storage.kind in ('local','netdisk'):storage.mkdir(p);return {'ok':True}
         if storage.kind=='server':
-            storage.remote.mkdir(p);return {'ok':True}
+            if storage.remote.sftp and getattr(storage,'_new_namespace_checked',None)==p:storage.remote.mkdir(p,namespace_checked=True)
+            else:storage.remote.mkdir(p)
+            return {'ok':True}
         if storage.kind=='github':
             # A Git folder is represented by a tracked marker; never reuse an existing directory.
             parent=p.rpartition('/')[0]
@@ -1196,5 +1198,9 @@ def handle(console,obj,stream_download=False):
             return result,p.rsplit('/',1)[-1]+('.zip' if directory else '')
     with storage_locks.acquire(console,(service,cfg)), manual_storage(console,service,cfg,max_bytes=cap) as storage:
         if saved(console,obj,service)!=cfg:raise core.SyncError('存储配置已变化')
-        if action in ('mkdir','create','upload','copy','move','compress','extract'):ws.verify_namespace(storage,obj.get('target',obj.get('path','')))
+        if action in ('mkdir','create','upload','copy','move','compress','extract'):
+            destination=obj.get('target',obj.get('path',''))
+            verified=ws.verify_namespace(storage,destination)
+            if verified is True and service=='server' and action in ('mkdir','create','upload'):
+                storage._new_namespace_checked=destination
         return operate(storage,obj)

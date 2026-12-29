@@ -9,7 +9,7 @@ import main as core
 import netdisk as nd
 
 def revision(cfg):
-    clean={k:v for k,v in cfg.items() if k not in ('_profile_id','workspace_revision','web_cookie')}
+    clean={k:v for k,v in cfg.items() if k not in ('_profile_id','workspace_revision','web_cookie','quota_snapshot')}
     return cfg.get('workspace_revision') or hashlib.sha256(json.dumps(clean,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
 
 class NetdiskStorage:

@@ -4139,3 +4139,32 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
  .fmRecycleCenterDialog .fmShareRow{flex-wrap:wrap}.fmRecycleCenterDialog .fmShareRow>div{flex-basis:100%}
  .fmUploadDialog .fmUploadZone button{flex:1 1 auto}
 }
+
+/* The shortcut strip and its visibility control are a single compact group.
+   Do not stretch the strip just to push the toggle to the opposite edge. */
+#terminalView .termKeyboard{
+ display:flex;align-items:flex-start;gap:4px;flex:0 1 auto;min-width:0;max-width:100%;
+}
+#terminalView #termKeyBar{
+ flex:0 1 auto;order:0;min-width:0;max-width:100%;align-content:start;
+}
+#terminalView #termKeyBar.keysCollapsed{
+ flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:none;
+ scrollbar-width:none;overscroll-behavior-x:contain;
+}
+#terminalView #termKeyBar.keysCollapsed::-webkit-scrollbar{display:none}
+#terminalView #termMoreKeys{
+ order:0;margin:0;flex:0 0 auto;min-width:68px;white-space:nowrap;
+}
+#terminalView #termKeyBar:not(.keysCollapsed){
+ max-height:min(25dvh,150px);overflow:auto;overscroll-behavior:contain;
+}
+@media(max-width:900px){
+ #terminalView .termKeyboard{flex:0 1 100%;order:5}
+}
+@media(max-height:570px){
+ #terminalView #termKeyBar:not(.keysCollapsed){max-height:66px}
+}
+@media(max-width:900px){
+ :root[data-mobile-keyboard] #terminalView #termKeyBar:not(.keysCollapsed){max-height:60px}
+}

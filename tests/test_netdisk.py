@@ -39,6 +39,39 @@ class NetdiskTests(unittest.TestCase):
         with self.assertRaises(nd.core.SyncError):self.call(ident,'remove_connection')
         self.call(ident,'remove_connection',confirm=True)
         self.assertFalse(nd.connections(self.console))
+    def test_capacity_snapshot_persisted_and_connection_check_is_separate(self):
+        cases=[
+            ('baidu',{'errno':0,'total':2048,'used':512},{'errno':0,'list':[]},'num'),
+            ('tianyi',{'res_code':0,'cloudCapacityInfo':{'totalSize':2048,'usedSize':512}},{'res_code':0,'fileListAO':{}},'pageSize'),
+            ('quark',{'status':200,'code':0,'data':{'total_capacity':2048,'use_capacity':512}},{'status':200,'code':0,'data':{'list':[]}},'_size'),
+        ]
+        for provider,quota_response,check_response,page_size in cases:
+            with self.subTest(provider=provider):
+                ident=self.save(provider)
+                with patch.object(nd.requests.Session,'request',return_value=Response(quota_response)):
+                    first=self.call(ident,'quota')
+                # New console instance simulates reopening the server with the persisted data.
+                reopened=SimpleNamespace(data=self.console.data,lock=threading.RLock(),file_write_lock=threading.RLock())
+                with patch.object(nd.requests.Session,'request') as request:
+                    retrieved=next(x for x in nd.manage(reopened,{'action':'connections'})['entries'] if x['id']==ident)
+                    self.assertEqual(retrieved['quota'],first)
+                    request.assert_not_called()
+                with patch.object(nd.requests.Session,'request',return_value=Response(check_response)) as request,patch.object(nd.Client,'quota',side_effect=AssertionError('must not fetch quota')):
+                    self.assertTrue(nd.manage(reopened,{'action':'connection_status','id':ident})['ok'])
+                    request.assert_called_once()
+                    self.assertEqual(request.call_args.kwargs['params'][page_size],1)
+                with patch.object(nd.requests.Session,'request',return_value=Response({},status=401)):
+                    for action in ('quota','connection_status'):
+                        with self.assertRaises(nd.core.SyncError):self.call(ident,action)
+                self.assertEqual(nd.public(ident,nd.saved(self.console,ident))['quota'],first)
+                self.call(ident,'save',config={'label':'rename'})
+                self.assertEqual(nd.public(ident,nd.saved(self.console,ident))['quota'],first)
+                replacement='BDUSS=another-session' if provider=='baidu' else '__session=another'
+                self.call(ident,'save',config={'credential':replacement})
+                self.assertIsNone(nd.public(ident,nd.saved(self.console,ident))['quota'])
+                self.call(ident,'remove_connection',confirm=True)
+                self.assertNotIn(ident,nd.records(self.console))
+
     def test_provider_capacity_and_explicit_credentials(self):
         cases=[
             ('baidu','https://pan.baidu.com/api/quota',{'errno':0,'total':2048,'used':512}),

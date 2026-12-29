@@ -79,7 +79,7 @@ def main():
         def quota(client):
             return {'total_bytes':2*1024**4,'used_bytes':512*1024**3,'free_bytes':1536*1024**3,'checked_at':'2026-12-28T11:00:00+00:00'}
         try:
-            with patch.object(netdisk.Client,'quota',quota),patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk_auth.Flow,'start_password',password_start),patch.object(netdisk_auth.Flow,'submit_password',password_submit),patch.object(netdisk.Client,'refresh_openlist',openlist_refresh),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),patch.object(netdisk.Client,'download',download),patch.object(netdisk.Client,'stream_download',stream_download),sync_playwright() as p:
+            with patch.object(netdisk.Client,'quota',quota),patch.object(netdisk.Client,'connection_status',return_value={'ok':True}),patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk_auth.Flow,'start_password',password_start),patch.object(netdisk_auth.Flow,'submit_password',password_submit),patch.object(netdisk.Client,'refresh_openlist',openlist_refresh),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),patch.object(netdisk.Client,'download',download),patch.object(netdisk.Client,'stream_download',stream_download),sync_playwright() as p:
                 options={'args':['--no-sandbox','--disable-dev-shm-usage']}
                 if not Path(p.chromium.executable_path).exists() and Path('/usr/lib/chromium/chromium').exists():options['executable_path']='/usr/bin/chromium'
                 browser=p.chromium.launch(**options)
@@ -140,6 +140,18 @@ def main():
                 assert len(quota_requests)==1
                 assert card.locator('progress').evaluate('p=>p.value')==25
                 assert '2 TB' in card.inner_text() and '1.5 TB' in card.inner_text()
+                # Reloading the real page reads the server snapshot and probes only connectivity.
+                page.reload(wait_until='domcontentloaded')
+                page.wait_for_function("()=>document.getElementById('autoSaveStatus')?.dataset.state==='saved'")
+                # Restored view may already be netdisk; do not toggle the group
+                # during startup while the sidebar transition is in progress.
+                if not page.locator('#netdiskTool').is_visible():
+                    if page.locator('#navOpen').is_visible():page.locator('#navOpen').click()
+                    if page.locator('#settingsNav').get_attribute('aria-expanded')!='true':page.locator('#settingsNav').click()
+                    page.locator('[data-setting="netdisk"]').click()
+                card.get_by_text('512 GB',exact=True).wait_for()
+                card.get_by_text('连接正常',exact=True).wait_for()
+                assert_no_quota(1)
                 card.get_by_role('button',name='查看 Cookie',exact=True).click()
                 cred=page.locator('dialog[open].netdiskCredentialDialog')
                 assert not cred.locator('textarea').count()
@@ -459,11 +471,10 @@ def main():
                 page.locator('#netdiskRefreshAll').click()
                 page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard progress')].every(p=>p.value===25)")
                 assert len(quota_requests)==4
-                # The page title is another explicit settings refresh action.
-                with page.expect_request(lambda req:req.url.endswith('/api/netdisk') and req.method=='POST' and req.post_data_json.get('action')=='quota'):
+                # The settings title refresh checks connection status only.
+                with page.expect_request(lambda req:req.url.endswith('/api/netdisk') and req.method=='POST' and req.post_data_json.get('action')=='connection_status'):
                     page.locator('#settingsOverviewRefresh').click()
-                page.wait_for_function("() => document.getElementById('netdiskRefreshAll').getAttribute('aria-busy')==='false'")
-                assert len(quota_requests)==7
+                assert_no_quota(4)
                 page.set_viewport_size({'width':390,'height':845})
                 page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard')].every(c=>c.getBoundingClientRect().width<=390)")
                 page.set_viewport_size({'width':1280,'height':850})
@@ -492,7 +503,7 @@ def main():
                 assert len({c['x'] for c in coords})==4 and len({c['y'] for c in coords})==3,coords
                 assert page.locator('#netdiskPageNumber').inner_text()=='1 / 3'
                 assert page.locator('#netdiskPrev').is_disabled()
-                assert_no_quota(7)
+                assert_no_quota(4)
                 page.wait_for_function("() => {const f=document.querySelector('#netdiskPager').getBoundingClientRect();return f.bottom<=innerHeight-3&&f.bottom>=innerHeight-10}")
                 assert page.locator('main').evaluate("m=>getComputedStyle(m).paddingBottom")=='3px'
                 initial_width=cards.first.bounding_box()['width']
@@ -500,7 +511,7 @@ def main():
                 page.wait_for_function("() => document.querySelector('#netdiskPageNumber').textContent==='2 / 3'")
                 second=cards.evaluate_all("a=>a.map(x=>x.dataset.netdiskId)")
                 assert len(second)==12 and not set(first)&set(second)
-                assert_no_quota(7)
+                assert_no_quota(4)
                 page.locator('#netdiskNext').click()
                 page.wait_for_function("() => document.querySelectorAll('.netdiskConnectionCard').length===1")
                 assert page.locator('#netdiskPageNumber').inner_text()=='3 / 3'
@@ -521,7 +532,7 @@ def main():
                 assert page.locator('#netdiskPageNumber').inner_text()=='1 / 8'
                 page.locator('#netdiskNext').click()
                 assert cards.count()==3
-                assert_no_quota(7)
+                assert_no_quota(4)
                 assert not layout_errors,layout_errors
                 assert not errors,errors
                 browser.close()
