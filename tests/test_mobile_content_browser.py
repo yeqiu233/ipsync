@@ -103,6 +103,7 @@ def main():
                     page.wait_for_timeout(200)
                     geometry(page,width,'quality rank')
                     check_rows(page,'.qualityRankRow',f'{width} quality',5)
+                    assert page.locator('.qualityMetric.leader').evaluate("e=>getComputedStyle(e).backgroundColor!=='rgba(0, 0, 0, 0)'")
                     screenshot(page,'03-quality',width)
                     page.locator('.qualityAutoPager').scroll_into_view_if_needed()
                     screenshot(page,'04-quality-bottom',width)
@@ -121,6 +122,7 @@ def main():
                     page.wait_for_timeout(100)
                     geometry(page,width,'file manager populated')
                     check_rows(page,'.fmWindow.fmFocused .fmTable tbody tr',f'{width} files',10)
+                    assert page.locator('#filesView .fmPageHead').evaluate("""e=>[...e.querySelectorAll('.ipHelpAfterAction:not([hidden])')].every(q=>{const a=q.previousElementSibling.getBoundingClientRect(),b=q.getBoundingClientRect();return Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<3})"""),width
                     screenshot(page,'05-files',width)
                     win.locator('.fmTable tbody tr').last.scroll_into_view_if_needed()
                     screenshot(page,'06-files-bottom',width)
