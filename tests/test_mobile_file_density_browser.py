@@ -98,7 +98,7 @@ def check_panel(page,win,width,terminal=False):
     assert pager.is_visible()
     assert pager.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),(width,label)
     pager.locator('select').select_option('20')
-    pager.get_by_role('button',name='›').click()
+    pager.get_by_role('button',name='下一页',exact=True).click()
     assert win.locator('.fmTable tbody tr').count()==14
     long=win.get_by_text(LONG,exact=True)
     long.scroll_into_view_if_needed()

@@ -54,7 +54,7 @@ def main():
             pager.scroll_into_view_if_needed()
             assert page.locator('.workspace').evaluate("n=>n.scrollTop>0")
             assert pager.is_visible()
-            pager.get_by_role('button',name='›').click()
+            pager.get_by_role('button',name='下一页',exact=True).click()
             assert root.evaluate("n=>[...n.children].filter(x=>!x.hidden).length")==4
             page.set_viewport_size({'width':1280,'height':844})
             page.evaluate("scope=>{document.getElementById('testSpacing').textContent=spacingCSS({},'desktop',scope);scheduleTaskPagination();}",scope)

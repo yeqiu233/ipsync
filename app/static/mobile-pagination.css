@@ -124,3 +124,13 @@
  dialog .qualityDetailPager .qualityDetailNav{grid-row:2;grid-column:1}
  dialog .qualityDetailPager .qualityDetailJump{grid-row:2;grid-column:2;justify-self:end}
 }
+
+/* A wide, short phone can show the entire last card and pager without
+   scrolling its bottom clearance into view. In that particular geometry
+   reserve the default menu's dock slot so the next-page action remains
+   tappable even before a further swipe. Portrait paging stays full width. */
+@media(min-width:651px) and (max-width:900px) and (max-height:500px){
+ :root:not([data-mobile-keyboard]) body:has(#navOpen:not([hidden]):not([style*="left:"])) #netdiskTool .netdiskPager{
+  padding-inline-end:calc(54px + env(safe-area-inset-right,0px))
+ }
+}
