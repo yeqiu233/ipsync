@@ -76,13 +76,33 @@ def legacy_baidu(cfg):
     # Never send a pre-1.14.38 private application token to OpenList.
     return cfg.get('provider')=='baidu' and cfg.get('auth_mode') not in ('cookie','openlist')
 
+def cached_quota(cfg):
+    q=cfg.get('quota_snapshot')
+    if not isinstance(q,dict):return None
+    total,used,free=(q.get(k) for k in ('total_bytes','used_bytes','free_bytes'))
+    if any(type(v) is not int or not 0<=v<=9007199254740991 for v in (total,used,free)):return None
+    if total==0 or free!=max(0,total-used):return None
+    checked=q.get('checked_at')
+    if not isinstance(checked,str) or len(checked)>40:return None
+    try:
+        if datetime.fromisoformat(checked).tzinfo is None:return None
+    except ValueError:return None
+    return {'total_bytes':total,'used_bytes':used,'free_bytes':free,'checked_at':checked}
+
+def same_capacity_account(prev,cfg):
+    if not prev or legacy_baidu(prev) or prev.get('provider')!=cfg.get('provider') or openlist_baidu(prev)!=openlist_baidu(cfg):return False
+    if openlist_baidu(cfg):
+        return prev.get('openlist_region')==cfg.get('openlist_region') and prev.get('refresh_token')==cfg.get('refresh_token')
+    return prev.get('credential')==cfg.get('credential')
+
 def public(ident,cfg):
     legacy=legacy_baidu(cfg);online=openlist_baidu(cfg)
     return {'id':ident,'provider':cfg['provider'],'label':cfg['label'],'root':cfg['root'],
             'authorization':'openlist' if online else 'cookie','has_credential':(bool(cfg.get('refresh_token')) if online else bool(cfg.get('credential'))) and not legacy,
             'has_cookie':not legacy and bool(cfg.get('web_cookie') if online else cfg.get('credential')),'needs_reauth':legacy,'has_user_agent':bool(cfg.get('user_agent')),
             'has_refresh':online and bool(cfg.get('refresh_token')),
-            'openlist_region':cfg.get('openlist_region','global') if online else 'global'}
+            'openlist_region':cfg.get('openlist_region','global') if online else 'global',
+            'quota':cached_quota(cfg) if not legacy else None}
 
 def connections(console):
     with console.lock:return [public(k,v) for k,v in records(console).items()]
@@ -304,6 +324,23 @@ class Client:
             if number(code)!=0 or self.provider=='quark' and number(result.get('status'),200)>=400:
                 fail(PROVIDERS[self.provider]+' 接口失败（'+code_text(code if code is not None else result.get('errorCode','unknown'))+'）；请检查权限、登录状态和网盘限制')
         return result
+
+    def connection_status(self):
+        """Check the configured root with one bounded page, never capacity."""
+        remote=self.cfg['root'];timeout=(5,12)
+        if self.provider=='baidu':
+            params={'dir':remote,'order':'name','desc':0}
+            params.update({'start':0,'limit':1,'web':'web'} if self.online else {'page':1,'num':1,'showempty':0})
+            obj_list(self.baidu('GET','list',params=params,timeout=timeout).get('list'))
+        elif self.provider=='tianyi':
+            data=self.tianyi('GET','file/listFiles',params={'pageNum':1,'pageSize':1,'folderId':remote,'mediaType':0,'iconOption':0,'orderBy':'lastOpTime','descending':'false'},timeout=timeout).get('fileListAO')
+            if not isinstance(data,dict):fail('天翼云盘未返回文件列表，凭据可能已失效')
+            obj_list(data.get('folderList') or []);obj_list(data.get('fileList') or [])
+        else:
+            data=self.quark('GET','file/sort',params={'pdir_fid':remote,'_page':1,'_size':1,'fetch_all_file':1,'fetch_risk_file_name':1},timeout=timeout).get('data')
+            if not isinstance(data,dict):fail('夸克网盘未返回文件列表')
+            obj_list(data.get('list'))
+        return {'ok':True}
 
     def quota(self):
         """Account-wide personal storage capacity, never a subtree estimate."""
@@ -653,13 +690,19 @@ def manage(console,obj):
     if action=='save':
         ident=obj.get('id')
         if ident is not None and (not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident)):fail('网盘连接标识无效')
-        with storage_locks.acquire(console,('netdisk',{})):
+        # Serialize edits with the same provider's quota/credential updates.
+        requested=obj.get('config')
+        if not isinstance(requested,dict):fail('网盘配置无效')
+        provider=saved(console,ident)['provider'] if ident is not None else requested.get('provider')
+        if not isinstance(provider,str) or provider not in PROVIDERS:fail('请选择网盘类型')
+        with storage_locks.acquire(console,('netdisk',{}),('netdisk',{'provider':provider})):
             with console.lock:
                 all_cfg=records(console)
                 if ident is not None and ident not in all_cfg:fail('网盘连接不存在')
                 if ident is None and len(all_cfg)>=50:fail('最多50个网盘连接')
                 ident=ident or secrets.token_hex(10);prev=all_cfg.get(ident,{})
                 cfg=validate(obj.get('config'),prev);cfg['workspace_revision']=secrets.token_hex(16)
+                if same_capacity_account(prev,cfg) and cached_quota(prev):cfg['quota_snapshot']=cached_quota(prev)
             if openlist_baidu(cfg) and not cfg['credential']:
                 with Client(cfg) as c:cfg=c.refresh_openlist()
             with console.lock:
@@ -714,27 +757,33 @@ def manage(console,obj):
         with storage_locks.acquire(console,('netdisk',cfg)),console.lock:
             all_cfg=records(console);all_cfg.pop(ident,None);persist(console,all_cfg)
         return {'ok':True}
-    with storage_locks.acquire(console,('netdisk',cfg)),Client(cfg) as c:
-        with console.lock:
-            if records(console).get(ident)!=cfg:fail('连接配置已变化，请重新操作')
-        try:
-            if action=='quota':return c.quota()
-            if action=='refresh_token':c.refresh_openlist();return {'ok':True,'entry':public(ident,c.cfg)}
-            if action=='test':return {'ok':True,'count':len(c.list('')),'entry':public(ident,c.cfg)}
-            if action=='list':return {'path':relative(obj.get('path',''),True),'entries':c.list(obj.get('path',''))}
-            if action=='properties':
-                if not isinstance(obj.get('item_id'),str) or not obj['item_id']:fail('请选择网盘文件')
-                row=c.lookup(obj.get('path'),obj['item_id'])
-                return {**row,'service':'netdisk'}
-            if action=='download':return c.download(obj.get('path'),obj.get('item_id'))
-            if action not in ('mkdir','rename','move','delete') or obj.get('confirm') is not True:fail('请确认网盘文件操作')
-            if action=='mkdir':c.mkdir(obj.get('path'));return {'submitted':True}
-            return c.mutate(action,obj.get('path'),obj.get('item_id'),obj.get('target'))
-        finally:
-            if c.cfg!=cfg:
-                with console.lock:
-                    all_cfg=records(console)
-                    if all_cfg.get(ident)==cfg:
-                        from netdisk_storage import revision
-                        c.cfg['workspace_revision']=revision(cfg)
-                        all_cfg[ident]=c.cfg;persist(console,all_cfg)
+    with storage_locks.acquire(console,('netdisk',cfg)):
+        fresh=saved(console,ident)
+        from netdisk_storage import revision
+        if revision(fresh)!=revision(cfg):fail('连接配置已变化，请重新操作')
+        cfg=fresh
+        with Client(cfg) as c:
+            try:
+                if action=='connection_status':return c.connection_status()
+                if action=='quota':
+                    q=c.quota()
+                    c.cfg['quota_snapshot']=q
+                    return q
+                if action=='refresh_token':c.refresh_openlist();return {'ok':True,'entry':public(ident,c.cfg)}
+                if action=='test':return {'ok':True,'count':len(c.list('')),'entry':public(ident,c.cfg)}
+                if action=='list':return {'path':relative(obj.get('path',''),True),'entries':c.list(obj.get('path',''))}
+                if action=='properties':
+                    if not isinstance(obj.get('item_id'),str) or not obj['item_id']:fail('请选择网盘文件')
+                    row=c.lookup(obj.get('path'),obj['item_id'])
+                    return {**row,'service':'netdisk'}
+                if action=='download':return c.download(obj.get('path'),obj.get('item_id'))
+                if action not in ('mkdir','rename','move','delete') or obj.get('confirm') is not True:fail('请确认网盘文件操作')
+                if action=='mkdir':c.mkdir(obj.get('path'));return {'submitted':True}
+                return c.mutate(action,obj.get('path'),obj.get('item_id'),obj.get('target'))
+            finally:
+                if c.cfg!=cfg:
+                    with console.lock:
+                        all_cfg=records(console)
+                        if all_cfg.get(ident)==cfg:
+                            c.cfg['workspace_revision']=revision(cfg)
+                            all_cfg[ident]=c.cfg;persist(console,all_cfg)

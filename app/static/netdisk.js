@@ -4,7 +4,6 @@ const netdiskRoots={baidu:'/',tianyi:'-11',quark:'0'};
 const netdiskCall=(action,extra={})=>api('/api/netdisk',{action,...extra});
 let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0,netdiskPageSize=12;
 const netdiskRowsPerPage=3;
-const netdiskQuotaCache=new Map();
 const netdiskBrand={
  baidu:{subtitle:'百度网盘 · 个人文件',method:'OpenList 授权',image:'/netdisk-baidu.png'},
  tianyi:{subtitle:'天翼云盘 · 个人云',method:'账号密码登录',image:'/netdisk-tianyi.png'},
@@ -138,7 +137,7 @@ function renderNetdiskPage(force=false){
  const queue=[];
  for(const x of entries){
   const card=el('article',undefined,'fmShareRow netdiskConnectionCard');card.dataset.provider=x.provider;card.dataset.netdiskId=x.id;
-  const head=el('header',undefined,'netdiskCardHead'),identity=el('div',undefined,'netdiskCardIdentity'),status=el('span',x.needs_reauth?'待授权':x.has_credential?'已保存':'未授权','netdiskCardStatus');
+  const head=el('header',undefined,'netdiskCardHead'),identity=el('div',undefined,'netdiskCardIdentity'),status=el('span',x.needs_reauth?'待授权':x.has_credential?'待检测':'未授权','netdiskCardStatus');
   status.dataset.state=x.has_credential&&!x.needs_reauth?'saved':'warning';
   identity.append(el('strong',x.label),el('small',netdiskNames[x.provider]+' · '+netdiskAuthLabel(x),'muted'));head.append(netdiskMark(x.provider),identity,status);
   const root=el('div',undefined,'netdiskCardRoot');root.append(el('span','挂载根目录'),el('code',x.root));root.title=x.root;
@@ -157,33 +156,44 @@ function renderNetdiskPage(force=false){
   more.append(el('summary','更多操作 ▾'),moreMenu);
   if(!x.needs_reauth){
    if(x.provider==='baidu')moreMenu.append(button('查看 Cookie',()=>{more.open=false;netdiskViewCredentials(x,'cookie');}));
-   moreMenu.append(button('测试连接',async()=>{more.open=false;const r=await netdiskCall('test',{id:x.id});notice('连接成功 · 根目录 '+r.count+' 项');status.textContent='连接正常';status.dataset.state='ok';}));
+   moreMenu.append(button('测试连接',async()=>{more.open=false;const r=await netdiskCall('test',{id:x.id});notice('连接成功 · 根目录 '+r.count+' 项');setConnection('ok','连接正常');}));
    if(x.authorization==='openlist')moreMenu.append(button('刷新令牌',async()=>{more.open=false;await netdiskCall('refresh_token',{id:x.id});notice('百度授权令牌已更新');await loadNetdisks();}));
   }
-  moreMenu.append(button('移除连接',async()=>{more.open=false;if(!await uiConfirm('仅移除 IP Sync 中的连接配置，不删除网盘文件。',{title:'移除 '+x.label,confirmText:'移除',tone:'warning'}))return;await netdiskCall('remove_connection',{id:x.id,confirm:true});netdiskQuotaCache.delete(x.id);await loadNetdisks();},'danger'));
+  moreMenu.append(button('移除连接',async()=>{more.open=false;if(!await uiConfirm('仅移除 IP Sync 中的连接配置，不删除网盘文件。',{title:'移除 '+x.label,confirmText:'移除',tone:'warning'}))return;await netdiskCall('remove_connection',{id:x.id,confirm:true});await loadNetdisks();},'danger'));
   actions.append(more);card.append(head,root,capacity,actions);box.append(card);
-  let busy=false;
+  let busy=false,checking=false;
+  const active=()=>gen===netdiskGeneration&&card.isConnected;
+  function setConnection(state,text){x.connectionState=state;if(active()){status.textContent=text;status.dataset.state=state;}}
+  function showConnection(){if(x.connectionState==='ok')setConnection('ok','连接正常');else if(x.connectionState==='warning')setConnection('warning','连接异常');}
+  async function checkConnection(){
+   if(checking||busy||!active())return;
+   checking=true;status.textContent='检测中';status.dataset.state='saved';
+   try{await netdiskCall('connection_status',{id:x.id});if(active())setConnection('ok','连接正常');}
+   catch(e){if(active()){setConnection('warning','连接异常');status.title=e.message;}}
+   finally{checking=false;}
+  }
   function renderQuota(q){
    const total=q.total_bytes,taken=q.used_bytes,available=q.free_bytes;
    if(!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(taken)||taken<0||!Number.isSafeInteger(available)||available<0)throw Error('容量返回格式异常');
    const percent=taken/total*100;progress.hidden=false;used.textContent=netdiskSize(taken);unit.textContent=' / '+netdiskSize(total);
    progress.value=Math.min(100,percent);progress.classList.toggle('netdiskQuotaHigh',percent>=90);free.textContent='可用 '+netdiskSize(available);pct.textContent=percent.toLocaleString('zh-CN',{maximumFractionDigits:1})+'% 已用';
-   capStatus.textContent=percent>100?'已超过当前容量限额': '更新于 '+new Date(q.checked_at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
-   status.textContent='连接正常';status.dataset.state='ok';
+   capStatus.textContent=(percent>100?'已超过当前容量限额 · ':'')+'更新于 '+new Date(q.checked_at).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
   }
   async function requestQuota(){
    if(busy||x.needs_reauth||!x.has_credential||gen!==netdiskGeneration)return;
-   busy=true;refreshBtn.disabled=true;capStatus.textContent='正在读取真实容量…';
-   try{const q=await netdiskCall('quota',{id:x.id});if(gen!==netdiskGeneration||!card.isConnected)return;renderQuota(q);netdiskQuotaCache.set(x.id,q);}
-   catch(e){if(gen===netdiskGeneration&&card.isConnected){capStatus.textContent=(used.textContent==='—'?'容量暂不可用':'容量刷新失败（保留上次记录）')+' · '+e.message;status.textContent='待检测';status.dataset.state='warning';if(used.textContent==='—'){progress.hidden=true;free.textContent='可用 —';pct.textContent='—';}}}
-   finally{busy=false;refreshBtn.disabled=false;}
+   busy=true;refreshBtn.disabled=true;capStatus.removeAttribute('title');capStatus.textContent='正在读取真实容量…';
+   try{const q=await netdiskCall('quota',{id:x.id});x.quota=q;if(!active())return;renderQuota(q);setConnection('ok','连接正常');status.removeAttribute('title');}
+   catch(e){if(active()){if(x.quota){renderQuota(x.quota);capStatus.textContent='刷新失败 · '+capStatus.textContent;}else{capStatus.textContent='容量暂不可用';progress.hidden=true;free.textContent='可用 —';pct.textContent='—';}capStatus.title=e.message;}}
+   finally{busy=false;refreshBtn.disabled=false;if(active()&&!x.connectionState)void checkConnection();}
   }
   if(x.needs_reauth||!x.has_credential){refreshBtn.disabled=true;progress.hidden=true;capStatus.textContent='授权完成后显示容量';}
   else{
-   const cached=netdiskQuotaCache.get(x.id);
+   const cached=x.quota;
    if(cached)renderQuota(cached);
    else progress.hidden=true;
+   showConnection();
    if(force)queue.push(requestQuota);
+   else if(!x.connectionState)queue.push(checkConnection);
   }
  }
  // Don't block rendering or the settings navigation while providers respond.
@@ -264,7 +274,7 @@ function netdiskEdit(existing=null){
    if(isOnline()){config.refresh_token=refresh.value.trim();config.openlist_region=region.value;}
    else config.credential=cookie.value;
    const result=await netdiskCall('save',{id:existing?.id,auth_id:(!isOnline()&&ready)?authId:undefined,config});
-   authId='';ready=false;refresh.value='';cookie.value='';if(existing?.id)netdiskQuotaCache.delete(existing.id);d.close();await loadNetdisks(false,result.entry?.id);notice('网盘连接已保存');
+   authId='';ready=false;refresh.value='';cookie.value='';d.close();await loadNetdisks(false,result.entry?.id);notice('网盘连接已保存');
   }finally{saving=false;update();}
  },'primary');
  function isOnline(){return provider.input.value==='baidu'&&mode.input.value==='openlist';}

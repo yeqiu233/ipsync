@@ -200,9 +200,9 @@ def verify_namespace(storage,p):
                 try:other=safety.portable_key(other_path)
                 except core.SyncError:continue
                 if other==key:fail('目标存在跨平台同名冲突：'+other_path)
-            if found is None:break # Remaining descendants cannot exist.
+            if found is None:return i==len(parts)-1 # Only immediate missing destination is verified.
             if i<len(parts)-1 and found!='dir':fail('目标父路径不是普通目录：'+q)
-        return
+        return False
     if storage.kind=='netdisk':
         storage.client.cache.clear();parent=''
         for part in parts:
@@ -495,7 +495,7 @@ class Workspace:
         self.console=console;self.root=Path(console.data)/'workspace-private'
         self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
         if self.root.is_symlink():fail('工作区数据目录无效')
-        self.lock=threading.RLock();self.wake=threading.Event();self.active=None;self.signals={}
+        self.lock=threading.RLock();self.wake=threading.Event();self.active=None;self.signals={};self.rmrf_plans={}
         with self.db() as db:
             db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_created_idx ON tasks('+TASK_CREATED_SQL+')')
@@ -1032,6 +1032,28 @@ class Workspace:
         with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(ident,))
         return {'ok':True,'count':record['count'],'native_recursive':True,'provider_recovery':action=='workspace_purge'}
 
+    def ssh_delete(self,obj,ep,storage):
+        """Reuse the terminal's guarded command path without requiring a PTY."""
+        import terminal_rmrf as rmrf
+        if ep['service']!='server' or not storage.remote.sftp:fail('命令式删除仅支持 SSH/SFTP 存储')
+        stop=self.console.stop.is_set
+        binding=seal(self.console,ep)
+        if obj['action']=='workspace_rmrf_plan':
+            session={'profile_id':ep['profile_id']}
+            result=rmrf.handle(session,{**obj,'action':'rmrf_plan'},storage.remote,stop)
+            with self.lock:
+                self.rmrf_plans={k:v for k,v in self.rmrf_plans.items() if v['session']['rmrf_plan']['expires']>time.monotonic()}
+                if len(self.rmrf_plans)>=64:fail('删除计划过多，请稍后重新确认')
+                self.rmrf_plans[result['token']]={'scope':ep,'seal':binding,'session':session}
+            return result
+        token=obj.get('token')
+        if not isinstance(token,str) or obj.get('confirm') is not True or obj.get('permanent_confirm') is not True:fail('删除授权已失效或未明确确认')
+        with self.lock:
+            record=self.rmrf_plans.get(token)
+            if record is None or record['scope']!=ep or record['seal']!=binding:fail('删除授权或存储连接已变化，请重新确认')
+            self.rmrf_plans.pop(token)
+        return rmrf.handle(record['session'],{**obj,'action':'rmrf_delete'},storage.remote,stop)
+
     def recycle_action(self,obj,ep,storage):
         import unified_stream as stream
         action=obj['action']
@@ -1066,7 +1088,7 @@ class Workspace:
                 try:
                     for x in selected:
                         p=x['path']
-                        if fingerprint(collect(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
+                        if (len(selected)>1 or dav) and fingerprint(collect(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
                         # Delete only the confirmed manifest, children before parents.
                         # Never recursively delete a newly discovered directory or item.
                         for entry in sorted(snapshots[p],key=lambda e:(e['path'].count('/'),e['path']),reverse=True):
@@ -1081,7 +1103,7 @@ class Workspace:
                             elif netdisk:
                                 if entry['directory'] and storage.list(q):fail('目录出现新的项目，未删除')
                                 storage.remove_entry(q,entry['id'])
-                            else:storage.remote.remove_entry(q,entry['directory'])
+                            else:storage.remote.remove_entry(q,entry['directory'],verified_entry=True)
                             deleted+=1
                 except Exception as exc:
                     fail('彻底删除已完成 '+str(deleted)+' 项，剩余项目未删除；'+core.safe_error(exc))
@@ -1089,7 +1111,7 @@ class Workspace:
             for x in selected:
                 p=x['path'];ident=secrets.token_hex(16);q=(p.rpartition('/')[0]+'/' if '/' in p else '')+PREFIX+'trash-'+ident
                 record={**x,'id':ident,'scope':ep,'seal':seal(self.console,ep),'trash':q,'time':time.time(),'state':'moving'}
-                if fingerprint(collect(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
+                if (len(selected)>1 or dav) and fingerprint(collect(storage,p,x['directory']))!=x['snapshot']:fail('源项目已变化')
                 with self.db() as db:db.execute('INSERT INTO recycle VALUES(?,?)',(ident,canonical(record)))
                 try:move(storage,p,q,x['directory'])
                 except DavMoveRejected:
@@ -1164,7 +1186,7 @@ class Workspace:
                     loc=storage.locate(q)
                     if entry['directory']:loc.rmdir()
                     else:loc.unlink()
-                else:storage.remote.remove_entry(q,entry['directory'])
+                else:storage.remote.remove_entry(q,entry['directory'],verified_entry=True)
             with self.db() as db:db.execute('DELETE FROM recycle WHERE id=?',(record['id'],))
             return {'ok':True,'count':len(snapshot)}
         if record['state'] not in ('recycled','moving'):fail('回收状态异常，请手工核对')
@@ -1263,6 +1285,7 @@ class Workspace:
         ep=scope(obj)
         endpoints=[ep]+([scope(obj.get('other',{}))] if action=='workspace_compare' else [])
         with scope_lock(self.console,*endpoints),self.open(ep) as storage:
+            if action in ('workspace_rmrf_plan','workspace_rmrf_delete'):return self.ssh_delete(obj,ep,storage)
             if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
             p=guarded_path(storage,path(obj.get('path',''),True))
             if action=='workspace_search':return self.search(obj,ep,storage)

@@ -82,6 +82,29 @@ class TerminalRmrfTests(unittest.TestCase):
             self.execute(plan)
         self.assertEqual(len(self.commands),2)
 
+    def test_file_manager_guarded_command_uses_same_plan_and_two_roundtrips(self):
+        import file_workspace as ws
+        import storage_manager as sm
+        manager=object.__new__(ws.Workspace);manager.console=self.console
+        manager.lock=threading.RLock();manager.rmrf_plans={}
+        scope={'service':'server','profile_id':'a'*20}
+        tree=self.root/'lots';tree.mkdir()
+        for n in range(240):(tree/str(n)).write_text('x')
+        outside=self.top/'outside';outside.mkdir();(outside/'keep').write_text('safe')
+        (tree/'link').symlink_to(outside,target_is_directory=True)
+        def call(action,**kwargs):return sm.handle(self.console,{**scope,'action':action,**kwargs})
+        with patch.object(ws,'instance',return_value=manager),patch.object(ws,'scope_lock',return_value=contextlib.nullcontext()),patch.object(ws,'seal',return_value='bound') as seal,patch.object(manager,'open',side_effect=lambda *a:contextlib.nullcontext(SimpleNamespace(remote=self.remote))):
+            plan=call('workspace_rmrf_plan',items=[{'path':'lots','directory':True}])
+            self.assertEqual(plan['count'],1);self.assertEqual(len(self.commands),1)
+            with self.assertRaises(rmrf.core.SyncError):call('workspace_rmrf_delete',token=plan['token'],confirm=True)
+            seal.return_value='different'
+            with self.assertRaises(rmrf.core.SyncError):call('workspace_rmrf_delete',token=plan['token'],confirm=True,permanent_confirm=True)
+            seal.return_value='bound'
+            self.assertEqual(call('workspace_rmrf_delete',token=plan['token'],confirm=True,permanent_confirm=True),{'ok':True,'count':1})
+            self.assertEqual(len(self.commands),2)
+            self.assertFalse(tree.exists());self.assertTrue((outside/'keep').exists())
+            with self.assertRaises(rmrf.core.SyncError):call('workspace_rmrf_delete',token=plan['token'],confirm=True,permanent_confirm=True)
+
     def test_forbidden_root_absolute_outside_duplicate_and_symlinks(self):
         (self.root/'folder').mkdir();(self.root/'folder'/'f').write_text('x')
         outside=self.top/'outside';outside.mkdir();(outside/'file').write_text('safe')

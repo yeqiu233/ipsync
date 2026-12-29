@@ -79,7 +79,7 @@ def main():
         def quota(client):
             return {'total_bytes':2*1024**4,'used_bytes':512*1024**3,'free_bytes':1536*1024**3,'checked_at':'2026-12-28T11:00:00+00:00'}
         try:
-            with patch.object(netdisk.Client,'quota',quota),patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk_auth.Flow,'start_password',password_start),patch.object(netdisk_auth.Flow,'submit_password',password_submit),patch.object(netdisk.Client,'refresh_openlist',openlist_refresh),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),patch.object(netdisk.Client,'download',download),patch.object(netdisk.Client,'stream_download',stream_download),sync_playwright() as p:
+            with patch.object(netdisk.Client,'quota',quota),patch.object(netdisk.Client,'connection_status',return_value={'ok':True}),patch.object(netdisk_auth.Flow,'start',login_start),patch.object(netdisk_auth.Flow,'poll',login_poll),patch.object(netdisk_auth.Flow,'start_password',password_start),patch.object(netdisk_auth.Flow,'submit_password',password_submit),patch.object(netdisk.Client,'refresh_openlist',openlist_refresh),patch.object(netdisk.Client,'list',list_files),patch.object(netdisk.Client,'mkdir',mkdir),patch.object(netdisk.Client,'mutate',mutate),patch.object(netdisk.Client,'download',download),patch.object(netdisk.Client,'stream_download',stream_download),sync_playwright() as p:
                 options={'args':['--no-sandbox','--disable-dev-shm-usage']}
                 if not Path(p.chromium.executable_path).exists() and Path('/usr/lib/chromium/chromium').exists():options['executable_path']='/usr/bin/chromium'
                 browser=p.chromium.launch(**options)
@@ -140,6 +140,14 @@ def main():
                 assert len(quota_requests)==1
                 assert card.locator('progress').evaluate('p=>p.value')==25
                 assert '2 TB' in card.inner_text() and '1.5 TB' in card.inner_text()
+                # Reloading the real page reads the server snapshot and probes only connectivity.
+                page.reload(wait_until='domcontentloaded')
+                if not page.locator('[data-setting="netdisk"]').is_visible():
+                    page.locator('#settingsNav').click()
+                page.locator('[data-setting="netdisk"]').click()
+                card.get_by_text('512 GB',exact=True).wait_for()
+                card.get_by_text('连接正常',exact=True).wait_for()
+                assert_no_quota(1)
                 card.get_by_role('button',name='查看 Cookie',exact=True).click()
                 cred=page.locator('dialog[open].netdiskCredentialDialog')
                 assert not cred.locator('textarea').count()
@@ -459,11 +467,10 @@ def main():
                 page.locator('#netdiskRefreshAll').click()
                 page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard progress')].every(p=>p.value===25)")
                 assert len(quota_requests)==4
-                # The page title is another explicit settings refresh action.
-                with page.expect_request(lambda req:req.url.endswith('/api/netdisk') and req.method=='POST' and req.post_data_json.get('action')=='quota'):
+                # The settings title refresh checks connection status only.
+                with page.expect_request(lambda req:req.url.endswith('/api/netdisk') and req.method=='POST' and req.post_data_json.get('action')=='connection_status'):
                     page.locator('#settingsOverviewRefresh').click()
-                page.wait_for_function("() => document.getElementById('netdiskRefreshAll').getAttribute('aria-busy')==='false'")
-                assert len(quota_requests)==7
+                assert_no_quota(4)
                 page.set_viewport_size({'width':390,'height':845})
                 page.wait_for_function("() => [...document.querySelectorAll('.netdiskConnectionCard')].every(c=>c.getBoundingClientRect().width<=390)")
                 page.set_viewport_size({'width':1280,'height':850})

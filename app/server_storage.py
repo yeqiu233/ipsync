@@ -474,11 +474,17 @@ class Remote:
                 while chunk:=stream.read(1024*1024):f.write(chunk)
         else:self.conn.storbinary('STOR '+a,stream,blocksize=1024*1024)
 
-    def remove_entry(self,p,directory=False):
+    def remove_entry(self,p,directory=False,*,verified_entry=False):
         if not browse.directory(p):raise core.SyncError('禁止删除根目录')
-        self.verify(p,directory=directory)
+        # Manual workspace manifest deletion has just rechecked this exact
+        # path and file type. SFTP RMDIR itself atomically rejects nonempty
+        # directories, so neither another LSTAT traversal nor another READDIR
+        # is needed. Other protocols and callers retain the full verification.
+        checked=self.sftp and verified_entry
+        if not checked:self.verify(p,directory=directory)
+        elif self.conn.normalize(self.absolute(p))!=self.absolute(p):raise core.SyncError('禁止通过符号链接访问')
         if directory:
-            if self.strict_list(p):raise core.SyncError('目录新增了项目，已停止删除')
+            if not checked and self.strict_list(p):raise core.SyncError('目录新增了项目，已停止删除')
             self.conn.rmdir(self.absolute(p))
         else:(self.conn.remove if self.sftp else self.conn.delete)(self.absolute(p))
         if self.occupied(p):raise core.SyncError('删除未确认，请刷新')
@@ -495,15 +501,19 @@ class Remote:
                 while chunk:=f.read(65536):add(chunk)
         else:self.conn.retrbinary('RETR '+self.absolute(p),add)
         return bytes(raw),core.digest(raw)
-    def mkdir(self,p):
-        self.verify(p.rpartition('/')[0],directory=True)
-        if self.occupied(p):raise core.SyncError('目标已存在')
+    def mkdir(self,p,*,namespace_checked=False):
+        if not (self.sftp and namespace_checked):
+            self.verify(p.rpartition('/')[0],directory=True)
+            if self.occupied(p):raise core.SyncError('目标已存在')
         (self.conn.mkdir if self.sftp else self.conn.mkd)(self.absolute(p))
-    def create_empty(self,p):
-        # A new empty file needs no temporary upload or repeated content reads.
-        # Exclusive SFTP open cannot overwrite an existing file/link.
-        self.verify(p.rpartition('/')[0],directory=True)
-        if self.occupied(p):raise core.SyncError('目标已存在，不允许覆盖')
+    def create_empty(self,p,*,namespace_checked=False):
+        # The caller has already checked sibling portability conflicts and
+        # parent containment when namespace_checked is true. Exclusive SFTP
+        # creation rejects races with an existing file or symbolic link.
+        if not self.sftp:raise core.SyncError('快速新建仅支持 SFTP')
+        if not namespace_checked:
+            self.verify(p.rpartition('/')[0],directory=True)
+            if self.occupied(p):raise core.SyncError('目标已存在，不允许覆盖')
         a=self.absolute(p)
         with self.conn.open(a,'wx'):pass
         v=self.conn.lstat(a)
