@@ -614,7 +614,7 @@ const compact64Fingerprints={
   "desktop:settingHelp": "375f047a",
   "desktop:settingAdvanced": "519a578b",
   "desktop:logsView": "1c7c1cc8",
-  "mobile:overview": "9f3257a9",
+  "mobile:overview": "0e72aaac",
   "mobile:quality": "ea61f7c9",
   "mobile:tasksView": "5e13122f",
   "mobile:dnsView": "4317739d",

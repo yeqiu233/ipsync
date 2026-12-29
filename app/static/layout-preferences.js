@@ -682,7 +682,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   rule(' #statusPanel :is(#syncStatusGroup,#dnsStatusGroup) > .tableHead','flex:0 0 auto');
   rule(' #statusPanel :is(#statusList,#dnsStatusList)','flex:'+flex+'!important;min-width:0;min-height:0!important;overflow:'+(scrolling?'visible':'auto')+'!important;align-content:start;box-sizing:border-box'+(scrolling?';grid-template-rows:none!important;grid-auto-rows:max-content!important;scrollbar-gutter:auto!important':''));
   rule(' #statusPanel :is(#statusList,#dnsStatusList)+.statusPager','flex:0 0 auto!important;margin:0!important');
-  if(scrolling){rule(' #statusPanel :is(#syncStatusModule,#dnsStatusModule,#syncStatusGroup,#dnsStatusGroup)[hidden]','display:none!important');}
+  if(scrolling){rule(' #statusPanel > :is(#syncStatusModule,#dnsStatusModule)[hidden]','display:none!important');rule(' #statusPanel > :is(#syncStatusModule,#dnsStatusModule) > :is(#syncStatusGroup,#dnsStatusGroup)[hidden]','display:none!important');}
   for(const [id,owner] of [['#syncStatusModule','overviewSync'],['#dnsStatusModule','overviewDns']]){
    geometry(' '+id,owner);rowMinimum(' '+id+' .stateRow',owner);
    if(device==='desktop')rule(' '+id+' .stateRow','height:var(--overview-task-row-height,auto)!important;box-sizing:border-box');
