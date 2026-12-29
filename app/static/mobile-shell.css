@@ -1,0 +1,192 @@
+/* Adaptive console shell. Only the <=900px profile is affected; desktop layout,
+   configurable spacing/density and remembered window geometry stay intact. */
+@media (max-width:900px){
+ :root{
+  --mobile-safe-left:env(safe-area-inset-left,0px);
+  --mobile-safe-right:env(safe-area-inset-right,0px);
+  --mobile-safe-top:env(safe-area-inset-top,0px);
+  --mobile-safe-bottom:env(safe-area-inset-bottom,0px);
+  --mobile-modal-left:max(6px,var(--mobile-safe-left));
+  --mobile-modal-right:max(6px,var(--mobile-safe-right));
+  --mobile-modal-top:max(6px,var(--mobile-safe-top));
+  --mobile-modal-bottom:max(6px,var(--mobile-safe-bottom));
+  --mobile-modal-width:max(0px,calc(var(--dialog-vw,100vw) - var(--mobile-modal-left) - var(--mobile-modal-right)));
+  --mobile-modal-height:max(0px,calc(var(--dialog-vh,100dvh) - var(--mobile-modal-top) - var(--mobile-modal-bottom)));
+ }
+ html,body{min-width:0!important;max-width:100%}
+ body .workspace{box-sizing:border-box;padding-inline:var(--mobile-safe-left) var(--mobile-safe-right)}
+ body:not(:has(#overview:not([hidden]))) .workspace{padding-top:var(--mobile-safe-top)}
+ main,.view,.panel,.settingsPanel{min-width:0;max-width:100%;box-sizing:border-box}
+ /* A drawer is independently scrollable; on short landscape screens its controls
+    must not crowd out the menu entries. Keep the floating trigger reachable. */
+ body #appSidebar{width:min(320px,88vw)!important;height:var(--dialog-vh,100dvh);max-height:var(--dialog-vh,100dvh);top:var(--dialog-vtop,0px);padding-top:var(--mobile-safe-top);padding-left:var(--mobile-safe-left)}
+ #appSidebar .drawerHead{min-width:0;height:auto;flex-wrap:wrap;gap:4px}
+ #appSidebar .drawerBrand{min-width:0;overflow-wrap:anywhere;white-space:normal}
+ #appSidebar .drawerTools{flex:0 0 auto;gap:2px;margin-left:auto}
+ #appSidebar .drawerTools>.drawerIcon{width:32px;min-width:32px;height:36px}
+ #appSidebar .navlist{min-height:0;overscroll-behavior:contain}
+ #appSidebar .nav,#appSidebar .navChild{white-space:normal;overflow-wrap:anywhere;text-align:left;min-width:0}
+ #appSidebar .sidebarBottom{min-width:0;flex-shrink:0}
+ #navOpen.navFloat{max-width:44px;max-height:44px;bottom:max(10px,var(--mobile-safe-bottom));right:max(10px,var(--mobile-safe-right))}
+ :root[data-mobile-keyboard] #navOpen.navFloat{top:calc(var(--dialog-vtop,0px) + var(--mobile-safe-top) + 6px);bottom:auto}
+ body.navOverlayOpen .workspace{overscroll-behavior:none}
+ /* Controls can wrap; only genuine data tables/canvases scroll sideways in their
+    existing local viewport. Never impose a minimum 1280px content canvas here. */
+ main :is(.pageHead,.modulePageNav,.modulePageActions,.heading,.moduleHeading,.actions,.profileTools,.profileTabs,.connectionFooter,.settingsBodyActions,.githubControls,.dnsFilterBar,.qualitySourceActions,.qualityToolbar,.logToolbar,.logFilters,.termHostToolbar){min-width:0;max-width:100%;flex-wrap:wrap}
+ main :is(.heading,.moduleHeading,.pageHead)>div{min-width:0;max-width:100%;overflow-wrap:anywhere}
+ main :is(.modulePageNav,.modulePageActions,.heading,.moduleHeading,.actions,.profileTools,.profileTabs,.connectionFooter,.logToolbar,.logFilters,.termHostToolbar) :is(button,a,select){max-width:100%}
+ main :is(.field,.systemPrefField,.configCard,.settingsBody,.externalEditorCard,.monitorSettingsCard,.editorStudioCard,.spacingManagementCard,.helpPrefCard){min-width:0;max-width:100%;overflow-wrap:anywhere}
+ main :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea,select){min-width:0;max-width:100%}
+ main input:not([type=checkbox]):not([type=radio]):not([type=file]),main textarea,main select{font-size:max(16px,calc(12px * var(--system-font-scale,1)))}
+ main :is(.field,.systemPrefField,.configCardFields,.formgrid,.editorSettingsGrid)>:is(input,textarea,select){width:100%}
+ main :is(.sampleTableScroll,.historyScroll,.dnsRecordScroll,.dnsRecordTableWrap,.logTableWrap,.termHostTableWrap,.monitorTableWrap,.qualityDetailScroll,.qualityDetailList,.oiTableWrap){min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+ #notice{min-width:0;max-width:100%}
+ #noticeText{min-width:0;overflow-wrap:anywhere}
+ /* System status + quality: the two status lists retain their own scroll regions
+    at normal phone heights. At a short visual viewport they remain accessible
+    through the outer main scroller instead of collapsing below their headers. */
+ #overview #statusPanel,#overview .metrics,#qualityStatusModule,#qualityStatusGroup,#qualityResults{min-width:0;max-width:100%}
+ #overview .metric strong,#overview .metric small,#overview .stateName,#qualityStatusModule .qualityMetric strong,#qualityStatusModule .qualityMetric small{overflow-wrap:anywhere}
+ #qualityStatusModule .qualityToolbar>:is(div,label),#qualityStatusModule .qualitySourceActions,#qualityStatusModule .qualityRankStats{min-width:0;max-width:100%}
+ #qualityStatusModule .qualityRankActions{flex-wrap:wrap}
+ #qualityStatusModule .qualityPagerControls,#overview .statusPagerControls{max-width:100%;flex-wrap:wrap}
+ /* Advanced settings pages use the user's mobile card count; inner field grids
+    use flexible tracks and put long text/credential controls on whole rows. */
+ #settings :is(#globals,#settingsToolBody,#netdiskTool,#monitorTool,#editorTool,#systemPreferences,#layoutPreferences,#helpPreferences,#advancedPanel){min-width:0;max-width:100%}
+ #settings :is(.configCardFields,.formgrid,.systemPrefGrid,.monitorTopGrid,.monitorManagementGrid,.editorPageGrid,.spacingManagementBody,.spacingEditorGrid){min-width:0;max-width:100%}
+ #settings :is(.profileTabs,.profileTools,.connectionResults,.githubManual,.dnsManagedBody,.dnsLinkBody,.dnsResults,.systemPrefBackupBody,.spacingStudio,.layoutRealPreview){min-width:0;max-width:100%}
+ #settings .profileTabs{overflow-x:auto;overscroll-behavior-x:contain}
+ #settings .profileTabs>*{flex-shrink:0}
+ #settings .secretControl{min-width:0;max-width:100%}
+ #settings .secretControl input{min-width:0}
+ #settings #monitorTool .monitorDashboardHead,.monitorDashboardHead .monitorMetrics{min-width:0;max-width:100%;flex-wrap:wrap}
+ #settings #monitorTool .planAssignmentTools>*{min-width:0;max-width:100%}
+ #settings .layoutPreviewControls,#settings .spacingControlBar,#settings .spacingProfileActions,#settings .spacingProfileTools{min-width:0;max-width:100%;flex-wrap:wrap}
+ #settings .spacingStudio :is(.spacingPane,.spacingPreview,.layoutPreviewStage,.spacingWorkspace,.spacingFieldGroup,.spacingManagementCard){min-width:0;max-width:100%}
+ #settings #helpPreferences .helpPrefModuleHeading{flex-wrap:wrap}
+ #settings #helpPreferences .helpPrefModuleHeading>strong{flex:1 1 120px;min-width:0}
+ #settings #advancedPanel textarea#advanced{width:100%;max-width:100%;white-space:pre;overflow:auto}
+ #netdiskTool .netdiskPageHeading{flex-wrap:wrap}
+ #netdiskTool .netdiskPageHeading>div{min-width:0;max-width:100%}
+ #netdiskTool .netdiskCardGrid.netdiskPaged{min-height:0;grid-template-rows:none;align-content:start}
+ #netdiskTool .netdiskConnectionCard .netdiskCardIdentity{min-width:0}
+ #netdiskTool .netdiskConnectionCard .netdiskCardActions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #netdiskTool .netdiskConnectionCard .netdiskCardMore summary{overflow-wrap:anywhere;white-space:normal}
+ #netdiskTool .netdiskCardMoreMenu{max-width:min(100%,240px);min-width:min(156px,70vw)}
+ /* Terminal command and session lines wrap without dropping controls. The
+    existing terminal viewport / xterm sizing and per-device file-pane choice
+    remain in charge; controls get their own local scrollers in a short viewport. */
+ #terminalView,#terminalView #termMain,#terminalView #termAux,#terminalView #serverPanel{min-width:0;max-width:100%}
+ #terminalView :is(.termTabBar,.termCommandBar,.termTabs,.termKeyBar,.termSessionBar){min-width:0;max-width:100%;flex-wrap:wrap}
+ #terminalView #termActions{max-height:min(28dvh,180px);overflow:auto;overscroll-behavior:contain}
+ #terminalView #termHost{min-width:0;max-width:100%}
+ #terminalView .termTabs{overflow:auto;overscroll-behavior-x:contain}
+ #terminalView .termTabs>.termTab{max-width:100%;min-width:0}
+ #terminalView .termTabs>.termTab button{min-width:0;max-width:100%;overflow-wrap:anywhere}
+ #terminalView #termCommand{font-size:max(16px,calc(12px * var(--system-font-scale,1)));min-width:0}
+ #terminalView #termQuick{min-width:0;max-width:100%}
+ #terminalView .termKeyBar.keysCollapsed{overflow-x:auto;overflow-y:hidden;flex-wrap:nowrap}
+ #terminalView .termKeyBar:not(.keysCollapsed){max-height:min(26dvh,150px);overflow:auto}
+ #terminalView #termSplit{min-width:0;min-height:64px}
+ #terminalView .termFiles,#terminalView .termScreens{min-width:0;min-height:0}
+ #terminalView .termHostToolbar select,#terminalView .termHostToolbar input{flex:1 1 120px;min-width:0;max-width:100%}
+ #terminalView .terminalCommandsPage>.termHostTableWrap,#terminalView #serverContent>.termHostTableWrap{min-width:0;max-width:100%;overflow:auto}
+ #terminalView .terminalSettingsGrid,#terminalView .terminalSettingsCard{min-width:0;max-width:100%}
+ #logsView .logToolbar,#logsView .logFilters,#logsView .logFooter,#logsView #logPager{min-width:0;max-width:100%;flex-wrap:wrap}
+ #logsView .logFilters input{flex:1 1 110px;min-width:0}
+ #logsView .logFilters select{flex:0 1 110px;min-width:0}
+ #logsView .logTableWrap{overflow:auto;max-width:100%;overscroll-behavior:contain}
+ /* The viewport is the *visual* viewport (including keyboards and landscape
+    safe areas). Desktop-size inline styles are cleared by the dialog controller
+    at the 900px boundary. Keep close and primary actions reachable. */
+ body:has(dialog[open]){overscroll-behavior:none}
+ dialog.windowedDialog[open]{
+  position:fixed!important;inset:auto!important;margin:0!important;
+  left:calc(var(--dialog-vleft,0px) + var(--mobile-modal-left) + var(--mobile-modal-width)/2)!important;
+  top:calc(var(--dialog-vtop,0px) + var(--mobile-modal-top) + var(--mobile-modal-height)/2)!important;
+  transform:translate(-50%,-50%)!important;box-sizing:border-box!important;
+  min-width:0!important;min-height:0!important;max-width:var(--mobile-modal-width)!important;max-height:var(--mobile-modal-height)!important;
+  border-radius:10px!important;
+ }
+ dialog.windowedDialog[open]>.dialogWindowBar{
+  display:flex!important;min-height:36px!important;height:36px!important;max-height:36px!important;
+  flex:0 0 36px!important;cursor:default;touch-action:auto;font-size:13px;
+ }
+ dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowCaption{min-width:0;flex:1 1 auto;padding-left:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--text)}
+ dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowCaption::before{content:attr(data-mobile-title)}
+ dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowMax:not(.dialogWindowClose):not([title*="最小化"]){display:none!important}
+ dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowClose{display:grid!important;width:40px!important;min-width:40px!important;height:36px!important;min-height:36px!important}
+ dialog.windowedDialog[open]>.dialogWindowResize{display:none!important}
+ dialog.windowedDialog[open]>:not(.dialogWindowBar):not(.dialogWindowResize){min-width:0;min-height:0;max-width:100%}
+ dialog.windowedDialog[open]>:is(.taskSettingsShell,.qualityDialogShell,.linkModalShell,.fileWorkspaceShell,.fileManager,.dnsAuditShell,.ipgShell,.decisionShell,.recordForm,.externalEditorBody,.fmTransferBody){min-height:0;max-height:100%;min-width:0;flex:1 1 auto}
+ dialog.windowedDialog :is(.externalEditorBody,.taskSettingsBody,.taskSettingsContent,.qualityDialogBody,.linkModalBody,.dnsAuditBody,.recordForm,.fmTransferBody,.decisionBody){min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:12px}
+ dialog.windowedDialog :is(.externalEditorHead,.taskSettingsHeader,.qualityDialogHead,.linkModalHeader,.fileWorkspaceHeader,.dnsAuditHeader,.decisionHead,.ipgHeader,.fmTransferHead,.recordGroupHeader){min-width:0;max-width:100%;touch-action:auto;cursor:default;gap:6px;flex-wrap:wrap}
+ dialog.windowedDialog :is(.externalEditorFoot,.taskSettingsFooter,.qualityDialogFoot,.linkModalFooter,.fileManagerFooter,.fileWorkspaceFooter,.dnsAuditFooter,.fmTransferFoot,.decisionActions,.ipgFooter,.dnsReadGroupFooter){min-width:0;max-width:100%;flex:none;flex-wrap:wrap;gap:6px;padding-block:7px;overflow-wrap:anywhere}
+ dialog.windowedDialog :is(.externalEditorFoot,.taskSettingsFooter,.qualityDialogFoot,.linkModalFooter,.fileManagerFooter,.dnsAuditFooter,.fmTransferFoot,.decisionActions,.ipgFooter,.dnsReadGroupFooter)>button{white-space:normal;max-width:100%;min-width:0;min-height:34px}
+ dialog.windowedDialog :is(.formgrid,.recordForm,.field,.actions,.recordGroupRow,.profileTools,.serverFields,.quickBatchTools,.quickCommandTools,.ipgSearchControls,.ipgChangeBox){min-width:0;max-width:100%}
+ dialog.windowedDialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){min-width:0;max-width:100%;font-size:max(16px,calc(12px * var(--system-font-scale,1)))}
+ dialog.windowedDialog :is(.sampleTableScroll,.historyScroll,.ipgTableWrap,.qualityDetailScroll,.fileWorkspaceGrid,.termHostTableWrap,.monitorTableWrap,.oiTableWrap){min-width:0;max-width:100%;overflow:auto;overscroll-behavior:contain}
+ dialog.windowedDialog .decisionShell>.decisionBody{flex:1 1 auto!important;min-height:0;max-height:none!important;overflow:auto}
+ dialog.windowedDialog.updateDialog[open]>#systemUpdatePanel{min-width:0;max-width:100%;overflow:auto}
+ dialog.windowedDialog .updateDetails dd{min-width:0;overflow-wrap:anywhere}
+ dialog.windowedDialog .updateVersions{min-width:0;max-width:100%;flex-wrap:wrap}
+ dialog.windowedDialog .updateVersions>*{min-width:0;overflow-wrap:anywhere}
+ dialog.windowedDialog .updateActions{flex-wrap:wrap;max-width:100%}
+ dialog.windowedDialog .netdiskProviderChoices{min-width:0;max-width:100%}
+ dialog.windowedDialog .netdiskCredentialField,.netdiskCookieGuide{min-width:0;max-width:100%;overflow-wrap:anywhere}
+}
+@media (max-width:680px){
+ /* Narrow phones: one logical form field per row; phone touch controls do not
+    depend on hovered icons or horizontally clipped desktop toolbars. */
+ #settings :is(.configCardFields,.formgrid,.systemPrefGrid,.serverFields,.systemPrefSizes){
+  grid-template-columns:minmax(0,1fr)
+ }
+ #settings [data-profile-service=webdav] .webdavOptionsCard .configCardFields,
+ #settings #monitorTool .monitorSettingsCard>.formgrid{grid-template-columns:minmax(0,1fr)}
+ #settings .configCardFields>*{min-width:0;max-width:100%}
+ #settings #monitorTool .planAssignmentTools{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #settings .profileTools>button,#settings .settingsBodyActions>button,#settings .connectionFooter>.actions>button{flex:1 1 auto}
+ #settings .systemPrefBody,.systemPrefBackupBody{min-width:0;overflow-wrap:anywhere}
+ #settings .spacingStudio .spacingEditorGrid{min-width:0}
+ #settings .spacingStudio .spacingProfileCard{min-width:0;max-width:100%}
+ #netdiskTool .netdiskPageHeading .actions{width:100%;justify-content:flex-start}
+ #netdiskTool .netdiskPageHeading .actions>button{flex:1 1 auto}
+ #netdiskTool .netdiskPager{justify-content:center}
+ #terminalView .termCommandBar>select{flex:0 1 108px;min-width:70px}
+ #terminalView .termCommandBar>#termCommand{flex:1 1 88px}
+ #terminalView .termCommandBar>button{min-width:0;max-width:100%;white-space:normal}
+ #terminalView #termActions>button{white-space:normal}
+ dialog.windowedDialog[open]{width:var(--mobile-modal-width)!important}
+ dialog.windowedDialog.decisionDialog[open]{width:min(520px,var(--mobile-modal-width))!important}
+ dialog.windowedDialog :is(.formgrid,.serverFields,.migrationGroupGrid,.dnsAuditGrid,.fmTransferFields){grid-template-columns:minmax(0,1fr)}
+ dialog.windowedDialog .netdiskProviderChoices{grid-template-columns:minmax(0,1fr)}
+ dialog.windowedDialog .netdiskProviderOption{min-width:0;max-width:100%}
+ dialog.windowedDialog .netdiskCredentialFieldHead{flex-wrap:wrap}
+ dialog.windowedDialog .netdiskCredentialFieldHead>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+}
+/* In landscape / with the keyboard open, enough room for the content and the
+   action footer is more useful than a fixed, empty desktop-derived height. */
+@media (max-width:900px) and (max-height:570px){
+ #appSidebar .sidebarBottom{max-height:32%;overflow:auto;overscroll-behavior:contain}
+ body:has(#overview:not([hidden])) .workspace{overflow-y:auto!important;max-height:100dvh}
+ body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) main{
+  flex:1 0 auto!important;overflow:visible!important;min-height:0!important;
+ }
+ body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel>:is(#syncStatusModule,#dnsStatusModule){flex:1 0 240px!important;min-height:240px!important}
+ body:has(#overview:not([hidden])):has(#syncStatusModule:not([hidden])):has(#dnsStatusModule:not([hidden])) #statusPanel{flex:1 0 auto!important;min-height:480px!important}
+ #terminalView #termActions{max-height:78px}
+ #terminalView .termKeyBar:not(.keysCollapsed){max-height:66px}
+ #terminalView .termSplit{min-height:48px}
+ dialog.windowedDialog[open]>.dialogWindowBar{height:30px!important;min-height:30px!important;max-height:30px!important;flex-basis:30px!important}
+ dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowClose{height:30px!important;min-height:30px!important}
+ dialog.windowedDialog :is(.decisionHead,.externalEditorHead,.taskSettingsHeader,.qualityDialogHead,.fmTransferHead){padding-block:5px}
+ dialog.windowedDialog :is(.decisionActions,.externalEditorFoot,.taskSettingsFooter,.qualityDialogFoot,.fmTransferFoot){padding-block:5px}
+}
+@media (max-width:900px){
+ :root[data-mobile-keyboard] dialog.windowedDialog[open]>.dialogWindowBar{height:30px!important;min-height:30px!important;max-height:30px!important;flex-basis:30px!important}
+ :root[data-mobile-keyboard] dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowClose{height:30px!important;min-height:30px!important}
+ :root[data-mobile-keyboard] dialog.windowedDialog :is(.decisionHead,.externalEditorHead,.taskSettingsHeader,.qualityDialogHead,.fmTransferHead){padding-block:5px}
+ :root[data-mobile-keyboard] dialog.windowedDialog :is(.decisionActions,.externalEditorFoot,.taskSettingsFooter,.qualityDialogFoot,.fmTransferFoot){padding-block:5px}
+ :root[data-mobile-keyboard] #terminalView #termActions{max-height:75px}
+ :root[data-mobile-keyboard] #terminalView .termKeyBar:not(.keysCollapsed){max-height:60px}
+}

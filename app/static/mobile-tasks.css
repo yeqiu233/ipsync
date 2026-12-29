@@ -1,0 +1,36 @@
+/* Phone task lists use one vertical scroll surface instead of desktop viewport fitting. */
+@media (max-width:900px){
+  body:has(:is(#tasksView,#dnsView,#unifiedView):not([hidden])) .workspace{
+    height:100dvh;
+    max-height:none;
+    min-height:0;
+    display:block;
+    padding-bottom:0;
+    overflow-y:auto!important;
+    overflow-x:hidden!important;
+    scrollbar-gutter:auto;
+  }
+  body.navOverlayOpen:has(:is(#tasksView,#dnsView,#unifiedView):not([hidden])) .workspace{
+    overflow:hidden!important;
+  }
+  body:has(:is(#tasksView,#dnsView,#unifiedView):not([hidden])) main{
+    display:block;
+    height:auto;
+    min-height:0;
+    overflow:visible;
+    padding-bottom:max(10px,env(safe-area-inset-bottom,0px))!important;
+  }
+  #tasksView:not([hidden]),#dnsView:not([hidden]),#unifiedView:not([hidden]){
+    flex:none;
+    height:auto;
+    overflow:visible;
+  }
+  #tasksView>#tasks,#dnsView>#dnsTasks,#unifiedView #unifiedContent{
+    flex:none;
+    height:auto;
+    min-height:0;
+    overflow:visible;
+    scrollbar-gutter:auto;
+    align-content:start;
+  }
+}

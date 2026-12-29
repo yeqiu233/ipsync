@@ -239,7 +239,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  const root=spacingPages[target]?.root;if(!root||!doc.querySelector(root))throw Error('预览页面不存在');
  // Only the static stylesheet links are allowed. Scripts and executable/embed elements are removed.
  doc.querySelectorAll('script,iframe,object,embed,dialog,base,meta[http-equiv],link:not([rel="stylesheet"])').forEach(n=>n.remove());
- doc.querySelectorAll('link[rel="stylesheet"]').forEach(n=>{if(!/^\/(?:ui|help-ui)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
+ doc.querySelectorAll('link[rel="stylesheet"]').forEach(n=>{if(!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
  const policy=doc.createElement('meta');policy.httpEquiv='Content-Security-Policy';policy.content="default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'";doc.head.prepend(policy);
  for(const n of doc.querySelectorAll('*'))for(const a of [...n.attributes])if(/^on/i.test(a.name)||['srcdoc','formaction','action','ping'].includes(a.name))n.removeAttribute(a.name);
  doc.documentElement.dataset.layoutPreview=target;
@@ -327,7 +327,7 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  else if(target==='logsView'){copy('logs','<tr><td colspan="5">暂无日志</td></tr>');copy('logCount');copy('logPager');}
  // Scrub copied live markup as well as the original static template.
  doc.querySelectorAll('script,iframe,object,embed,dialog,canvas,video,audio,base,meta[http-equiv]:not([http-equiv="Content-Security-Policy"])').forEach(n=>n.remove());
- doc.querySelectorAll('link').forEach(n=>{if(n.rel!=='stylesheet'||!/^\/(?:ui|help-ui)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
+ doc.querySelectorAll('link').forEach(n=>{if(n.rel!=='stylesheet'||!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
  for(const n of doc.querySelectorAll('*'))for(const a of [...n.attributes])if(/^on/i.test(a.name)||['srcdoc','formaction','action','ping','href','src','srcset'].includes(a.name)&&!n.matches('link[rel=stylesheet]'))n.removeAttribute(a.name);
  // Make the preview inert without changing the visual disabled states of actual controls.
  doc.body.setAttribute('inert','');
@@ -376,7 +376,7 @@ function layoutPreviewOverviewPagination(doc,win){
   const size=overviewPageFit(list,win),first=Math.max(0,rows.findIndex(n=>!n.hidden)),page=Math.floor(first/size)+1,pages=Math.max(1,Math.ceil(rows.length/size));
   rows.forEach((n,i)=>n.hidden=i<(page-1)*size||i>=page*size);
   if(!pager?.classList.contains('listPager'))continue;
-  const select=pager.querySelector('select');if(select){const option=doc.createElement('option');option.value=String(size);option.textContent=size+'条/页';select.replaceChildren(option);select.value=String(size);select.disabled=true;}
+  const select=pager.querySelector('select');if(select){const options=mobile?[...new Set([5,10,15,20,50,100,size])].sort((a,b)=>a-b):[size];select.replaceChildren();for(const value of options){const option=doc.createElement('option');option.value=String(value);option.textContent=value+'条/页';select.append(option);}if(mobile){const option=doc.createElement('option');option.value='custom';option.textContent='自定义…';select.append(option);}select.value=String(size);select.disabled=!mobile;}
   const count=pager.querySelector('strong');if(count)count.textContent=page+' / '+pages;
   const input=pager.querySelector('input[type=number]');if(input){input.value=String(page);input.max=String(pages);}
   const buttons=pager.querySelectorAll('button');if(buttons[0])buttons[0].disabled=page<=1;if(buttons[1])buttons[1].disabled=page>=pages;
@@ -392,11 +392,13 @@ function layoutPreviewTaskPagination(doc,win,target){
  if(!pager?.classList.contains('listPager')){
   pager=doc.createElement('div');pager.className='listPager';pager.innerHTML='<span class="muted">共 '+rows.length+' 条</span><select aria-label="每页数量"></select><button>‹</button><strong>1 / 1</strong><button>›</button><span class="muted">前往</span><input type="number" aria-label="跳转页码" min="1" value="1"><span class="muted">页</span>';root.after(pager);
  }
- const first=Math.max(0,rows.findIndex(n=>!n.hidden)),size=taskPageFit(root,pager,win);
+ const first=Math.max(0,rows.findIndex(n=>!n.hidden)),mobile=win.innerWidth<=900,defaultSize=taskPageFit(root,pager,win);
+ const key=target.startsWith('unified')?'unifiedContent.'+({unifiedArchiveView:'archive',unifiedOnewayView:'oneway',unifiedTwowayView:'twoway'}[target]):root.id;
+ const size=mobile&&typeof uiPageState==='function'?uiPageState(key,defaultSize).size:defaultSize;
  if(size===null)return;
  const page=Math.floor(first/size)+1,pages=Math.max(1,Math.ceil(rows.length/size));
  rows.forEach((n,i)=>n.hidden=i<(page-1)*size||i>=page*size);
- const select=pager.querySelector('select');if(select){const option=doc.createElement('option');option.value=String(size);option.textContent=size+'条/页';select.replaceChildren(option);select.value=String(size);select.disabled=true;}
+ const select=pager.querySelector('select');if(select){const options=mobile?[...new Set([5,10,15,20,50,100,size])].sort((a,b)=>a-b):[size];select.replaceChildren();for(const value of options){const option=doc.createElement('option');option.value=String(value);option.textContent=value+'条/页';select.append(option);}if(mobile){const option=doc.createElement('option');option.value='custom';option.textContent='自定义…';select.append(option);}select.value=String(size);select.disabled=!mobile;}
  const count=pager.querySelector('strong');if(count)count.textContent=page+' / '+pages;
  const input=pager.querySelector('input[type=number]');if(input){input.value=String(page);input.max=String(pages);}
  const buttons=pager.querySelectorAll('button');if(buttons[0])buttons[0].disabled=page<=1;if(buttons[1])buttons[1].disabled=page>=pages;
