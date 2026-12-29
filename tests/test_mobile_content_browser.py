@@ -88,10 +88,10 @@ def main():
                     geometry(page,width,'populated overview')
                     check_rows(page,'#statusList .stateRow',f'{width} sync',2)
                     check_rows(page,'#dnsStatusList .stateRow',f'{width} DNS',5)
-                    assert page.locator('.workspace').evaluate('e=>e.scrollHeight>e.clientHeight+100'),width
+                    assert page.evaluate('()=>document.scrollingElement.scrollHeight>document.scrollingElement.clientHeight+100'),width
                     screenshot(page,'01-overview',width)
                     page.locator('#dnsStatusModule .statusPager').scroll_into_view_if_needed()
-                    assert page.locator('.workspace').evaluate('e=>e.scrollTop>0')
+                    assert page.evaluate('()=>document.scrollingElement.scrollTop>0')
                     screenshot(page,'02-overview-bottom',width)
                     fold=page.locator('button[aria-controls="dnsStatusGroup"]')
                     fold.click()

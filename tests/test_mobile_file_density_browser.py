@@ -15,12 +15,40 @@ import yaml
 ROOT=Path(__file__).resolve().parents[1]
 FILES=[f'目录 {i:02d}' for i in range(30)]
 LONG='一个很长的无空格文件名称用于检验移动端完整换行及后续文件不重叠' * 2+'.txt'
+SIZES={'容量样例-3.5GB.bin':int(3.5*1024**3),'容量样例-12TB.bin':12*1024**4,LONG:9_000_000_000_000_000}
 SHOTS=Path(os.environ.get('MOBILE_FILE_DENSITY_SHOTS',str(Path(tempfile.gettempdir())/'ipsync-mobile-file-density')))
 
 def screenshot(page,name,width):
-    if width==390:
+    if width in (379,390):
         SHOTS.mkdir(parents=True,exist_ok=True)
-        page.screenshot(path=str(SHOTS/(name+'.png')),animations='disabled')
+        page.screenshot(path=str(SHOTS/(name+'-'+str(width)+'.png')),animations='disabled')
+
+def column_geometry(win,width,label):
+    result=win.locator('.fmTable').evaluate("""table=>{
+      const r=e=>e.getBoundingClientRect(),mid=b=>(b.top+b.bottom)/2,center=b=>(b.left+b.right)/2,
+        near=(a,b)=>Math.abs(a-b)<2.1, errors=[];
+      const header=[...table.tHead.rows[0].cells],h=header.map(r);
+      for(const [i,row] of [...table.tBodies[0].rows].entries()){
+        const cells=[...row.cells],c=cells.map(r),label=r(cells[1].querySelector('.fmFileName>span:last-child')),
+          icon=r(cells[1].querySelector('.fmDocIcon')),favorite=r(cells[5].querySelector('button')),
+          date=cells[2],dateStyle=getComputedStyle(date),dateX=c[2].left+parseFloat(dateStyle.paddingLeft);
+        if(!near(label.left,dateX)||Math.abs(c[2].top-c[1].bottom)>2||icon.right>label.left+1)
+          errors.push(['name/date alignment',i,label.left,dateX,c[2].top,c[1].bottom,icon.right]);
+        if(!near(h[1].left+parseFloat(getComputedStyle(header[1]).paddingLeft),label.left)||!near(h[2].left+parseFloat(getComputedStyle(header[2]).paddingLeft),dateX))
+          errors.push(['identity header alignment',i]);
+        for(const index of [3,4,5]){
+          if(!near(h[index].left,c[index].left)||!near(h[index].right,c[index].right)||!near(mid(c[index]),mid(r(row))))
+            errors.push(['attribute track',i,index,h[index].left,c[index].left,h[index].right,c[index].right,mid(c[index]),mid(r(row))]);
+          if(cells[index].scrollWidth>cells[index].clientWidth+2)errors.push(['attribute overflow',i,index,cells[index].textContent]);
+        }
+        if(!near(center(favorite),center(h[5])))errors.push(['favorite centering',i,center(favorite),center(h[5])]);
+        if(!near(center(h[3]),center(r(header[3].querySelector('button'))))||getComputedStyle(header[4]).textAlign!=='right'||getComputedStyle(cells[4]).textAlign!=='right')
+          errors.push(['type/size alignment',i]);
+        if(date.scrollWidth>date.clientWidth+2)errors.push(['date overflows',i,date.textContent]);
+      }
+      return {count:table.tBodies[0].rows.length,errors};
+    }""")
+    assert result['count'] and not result['errors'],(width,label,result)
 
 def check_panel(page,win,width,terminal=False):
     label='terminal' if terminal else 'file-manager'
@@ -30,6 +58,7 @@ def check_panel(page,win,width,terminal=False):
     }""")
     assert len(geo['short'])>=9 and min(geo['short'])>=44 and max(geo['short'])<=54,(width,label,geo)
     check_rows(page,('#terminalView .termFileWorkspace' if terminal else '#filesView .fmWindow.fmFocused')+' .fmTable tbody tr',f'{width} {label}',10)
+    column_geometry(win,width,label)
     assert win.locator('.fmTable thead tr').bounding_box()['height']<=40
     nav=win.locator('.fmMobileNavToggle')
     assert nav.get_attribute('aria-expanded')=='false'
@@ -52,16 +81,42 @@ def check_panel(page,win,width,terminal=False):
     first.locator('input').check()
     assert first.locator('input').is_checked()
     first.locator('input').uncheck()
+    favorite=first.locator('.fmFavoriteStar')
+    before=favorite.get_attribute('aria-pressed')
+    favorite.click();assert favorite.get_attribute('aria-pressed')!=before
+    favorite.click();assert favorite.get_attribute('aria-pressed')==before
     pager=win.locator('.fmFooter>.listPager')
     assert pager.is_visible()
     assert pager.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),(width,label)
     pager.locator('select').select_option('20')
     pager.get_by_role('button',name='›').click()
-    assert win.locator('.fmTable tbody tr').count()==11
+    assert win.locator('.fmTable tbody tr').count()==13
     long=win.get_by_text(LONG,exact=True)
     long.scroll_into_view_if_needed()
     assert long.evaluate('e=>e.scrollHeight<=e.clientHeight+2'),width
+    column_geometry(win,width,label+' long-name')
+    for file,expected in [('容量样例-3.5GB.bin','3.5 GB'),('容量样例-12TB.bin','12.0 TB'),(LONG,'8.0 PB')]:
+        size=win.locator('.fmTable tbody tr').filter(has=page.get_by_text(file,exact=True)).locator('.fmSize')
+        assert size.locator('.fmMobileAttribute').inner_text()==expected,(width,file,size.inner_text())
+        assert size.locator('.fmDesktopAttribute').is_hidden()
+        assert size.get_attribute('aria-label')==f"{SIZES[file]:,} B"
+    wrap=win.locator('.fmTableWrap')
+    wrap.evaluate('e=>{e.scrollTop=e.scrollHeight}')
+    reach=wrap.evaluate("""e=>{
+      const last=e.querySelector('tbody tr:last-child'),date=last.cells[2].getBoundingClientRect(),fav=last.cells[5].getBoundingClientRect(),box=e.getBoundingClientRect();
+      const main=e.closest('.fmMain'),footer=main.querySelector('.fmFooter').getBoundingClientRect();
+      return {date:date.bottom,favorite:fav.bottom,bottom:Math.min(box.bottom,footer.top,main.getBoundingClientRect().bottom,innerHeight),remaining:e.scrollHeight-e.scrollTop-e.clientHeight};
+    }""")
+    assert reach['remaining']<=2 and reach['date']<=reach['bottom']+2 and reach['favorite']<=reach['bottom']+2,(width,label,reach)
     screenshot(page,label+'-long-name',width)
+    for sort in ('size','type','modified','name'):
+        button=win.locator('[data-fm-sort="'+sort+'"]');button.click()
+        order=button.locator('..').get_attribute('aria-sort')
+        assert order in ('ascending','descending')
+        if sort=='size':
+            paths=win.locator('.fmTable tbody tr').evaluate_all('rows=>rows.map(r=>r.dataset.sshPath)')
+            values=[SIZES[path] for path in paths if path in SIZES]
+            assert len(values)==3 and values==sorted(values,reverse=order=='descending'),(width,label,values,order)
 
 def main():
     with tempfile.TemporaryDirectory() as temp:
@@ -69,14 +124,14 @@ def main():
         source=data/'config.yaml';source.write_text(yaml.safe_dump(cfg,allow_unicode=True),encoding='utf-8')
         console=Console(source,data);storage=data/'unified-files';storage.mkdir(exist_ok=True)
         for name in FILES:(storage/name).mkdir()
-        (storage/LONG).write_text('fixture')
+        for name in SIZES:(storage/name).write_text('fixture')
         server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(console,'admin','test-password-long'))
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         url='http://127.0.0.1:'+str(server.server_port)
         try:
             with sync_playwright() as p:
                 browser=p.chromium.launch(args=['--no-sandbox','--disable-dev-shm-usage'])
-                for width,height in ((320,740),(360,780),(390,844),(430,932),(844,390)):
+                for width,height in ((320,740),(360,780),(379,780),(390,844),(430,932),(844,390)):
                     ctx=browser.new_context(viewport={'width':width,'height':height},is_mobile=True,has_touch=True,device_scale_factor=1)
                     assert ctx.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
                     page=ctx.new_page();page.goto(url+'/',wait_until='domcontentloaded')
@@ -86,6 +141,16 @@ def main():
                     host=page.locator('#fmStorageHost')
                     if not host.is_visible():page.locator('#fmStorageToggle').click()
                     host.get_by_role('tab',name=re.compile('本地')).click()
+                    def local_list(r):
+                        obj=r.request.post_data_json
+                        if obj.get('action')=='list' and obj.get('service')=='local':
+                            res=r.fetch();result=res.json()
+                            for entry in result.get('entries',[]):
+                                if not entry.get('directory'):
+                                    entry.update(size=SIZES[entry['name']],modified='2099-12-31T23:59:59+08:00')
+                            r.fulfill(response=res,json=result)
+                        else:r.continue_()
+                    page.route('**/api/storage/files',local_list)
                     host.get_by_text('本地同步文件',exact=True).click()
                     win=page.locator('.fmWindow.fmFocused')
                     win.get_by_text(FILES[0],exact=True).wait_for()
@@ -109,7 +174,7 @@ def main():
                     # fake list responses rather than creating a real SSH session.
                     navigate(page,'[data-view="terminalView"]',None,'#terminalView')
                     entries=[{'name':name,'path':name,'directory':True,'size':None,'modified':'2026-12-28T12:00:00+08:00'} for name in FILES]
-                    entries.append({'name':LONG,'path':LONG,'directory':False,'size':100,'modified':'2026-12-28T12:00:00+08:00'})
+                    entries.extend({'name':name,'path':name,'directory':False,'size':size,'modified':'2099-12-31T23:59:59+08:00'} for name,size in SIZES.items())
                     fake={'id':'test-ssh','label':'测试服务器','root':'/home/fixture','protocol':'sftp'}
                     def route(r):
                         data=r.request.post_data_json
@@ -137,6 +202,6 @@ def main():
                 browser.close()
         finally:
             console.stop.set();server.shutdown();server.server_close();thread.join(timeout=3)
-    print('Mobile file manager and terminal 320/360/390/430/844 compact content and controls passed')
+    print('Mobile file manager and terminal 320/360/379/390/430/844 compact content and controls passed')
 
 if __name__=='__main__':main()

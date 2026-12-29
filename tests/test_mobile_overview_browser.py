@@ -1,18 +1,20 @@
 """Real mobile overview with populated status cards, shared layout and one natural scroller."""
 from pathlib import Path
 import os
+import copy
 import tempfile
 import threading
 from http.server import ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
 from webui import Console, make_handler
 from test_mobile_content_browser import STATUS, check_rows
+from test_mobile_console_browser import navigate
 import yaml
 
 ROOT=Path(__file__).resolve().parents[1]
 SCREENSHOTS=Path(os.environ.get('MOBILE_VISUAL_DIR','/tmp/ipsync-mobile-overview'))
 SCROLL_CHECK="""() => {
- const w=document.querySelector('.workspace'),main=document.querySelector('main'),r=w.getBoundingClientRect(),errors=[];
+ const w=document.querySelector('.workspace'),main=document.querySelector('main'),r=w.getBoundingClientRect(),scroll=document.scrollingElement,errors=[];
  for(const n of document.querySelectorAll('#overview,#statusPanel,#syncStatusModule,#dnsStatusModule,#syncStatusGroup,#dnsStatusGroup,#statusList,#dnsStatusList')){
   if(!n.getClientRects().length)continue;
   const cs=getComputedStyle(n);
@@ -36,20 +38,20 @@ SCROLL_CHECK="""() => {
   }
  };
  check('statusList',4,[2,2]);check('dnsStatusList',5,[3,2]);
- return {errors,workspaceWidth:r.width,workspaceHeight:r.height,mainHeight:main.getBoundingClientRect().height,scrollWidth:w.scrollWidth,clientWidth:w.clientWidth,scrollHeight:w.scrollHeight,clientHeight:w.clientHeight,overflowY:getComputedStyle(w).overflowY};
+ return {errors,workspaceWidth:r.width,workspaceHeight:r.height,mainHeight:main.getBoundingClientRect().height,scrollWidth:scroll.scrollWidth,clientWidth:scroll.clientWidth,scrollHeight:scroll.scrollHeight,clientHeight:scroll.clientHeight,workspaceScrollTop:w.scrollTop,overflowY:getComputedStyle(w).overflowY,rootOverflow:getComputedStyle(scroll).overflowY};
 }"""
 
 def check_geometry(page,label,width,height):
     result=page.evaluate(SCROLL_CHECK)
     assert not result['errors'],(label,result)
-    assert result['overflowY']=='auto' and result['workspaceHeight']<=height+1,(label,result)
+    assert result['overflowY']=='visible' and result['rootOverflow']=='auto' and result['clientHeight']<=height+1 and result['workspaceScrollTop']==0,(label,result)
     assert result['workspaceWidth']<=width+1 and result['scrollWidth']<=result['clientWidth']+1,(label,result)
     return result
 
 def check_last_pager(page,label):
     pager=page.locator('#dnsStatusModule .statusPager')
     pager.scroll_into_view_if_needed()
-    result=pager.evaluate("""p=>{const r=p.getBoundingClientRect(),w=document.querySelector('.workspace'),bounds=w.getBoundingClientRect();return {scroll:w.scrollTop,top:r.top,bottom:r.bottom,viewportTop:bounds.top,viewportBottom:bounds.bottom,controls:[...p.querySelectorAll('select,input,button')].every(n=>{const q=n.getBoundingClientRect();return q.top>=bounds.top-1&&q.bottom<=bounds.bottom+1})};}""")
+    result=pager.evaluate("""p=>{const r=p.getBoundingClientRect(),h=innerHeight;return {scroll:document.scrollingElement.scrollTop,top:r.top,bottom:r.bottom,viewportTop:0,viewportBottom:h,controls:[...p.querySelectorAll('select,input,button')].every(n=>{const q=n.getBoundingClientRect();return q.top>=-1&&q.bottom<=h+1})};}""")
     assert result['scroll']>0 and result['top']>=result['viewportTop']-1 and result['bottom']<=result['viewportBottom']+1 and result['controls'],(label,result)
 
 def main():
@@ -67,7 +69,8 @@ def main():
                 for width,height,scale in ((379,729,1.2),(320,568,1.3),(844,390,1.2)):
                     ctx=browser.new_context(viewport={'width':width,'height':height},is_mobile=True,has_touch=True,device_scale_factor=1)
                     assert ctx.request.post(url+'/api/login',data={'username':'admin','password':'test-password-long'},headers={'X-Sync-Console':'1'}).ok
-                    page=ctx.new_page();page.route('**/api/status',lambda r:r.fulfill(json=STATUS))
+                    status=copy.deepcopy(STATUS)
+                    page=ctx.new_page();page.route('**/api/status',lambda r:r.fulfill(json=status))
                     page.goto(url+'/',wait_until='domcontentloaded')
                     page.wait_for_function("()=>document.getElementById('autoSaveStatus')?.dataset.state==='saved'")
                     page.evaluate("scale=>document.documentElement.style.setProperty('--system-font-scale',String(scale))",scale)
@@ -79,6 +82,55 @@ def main():
                     check_rows(page,'#statusList .stateRow',f'{width} sync',2)
                     check_rows(page,'#dnsStatusList .stateRow',f'{width} DNS',5)
                     page.screenshot(path=str(SCREENSHOTS/f'{width}-overview.png'))
+                    if width==379:
+                        cdp=ctx.new_cdp_session(page)
+                        def swipe(distance):
+                            before=page.evaluate('()=>scrollY')
+                            x,y=190,530
+                            cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]})
+                            for step in range(1,9):
+                                cdp.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x,'y':y-distance*step/8}]})
+                                page.wait_for_timeout(18)
+                            page.wait_for_timeout(200)
+                            cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
+                            page.wait_for_timeout(150)
+                            assert page.evaluate('()=>scrollY')>before
+                        swipe(350)
+                        page.wait_for_function('()=>window.scrollY>100',timeout=3000)
+                        page.evaluate("()=>{window.anchorRow=document.querySelector('#statusList>.stateRow');window.anchorName=anchorRow.querySelector('.stateName');}")
+                        def location():
+                            return page.evaluate("""()=>({scroll:scrollY,top:document.querySelector('main').getBoundingClientRect().top,
+                              height:document.querySelector('.workspace').getBoundingClientRect().height,
+                              innerScroll:document.querySelector('.workspace').scrollTop,
+                              rowRetained:document.querySelector('#statusList>.stateRow')===anchorRow,
+                              nameRetained:anchorRow.querySelector('.stateName')===anchorName,
+                              anchorDocumentY:anchorRow.getBoundingClientRect().top+scrollY})""")
+                        previous=location()
+                        for i,vh in enumerate((800,735,815,728,790,729)):
+                            page.set_viewport_size({'width':width,'height':vh})
+                            # A changing poll value must not replace the row that Chrome is anchoring.
+                            first=next(iter(status['tasks'].values()));first['total_ips']=1085+i
+                            page.evaluate("()=>refresh()")
+                            page.wait_for_timeout(75)
+                            after=location()
+                            assert abs(after['scroll']-previous['scroll'])<=2 and after['innerScroll']==0 and after['rowRetained'] and after['nameRetained'],(i,previous,after)
+                            assert abs(after['anchorDocumentY']-previous['anchorDocumentY'])<=2 and abs(after['height']-previous['height'])<=2,(i,previous,after)
+                            swipe(90)
+                            current=location()
+                            assert current['scroll']>after['scroll'] and abs((current['top']-after['top'])+(current['scroll']-after['scroll']))<=2,(i,after,current)
+                            previous=current
+                        before=location()['scroll']
+                        open_box=page.locator('#navOpen').bounding_box()
+                        page.touchscreen.tap(open_box['x']+open_box['width']/2,open_box['y']+open_box['height']/2)
+                        assert page.evaluate("()=>getComputedStyle(document.documentElement).overflowY")== 'hidden'
+                        page.locator('#navClose').click()
+                        page.wait_for_function("()=>!document.body.classList.contains('navOverlayOpen')")
+                        page.wait_for_timeout(150)
+                        assert abs(location()['scroll']-before)<=2,('drawer',before,location())
+                        navigate(page,'[data-view="tasksView"]',None,'#tasksView')
+                        assert page.evaluate("()=>scrollY===0&&document.querySelector('.workspace').scrollTop===0")
+                        navigate(page,'[data-view="overview"]',None,'#overview')
+                        assert page.evaluate("()=>scrollY===0&&document.querySelector('.workspace').scrollTop===0")
                     check_last_pager(page,'default')
                     page.screenshot(path=str(SCREENSHOTS/f'{width}-bottom.png'))
                     # Bootstrap and explicit custom presets must not resurrect the desktop fit.
@@ -89,7 +141,10 @@ def main():
                     # Keyboard/short visual viewport: content remains reachable using the same scroller.
                     short=300 if height>390 else 230
                     page.evaluate("h=>{document.documentElement.style.setProperty('--dialog-vh',h+'px');document.documentElement.dataset.mobileKeyboard='1'}",short)
-                    check_geometry(page,'keyboard',width,short);check_last_pager(page,'keyboard')
+                    check_geometry(page,'keyboard CSS variable',width,height);check_last_pager(page,'keyboard CSS variable')
+                    page.set_viewport_size({'width':width,'height':short})
+                    check_geometry(page,'short viewport',width,short);check_last_pager(page,'short viewport')
+                    page.set_viewport_size({'width':width,'height':height})
                     page.evaluate("h=>{document.documentElement.style.setProperty('--dialog-vh',h+'px');delete document.documentElement.dataset.mobileKeyboard}",height)
                     for group in ('syncStatusGroup','dnsStatusGroup'):
                         page.locator('button[aria-controls="'+group+'"]').click()
@@ -112,14 +167,14 @@ def main():
                           layoutPreviewOverviewPagination(d,w);
                           await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
                           const workspace=d.querySelector('.workspace'),pager=d.querySelector('#dnsStatusModule .statusPager');
-                          workspace.scrollTop=workspace.scrollHeight;
+                          d.scrollingElement.scrollTop=d.scrollingElement.scrollHeight;
                           const boxes=[...d.querySelector('#statusList>.stateRow').querySelectorAll(':scope>.ipMetric')].map(e=>e.getBoundingClientRect());
-                          const result={height:workspace.clientHeight,scroll:workspace.scrollTop,lastBottom:pager.getBoundingClientRect().bottom,
-                           viewportBottom:workspace.getBoundingClientRect().bottom,overflow:w.getComputedStyle(workspace).overflowY,
+                          const result={height:d.scrollingElement.clientHeight,scroll:d.scrollingElement.scrollTop,lastBottom:pager.getBoundingClientRect().bottom,
+                           viewportBottom:w.innerHeight,overflow:w.getComputedStyle(workspace).overflowY,
                            metrics:boxes.length===4&&Math.abs(boxes[0].top-boxes[1].top)<2&&Math.abs(boxes[2].top-boxes[3].top)<2&&boxes[2].top>boxes[0].bottom};
                           frame.remove();return result;
                         }""")
-                        assert abs(preview['height']-590)<=1 and preview['scroll']>0 and preview['lastBottom']<=preview['viewportBottom']+1 and preview['overflow']=='auto' and preview['metrics'],preview
+                        assert abs(preview['height']-590)<=1 and preview['scroll']>0 and preview['lastBottom']<=preview['viewportBottom']+1 and preview['overflow']=='visible' and preview['metrics'],preview
                     ctx.close()
                 browser.close()
         finally:
