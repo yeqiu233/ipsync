@@ -4195,3 +4195,24 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
  #terminalView .termFileWorkspace .fmTable th:nth-child(5){width:20ch}
  #terminalView .termFileWorkspace .fmTable td:nth-child(5){white-space:nowrap}
 }
+
+/* File names occupy one line; metadata and search-result paths remain separate. */
+:is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody .fmFileName{
+ width:100%;min-width:0;max-width:100%;
+}
+:is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody .fmFileName>span.fmNameLabel:last-child,
+.fmCard .fmFileName>span.fmNameLabel:last-child{
+ display:block;flex:1 1 0;min-width:0;max-width:100%;overflow:hidden;
+}
+.fmFileName .fmNameLabel>.fmNameText{
+ display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;
+ white-space:nowrap;overflow-wrap:normal;word-break:normal;
+}
+@media(min-width:901px){
+ /* Don't let the intrinsic width of a long filename stretch the table. */
+ :is(#filesView .fmWindow,#terminalView .termFileWorkspace) .fmTable tbody .fmFileName{contain:inline-size}
+}
+.fmCards:is([data-mode=xl],[data-mode=large],[data-mode=medium]) .fmFileName>span.fmNameLabel:last-child{
+ display:block;flex:none;width:100%;min-height:1.35em;max-width:100%;
+ -webkit-line-clamp:unset;white-space:normal;overflow:hidden;
+}
