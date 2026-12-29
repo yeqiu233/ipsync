@@ -118,7 +118,7 @@ with sync_playwright() as p:
     page.locator('dialog input').focus()
     page.keyboard.press('ArrowRight')
     assert page.evaluate('time')==15
-    page.evaluate('d.close()')
+    page.locator('dialog').evaluate('d=>d.close()')
     # Exercise a genuine Chromium touch sequence, not a synthetic click.
     mobile=browser.new_context(viewport={'width':390,'height':700},has_touch=True,is_mobile=True)
     phone=mobile.new_page()

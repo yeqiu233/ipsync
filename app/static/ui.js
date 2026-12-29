@@ -3929,6 +3929,10 @@ function fmRenderRows(){const s=fmState,all=fmVisible(),visible=pageSlice(all,fm
     favorite.addEventListener('click',e=>{if(matchMedia('(max-width:900px)').matches&&e.target===favorite&&!star.disabled){e.stopPropagation();star.click();}});
     const dateCell=el('td',modified,'muted'),typeCell=el('td',type,'muted'),sizeCell=el('td',size,'fmSize'+(size==='—'?' fmSizeMissing':''));
     dateCell.title=modified;typeCell.title=type;
+    if(ssh&&modified!=='—'){
+      const compact=modified.replace(/:\d{2}$/,'');
+      dateCell.replaceChildren(el('span',modified,'fmDesktopAttribute'),el('span',compact,'fmMobileAttribute'));
+    }
     if(!item.directory&&type.endsWith(' 文件')&&type!=='文件'){
       typeCell.replaceChildren(el('span',type,'fmDesktopAttribute'),el('span',type.slice(0,-3),'fmMobileAttribute'));typeCell.setAttribute('aria-label',type);
     }
