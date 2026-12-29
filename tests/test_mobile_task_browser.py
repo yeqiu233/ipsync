@@ -57,12 +57,12 @@ def main():
             pager.get_by_role('button',name='›').click()
             assert root.evaluate("n=>[...n.children].filter(x=>!x.hidden).length")==4
             page.set_viewport_size({'width':1280,'height':844})
-            page.evaluate("scope=>{document.getElementById('testSpacing').textContent=spacingCSS({},'desktop',scope);}",scope)
-            page.wait_for_function("id=>document.getElementById(id).nextElementSibling.querySelector('select').disabled",arg=id)
+            page.evaluate("scope=>{document.getElementById('testSpacing').textContent=spacingCSS({},'desktop',scope);scheduleTaskPagination();}",scope)
+            page.wait_for_function("id=>{const s=document.getElementById(id).nextElementSibling.querySelector('select');return s.disabled&&s.value==='8'}",arg=id)
             assert pager.locator('select').input_value()=='8'
             page.set_viewport_size({'width':390,'height':844})
-            page.evaluate("scope=>{document.getElementById('testSpacing').textContent=spacingCSS({},'mobile',scope);}",scope)
-            page.wait_for_function("id=>!document.getElementById(id).nextElementSibling.querySelector('select').disabled",arg=id)
+            page.evaluate("scope=>{document.getElementById('testSpacing').textContent=spacingCSS({},'mobile',scope);scheduleTaskPagination();}",scope)
+            page.wait_for_function("id=>{const s=document.getElementById(id).nextElementSibling.querySelector('select');return !s.disabled&&s.value==='20'}",arg=id)
             assert pager.locator('select').input_value()=='20'
         browser.close()
     print('Mobile task, DNS and unified scrolling with selectable pagination passed')
