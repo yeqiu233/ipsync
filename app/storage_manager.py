@@ -1134,6 +1134,8 @@ def _handle(console,obj,stream_download=False,stop=None):
             if obj.get(k) is not None:ws.path(obj[k],root=k=='path' and action=='list')
         request={'action':action,'profile_id':obj.get('profile_id'),'path':obj.get('path',''),
                  'item_id':obj.get('item_id'),'target':obj.get('target'),'confirm':obj.get('confirm')}
+        if action=='list' and obj.get('browse') is True:
+            request.update(browse=True,browse_cursor=obj.get('browse_cursor'),browse_refresh=obj.get('browse_refresh') is True)
         result=netdisk.manage(console,request,stop=stop) if stop is not None else netdisk.manage(console,request)
         if action=='list':result['entries']=[e for e in result['entries'] if not ws.internal_name(e['name'])]
         return result
