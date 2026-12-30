@@ -76,7 +76,7 @@ def read_target(entry, cfg, data):
     settings = profiles.get(cfg, 'webdav', task.get('webdav_profile', 'default'))
     if entry['kind'] == 'local_table':
         return tables.local_read(tables.local_path(data, task), {}, core.webdav_download_limit(settings))
-    dav = core.WebDAV(settings)
+    dav = core.WebDAV(settings,data)
     try:
         raw, _ = tables.target_read(dav, dict(task, create_if_missing=False))
         return raw
@@ -529,7 +529,11 @@ def storage_for(entry,cfg,data):
     kind=entry['kind'];service='local' if kind=='local_table' else 'github' if kind=='github' else 'webdav'
     settings=profiles.get(cfg,'github' if kind=='github' else 'webdav',entry['profile'])
     limit=core.github_file_limit(settings) if service=='github' else core.webdav_download_limit(settings)
-    with file_manage.Storage(service,settings,data,max_bytes=limit) as storage: yield storage,limit
+    if service=='webdav' and settings.get('_server_id'):
+        import server_storage,storage_manager
+        with storage_manager.ManagedStorage('server',server_storage.saved(data,settings['_server_id']),data,max_bytes=limit) as storage:yield storage,limit
+    else:
+        with file_manage.Storage(service,settings,data,max_bytes=limit) as storage: yield storage,limit
 
 def read_cache(path):
     try:

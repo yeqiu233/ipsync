@@ -309,7 +309,7 @@ def webdav_download_limit(settings):
     return gb * 1024 ** 3 if gb else float('inf')
 
 
-def load_config(path, allow_no_tasks=False):
+def load_config(path, allow_no_tasks=False, *, data_dir=None, server_items=None):
     with open(path, encoding='utf-8') as f:
         cfg = yaml.safe_load(f)
     if not isinstance(cfg, dict):
@@ -347,6 +347,8 @@ def load_config(path, allow_no_tasks=False):
         raise SyncError('tasks 必须为列表')
     import profiles
     profiles.validate(cfg)
+    import server_storage
+    profiles.attach_webdav_aliases(cfg,server_items if server_items is not None else server_storage.profiles(data_dir if data_dir is not None else Path(path).parent))
     names, targets = set(), set()
     enabled = []
     for task in cfg['tasks']:
@@ -460,9 +462,17 @@ def source_url(base, source):
 
 
 class WebDAV:
-    def __init__(self, cfg):
+    def __init__(self, cfg, data_dir=None):
         self.cfg = cfg
         self.session = requests.Session()
+        self.data_dir=data_dir
+        self.remote_config=None
+        if cfg.get('_server_id'):
+            if data_dir is None:raise SyncError('缺少连接组数据目录')
+            import server_storage
+            self.remote_config=server_storage.saved(data_dir,cfg['_server_id'])
+            if self.remote_config.get('category')!='webdav':raise SyncError('WebDAV 连接组已变化，请刷新')
+            return
         username = configured_secret(cfg, 'username', 'WEBDAV_USERNAME', required=False)
         password = configured_secret(cfg, 'password', 'WEBDAV_PASSWORD', required=False)
         if username or password:
@@ -474,7 +484,16 @@ class WebDAV:
         if urlsplit(cfg['url']).scheme == 'http':
             LOG.warning('WebDAV 使用 HTTP，账号密码及文件内容可能明文传输')
 
+    def remote(self):
+        import server_storage
+        if self.remote_config is None:raise SyncError('连接组不是 NAS 协议')
+        return server_storage.Remote(self.remote_config,self.data_dir)
+
     def download(self, path):
+        if self.remote_config is not None:
+            import server_storage
+            with self.remote() as remote:
+                return remote.read(server_storage.webdav_path(path),webdav_download_limit(self.cfg))[0]
         url = source_url(self.cfg['url'], path)
         limit = webdav_download_limit(self.cfg)
         # GET every poll: does not rely on WebDAV servers providing correct ETags.
@@ -958,7 +977,7 @@ def main():
             print('同一 data 目录已存在运行实例，拒绝重复启动', file=sys.stderr)
             return 1
         try:
-            cfg = load_config(config_path)
+            cfg = load_config(config_path,data_dir=data_dir)
             setup_logging(cfg, data_dir)
             dav = WebDAV(cfg['webdav'])
             gh = None
@@ -982,7 +1001,7 @@ def main():
                     try:
                         import profiles
                         scoped=profiles.scoped(cfg,task)
-                        dav.session.close(); dav=WebDAV(scoped['webdav'])
+                        dav.session.close(); dav=WebDAV(scoped['webdav'],data_dir)
                         if gh: gh.session.close(); gh=None
                         if task.get('sync_type','github') == 'github': gh=GitHub(scoped['github'])
                         run_task(task, cfg, dav, gh, state, data_dir, force=forced)

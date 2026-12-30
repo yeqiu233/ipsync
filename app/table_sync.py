@@ -29,10 +29,17 @@ def validate(task, dav):
     if task.get('sync_type') == 'local_table':
         validate_local_name(target)
     else:
-        core.source_url(dav['url'], target)
+        import profiles
+        profiles.webdav_path(dav,target)
         if '\\' in target or Path(target).suffix.lower() != '.xlsx':
             raise core.SyncError('WebDAV 汇总目标必须是 .xlsx 文件路径')
-        if normalized_path(task['source']) == normalized_path(target):
+        source=task['source']
+        if dav.get('_server_id') and source.startswith('server://'+dav['_server_id']+'/'):
+            import server_storage
+            _,source=server_storage.parse_reference(source)
+        left,right=normalized_path(source),normalized_path(target)
+        if dav.get('_server_protocol')=='smb':left,right=left.casefold(),right.casefold()
+        if left==right:
             raise core.SyncError('源文件与汇总目标不能是同一个文件')
     if task.get('table_mode', 'all') not in ('all', 'custom'):
         raise core.SyncError('表格输出模式必须为 all 或 custom')
@@ -175,6 +182,10 @@ class PutLocked(TargetLocked):
 
 
 def target_read(dav, task):
+    if dav.cfg.get('_server_id'):
+        import server_storage
+        with dav.remote() as remote:
+            return remote.read(server_storage.webdav_path(task['target']),core.webdav_download_limit(dav.cfg),missing=task.get('create_if_missing',False))
     url = core.source_url(dav.cfg['url'], task['target'])
     limit = core.webdav_download_limit(dav.cfg)
     with dav.session.get(url, timeout=dav.cfg['timeout'], verify=dav.cfg['verify_ssl'], stream=True, allow_redirects=False,
@@ -465,6 +476,15 @@ def write_with_lock(dav,task,labels,rows,day,url,base):
 
 
 def write(dav,task,labels,rows,day):
+    if dav.cfg.get('_server_id'):
+        import server_storage
+        limit=core.webdav_download_limit(dav.cfg);path=server_storage.webdav_path(task['target'])
+        with dav.remote() as remote:
+            raw,version=remote.read(path,limit,missing=task.get('create_if_missing',False))
+            payload,stats=merge_workbook(raw,task,labels,rows,day)
+            if len(payload)>limit:raise core.SyncError('汇总文件超过下载大小上限，未修改目标')
+            remote.apply(path,payload,version,limit,create=raw is None)
+        return stats
     raw,etag=target_read(dav,task)
     strong=strong_etag(etag)
     compatibility=task.get('allow_unsafe_put',False)

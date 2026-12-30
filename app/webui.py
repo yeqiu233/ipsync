@@ -484,7 +484,7 @@ class Console:
         with self.lock:
             raw = self.path().read_bytes()
             stored = yaml.safe_load(raw)
-            return {'config': public_config(stored), 'credential_status': credential_status(stored), 'revision': core.digest(raw), 'managed': self.managed.exists()}
+            return {'config': public_config(stored), 'credential_status': credential_status(stored), 'revision': core.digest(raw), 'managed': self.managed.exists(), 'webdav_aliases':[server_storage.public(i,c) for i,c in server_storage.profiles(self.data).items() if c.get('category')=='webdav']}
 
     def credentials(self, obj):
         # Only the authenticated, CSRF-protected endpoint reveals values. Normal
@@ -533,7 +533,9 @@ class Console:
 
     def validate_config(self, cfg, server_items=None):
         bindings=set()
-        for item in (server_items if server_items is not None else server_storage.profiles(self.data)).values():
+        cfg.pop('_webdav_aliases',None)
+        items=server_items if server_items is not None else server_storage.profiles(self.data)
+        for item in items.values():
             profile=item.get('webdav_profile')
             if not profile:continue
             if profile in bindings:raise core.SyncError('WebDAV 连接组重复关联')
@@ -546,11 +548,11 @@ class Console:
         with tempfile.TemporaryDirectory(dir=self.data,prefix='.validate-') as tmp_dir:
             tmp_path=Path(tmp_dir)/'config.yaml'
             tmp_path.write_bytes(raw)
-            checked = core.load_config(tmp_path, allow_no_tasks=True)
+            checked = core.load_config(tmp_path, allow_no_tasks=True,server_items=items)
             for task in checked['tasks']:
                 if task['source'].startswith('server://'):
                     ident,_=server_storage.parse_reference(task['source']);server_storage.saved(self.data,ident) if server_items is None else (server_items[ident] if ident in server_items else (_ for _ in ()).throw(core.SyncError('服务器连接不存在：'+ident)))
-                else: core.source_url(profiles.get(checked,'webdav',task.get('webdav_profile','default'))['url'], task['source'])
+                else: profiles.webdav_path(profiles.get(checked,'webdav',task.get('webdav_profile','default')),task['source'])
                 if Path(task['source']).suffix.lower() not in ('.csv', '.xls', '.xlsx', '.xlsm'):
                     raise core.SyncError('源文件扩展名必须是 csv/xls/xlsx/xlsm')
             for task in checked.get('dns_tasks',[]):
@@ -792,6 +794,9 @@ class Console:
                 selected.pop('ip_column', None)
         candidate = {'webdav': {'url':'https://example.invalid'}, 'github': {'owner':'placeholder','repo':'placeholder'}, 'tasks':[selected]}
         if not formatting:
+            alias=server_storage.resolve_webdav(self.data,obj.get('profile_id','default'))
+            if alias and not str(selected.get('source','')).startswith('server://'):
+                selected['source']='server://'+alias[0]+'/'+server_storage.webdav_path(selected.get('source',''))
             if str(selected.get('source','')).startswith('server://'):
                 ident,_=server_storage.parse_reference(selected['source']);server_storage.saved(self.data,ident)
                 candidate['webdav']={'url':'https://example.invalid'}
@@ -900,7 +905,7 @@ class Console:
 
     def trigger(self, name):
         with self.lock:
-            cfg = core.load_config(self.path(), allow_no_tasks=True)
+            cfg = core.load_config(self.path(), allow_no_tasks=True,data_dir=self.data)
             names = {t['name'] for t in cfg['tasks']}
             if name is not None and name not in names:
                 raise core.SyncError('任务不存在或未启用')
@@ -950,6 +955,11 @@ class Console:
             items=file_manage.local_list(self.data,folder) if manage else file_browser.local(self.data,folder)
         else:
             service='github' if role=='target' and kind=='github' else 'webdav'
+            alias=server_storage.resolve_webdav(self.data,obj.get('profile_id','default')) if service=='webdav' else None
+            if alias:
+                with storage_manager.ManagedStorage('server',alias[1],self.data,remote_pool=server_storage.manual_pool(self)) as storage:
+                    items=storage.remote.list(folder)
+                return file_browser.finish(items,folder,'target' if manage else role,'github' if manage else kind)
             cfg=self.file_settings(obj,service)
             items=file_browser.github(cfg,folder,metadata=True) if service=='github' else file_browser.webdav(cfg,folder,metadata=True)
         if manage:
@@ -961,6 +971,11 @@ class Console:
         if role not in ('source','target') or kind not in ('github','webdav_table','local_table'):
             raise core.SyncError('文件浏览类型无效')
         service='local' if role=='target' and kind=='local_table' else 'github' if role=='target' and kind=='github' else 'webdav'
+        alias=server_storage.resolve_webdav(self.data,obj.get('profile_id','default')) if service=='webdav' else None
+        if alias:
+            adapter=storage_manager.ManagedStorage('server',alias[1],self.data,max_bytes=unified_sync.LIMIT,remote_pool=server_storage.manual_pool(self))
+            with self.file_write_lock,adapter as storage:
+                return unified_sync.picker_operation(storage,storage_manager.path(obj.get('path','')),obj)
         cfg={} if service=='local' else self.file_settings(obj,service)
         if service=='local':
             adapter=unified_sync.Local(self.data,'local-tables')
@@ -1080,6 +1095,10 @@ class Console:
             if not server_storage.parse_reference(task.get('source')):raise core.SyncError('请选择服务器文件')
             raw=server_storage.download_reference(task['source'],self.data)
         elif task.get('source_kind')=='webdav':
+            alias=server_storage.resolve_webdav(self.data,obj.get('profile_id','default'))
+            if alias:
+                raw=server_storage.download_reference('server://'+alias[0]+'/'+server_storage.webdav_path(task['source']),self.data)
+                return dns.inspect_columns(raw,task)
             settings=obj.get('webdav')
             if not isinstance(settings,dict): raise core.SyncError('WebDAV 配置无效')
             _,stored=self.scoped_request(obj,'webdav')
@@ -1096,7 +1115,7 @@ class Console:
 
     def dns_task(self,name,preview=False):
         with self.lock:
-            cfg=core.load_config(self.path(),allow_no_tasks=True)
+            cfg=core.load_config(self.path(),allow_no_tasks=True,data_dir=self.data)
             task=next((t for t in cfg.get('dns_tasks',[]) if t.get('name')==name and (preview or t.get('enabled'))),None)
             if not task: raise core.SyncError('请先保存 DNS 任务；执行时必须启用')
             if preview:
@@ -1113,7 +1132,7 @@ class Console:
         if obj.get('all') is True:
             if obj.get('name') is not None: raise core.SyncError('不能同时指定全部任务和单个任务')
             with self.lock:
-                cfg=core.load_config(self.path(),allow_no_tasks=True)
+                cfg=core.load_config(self.path(),allow_no_tasks=True,data_dir=self.data)
                 names={t['name'] for t in cfg.get('dns_tasks',[]) if t.get('enabled')}
                 if not names: raise core.SyncError('没有启用的 DNS 任务')
                 self.dns_pending.update(names); self.wake.set()
@@ -1205,7 +1224,7 @@ class Console:
                 except Exception as exc:
                     core.LOG.error('历史记录清理失败: %s', core.safe_error(exc))
                 with self.lock:
-                    cfg = core.load_config(self.path(), allow_no_tasks=True)
+                    cfg = core.load_config(self.path(), allow_no_tasks=True,data_dir=self.data)
                 dns_tasks = [t for t in cfg.get('dns_tasks',[]) if t.get('enabled')]
                 with self.lock:
                     self.dns_status = {t['name']:self.dns_status.get(t['name'],{'state':'waiting'}) for t in dns_tasks}
@@ -1260,7 +1279,7 @@ class Console:
                             if dav: dav.session.close(); dav=None
                             if gh: gh.session.close(); gh=None
                             scoped=profiles.scoped(cfg,task)
-                            dav=core.WebDAV(scoped['webdav'])
+                            dav=core.WebDAV(scoped['webdav'],self.data)
                             if not tables.is_table(task): gh=core.GitHub(scoped['github'])
                             with self.file_write_lock:
                                 result = core.run_task(task, cfg, dav, gh, state, self.data, force=manual, progress=progress)
@@ -1376,7 +1395,7 @@ class Console:
     def quality_summary(self, obj=None):
         with self.quality_lock:
             with self.lock:
-                cfg = core.load_config(self.path(), allow_no_tasks=True)
+                cfg = core.load_config(self.path(), allow_no_tasks=True,data_dir=self.data)
             cache=quality_summary.read_cache(self.quality_path)
             entries=quality_summary.sources(cfg,cache)
             if obj is None: return quality_summary.state(entries,cache)
@@ -1445,7 +1464,7 @@ class Console:
 
     def download_local(self,name):
         with self.lock:
-            cfg=core.load_config(self.path(),allow_no_tasks=True)
+            cfg=core.load_config(self.path(),allow_no_tasks=True,data_dir=self.data)
         task=next((t for t in cfg['tasks'] if t['name']==name and t.get('sync_type')=='local_table'),None)
         if task is None: raise core.SyncError('本地表格任务不存在或未启用')
         path=tables.local_path(self.data,task)
@@ -1454,7 +1473,7 @@ class Console:
 
     def preview(self, name):
         with self.lock:
-            cfg = core.load_config(self.path(), allow_no_tasks=True)
+            cfg = core.load_config(self.path(), allow_no_tasks=True,data_dir=self.data)
         task = next((t for t in cfg['tasks'] if t['name'] == name), None)
         if task is None: raise core.SyncError('任务不存在或未启用')
         root = (self.data / ('table-output' if tables.is_table(task) else 'output')).resolve()
@@ -1554,7 +1573,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.110'
+        server_version = 'SyncConsole/1.14.111'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None, same_origin_frame=False):
             if isinstance(content,storage_manager.DownloadPayload):

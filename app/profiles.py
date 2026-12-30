@@ -6,10 +6,35 @@ SERVICES=('webdav','github','cloudflare')
 
 def get(cfg, service, ident='default'):
     import main as core
-    if not ident or ident=='default': return cfg.get(service,{})
+    ident=ident or 'default'
+    if service=='webdav' and ident in cfg.get('_webdav_aliases',{}):
+        return cfg['_webdav_aliases'][ident]
+    if ident=='default': return cfg.get(service,{})
     item=cfg.get('profiles',{}).get(service,{}).get(ident)
     if not isinstance(item,dict): raise core.SyncError(f'{service} 连接组不存在：{ident}')
     return item
+
+def attach_webdav_aliases(cfg,items):
+    import main as core
+    import server_storage as servers
+    import json
+    aliases={}
+    for profile,(ident,c) in servers.webdav_aliases(items).items():
+        old=cfg.get('webdav',{}) if profile=='default' else cfg.get('profiles',{}).get('webdav',{}).get(profile,{})
+        signature=core.digest(json.dumps([c.get(k,'') for k in ('protocol','host','port','username','root','share')],ensure_ascii=False).encode())
+        result={'label':c['label'],'url':'server://'+ident+'/'+signature,'timeout':c['timeout'],'verify_ssl':True,
+                'max_download_gb':old.get('max_download_gb',5),'_server_id':ident,'_server_protocol':c['protocol']}
+        core.normalize_webdav_limit(result);aliases[profile]=result
+    cfg['_webdav_aliases']=aliases
+
+
+def webdav_path(settings,path):
+    import main as core
+    if settings.get('_server_id'):
+        import server_storage
+        return server_storage.webdav_path(path)
+    return core.source_url(settings['url'],path)
+
 
 def scoped(cfg, task):
     result=dict(cfg)

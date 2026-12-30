@@ -199,6 +199,30 @@ def test_connection(c,data,accepted=None):
     with Remote(c,data) as remote:count=len(remote.list(''))
     return {'ok':True,'count':count,'fingerprint':c.get('fingerprint','')}
 
+def logical_webdav_id(ident,c):
+    return c.get('webdav_profile') or 'p'+ident
+
+
+def webdav_aliases(items):
+    result={}
+    for ident,c in items.items():
+        if c.get('category')!='webdav':continue
+        profile=logical_webdav_id(ident,c)
+        if profile in result:raise core.SyncError('WebDAV 连接组重复关联')
+        result[profile]=(ident,c)
+    return result
+
+
+def resolve_webdav(data,profile):
+    return webdav_aliases(profiles(data)).get(profile or 'default')
+
+
+def webdav_path(value):
+    path=browse.directory(value)
+    if not path:raise core.SyncError('请选择连接组内的文件路径')
+    return path
+
+
 def webdav_binding(console, items, ident, c):
     profile=c.get('webdav_profile','')
     if not profile:return
@@ -229,13 +253,19 @@ def convert_to_webdav(console, obj):
         if not old or old.get('category')!='webdav':raise core.SyncError('WebDAV 连接组不存在')
         if obj.get('revision')!=console.config()['revision']:raise core.SyncError('配置已变化，请重新加载后修改')
         cfg=yaml.safe_load(console.path().read_bytes())
-        def reference(t):
-            return isinstance(t.get('source'),str) and t['source'].startswith('server://'+ident+'/')
-        if any(reference(t) for t in cfg.get('tasks',[])+cfg.get('dns_tasks',[])) or any(
-            ep.get('service')=='server' and ep.get('profile_id')==ident
+        profile=logical_webdav_id(ident,old)
+        if any(ep.get('service')=='server' and ep.get('profile_id')==ident
             for j in console.unified.jobs.values() for ep in console.unified.job_endpoints(j)):
-            raise core.SyncError('此连接组仍有关联任务，请先调整任务的来源或目标，再切换为 WebDAV')
-        profile=old.get('webdav_profile') or 'p'+ident
+            raise core.SyncError('该连接组仍被万物同源任务引用，请先调整来源或目标')
+        for task in cfg.get('tasks',[])+cfg.get('dns_tasks',[]):
+            source=task.get('source','')
+            if not isinstance(source,str) or not source.startswith('server://'+ident+'/'):continue
+            if task.get('sync_type')=='webdav_table' and (task.get('webdav_profile') or 'default')!=profile:
+                raise core.SyncError('汇总任务的源与目标使用不同连接组，请先调整来源')
+            _,relative=parse_reference(source)
+            task['source']='/'+relative
+            task['webdav_profile']=profile
+            if 'source_kind' in task:task['source_kind']='webdav'
         previous=named.get(cfg,'webdav',profile) if old.get('webdav_profile') else {}
         groups=cfg.setdefault('profiles',{}).setdefault('webdav',{})
         if not old.get('webdav_profile') and profile in groups:raise core.SyncError('连接组标识冲突')
@@ -324,8 +354,19 @@ def manage(console,obj):
                     ep.get('service')=='server' and ep.get('profile_id')==ident for j in unified.jobs.values() for ep in unified.job_endpoints(j)):
                     raise core.SyncError('该连接关联了同步任务；根层模式会改变相对路径，请先调整任务或另建根层连接组')
             items[ident]=c
+            webdav_aliases(items)
         elif action=='delete':
             if obj.get('confirm') is not True:raise core.SyncError('请确认删除连接')
+            old=items.get(ident,{})
+            if old.get('category')=='webdav':
+                import yaml
+                config=yaml.safe_load(console.path().read_bytes())
+                profile=logical_webdav_id(ident,old)
+                for t in config.get('tasks',[])+config.get('dns_tasks',[]):
+                    source=t.get('source','')
+                    explicit=isinstance(source,str) and source.startswith('server://'+ident+'/')
+                    selected=(t.get('webdav_profile') or 'default')==profile and t.get('source_kind','webdav')=='webdav'
+                    if explicit or selected:raise core.SyncError('连接组仍关联任务，请先调整任务再删除')
             items.pop(ident,None)
         else:raise core.SyncError('未知服务器操作')
         if action!='test':
@@ -339,7 +380,9 @@ def manage(console,obj):
                 c['fingerprint']=result['fingerprint'];items[ident]=c
                 core.atomic_write(Path(data)/'server-connections.json',json.dumps(items,ensure_ascii=False).encode());os.chmod(Path(data)/'server-connections.json',0o600)
         return result
-    if action in ('save','delete'):clear_manual_pool(console)
+    if action in ('save','delete'):
+        clear_manual_pool(console)
+        if getattr(console,'wake',None):console.wake.set()
     if action=='save' and c['protocol']=='sftp':dependency(data,True)
     return {'ok':True,'id':ident}
 

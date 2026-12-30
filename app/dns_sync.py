@@ -258,7 +258,7 @@ def validate(cfg, all_names=None):
             if not server_storage.parse_reference(t.get('source')) or Path(t['source']).suffix.lower() not in ('.xlsx','.xlsm','.csv','.xls'):raise core.SyncError('请选择服务器表格文件')
         elif t.get('source_kind') == 'webdav':
             if not isinstance(t.get('source'),str) or not t['source']: raise core.SyncError('DNS 源文件路径不能为空')
-            core.source_url(profiles.get(cfg,'webdav',t.get('webdav_profile','default'))['url'], t['source'])
+            profiles.webdav_path(profiles.get(cfg,'webdav',t.get('webdav_profile','default')),t['source'])
             if Path(t['source']).suffix.lower() not in ('.xlsx','.xlsm','.csv','.xls'):
                 raise core.SyncError('DNS 源文件必须是表格')
         else:
@@ -551,7 +551,7 @@ def read_source(task,cfg,data_dir):
     if task['source_kind']=='server':
         import server_storage
         return server_storage.download_reference(task['source'],data_dir)
-    dav=core.WebDAV(profiles.get(cfg,'webdav',task.get('webdav_profile','default')))
+    dav=core.WebDAV(profiles.get(cfg,'webdav',task.get('webdav_profile','default')),data_dir)
     try: return dav.download(task['source'])
     except core.SyncError as exc:
         if str(exc)=='WebDAV GET 返回 HTTP 404': return None

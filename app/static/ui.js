@@ -1157,10 +1157,25 @@ function pathField(label,task,key,browseKind=null,browseRole=null,onChange=chang
   const autoRead=()=>{if(task.source_kind&&key==='source'&&task[key]&&dnsColumnCache.get(task)?.sig!==dnsSourceSignature(task))loadDnsColumns(task).catch(fail);};input.addEventListener('change',autoRead);
   const browse=button('浏览',async()=>{
     const kind=browseKind??task.sync_type??'github',role=browseRole??(key==='source'?'source':'target');
-    if(key==='source'&&task.source_kind==='server'){return pickServerSource(value=>{if(!wrap.isConnected)return;task[key]=value;input.value=value;onChange();autoRead();},task[key]);}
+    const legacy=key==='source'&&task.source_kind!=='local'?String(task[key]||'').match(/^server:\/\/([a-f0-9]{20})\/(.+)$/):null;
+    const legacyAlias=legacy&&taskWebdavAliases.find(c=>c.id===legacy[1]);
+    const selectedAlias=taskWebdavAlias(task.webdav_profile);
+    // Old picker values are transport references, never WebDAV paths.
+    // Keep an explicitly chosen independent source for table-output jobs.
+    if(key==='source'&&(task.source_kind==='server'||legacy&&(!legacyAlias||legacyAlias.id!==selectedAlias?.id))){
+      return pickServerSource((value,c)=>{
+        if(!wrap.isConnected)return;
+        if(c?.category==='webdav'&&(task.source_kind||kind!=='webdav_table')){
+          task.webdav_profile=taskAliasId(c);if(task.source_kind)task.source_kind='webdav';
+          task[key]='/'+value.replace(/^server:\/\/[^/]+\//,'');
+        }else task[key]=value;
+        input.value=task[key];onChange();autoRead();
+        if(c?.category==='webdav'&&!task.source_kind)renderTasks();
+      },task[key],legacyAlias?{aliasId:legacyAlias.id}:{});
+    }
     const local=role==='target'&&kind==='local_table',service=role==='target'&&kind==='github'?'github':'webdav',id=task[service+'_profile']||'default';
-    const sig=()=>JSON.stringify([task.webdav_profile,task.github_profile,task.source_kind,task.sync_type,profileSettings(service,id),profileEdits(service,id)]),initial=sig();
-    const settings=profileSettings(service,id),sourceName=local?'本地表格':service==='github'?'GitHub · '+(settings.owner||'')+'/'+(settings.repo||'')+' · '+(settings.branch||'main'):'WebDAV · '+(profileOptions('webdav').find(x=>x[0]===id)?.[1]||id);
+    const sig=()=>JSON.stringify([task.webdav_profile,task.github_profile,task.source_kind,task.sync_type,profileSettings(service,id),profileEdits(service,id),service==='webdav'?taskWebdavAlias(id):null]),initial=sig();
+    const settings=profileSettings(service,id),sourceName=local?'本地表格':service==='github'?'GitHub · '+(settings.owner||'')+'/'+(settings.repo||'')+' · '+(settings.branch||'main'):'WebDAV · '+(taskProfileOptions('webdav').find(x=>x[0]===id)?.[1]||id);
     if(local){
       const result=await api('/api/unified-sync',{action:'connections'}),roots=result.local||[];
       const extra=el('div',undefined,'pickerConnection'),disk=el('select');
@@ -1177,7 +1192,7 @@ function pathField(label,task,key,browseKind=null,browseRole=null,onChange=chang
     }
     const fileRequest=()=>({role,kind,profile_id:id,webdav:profileSettings('webdav',task.webdav_profile),github:profileSettings('github',task.github_profile),credentials:{[service]:profileEdits(service,id)}});
     const guard=()=>{if(initial!==sig()||!wrap.isConnected)throw Error('配置已变化，请重新打开文件浏览器');};
-    const old=String(task[key]||'').replace(/^\/+|\/+$/g,'');
+    const old=(legacy&&legacyAlias?.id===selectedAlias?.id?legacy[2]:String(task[key]||'')).replace(/^\/+|\/+$/g,'');
     openSharedFilePicker({title:'选择文件',subtitle:sourceName,start:old.includes('/')?old.slice(0,old.lastIndexOf('/')):'',allowed:x=>!x.directory&&(role==='source'?/\.(csv|xls|xlsx|xlsm)$/i.test(x.name):kind==='github'?true:/\.xlsx$/i.test(x.name)),list:path=>{guard();return api('/api/files/browse',{...fileRequest(),path,manage:true});},operate:values=>{guard();return api('/api/files/manage',{...fileRequest(),...values});},onChoose:values=>{guard();task[key]=(role==='source'||kind==='webdav_table'?'/':'')+values[0].path;input.value=task[key];onChange();autoRead();}});
   });control.append(input,browse);if(key==='source'&&!task.source_kind)control.append(button('服务器',()=>pickServerSource(value=>{if(!wrap.isConnected)return;task[key]=value;input.value=value;onChange();autoRead();},task[key])));wrap.append(caption,control);return wrap;
 }
@@ -1253,7 +1268,7 @@ function taskCardDetails(kind,task,typeName){
   if(kind==='dns'){
     pair('目标记录',task.record_name||'未设置');pair('国家 / 地区',dnsTitleCountry(task));pair('记录类型',(task.record_type||'A')+' · '+(task.upload_mode==='full'?'全量上传':'保守上传'));pair('时间周期',(task.window_days??((task.days??2)+1))+' 天');pair('保留数量',(task.count??5)+' 个');pair('关联任务',task.linked_task||'未关联');
   }else{
-    pair('源连接',profileOptions('webdav').find(([id])=>id===(task.webdav_profile||'default'))?.[1]||'默认');pair('定时设置',scheduleSummary(task,'sync'));pair('源文件',task.source||'未设置');pair('目标文件',task.target||'未设置');
+    pair('源连接',taskProfileOptions('webdav').find(([id])=>id===(task.webdav_profile||'default'))?.[1]||'默认');pair('定时设置',scheduleSummary(task,'sync'));pair('源文件',task.source||'未设置');pair('目标文件',task.target||'未设置');
   }
   const state=el('div',undefined,'taskCardRun'),metrics=el('div',undefined,'taskCardMetrics');box.append(details,state,metrics);return box;
 }
@@ -1403,7 +1418,7 @@ function renderTasks(){
     samplePanel(task);
     const nameField=field('任务名称',task,'name','text','',[],()=>name.textContent=task.name||'未命名任务');
     const typeField=field('同步类型',task,'sync_type','select','github',[['github','同步到 GitHub TXT'],['webdav_table','同步到 WebDAV 表格'],['local_table','同步到本地表格']],()=>{if(['webdav_table','local_table'].includes(task.sync_type)){task.table_mode??='all';task.target_sheet??=0;task.keep='last';}renderTasks();changed();});
-    const webdavField=field('WebDAV 连接组',task,'webdav_profile','select','default',profileOptions('webdav'),()=>renderTasks());
+    const webdavField=field('WebDAV 连接组',task,'webdav_profile','select','default',taskProfileOptions('webdav'),()=>{const old=String(task.source||'').match(/^server:\/\/([a-f0-9]{20})\//);if(old&&taskWebdavAliases.some(c=>c.id===old[1])&&taskWebdavAlias(task.webdav_profile)?.id!==old[1]&&task.sync_type!=='webdav_table')task.source='';renderTasks();changed();});
     const githubField=!table?field('GitHub 仓库组',task,'github_profile','select','default',profileOptions('github'),()=>renderTasks()):null;
     const sourcePath=pathField('源文件路径',task,'source');
     const targetPath=pathField(task.sync_type==='local_table'?'本地汇总路径（.xlsx，支持系统绝对路径）':table?'WebDAV 汇总表格路径（.xlsx）':'GitHub 目标路径',task,'target');
@@ -1433,7 +1448,7 @@ async function load(force=false){
   try{
     const x=await api('/api/config');const c=await api('/api/credentials',{revision:x.revision});
     if(!force&&before!==JSON.stringify([cfg,credentialEdits]))throw new Error('加载期间配置已修改，请完成当前操作后重试');
-    cfg=stripSecrets(x.config);credentialStatus=x.credential_status||{};credentialValues=c.credentials||{};credentialEdits={};revision=x.revision;managed=x.managed;dirty=false;saveError='';editingConfigField=null;autoSaveRequested=false;render();savedConfig=JSON.stringify(cfg);recalcDirty();if(!force&&activeView===currentView)window.scrollTo(0,scrollY);
+    cfg=stripSecrets(x.config);taskWebdavAliases=x.webdav_aliases||[];credentialStatus=x.credential_status||{};credentialValues=c.credentials||{};credentialEdits={};revision=x.revision;managed=x.managed;dirty=false;saveError='';editingConfigField=null;autoSaveRequested=false;render();savedConfig=JSON.stringify(cfg);recalcDirty();if(!force&&activeView===currentView)window.scrollTo(0,scrollY);
   }finally{loadingConfig=false;resumeAutoSave();}
 }
 async function ensureSaved(){
@@ -1628,7 +1643,7 @@ async function openLinkTablePicker(destination){
   const prev=button('上一页',()=>{page--;drawRows();}),next=button('下一页',()=>{page++;drawRows();}),pageLabel=el('span','','muted dialogPagerInfo'),navigation=el('div',undefined,'dialogPagerButtons');navigation.append(prev,next);pager.append(pageLabel,navigation);
   function showError(message){error.textContent=message;error.hidden=!message;}
   function clear(){++serial;data=null;loading=false;read.disabled=!source.i.value;page=1;filtered=[];selected=[];list.replaceChildren();status.textContent='请选择表格并读取。';apply.disabled=true;filters.hidden=true;pager.hidden=true;showError('');}
-  function drawDirect(){directBox.replaceChildren();directBox.hidden=source.i.value!=='direct';if(directBox.hidden)return;task.sync_type=kind.i.value;directBox.append(kind.w);if(task.sync_type==='webdav_table'){const profile=qualityInput('WebDAV 连接组',task.webdav_profile,'select',profileOptions('webdav'));profile.i.addEventListener('change',()=>{task.webdav_profile=profile.i.value;task.target='';clear();drawDirect();});directBox.append(profile.w);}directBox.append(sheet.w,pathField('表格路径',task,'target',null,'target',clear));}
+  function drawDirect(){directBox.replaceChildren();directBox.hidden=source.i.value!=='direct';if(directBox.hidden)return;task.sync_type=kind.i.value;directBox.append(kind.w);if(task.sync_type==='webdav_table'){const profile=qualityInput('WebDAV 连接组',task.webdav_profile,'select',taskProfileOptions('webdav'));profile.i.addEventListener('change',()=>{task.webdav_profile=profile.i.value;task.target='';clear();drawDirect();});directBox.append(profile.w);}directBox.append(sheet.w,pathField('表格路径',task,'target',null,'target',clear));}
   source.i.addEventListener('change',()=>{clear();drawDirect();});kind.i.addEventListener('change',()=>{task.target='';clear();drawDirect();});sheet.i.addEventListener('input',clear);
   for(const f of [country,days,search,latency,speed,sort,limit])f.i.addEventListener('input',()=>{page=1;draw();});
   controls.append(source.w,read);filters.append(country.w,days.w,search.w,latency.w,speed.w,sort.w,limit.w);body.append(controls,directBox,el('p','已有来源沿用优选汇总的表格字段设置；手动指定使用第一行表头自动识别。日期或测速列缺失时，对应筛选不可用。','muted'),filters,status,list,pager,appendLabel);foot.append(apply);clear();showDialog(d);
@@ -1645,7 +1660,7 @@ function qualitySourceDialog(){
   if(!cfg||dirty){notice('请先保存系统及任务配置。');return;}
   const {d,body,foot,error}=qualityDialog('手动指定汇总来源','从现有连接组选择文件，独立保存，不会新增同步任务。');
   const kind=qualityInput('文件来源','local_table','select',[['local_table','本地 XLSX'],['webdav_table','WebDAV XLSX'],['github','GitHub TXT']]),name=qualityInput('来源名称（可选）',''),task={sync_type:'local_table',target:'',webdav_profile:'default',github_profile:'default'},grid=el('div',undefined,'qualityFormGrid'),dynamic=el('div',undefined,'qualityFormGrid');grid.append(kind.w,name.w);body.append(grid,dynamic);let sheet;
-  function draw(){dynamic.replaceChildren();task.sync_type=kind.i.value;const service=task.sync_type==='github'?'github':'webdav';if(task.sync_type!=='local_table'){const profile=qualityInput('连接组',task[service+'_profile'],'select',profileOptions(service));profile.i.addEventListener('change',()=>{task[service+'_profile']=profile.i.value;task.target='';draw();});dynamic.append(profile.w);}if(task.sync_type!=='github'){sheet=qualityInput('工作表（1 = 第一张）','1');dynamic.append(sheet.w);}dynamic.append(pathField('文件路径',task,'target',null,'target',()=>{}));}
+  function draw(){dynamic.replaceChildren();task.sync_type=kind.i.value;const service=task.sync_type==='github'?'github':'webdav';if(task.sync_type!=='local_table'){const profile=qualityInput('连接组',task[service+'_profile'],'select',taskProfileOptions(service));profile.i.addEventListener('change',()=>{task[service+'_profile']=profile.i.value;task.target='';draw();});dynamic.append(profile.w);}if(task.sync_type!=='github'){sheet=qualityInput('工作表（1 = 第一张）','1');dynamic.append(sheet.w);}dynamic.append(pathField('文件路径',task,'target',null,'target',()=>{}));}
   kind.i.addEventListener('change',()=>{task.target='';draw();});draw();const submit=button('添加来源',async()=>{submit.disabled=true;error.hidden=true;try{const sh=sheet?.i.value.trim()||'1';if(task.sync_type!=='github'&&/^\d+$/.test(sh)&&Number(sh)<1)throw Error('工作表编号从 1 开始');const selector=task.sync_type==='github'?0:/^\d+$/.test(sh)?Number(sh)-1:sh;await qualityAction({action:'add_source',kind:task.sync_type,target:task.target,name:name.i.value,sheet:selector,profile:task.sync_type==='github'?task.github_profile:task.webdav_profile});d.close();}catch(e){error.textContent=e.message;error.hidden=false;}finally{submit.disabled=false;}},'primary');foot.append(submit);showDialog(d);
 }
 function qualityLayoutDialog(){
@@ -2289,7 +2304,7 @@ function dnsDataDialog(task){
  const {d,body,footer}=editorModal('输出组合',t.name||'数据来源与字段',false,'taskOptionDialog dnsDataOptionDialog');d.dnsTask=t;d.addEventListener('close',()=>renderDnsTasks());
  function draw(){
  const strategy=el('section',undefined,'taskOptionCard dnsDataCard'),g=el('div',undefined,'formgrid'),sb=el('div',undefined,'dnsDataBody');strategy.append(el('h3','数据来源与字段'),sb);
-     g.append(field('表格文件来源',t,'source_kind','select','local',[['local','本地汇总表格'],['webdav','WebDAV 表格'],['server','服务器表格']],()=>draw()),...(t.source_kind==='webdav'?[field('WebDAV 连接组',t,'webdav_profile','select','default',profileOptions('webdav'),()=>draw())]:[]),pathField('表格文件路径',t,'source',(t.source_kind||'local')==='local'?'local_table':'webdav_table',(t.source_kind||'local')==='local'?'target':'source'),field('时间周期（天，包含今天）',t,'window_days','number',(t.days??2)+1,[],()=>{delete t.days;changed();}),dnsColumn(t,'国家列','country_column','J'),dnsColumn(t,'IP 列','ip_column','B'),dnsColumn(t,'日期列','date_column','A'),dnsColumn(t,'网速列（留空按原行序）','speed_column',''),sheetField('工作表',t,'sheet'),field('起始行',t,'start_row','number',2));if(t.source_kind==='webdav')g.append(field('CSV 编码',t,'csv_encoding','text','utf-8-sig'),separatorField('CSV 分隔符',t,'csv_delimiter'));sb.append(g,button('读取表格列及国家',()=>loadDnsColumns(t),'primary'),el('p','例如 3 天 = 今天、昨天、前天。日期从新到旧，同一天网速从高到低（空值或无效网速排最后）；去重后截取保留个数。数量不足时用原有 DNS 补足（已知被排除的国家不补入）；零条时保留原记录。网速列留空则按原行序。','muted dnsHint'));
+     g.append(field('表格文件来源',t,'source_kind','select','local',[['local','本地汇总表格'],['webdav','WebDAV 表格'],['server','服务器表格']],()=>draw()),...(t.source_kind==='webdav'?[field('WebDAV 连接组',t,'webdav_profile','select','default',taskProfileOptions('webdav'),()=>draw())]:[]),pathField('表格文件路径',t,'source',(t.source_kind||'local')==='local'?'local_table':'webdav_table',(t.source_kind||'local')==='local'?'target':'source'),field('时间周期（天，包含今天）',t,'window_days','number',(t.days??2)+1,[],()=>{delete t.days;changed();}),dnsColumn(t,'国家列','country_column','J'),dnsColumn(t,'IP 列','ip_column','B'),dnsColumn(t,'日期列','date_column','A'),dnsColumn(t,'网速列（留空按原行序）','speed_column',''),sheetField('工作表',t,'sheet'),field('起始行',t,'start_row','number',2));if(t.source_kind==='webdav')g.append(field('CSV 编码',t,'csv_encoding','text','utf-8-sig'),separatorField('CSV 分隔符',t,'csv_delimiter'));sb.append(g,button('读取表格列及国家',()=>loadDnsColumns(t),'primary'),el('p','例如 3 天 = 今天、昨天、前天。日期从新到旧，同一天网速从高到低（空值或无效网速排最后）；去重后截取保留个数。数量不足时用原有 DNS 补足（已知被排除的国家不补入）；零条时保留原记录。网速列留空则按原行序。','muted dnsHint'));
  body.replaceChildren(strategy);
  }
  const refresh=()=>{if(d.open)draw();};d.addEventListener('dns-columns-updated',refresh);
@@ -2316,6 +2331,23 @@ function profileKey(service,id='default'){return !id||id==='default'?service:ser
 function profileSettings(service,id='default'){return !id||id==='default'?(cfg[service]||{}):(cfg.profiles?.[service]?.[id]||{});}
 function profileEdits(service,id='default'){return credentialEdits[profileKey(service,id)]||{};}
 function profileOptions(service){return [['default',profileSettings(service).label||'默认'],...Object.entries(cfg.profiles?.[service]||{}).map(([id,x])=>[id,x.label||id])];}
+let taskWebdavAliases=[];
+function taskAliasId(c){return c.webdav_profile||'p'+c.id;}
+function taskWebdavAlias(id){return taskWebdavAliases.find(c=>taskAliasId(c)===(id||'default'));}
+function taskProfileOptions(service){
+ const options=profileOptions(service);
+ if(service!=='webdav')return options;
+ const list=options.map(([id,label])=>{const c=taskWebdavAlias(id);return [id,c?c.label+' · '+c.protocol.toUpperCase():label+' · WebDAV'];});
+ for(const c of taskWebdavAliases)if(!list.some(([id])=>id===taskAliasId(c)))list.push([taskAliasId(c),c.label+' · '+c.protocol.toUpperCase()]);
+ return list;
+}
+window.addEventListener('ipServerConnectionsChanged',e=>{
+ if(!Array.isArray(e.detail))return;
+ const next=e.detail.filter(c=>c.category==='webdav');
+ if(JSON.stringify(next)===JSON.stringify(taskWebdavAliases))return;
+ taskWebdavAliases=next;
+ if(cfg&&!taskEditor){renderTasks();renderDnsTasks();}
+});
 // The selected tab is UI-only. Names are saved in the existing profile objects;
 // immutable IDs continue to identify credentials, task references and histories.
 const activeProfiles={webdav:'default',github:'default',cloudflare:'default'};try{const last=JSON.parse(sessionRead('activeProfiles')||'{}');for(const key of Object.keys(activeProfiles))if(typeof last?.[key]==='string')activeProfiles[key]=last[key];}catch(_){}

@@ -136,13 +136,13 @@ async function loadServers(preferred){
 }
 on('serverManage',()=>serverEdit(null,loadServers));on('serverBatchTest',()=>testServerHosts(serverEntries.filter(c=>serverSelected.has(c.id)),true));
 on('serverRefresh',async()=>{const ids=[...serverSelected];if(!ids.length||!await uiConfirm('删除选中的 '+ids.length+' 个主机配置？不会删除远程文件。',{title:'删除主机',tone:'danger'}))return;for(const id of ids){await serverApi('delete',{id,confirm:true});serverSelected.delete(id);}await loadServers();});on('serverGroup',()=>groupManager('管理主机分组',{groups:()=>serverGroups,count:g=>serverEntries.filter(c=>(c.group||'')===g).length,selected:()=>serverSelected.size,change:async(operation,name,previous)=>{await serverApi('groups',{operation,name,previous,confirm:operation==='delete'});await loadServers();},assign:async group=>{for(const id of serverSelected)await serverApi('save',{id,config:{group}});await loadServers();}}));$('serverGroupFilter').addEventListener('change',()=>{serverPage.page=1;renderServers();});$('serverSearch').addEventListener('input',()=>{serverPage.page=1;renderServers();});renderServers();
-async function pickServerSource(choose,current=''){
- const result=await serverApi('list'),hosts=result.entries||[];if(!hosts.length)throw Error('请先添加服务器');
+async function pickServerSource(choose,current='',opts={}){
+ const result=await serverApi('list'),hosts=(result.entries||[]).filter(c=>opts.aliasId?c.category==='webdav'&&c.id===opts.aliasId:c.category!=='webdav');if(!hosts.length)throw Error(opts.aliasId?'WebDAV 连接组不存在，请刷新':'请先添加服务器连接；SMB/FTP WebDAV 组请从 WebDAV 连接组选择');
  const old=String(current||'').match(/^server:\/\/([^/]+)\/(.*)$/),field=el('div',undefined,'pickerConnection'),host=el('select');
  for(const c of hosts){const o=el('option',c.label+' · '+c.protocol.toUpperCase());o.value=c.id;host.append(o);}
- if(old&&hosts.some(x=>x.id===old[1]))host.value=old[1];field.append(el('span','服务器','muted'),host);
+ if(old&&hosts.some(x=>x.id===old[1]))host.value=old[1];field.append(el('span',opts.aliasId?'WebDAV 连接组':'服务器','muted'),host);
  const endpoint=()=>({service:'server',profile_id:host.value,path:''});
- const picker=openSharedFilePicker({title:'选择服务器文件',subtitle:'选择 CSV、XLS、XLSX 或 XLSM 表格',extra:field,start:old&&old[1]===host.value?old[2].split('/').slice(0,-1).join('/'):'',allowed:x=>!x.directory&&/\.(csv|xls|xlsx|xlsm)$/i.test(x.name),list:path=>api('/api/storage/files',{action:'list',...endpoint(),path}),operate:operation=>api('/api/unified-sync',{action:'file',endpoint:endpoint(),operation}),onChoose:values=>choose('server://'+host.value+'/'+values[0].path)});
+ const picker=openSharedFilePicker({title:opts.aliasId?'选择 WebDAV 连接组文件':'选择服务器文件',subtitle:'选择 CSV、XLS、XLSX 或 XLSM 表格',extra:field,start:old&&old[1]===host.value?old[2].split('/').slice(0,-1).join('/'):'',allowed:x=>!x.directory&&/\.(csv|xls|xlsx|xlsm)$/i.test(x.name),list:path=>api('/api/storage/files',{action:'list',...endpoint(),path}),operate:operation=>api('/api/unified-sync',{action:'file',endpoint:endpoint(),operation}),onChoose:values=>choose('server://'+host.value+'/'+values[0].path,hosts.find(c=>c.id===host.value))});
  host.onchange=()=>picker.reset().catch(fail);
 }
 
