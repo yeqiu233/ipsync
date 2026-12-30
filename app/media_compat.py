@@ -71,17 +71,22 @@ def audio_index(value):
     if not isinstance(value,str) or not re.fullmatch(r'(?:[0-9]|1[0-5])',value):raise core.SyncError('音轨编号无效')
     return int(value)
 
-def video_args(quality='720',codec='default',normalize='off',streaming=False,track='0'):
+def video_args(quality='720',codec='default',normalize='off',streaming=False,track='0',hardware=None):
     quality,codec,normalize=validate_profile(quality,codec,normalize)
     width,height,bitrate=QUALITIES[quality];container=CODECS[codec][0]
     # Fixed allowlisted profiles; never accept arbitrary filters, paths or argv.
     cmd=['-map','0:v:0','-map',f'0:a:{audio_index(track)}?','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
          '-vf',f"scale=w='min({width},iw)':h='min({height},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"]
-    if codec=='default':cmd+=['-c:v','libvpx','-deadline','realtime','-cpu-used','6']
+    if hardware:
+        import media_hw
+        if hardware not in media_hw.ENCODERS.get(codec,()):raise core.SyncError('硬件编码器不匹配')
+        cmd+=media_hw.options(hardware)
+        if codec=='hevc':cmd+=['-tag:v','hvc1']
+    elif codec=='default':cmd+=['-c:v','libvpx','-deadline','realtime','-cpu-used','6']
     elif codec=='avc':cmd+=['-c:v','libx264','-preset','veryfast','-tune','zerolatency']
     elif codec=='hevc':cmd+=['-c:v','libx265','-preset','ultrafast','-x265-params','pools=2:frame-threads=1','-tag:v','hvc1']
     else:cmd+=['-c:v','libaom-av1','-cpu-used','8','-row-mt','1']
-    cmd+=['-b:v',bitrate,'-pix_fmt','yuv420p','-threads','2','-c:a','aac' if container=='mp4' else 'libopus','-b:a','96k','-ac','2']
+    cmd+=['-b:v',bitrate]+([] if hardware else ['-pix_fmt','yuv420p'])+['-threads','2','-c:a','aac' if container=='mp4' else 'libopus','-b:a','96k','-ac','2']
     if NORMALIZE[normalize]:cmd+=['-af',NORMALIZE[normalize]]
     if container=='mp4':
         cmd+=['-movflags','+frag_keyframe+empty_moov+default_base_moof' if streaming else '+faststart']
@@ -129,29 +134,38 @@ def video_filename(job):
     return 'audio.mp4' if job.get('method')=='audio' else 'audio.ogg' if job.get('audio') else 'video.'+CODECS[job.get('codec','default')][0]
 
 def convert(binary,source,target,fmt,cancel,audio=False,quality='720',codec='default',normalize='off',method='normal',track='0'):
-    # Force container demuxer; never allow playlist/network protocols.
-    cmd=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe']
-    if fmt=='mpegts':cmd+=['-fflags','+genpts']
-    cmd+=['-f',fmt,'-i',str(source)]
-    if method=='audio':
-        cmd+=['-map',f'0:a:{audio_index(track)}','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-c:a','aac','-b:a','160k','-ac','2','-movflags','+faststart','-f','mp4']
-    elif audio:
-        cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-c:a','libopus','-b:a','160k','-ac','2','-f','ogg']
-    elif method=='fast':cmd+=fast_video_args(track=track)
-    else:cmd+=video_args(quality,codec,normalize,track=track)
-    cmd+=['-fs',str(LIMIT),'-n',str(target)]
-    with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
-        end=time.monotonic()+1800
-        try:
-            while proc.poll() is None:
-                if cancel():raise core.SyncError('兼容播放已取消')
-                if time.monotonic()>=end:raise core.SyncError('视频转换超时，请使用外部播放器')
-                if shutil.disk_usage(target.parent).free<128*1024**2:raise core.SyncError('视频转换磁盘空间不足')
-                time.sleep(.2)
-            if proc.returncode or not target.is_file() or not 0<target.stat().st_size<LIMIT-1024*1024:
-                raise core.SyncError('视频转换失败、文件超限或编码不受支持，请使用外部播放器')
-        finally:
-            if proc.poll() is None:proc.kill();proc.wait()
+    import media_hw
+    base=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','file,pipe']
+    if fmt=='mpegts':base+=['-fflags','+genpts']
+    attempts=(*media_hw.candidates(binary,codec,cancel),None) if method not in ('fast','audio') and not audio else (None,)
+    for hardware in attempts:
+        if cancel():raise core.SyncError('兼容播放已取消')
+        cmd=base+(['-hwaccel','auto'] if hardware else [])+['-f',fmt,'-i',str(source)]
+        if method=='audio':
+            cmd+=['-map',f'0:a:{audio_index(track)}','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-c:a','aac','-b:a','160k','-ac','2','-movflags','+faststart','-f','mp4']
+        elif audio:
+            cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-c:a','libopus','-b:a','160k','-ac','2','-f','ogg']
+        elif method=='fast':cmd+=fast_video_args(track=track)
+        else:cmd+=video_args(quality,codec,normalize,track=track,hardware=hardware)
+        cmd+=['-fs',str(LIMIT),'-n',str(target)]
+        with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+            end=time.monotonic()+1800
+            try:
+                while proc.poll() is None:
+                    if cancel():raise core.SyncError('兼容播放已取消')
+                    if time.monotonic()>=end:raise core.SyncError('视频转换超时，请使用外部播放器')
+                    if shutil.disk_usage(target.parent).free<128*1024**2:raise core.SyncError('视频转换磁盘空间不足')
+                    time.sleep(.2)
+                if not proc.returncode and target.is_file() and 0<target.stat().st_size<LIMIT-1024*1024:
+                    return hardware or ('copy' if method=='fast' else 'software')
+            finally:
+                if proc.poll() is None:proc.kill();proc.wait()
+        if hardware:
+            # Private target only; a failed GPU attempt must not block fallback.
+            target.unlink(missing_ok=True);media_hw.reject(binary,codec,hardware)
+            core.LOG.warning('媒体硬件编码 %s 失败，回退软件编码',hardware)
+            continue
+        raise core.SyncError('视频转换失败、文件超限或编码不受支持，请使用外部播放器')
 
 class Previews:
     def __init__(self,console):
@@ -192,7 +206,7 @@ class Previews:
         return j
 
     def public(self,ident,j):
-        return dict(id=ident,state=j['state'],message=j['message'],streaming=bool(j.get('streaming')),duration=j.get('duration',0),duration_pending=bool(j.get('duration_pending')),quality=j.get('quality','720'),codec=j.get('codec','default'),method=j.get('method','normal'),path='/api/storage/compatible/'+ident if j['state']=='ready' else '')
+        return dict(id=ident,state=j['state'],message=j['message'],streaming=bool(j.get('streaming')),duration=j.get('duration',0),duration_pending=bool(j.get('duration_pending')),quality=j.get('quality','720'),codec=j.get('codec','default'),method=j.get('method','normal'),encoder=j.get('encoder',''),path='/api/storage/compatible/'+ident if j['state']=='ready' else '')
 
     def manage(self,obj,owner):
         action=obj.get('action')
@@ -251,6 +265,11 @@ class Previews:
                 attr=storage.remote.conn.lstat(storage.remote.absolute(path)) if getattr(storage.remote,'smb',False) else storage.remote.sftp_attributes(path,directory=False)
                 if attr.st_size is None or attr.st_size<0:raise core.SyncError('服务器媒体文件大小无效')
                 return {'size':attr.st_size,'modified':attr.st_mtime}
+        if scope['service']=='server' and cfg.get('protocol') in ('ftp','ftps'):
+            # Do not borrow a pooled connection while probing FTP REST.
+            with sm.ManagedStorage('server',cfg,self.console.data,max_bytes=float('inf')) as storage:
+                row=media.ftp_media_row(storage.remote,path)
+                return row if storage.remote.conn.supports_restart() else None
         if scope['service']=='webdav':
             try:
                 with media.open_media(self.console,scope,path,'bytes=0-0',stop=stop,require_range=True) as (status,_,cr,__,___):
@@ -333,9 +352,9 @@ class Previews:
             if fmt=='mpegts':
                 with source.open('rb') as f:actual=media.detect_container(f.read(4096))
                 if actual:fmt='matroska' if actual=='webm' else actual
-            convert(binary,source,target,fmt,cancel,audio=audio,quality=j['quality'],codec=j['codec'],normalize=j['normalize'],method=method,track=j.get('track','0'))
+            encoder=convert(binary,source,target,fmt,cancel,audio=audio,quality=j['quality'],codec=j['codec'],normalize=j['normalize'],method=method,track=j.get('track','0'))
             with self.lock:
-                j.update(state='ready',message='兼容播放 · Ogg / Opus' if audio else '快速转封装完成 · 原画 / AAC' if method=='fast' else '转码完成 · 最高 '+j['quality']+'P · '+CODECS[j['codec']][2],expires=time.monotonic()+TTL)
+                j.update(state='ready',encoder=encoder,message='兼容播放 · Ogg / Opus' if audio else '快速转封装完成 · 原画 / AAC' if method=='fast' else '转码完成 · 最高 '+j['quality']+'P · '+CODECS[j['codec']][2],expires=time.monotonic()+TTL)
         except (subprocess.SubprocessError,OSError) as exc:
             with self.lock:j.update(state='error',message='媒体组件安装或视频处理失败，请检查网络、磁盘或使用外部播放器（'+type(exc).__name__+'）')
         except Exception as exc:
@@ -347,6 +366,9 @@ class Previews:
                 if j['state']!='ready':
                     with contextlib.suppress(OSError):target.unlink()
                 self.clean()
+
+    def encoder(self,ident,owner):
+        with self.lock:return self.find(ident,owner).get('encoder','')
 
     def content_type(self,ident,owner):
         with self.lock:
@@ -379,7 +401,10 @@ class Previews:
                 def cancel():
                     if j['cancel'].is_set() or self.console.stop.is_set() or j.get('stream_generation')!=generation:return True
                     return False
-                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel,audio=j.get('audio',False),quality=j.get('quality','720'),codec=j.get('codec','default'),normalize=j.get('normalize','off'),method=j.get('method','normal'),track=j.get('track','0'),start=start,source=j.get('range_source')) as chunks:
+                def encoder_ready(encoder):
+                    with self.lock:
+                        if j.get('stream_generation')==generation:j['encoder']=encoder
+                with media_live.transcode(self.console,j['source_scope'],j['source_path'],j['source_cfg'],j['source_row'],j['binary'],j['fmt'],cancel,audio=j.get('audio',False),quality=j.get('quality','720'),codec=j.get('codec','default'),normalize=j.get('normalize','off'),method=j.get('method','normal'),track=j.get('track','0'),start=start,source=j.get('range_source'),on_encoder=encoder_ready) as chunks:
                     def live_chunks():
                         for chunk in chunks:
                             if cancel():return

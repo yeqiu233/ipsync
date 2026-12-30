@@ -1573,7 +1573,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.111'
+        server_version = 'SyncConsole/1.14.112'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None, same_origin_frame=False):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1770,6 +1770,8 @@ def make_handler(console, username, password):
                 with compatible_media.open(ident,owner,self.headers.get('Range'),head=head,start=start) as (status,length,content_range,chunks,seekable):
                     self.send_response(status)
                     self.send_header('Content-Type',mime)
+                    encoder=compatible_media.encoder(ident,owner)
+                    if encoder:self.send_header('X-IPSync-Video-Encoder',encoder)
                     if length is not None:self.send_header('Content-Length',str(length))
                     else:self.send_header('Connection','close');self.close_connection=True
                     if seekable:self.send_header('Accept-Ranges','bytes')

@@ -115,6 +115,37 @@ class FTPTransport:
         parent,name=self._parent(path)
         with self.in_directory(parent):return self._call('读取文件',self.client.retrbinary,'RETR '+name,callback,blocksize=blocksize)
 
+    def supports_restart(self):
+        # A read-only FEAT/REST probe on a dedicated media session. Do not
+        # leave a restart marker on a pooled client that may later upload.
+        try:
+            self.client.voidcmd('TYPE I')
+            return str(self.client.sendcmd('REST 0')).startswith('350')
+        except (ftplib.error_perm,ftplib.error_temp):
+            return False
+
+    @contextlib.contextmanager
+    def media_range(self,path,start,length,stop=lambda:False):
+        # This adapter is used only on a dedicated disposable media connection.
+        # Closing an unfinished RETR may leave an ABOR/426 on the control
+        # channel; explicitly close the whole session, never pool it.
+        parent,name=self._parent(path);self.cwd(parent)
+        self._call('设置二进制传输',self.client.voidcmd,'TYPE I')
+        sock=None
+        try:
+            sock=self._call('读取文件范围',self.client.transfercmd,'RETR '+name,rest=start if start else None)
+            def chunks():
+                left=length
+                while left and not stop():
+                    data=sock.recv(min(left,256*1024))
+                    if not data:raise core.SyncError('FTP 媒体范围读取不完整')
+                    left-=len(data)
+                    yield data
+            yield chunks()
+        finally:
+            if sock is not None:sock.close()
+            self.close()
+
     def storbinary(self,command,stream,blocksize=8192):
         verb,_,path=command.partition(' ')
         if verb!='STOR':raise core.SyncError('FTP 写入命令无效')

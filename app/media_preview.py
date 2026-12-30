@@ -145,6 +145,14 @@ def netdisk_media(storage,path,r,head=False,expected=None,stop=lambda:False,item
             if remaining:raise core.SyncError('网盘媒体读取不完整')
         yield (206 if r is not None else 200,count,f'bytes {a}-{b}/{total}' if r is not None else None,chunks(),status==206 or response.headers.get('Accept-Ranges','').lower()=='bytes')
 
+def ftp_media_row(remote,path):
+    remote.verify(path)
+    row=next((x for x in remote.list(path.rpartition('/')[0]) if x['path']==path),None)
+    if not row or row['directory'] or type(row.get('size')) is not int or row['size']<0:
+        raise core.SyncError('FTP 媒体文件大小或类型无效')
+    return {'size':row['size'],'modified':row.get('modified')}
+
+
 @contextmanager
 def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=None,stop=lambda:False,internal_preview=False,require_range=False,media_transport=None,verified_row=False):
     r=parse_range(range_value)
@@ -157,7 +165,7 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
         cfg=current
     if service=='webdav' and frozen_cfg is not None and internal_preview and sm.saved(console,obj,service)!=cfg:raise core.SyncError('WebDAV 播放授权已失效')
     # Read-only request: do not hold the file write lock during playback.
-    storage_ctx=(sm.manual_storage(console,service,cfg,max_bytes=float('inf')) if service=='netdisk' else sm.manual_storage(console,service,cfg,max_bytes=float('inf'),reading=True) if service=='server' and internal_preview else sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf')))
+    storage_ctx=(sm.manual_storage(console,service,cfg,max_bytes=float('inf')) if service=='netdisk' else sm.manual_storage(console,service,cfg,max_bytes=float('inf'),reading=True) if service=='server' and internal_preview and cfg.get('protocol') not in ('ftp','ftps') else sm.ManagedStorage(service,cfg,console.data,max_bytes=float('inf')))
     if service=='netdisk' and internal_preview and media_transport is not None:storage_ctx.media_transport=media_transport
     with storage_ctx as storage:
         # SFTP supports actual random access: do not download the entire video on every seek or HEAD.
@@ -173,6 +181,27 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
                     if total!=expected.get('size') or modified!=expected.get('modified'):raise core.SyncError('服务器媒体文件已变化，请重新打开')
                 yield file_response(f,total,r)
             return
+        if service=='server' and getattr(storage.remote,'ftp',False):
+            remote=storage.remote;row=ftp_media_row(remote,path)
+            total=row['size']
+            if expected is not None and (total!=expected.get('size') or row.get('modified')!=expected.get('modified')):
+                raise core.SyncError('FTP 媒体文件已变化，请重新打开')
+            span=bounds(r,total) if r is not None else (0,total-1)
+            if span is None:
+                yield (416,0,f'bytes */{total}',(),True);return
+            a,b=span;length=max(0,b-a+1);seekable=remote.conn.supports_restart()
+            if require_range and not seekable:raise core.SyncError('FTP 服务不支持 REST 字节定位，请使用兼容播放或外部播放器')
+            # Non-seekable FTP can still stream from byte zero without a
+            # full temporary copy. Retain the old spool path only if a
+            # nonzero browser range cannot be fulfilled through REST.
+            if seekable or a==0:
+                cr=f'bytes {a}-{b}/{total}' if r is not None else None
+                if head or not length:
+                    yield (206 if r is not None else 200,length,cr,(),seekable);return
+                with remote.conn.media_range(remote.absolute(path),a,length,stop) as chunks:
+                    yield (206 if r is not None else 200,length,cr,chunks,seekable)
+                return
+            # Reset the tested restart marker before a legacy full-file read.
         if service=='netdisk':
             with netdisk_media(storage,path,r,head=head,expected=expected,stop=stop,item_id=obj.get('item_id'),verified_row=bool(internal_preview and verified_row)) as result:yield result
             return
@@ -341,7 +370,7 @@ def detect_container(raw):
 
 def probe_container(console,scope,path):
     service=scope['service']
-    if service=='github' or service=='server' and sm.saved(console,scope,service).get('protocol') not in ('sftp','smb'):return ''
+    if service=='github':return ''
     deadline=time.monotonic()+10
     stop=lambda:console.stop.is_set() or time.monotonic()>deadline
     with open_media(console,scope,path,'bytes=0-4095',stop=stop) as (_,_,_,chunks,_):

@@ -4,10 +4,11 @@ FFmpeg only receives a private, per-reader loopback URL; the bridge resolves
 the saved provider authorization, checks identity, and assembles capped HTTP
 ranges. No account credential in argv or browser URLs; no whole movie spool.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager,ExitStack
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import secrets
+import struct
 import subprocess
 import threading
 import time
@@ -93,7 +94,7 @@ class RangeSource:
         self.check_binding()
         self.validate(stop)
         with self.transport() as transport:
-            with media.open_media(self.console,self.scope,self.path,f'bytes={start}-{end}',frozen_cfg=self.cfg,expected=self.row,stop=stop,internal_preview=True,require_range=self.scope['service']=='webdav',media_transport=transport,verified_row=self.cacheable and self.scope['service']=='netdisk') as result:yield result
+            with media.open_media(self.console,self.scope,self.path,f'bytes={start}-{end}',frozen_cfg=self.cfg,expected=self.row,stop=stop,internal_preview=True,require_range=self.scope['service']=='webdav' or self.scope['service']=='server' and self.cfg.get('protocol') in ('ftp','ftps'),media_transport=transport,verified_row=self.cacheable and self.scope['service']=='netdisk') as result:yield result
     def close(self):
         with self.lock:
             self.closed=True
@@ -166,60 +167,112 @@ def source_bridge(console,scope,path,cfg,row,stop,source=None):
         if owned:source.close()
 
 
+def has_mp4_payload(data):
+    """Only publish a hardware attempt after an actual media payload exists."""
+    pos=0
+    while pos+8<=len(data):
+        size,tag=struct.unpack_from('>I4s',data,pos);header=8
+        if size==1:
+            if pos+16>len(data):return False
+            size=struct.unpack_from('>Q',data,pos+8)[0];header=16
+        if tag==b'mdat':return len(data)>pos+header
+        if size<header or pos+size>len(data):return False
+        pos+=size
+    return False
+
+
 @contextmanager
-def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False,quality='720',codec='default',normalize='off',method='normal',track='0',start=0,source=None):
-    stopped=threading.Event()
-    stop=lambda: stopped.is_set() or cancel()
+def _ffmpeg_stream(cmd,cancel,hardware=False):
+    stopped=threading.Event();ready=threading.Event()
+    stop=lambda:stopped.is_set() or cancel()
+    with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+        started=time.monotonic()
+        def kill():
+            while not stopped.wait(.2):
+                if cancel() or (not ready.is_set() and time.monotonic()-started>(30 if hardware else 120)):
+                    try:proc.kill()
+                    except OSError:pass
+                    return
+                if proc.poll() is not None:return
+        watcher=threading.Thread(target=kill,daemon=True);watcher.start()
+        try:
+            def chunks():
+                while not stop():
+                    raw=proc.stdout.read1(64*1024)
+                    if not raw:break
+                    yield raw
+                if not stop():
+                    code=proc.wait()
+                    if code:raise core.SyncError(f'流式兼容解码失败（FFmpeg 退出码 {code}），请检查文件编码或存储 Range 支持')
+            iterator=iter(chunks());first=next(iterator,None)
+            if not first:raise core.SyncError('流式兼容解码未返回媒体，请检查文件编码或存储 Range 支持')
+            if hardware:
+                initial=bytearray(first)
+                while not has_mp4_payload(initial):
+                    if len(initial)>4*1024**2:raise core.SyncError('硬件编码未返回有效片段')
+                    block=next(iterator,None)
+                    if not block:raise core.SyncError('硬件编码未返回有效片段')
+                    initial.extend(block)
+                first=bytes(initial)
+            ready.set()
+            def body():
+                yield first
+                yield from iterator
+            yield body()
+        finally:
+            stopped.set()
+            if proc.poll() is None:proc.kill()
+            proc.wait();watcher.join(timeout=1)
+
+
+@contextmanager
+def transcode(console,scope,path,cfg,row,binary,fmt,cancel,audio=False,quality='720',codec='default',normalize='off',method='normal',track='0',start=0,source=None,on_encoder=lambda _:None):
+    import media_hw
     # The forced demuxer excludes playlists and does not enable MOV external
-    # data references. FFmpeg receives no provider URL, cookie or account token.
+    # data references. Only the private validated loopback range bridge is read.
+    attempts=(*media_hw.candidates(binary,codec,cancel),None) if method not in ('fast','audio') and not audio else (None,)
+    stopped=threading.Event();stop=lambda:stopped.is_set() or cancel()
     with source_bridge(console,scope,path,cfg,row,stop,source=source) as url:
-        cmd=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','http,tcp',
-             '-rw_timeout','60000000']
-        if fmt=='mpegts' or method=='fast':cmd+=['-probesize','2097152','-analyzeduration','2000000','-fflags','+genpts']
-        if start:
-            # Use the demuxer's own keyframe/timestamp index via input seek;
-            # fast remux need not decode the pre-roll before the chosen frame.
-            if method=='fast':cmd+=['-noaccurate_seek']
-            cmd+=['-ss',f'{start:.3f}']
-        cmd+=['-f',fmt]
-        if fmt=='mov':cmd+=['-enable_drefs','0']
-        cmd+=['-i',url]
-        if method=='audio':
-            from media_compat import audio_index
-            cmd+=['-map',f'0:a:{audio_index(track)}','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
-                  '-c:a','aac','-b:a','160k','-ac','2','-ar','48000','-movflags','+frag_keyframe+empty_moov+default_base_moof','-frag_duration','1000000','-f','mp4','-flush_packets','1','pipe:1']
-        elif audio:
-            cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
-                  '-c:a','libopus','-b:a','160k','-ac','2','-f','ogg','-flush_packets','1','pipe:1']
-        else:
-            from media_compat import video_args,fast_video_args
-            cmd+=(fast_video_args(streaming=True,track=track) if method=='fast' else video_args(quality,codec,normalize,streaming=True,track=track))+['pipe:1']
-        with subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
-            started=time.monotonic();ready=threading.Event()
-            def kill():
-                while not stopped.wait(.2):
-                    if cancel() or (not ready.is_set() and time.monotonic()-started>120):
-                        try:proc.kill()
-                        except OSError:pass
-                        return
-                    if proc.poll() is not None:return
-            watcher=threading.Thread(target=kill,daemon=True);watcher.start()
-            try:
-                def chunks():
-                    while not stop():
-                        raw=proc.stdout.read1(64*1024)
-                        if not raw:break
-                        yield raw
-                    if not stop() and proc.wait()!=0:raise core.SyncError('网盘流式兼容解码失败，请检查文件编码或网盘 Range 支持')
-                iterator=iter(chunks())
-                first=next(iterator,None)
-                if not first:raise core.SyncError('网盘流式兼容解码未返回媒体，请检查文件编码或网盘 Range 支持')
-                ready.set()
-                def body():
-                    yield first
-                    yield from iterator
-                yield body()
-            finally:
-                stopped.set()
-                if proc.poll() is None:proc.kill()
-                proc.wait();watcher.join(timeout=1)
+        try:
+            for hardware in attempts:
+                if stop():raise core.SyncError('兼容播放已取消')
+                cmd=[binary,'-nostdin','-hide_banner','-loglevel','error','-protocol_whitelist','http,tcp','-rw_timeout','60000000']
+                if fmt=='mpegts' or method=='fast':cmd+=['-probesize','2097152','-analyzeduration','2000000','-fflags','+genpts']
+                if hardware:cmd+=['-hwaccel','auto']
+                if start:
+                    if method=='fast':cmd+=['-noaccurate_seek']
+                    cmd+=['-ss',f'{start:.3f}']
+                cmd+=['-f',fmt]
+                if fmt=='mov':cmd+=['-enable_drefs','0']
+                cmd+=['-i',url]
+                if method=='audio':
+                    from media_compat import audio_index
+                    cmd+=['-map',f'0:a:{audio_index(track)}','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
+                          '-c:a','aac','-b:a','160k','-ac','2','-ar','48000','-movflags','+frag_keyframe+empty_moov+default_base_moof','-frag_duration','1000000','-f','mp4','-flush_packets','1','pipe:1']
+                elif audio:
+                    cmd+=['-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1','-c:a','libopus','-b:a','160k','-ac','2','-f','ogg','-flush_packets','1','pipe:1']
+                else:
+                    from media_compat import video_args,fast_video_args
+                    cmd+=(fast_video_args(streaming=True,track=track) if method=='fast' else video_args(quality,codec,normalize,streaming=True,track=track,hardware=hardware))+['pipe:1']
+                with ExitStack() as stack:
+                    try:chunks=stack.enter_context(_ffmpeg_stream(cmd,cancel,hardware=bool(hardware)))
+                    except (core.SyncError,OSError,subprocess.SubprocessError):
+                        if not hardware or stop():raise
+                        media_hw.reject(binary,codec,hardware)
+                        core.LOG.warning('媒体硬件编码 %s 启动失败，回退软件编码',hardware)
+                        continue
+                    # After any bytes have been sent, never splice two encoders'
+                    # different streams into a single browser response.
+                    on_encoder(hardware or ('copy' if method=='fast' else 'software'))
+                    def body():
+                        try:yield from chunks
+                        except core.SyncError:
+                            # Only the next HTTP request may start a different
+                            # encoder. Keep this response a single stream.
+                            if hardware and not stop():
+                                media_hw.reject(binary,codec,hardware)
+                                core.LOG.warning('媒体硬件编码 %s 播放中断，下次定位使用软件编码',hardware)
+                            raise
+                    yield body()
+                    return
+        finally:stopped.set()
