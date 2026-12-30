@@ -259,11 +259,22 @@ _SYSTEM_CHOICES = {
     "qualityRankSize": ("auto", "5", "10", "20", "50", "100"),
     "terminal.page": ("main", "hosts", "commands", "settings"),
     "audioQueue.mode": ("sequence", "shuffle"),
+    "mediaPlaybackMode": ("auto", "direct", "openlist", "relay"),
+    "imagePlaybackMode": ("auto", "direct", "openlist", "relay"),
+    "fmDefaultView": ("xl","large","medium","small","list","details","tiles","content"),
+    "sshDefaultView": ("xl","large","medium","small","list","details","tiles","content"),
+    "fmDefaultPane": ("none","details","preview"),
+    "sshDefaultPane": ("none","details","preview"),
+    "videoDefaultQuality": ("auto","original"),
+    "videoDefaultRate": ("0.5","0.75","1","1.25","1.5","2"),
+    "transferPageSize": (10,20,30,50,100),
+    "recyclePageSize": (10,20,30,50,100),
+    "transferDateRange": ("all","1","7","15","30"),
 }
 _SYSTEM_BOOL = {"rememberWindows", "rememberTextarea", "rememberPage", "rememberView",
                 "editorWrap", "editorLineNumbers", "navPinned", "collapseSync", "collapseDns", "extrasInitialized",
-                "terminal.actions", "terminal.moreKeys", "terminal.filesHidden.mobile", "terminal.filesHidden.desktop", "fm.actions"}
-_SYSTEM_SIZES = {group + axis for group in ("large", "output", "workspace", "medium", "normal", "file")
+                "terminal.actions", "terminal.moreKeys", "terminal.filesHidden.mobile", "terminal.filesHidden.desktop", "fm.actions", "rememberFileViews", "rememberFileColumns", "videoAutoAudioRepair"}
+_SYSTEM_SIZES = {group + axis for group in ("large", "output", "workspace", "medium", "normal", "file", "visual", "audio", "transfer", "diagnostic")
                  for axis in ("Width", "Height")}
 _DISPLAY_KEY = re.compile(r"^(?:pageSize|page|textarea|systemPrefs\.fold|panel\.tasks|panel\.settings)\.[A-Za-z0-9._-]{1,180}$")
 
@@ -520,6 +531,23 @@ _SPACING_INTEGER_FIELDS.add("tableRowMode")
 for _scope in ["filesView","terminalHosts","terminalCommands","logsView","quality","terminalView","global","preset1","preset2","preset3"]:
     _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES[_scope] + ["tableRowMode","tableRowFixedHeight","tableRowMaxHeight","tableRowFontSize"]))
 
+_EXTRA_LAYOUT_FIELDS = {
+    "fileToolPadding": (0,32), "fileToolGap": (0,32), "fileListHeight": (20,100), "fileListFontSize": (8,24), "fileListRadius": (0,24),
+    "playerButtonHeight": (20,56), "playerButtonGap": (0,20), "playerMenuWidth": (150,550), "playerMenuRowHeight": (24,80), "playerMenuFontSize": (8,24),
+    "terminalFileHeadHeight": (18,72), "terminalFileRowHeight": (20,100), "terminalFileFontSize": (8,24),
+}
+_SPACING_BOUNDS.update(_EXTRA_LAYOUT_FIELDS)
+_FILE_TOOL_FIELDS = ["fileToolPadding","fileToolGap","fileListHeight","fileListFontSize","fileListRadius"]
+_SPACING_SCOPES.update({
+    "terminalFiles": ["terminalFileHeadHeight","terminalFileRowHeight","terminalFileFontSize"],
+    "mediaVideo": ["fileToolPadding","fileToolGap","playerButtonHeight","playerButtonGap","playerMenuWidth","playerMenuRowHeight","playerMenuFontSize"],
+    "mediaAudio": list(_FILE_TOOL_FIELDS), "mediaImage": ["fileToolPadding","fileToolGap"],
+    "filesTransfer": list(_FILE_TOOL_FIELDS), "filesRecycle": list(_FILE_TOOL_FIELDS), "filesShare": list(_FILE_TOOL_FIELDS),
+    "filesFavorites": list(_FILE_TOOL_FIELDS), "filesTools": ["fileToolPadding","fileToolGap"], "overviewDiagnostics": list(_FILE_TOOL_FIELDS),
+})
+for _scope in ("global","preset1","preset2","preset3"):
+    _SPACING_SCOPES[_scope] = list(dict.fromkeys(_SPACING_SCOPES[_scope] + list(_EXTRA_LAYOUT_FIELDS)))
+
 def _valid_spacing_scalar(key, value, active_only=False):
     if not isinstance(key, str):
         return False
@@ -601,6 +629,14 @@ def validate_display_preferences(values):
             valid = True
         elif key == "navFloatPosition":
             valid = isinstance(value, dict) and set(value) == {"x", "y"} and all(_number(v) and abs(v) <= 16000 for v in value.values())
+        elif key == "fm.video.settings":
+            valid = (isinstance(value, dict) and set(value) == {"mirror","loop","autoNext","ratio","buffer"}
+                     and all(type(value[k]) is bool for k in ("mirror","autoNext","buffer"))
+                     and value["loop"] in ("none","single","list") and value["ratio"] in ("auto","4:3","16:9")
+                     and (value["loop"] != "list" or value["autoNext"]))
+        elif isinstance(key,str) and re.fullmatch(r"(?:fm\.files\.\d+|ssh\.files)\.columnWidths",key):
+            valid = value is None or (isinstance(value,list) and len(value)==(7 if key.startswith("ssh.") else 6)
+                                     and all(type(n) is int and 20<=n<=2400 for n in value))
         elif key == "quality.detailPageSize":
             valid = type(value) is int and 1 <= value <= 1000
         elif isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,180}\.sort", key):
@@ -654,7 +690,7 @@ class DisplayPreferencesStore(HelpSettingsStore):
             elif action == "save":
                 changes = validate_display_preferences(obj.get("changes"))
                 settings = validate_display_preferences({**(current or {}), **changes})
-                settings = {k: v for k, v in settings.items() if not (k.startswith("spacing.") and v is None)}
+                settings = {k: v for k, v in settings.items() if not (v is None and (k.startswith("spacing.") or k.endswith(".columnWidths")))}
             elif action == "initialize_extras":
                 changes = validate_display_preferences(obj.get("changes"))
                 if any(not (k in ("qualityRankSize", "collapseSync", "collapseDns", "quality.detailPageSize", "audioQueue.mode", "fm.actions")
@@ -673,6 +709,17 @@ class DisplayPreferencesStore(HelpSettingsStore):
                 settings = dict(current or {})
                 for key, value in changes.items():
                     settings.setdefault(key, value)
+            elif action == "initialize_media":
+                changes = validate_display_preferences(obj.get("changes"))
+                if any(k not in ("fm.video.settings","mediaPlaybackMode","imagePlaybackMode") and not re.fullmatch(r"(?:fm\.files\.\d+|ssh\.files)\.columnWidths",k) for k in changes):
+                    raise ValueError("文件与媒体偏好无效")
+                settings = dict(current or {})
+                for key,value in changes.items():
+                    if value is not None:settings.setdefault(key,value)
+            elif action == "clear_file_columns":
+                settings = {k:v for k,v in (current or {}).items() if not re.fullmatch(r"(?:fm\.files\.\d+|ssh\.files)\.columnWidths",k)}
+            elif action == "clear_file_views":
+                settings = {k:v for k,v in (current or {}).items() if not re.fullmatch(r"(?:fm\.files\.\d+|ssh\.files)\.(?:view|pane)",k)}
             elif action == "clear_pages":
                 settings = {k: v for k, v in (current or {}).items() if not k.startswith(("page.", "pageSize."))}
             elif action == "reset":
