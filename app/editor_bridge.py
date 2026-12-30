@@ -30,6 +30,9 @@ OFFICE_EDITABLE = {'.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.csv', '.
 OFFICE = {**dict.fromkeys('.doc .docx .docm .dot .dotx .dotm .odt .ott .rtf .fodt .sxw .stw .wps .wpt'.split(),'word'),
           **dict.fromkeys('.xls .xlsx .xlsm .xlsb .xlt .xltx .xltm .ods .ots .fods .sxc .csv .tsv .et .ett'.split(),'cell'),
           **dict.fromkeys('.ppt .pptx .pptm .pot .potx .potm .pps .ppsx .ppsm  .odp .otp .fodp .sxi .dps .dpt'.split(),'slide'), '.pdf':'pdf'}
+# Desktop WPS can edit common binary Office formats without a server-side conversion.
+WPS_CAP = 256*1024*1024
+WPS_EDITABLE = OFFICE_EDITABLE | {'.doc','.xls','.ppt','.rtf','.tsv'}
 ODF_MIME = {'.odt':b'application/vnd.oasis.opendocument.text','.ods':b'application/vnd.oasis.opendocument.spreadsheet','.odp':b'application/vnd.oasis.opendocument.presentation'}
 TEXT = set('.txt .md .csv .json .jsom .yaml .yml .sh .js .ts .jsx .tsx .py .html .htm .css .sql .xml .ini .toml .conf .log .java .cs .cpp .c .h .go .rs .kt .ps1 .bat .env .dockerfile .txt .log .properties .cfg .hxx .hpp .vue .svelte'.split())
 LOCAL = TEXT | set('.doc .docx .xls .xlsx .xlsm .ppt .pptx .odt .ods .odp .rtf'.split())
@@ -120,11 +123,12 @@ class Bridge:
         kind=obj.get('kind'); p=ws.path(obj.get('path','')); ext=Path(p).suffix.lower()
         settings=self.settings(); pub=self.public()
         if kind=='office' and (ext not in OFFICE or not pub['office_enabled']): raise core.SyncError('ONLYOFFICE 未配置或不支持此格式；请配置外部服务或下载原文件')
+        if kind=='wps' and ext not in OFFICE:raise core.SyncError('此文件格式不支持本地 WPS')
         if kind=='monaco' and (ext not in TEXT or not pub['monaco_ready']): raise core.SyncError('Monaco 资源未安装或文件类型不支持')
         if kind in ('code','text') and ext not in TEXT and Path(p).name.lower() not in ('.env','dockerfile','makefile','.gitignore','.dockerignore'): raise core.SyncError('不支持的文本格式')
-        if kind not in ('office','monaco','code','text'): raise core.SyncError('未知编辑器')
+        if kind not in ('office','wps','monaco','code','text'): raise core.SyncError('未知编辑器')
         scope=ws.scope(obj)
-        cfg=ws.configuration(self.console,scope);cap=float('inf')
+        cfg=ws.configuration(self.console,scope);cap=WPS_CAP if kind=='wps' else float('inf')
         with self.lock,storage_locks.acquire(self.console,(scope['service'],cfg)),self.storage({'scope':scope,'cfg':cfg,'path':p,'cap':cap}) as storage:
             for k,v in list(self.sessions.items()):
                 if v['expires']<time.monotonic(): self.sessions.pop(k,None)
@@ -133,15 +137,16 @@ class Bridge:
                     if v.get('finished_at'): self.sessions.pop(k,None)
             if len(self.sessions)>=32: raise core.SyncError('编辑会话过多，请关闭不再使用的会话')
             raw,version=fm.selected_read(storage,p,obj)
+            if kind=='wps' and len(raw)>cap:raise core.SyncError('本地 WPS 编辑文件大小不能超过 256 MB')
             csv_encoding=None
-            if kind=='office' and ext=='.csv':
+            if kind in ('office','wps') and ext in ('.csv','.tsv'):
                 try: _,csv_encoding=self.decode(raw)
                 except core.SyncError: pass  # Other encodings can still be viewed in ONLYOFFICE.
-            office_editable=kind=='office' and ext in OFFICE_EDITABLE and (ext!='.csv' or csv_encoding is not None)
-            if scope['service']=='webdav' and (kind!='office' or office_editable) and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)):
-                if kind=='office' and ext in ('.csv','.pdf'): office_editable=False
+            office_editable=((kind=='office' and ext in OFFICE_EDITABLE) or (kind=='wps' and ext in WPS_EDITABLE)) and (ext not in ('.csv','.tsv') or csv_encoding is not None)
+            if scope['service']=='webdav' and (kind not in ('office','wps') or office_editable) and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)):
+                if kind=='wps' or kind=='office' and ext in ('.csv','.pdf'): office_editable=False
                 else: raise core.SyncError('WebDAV 未提供强 ETag，无法安全回传')
-            if kind!='office': self.decode(raw)
+            if kind not in ('office','wps'): self.decode(raw)
             token=secrets.token_urlsafe(32)
             s={'kind':kind,'path':p,'scope':scope,'cfg':cfg,'cap':cap,'digest':core.digest(raw),'version':version,'expires':time.monotonic()+TTL,'status':'已打开，等待保存','key':secrets.token_hex(24),'office':settings,'office_editable':office_editable,'csv_encoding':csv_encoding}
             self.sessions[token]=s
@@ -171,6 +176,38 @@ class Bridge:
             if actual!=raw: raise core.SyncError('保存结果校验失败，请刷新核对')
             s['digest']=core.digest(actual);s['version']=new;s['status']='已保存并核验 · '+time.strftime('%Y/%m/%d %H:%M:%S')
             return {'ok':True,'status':s['status'],'finished':bool(s.get('finished_at'))}
+    def wps_metadata(self,s):
+        name=s['path'].rsplit('/',1)[-1];ext=Path(name).suffix.lower()
+        return {'name':name,'component':OFFICE[ext],'editable':bool(s.get('office_editable')),'max_bytes':WPS_CAP}
+    def wps_save(self,s,raw):
+        # Only the existing scoped file can be updated. Reject format changes,
+        # stale source versions, and unsupported encodings before writes.
+        ext=Path(s['path']).suffix.lower()
+        if s['kind']!='wps' or not s.get('office_editable') or ext not in WPS_EDITABLE:raise core.SyncError('该文件仅可在 WPS 中查看，禁止回写')
+        if len(raw)>WPS_CAP:raise core.SyncError('文件超过本地编辑大小限制')
+        if ext in ('.csv','.tsv'):
+            text,_=self.decode(raw)
+            try:raw=text.encode(s['csv_encoding'])
+            except UnicodeError:raise core.SyncError('无法保留原文件编码，已保留本地副本') from None
+        elif ext=='.pdf':
+            if not re.match(rb'%PDF-[12]\.\d',raw[:8]):raise core.SyncError('返回的不是 PDF，拒绝覆盖')
+        elif ext in ('.doc','.xls','.ppt'):
+            if not raw.startswith(bytes.fromhex('D0CF11E0A1B11AE1')):raise core.SyncError('返回文件不是原始 Office 二进制格式，拒绝覆盖')
+        elif ext=='.rtf':
+            if not raw.lstrip().startswith(b'{\\rtf'):raise core.SyncError('返回的不是 RTF 文件，拒绝覆盖')
+        else:
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    if ext in ODF_MIME:
+                        info=archive.getinfo('mimetype')
+                        if info.file_size>128 or archive.read(info)!=ODF_MIME[ext]:raise ValueError('format')
+                    else:
+                        archive.getinfo('[Content_Types].xml')
+                        archive.getinfo({'.docx':'word/document.xml','.xlsx':'xl/workbook.xml','.pptx':'ppt/presentation.xml'}[ext])
+            except (ValueError,KeyError,zipfile.BadZipFile):raise core.SyncError('返回文件格式与原文件不一致，拒绝覆盖') from None
+        result=self.save(s,raw)
+        s['expires']=time.monotonic()+TTL
+        return result
     def office_read(self,s):
         d=s.setdefault('office_diagnostics',{})
         d['file_requests']=d.get('file_requests',0)+1

@@ -666,7 +666,7 @@ let uiWindowLayoutsLoaded=false,uiWindowLayoutsReady=Promise.resolve(),uiWindowL
 const uiWindowLayoutPending=new Map();
 const uiIsWindowLayoutKey=key=>/^(?:contentFit\.v\d+\.|viewportFit\.v\d+\.|dialog\.|fm\.window\.)/.test(String(key));
 const systemFonts={default:'Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif',yahei:'"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif',system:'system-ui,-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif',heiti:'"SimHei","Heiti SC","Noto Sans CJK SC",sans-serif',serif:'"Songti SC","SimSun","Noto Serif CJK SC",serif'};
-const systemDefaults={font:'default',fontSize:14,editorFontSize:14,gap:'default',radius:0,navWidth:0,pageSize:20,refreshSeconds:5,unifiedRefreshSeconds:3,rememberWindows:true,dialogMode:'fixed',largeWidth:1060,largeHeight:800,outputWidth:1060,outputHeight:760,workspaceWidth:960,workspaceHeight:680,mediumWidth:880,mediumHeight:650,normalWidth:680,normalHeight:520,fileWidth:960,fileHeight:660,windowDefaultsRevision:2,rememberTextarea:true,rememberPage:true,rememberView:true,startView:'overview',editorWrap:false,editorLineNumbers:true,fmDefaultView:'details',fmDefaultPane:'none',sshDefaultView:'details',sshDefaultPane:'none',rememberFileViews:true,rememberFileColumns:true,videoDefaultQuality:'auto',videoDefaultRate:'1',videoAutoAudioRepair:true,transferPageSize:30,recyclePageSize:30,transferDateRange:'all',visualWidth:940,visualHeight:720,audioWidth:760,audioHeight:620,transferWidth:960,transferHeight:650,diagnosticWidth:1100,diagnosticHeight:740};
+const systemDefaults={font:'default',fontSize:14,editorFontSize:12,editorFontDefaultsRevision:1,gap:'default',radius:0,navWidth:0,pageSize:20,refreshSeconds:5,unifiedRefreshSeconds:3,rememberWindows:true,dialogMode:'fixed',largeWidth:1060,largeHeight:800,outputWidth:1060,outputHeight:760,workspaceWidth:960,workspaceHeight:680,mediumWidth:880,mediumHeight:650,normalWidth:680,normalHeight:520,fileWidth:960,fileHeight:660,windowDefaultsRevision:2,rememberTextarea:true,rememberPage:true,rememberView:true,startView:'overview',editorWrap:false,editorLineNumbers:true,fmDefaultView:'details',fmDefaultPane:'none',sshDefaultView:'details',sshDefaultPane:'none',rememberFileViews:true,rememberFileColumns:true,videoDefaultQuality:'auto',videoDefaultRate:'1',videoAutoAudioRepair:true,transferPageSize:30,recyclePageSize:30,transferDateRange:'all',visualWidth:940,visualHeight:720,audioWidth:760,audioHeight:620,transferWidth:960,transferHeight:650,diagnosticWidth:1100,diagnosticHeight:740};
 const systemDialogGroups=[['large','大型任务','任务设置、万物同源、历史详情等'],['output','输出组合','同步任务输出字段及数据预览'],['workspace','工作区与选择器','文件选择、计划管理、任务分组'],['medium','中型工具','DNS 数据、服务器编辑、文件分享管理等'],['normal','普通设置','确认框、普通表单、定时设置等'],['file','文件编辑窗口','文本及表格编辑器的默认尺寸'],['visual','视频与图片预览','影音播放器和图片查看窗口'],['audio','音乐播放器','播放队列与音频控制窗口'],['transfer','文件传输与回收','传输中心、回收站及分享管理'],['diagnostic','系统诊断','当前主机检查和资源监控']];
 // Previously saved preference objects include every default; migrate only values equal to the old built-in defaults.
 const previousWindowDefaults={largeWidth:1360,largeHeight:960,outputWidth:1360,outputHeight:1100,workspaceWidth:1200,workspaceHeight:850,mediumWidth:1060,mediumHeight:800,normalWidth:900,normalHeight:720,fileWidth:1800,fileHeight:2400};
@@ -677,7 +677,7 @@ function normalizeSystemPreferences(raw){
  if(Object.hasOwn(systemFonts,raw.font))p.font=raw.font;
  if(Number.isInteger(raw.fontSize)&&raw.fontSize>=12&&raw.fontSize<=20)p.fontSize=raw.fontSize;
  if(['default','compact','relaxed'].includes(raw.gap))p.gap=raw.gap;
- if(Number.isInteger(raw.editorFontSize)&&raw.editorFontSize>=11&&raw.editorFontSize<=22)p.editorFontSize=raw.editorFontSize;
+ if(Number.isInteger(raw.editorFontSize)&&raw.editorFontSize>=11&&raw.editorFontSize<=22)p.editorFontSize=raw.editorFontDefaultsRevision!==1&&raw.editorFontSize===14?12:raw.editorFontSize;
  if([0,6,10,14,18].includes(raw.radius))p.radius=raw.radius;
  if([0,218,240,260,280,300].includes(raw.navWidth))p.navWidth=raw.navWidth;
  if([3,5,10,15,30,60].includes(raw.unifiedRefreshSeconds))p.unifiedRefreshSeconds=raw.unifiedRefreshSeconds;
@@ -725,7 +725,7 @@ function validDisplayLayout(k,v){
  if(k==='audioQueue.mode')return ['sequence','shuffle'].includes(v);
  return typeof v==='boolean';
 }
-const displaySystemKey=key=>Object.hasOwn(systemDefaults,key)&&!['dialogMode','windowDefaultsRevision'].includes(key);
+const displaySystemKey=key=>Object.hasOwn(systemDefaults,key)&&!['dialogMode','windowDefaultsRevision','editorFontDefaultsRevision'].includes(key);
 const displaySpecialKeys={theme:'ip-sync-theme',palette:'ipsync.themePalette',navPinned:'ipsync.navPinned',navFloatPosition:'ipsync.navFloatPosition',qualityRankSize:'ipsync.qualityRankSize',collapseSync:'ipsync.collapse.syncStatusGroup',collapseDns:'ipsync.collapse.dnsStatusGroup'};
 let displayLoaded=false,displayWriting=false,displayRetry=0,displayFlight=Promise.resolve(),displayPending={},displaySaveError='';
 try{const saved=JSON.parse(localStorage.getItem(displayPendingKey)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))displayPending=saved;}catch(_){}
@@ -798,12 +798,14 @@ function applySharedDisplayPreferences(values){
 }
 async function loadDisplayPreferences(){
  try{
+  let migrateEditorFont=false;try{const old=JSON.parse(localStorage.getItem(systemPrefsKey)||'{}');migrateEditorFont=old.editorFontSize===14&&old.editorFontDefaultsRevision!==1;}catch(_){}
   const legacy=legacyDisplayPreferences();let response=await api('/api/ui-preferences');
   if(response.settings===null&&Object.keys(legacy).length)response=await api('/api/ui-preferences',{action:'initialize',settings:legacy});
   if(!response.settings?.extrasInitialized){const extras=Object.fromEntries(Object.entries(legacy).filter(([k])=>['qualityRankSize','collapseSync','collapseDns','quality.detailPageSize','audioQueue.mode','fm.actions'].includes(k)||k.startsWith('panel.')||k.startsWith('terminal.')||k.endsWith('.sort')||k.endsWith('.expanded')||/^(?:fm\.files\.\d+|ssh\.files)\.(?:view|pane)$/.test(k)));if(Object.keys(extras).length)response=await api('/api/ui-preferences',{action:'initialize_extras',changes:extras});}
   const terminal=legacyTerminalPreferences(),missing=Object.fromEntries(Object.entries(terminal).filter(([k])=>!Object.hasOwn(response.settings||{},k)));
   if(Object.keys(missing).length)response=await api('/api/ui-preferences',{action:'initialize_terminal',changes:missing});
   const media=Object.fromEntries(Object.entries(legacy).filter(([k,v])=>(displayMediaKeys.includes(k)||displayColumnKey(k))&&v!==null&&!Object.hasOwn(response.settings||{},k)));if(Object.keys(media).length)response=await api('/api/ui-preferences',{action:'initialize_media',changes:media});
+  if(migrateEditorFont&&response.settings?.editorFontSize===14&&!Object.hasOwn(displayPending,'editorFontSize')){await api('/api/ui-preferences',{action:'save',changes:{editorFontSize:12}});response.settings={...response.settings,editorFontSize:12};}
   if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});else {spacingAccept({...spacingRead(),...displayPending});spacingRefresh();}
  }catch(e){notice('界面偏好暂未同步：'+e.message,true);}
  finally{displayLoaded=true;flushDisplayPreferences();}
@@ -836,7 +838,7 @@ function renderSystemPreferences(){
  function toggle(label,desc,value,change){const w=el('label',undefined,'systemPrefToggle'),info=el('div'),x=el('input');x.type='checkbox';x.className='switchControl';x.setAttribute('role','switch');x.checked=value;info.append(el('strong',label),el('small',desc,'muted'));w.append(info,x);x.addEventListener('change',()=>{try{change(x.checked);}catch(e){fail(e);renderSystemPreferences();}});return w;}
  const appearance=card('外观与字体','调整系统页面的文字与配色，设置即时生效。','appearance');
  appearance.grid.append(select('系统字体','字体使用设备已有字体，不会额外下载。',[['default','默认字体'],['yahei','微软雅黑 / 苹方'],['system','系统原生字体'],['heiti','黑体'],['serif','宋体']],p.font,v=>saveSystemPreference('font',v)),select('字体大小','基准字号，其他文字按比例缩放。',Array.from({length:9},(_,i)=>[i+12,(i+12)+' px'+(i===2?'（默认）':'')]),p.fontSize,v=>saveSystemPreference('fontSize',Number(v))),select('明暗模式','与侧栏主题按钮同步。',[['light','浅色'],['dark','深色']],document.documentElement.dataset.theme,v=>theme(v==='dark')),select('主题配色','与全局主题按钮同步。',themePalettes.map(x=>[x.id,x.name]),document.documentElement.dataset.palette,v=>{if(v==='deep-space')theme(true);applyPalette(v);}),select('界面间距','调整卡片与模块之间的间距。',[['default','默认'],['compact','紧凑'],['relaxed','宽松']],p.gap,v=>saveSystemPreference('gap',v)));
- appearance.grid.append(select('卡片圆角','统一页面模块与卡片的边角风格。',[[0,'跟随主题'],[6,'小圆角 · 6 px'],[10,'标准 · 10 px'],[14,'柔和 · 14 px'],[18,'大圆角 · 18 px']],p.radius,v=>saveSystemPreference('radius',Number(v))),select('文件编辑器字号','文本文件编辑器的初始字号，独立于系统文字；仍可在编辑器内缩放。',Array.from({length:12},(_,i)=>[i+11,(i+11)+' px'+(i===3?'（默认）':'')]),p.editorFontSize,v=>saveSystemPreference('editorFontSize',Number(v))));
+ appearance.grid.append(select('卡片圆角','统一页面模块与卡片的边角风格。',[[0,'跟随主题'],[6,'小圆角 · 6 px'],[10,'标准 · 10 px'],[14,'柔和 · 14 px'],[18,'大圆角 · 18 px']],p.radius,v=>saveSystemPreference('radius',Number(v))),select('文件编辑器字号','文本文件编辑器的初始字号，独立于系统文字；仍可在编辑器内缩放。',Array.from({length:12},(_,i)=>[i+11,(i+11)+' px'+(i===1?'（默认）':'')]),p.editorFontSize,v=>saveSystemPreference('editorFontSize',Number(v))));
  const windows=card('弹窗与窗口','以下为各类弹窗默认尺寸（像素），受屏幕空间与专用弹窗限制；可手动缩放并记忆尺寸。','windows');
  windows.grid.append(toggle('记忆手动窗口尺寸','关闭后，下次打开弹窗使用默认尺寸。',p.rememberWindows,v=>saveSystemPreference('rememberWindows',v)),toggle('记忆文本输入框尺寸','记忆可手动调整的多行文本框高度。',p.rememberTextarea,v=>saveSystemPreference('rememberTextarea',v)));
  const sizeGrid=el('div',undefined,'systemPrefSizes');
@@ -2928,6 +2930,25 @@ const extPlain=p=>/\.(txt|log|csv)$/i.test(p);
 const extPreview=p=>/\.(pdf|png|jpe?g|gif|webp|bmp|ico|avif)$/i.test(p);
 const editorsCall=(action,extra={},signal)=>api('/api/editors',{action,...extra},signal);
 
+function nativeWpsAvailable(){return window.ipSyncNativeWps===true&&typeof window.chrome?.webview?.postMessage==='function';}
+async function fmOpenNativeWps(item,scope){
+ const webview=window.chrome.webview,requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+ let token=null,posted=false;
+ try{
+  const r=await editorsCall('start',{kind:'wps',...scope,path:item.path,...(scope.service==='netdisk'?{item_id:item.id}:{})});token=r.session;
+  const reply=await new Promise((resolve,reject)=>{
+   function done(){clearTimeout(timer);webview.removeEventListener('message',receive);}
+   function receive(e){if(e.data?.type!=='ipsync-wps-open-result'||e.data.requestId!==requestId)return;done();resolve(e.data);}
+   const timer=setTimeout(()=>{done();reject(Error('未收到 WPS 启动结果，请检查系统托盘中的本地 WPS 文档。'));},210000);
+   webview.addEventListener('message',receive);
+   try{webview.postMessage({type:'ipsync-wps-open',requestId,session:token});posted=true;}catch(e){done();reject(e);}
+  });
+  if(!reply.ok){token=null;throw Error(reply.message||'本地 WPS 无法打开');}
+  notice(reply.message||'已用本地 WPS 打开');
+ }catch(e){if(token&&!posted)try{await editorsCall('close',{session:token});}catch(_){}throw e;}
+}
+
+
 // Non-modal, multi-document workspace shared by file manager and SSH terminal.
 let fmDocumentWorkspace=null;
 function fmDocumentKey(item,scope,kind){return JSON.stringify([scope.service,scope.profile_id,scope.owner,scope.repo,scope.branch,item.path,item.id||'',kind]);}
@@ -3020,7 +3041,7 @@ async function editorSettings(){
     const mount=$('editorTool'),body=el('div',undefined,'editorPageGrid editorSettingsStudio');
     mount.replaceChildren(body);editorPageReady=true;
     function card(title,subtitle,kind){const node=el('section',undefined,'externalEditorCard editorStudioCard '+kind),head=el('header',undefined,'editorStudioHead'),heading=el('div',undefined,'editorStudioHeading');heading.append(el('h3',title),el('span',subtitle,'muted'));head.append(heading);node.append(head);return {node,head};}
-    const officeCard=card('ONLYOFFICE Docs','Word、Excel、PPT、ODF、PDF 与 CSV · 编辑或查看','editorOfficeCard'),office=officeCard.node;
+    const officeCard=card(nativeWpsAvailable()?'网页端 ONLYOFFICE Docs':'ONLYOFFICE Docs',nativeWpsAvailable()?'Windows 文档默认调用本地 WPS；这里只配置网页端服务。':'Word、Excel、PPT、ODF、PDF 与 CSV · 编辑或查看','editorOfficeCard'),office=officeCard.node;
     const officeBadge=el('span',s.office_enabled?'已配置':'未配置','tag '+(s.office_enabled?'good':'warn'));officeCard.head.append(officeBadge);
     const officeFields=el('div',undefined,'editorOfficeFields'),officeActions=el('div',undefined,'editorStudioActions');
     const a=editorField('文档服务器根地址','url',s.office_url),b=editorField('IP Sync 回调根地址','url',s.sync_url||location.origin),c=editorField('JWT 密钥','password',s.secret||'');
@@ -4835,6 +4856,7 @@ function fmFitConnectionMenu(size=fmReadPickerSize()){
  const maxHeight=Math.max(1,above?spaceAbove:spaceBelow),height=Math.min(maxHeight,Math.max(180,size?.height??defaultHeight));
  menu.style.width=width+'px';menu.style.maxHeight=height+'px';menu.style.height=size?height+'px':'auto';
  menu.style.left=(left-parent.left)+'px';menu.style.top=(above?box.top-7-parent.top-menu.offsetHeight:below-parent.top)+'px';
+ const sizeLabel=menu.querySelector('.fmConnectionSizeLabel');if(sizeLabel)sizeLabel.textContent=menu.offsetWidth+' × '+menu.offsetHeight;
 }
 function fmSetConnectionMenu(open,focus=false){
  const menu=$('fmConnectionPickerMenu'),toggle=$('fmConnectionPickerToggle');
@@ -5084,6 +5106,7 @@ async function fmRunSearch(){const s=fmState,term=$('fmSearch').value.trim().toL
 function fmNamePath(name){const n=name.trim();if(!n||n==='.'||n==='..'||/[\\/\x00-\x1f]/.test(n))throw new Error('请输入有效名称，不包含路径分隔符');return (fmState.folder?fmState.folder+'/':'')+n;}
 async function fmNew(action){if(!fmState.ready||fmState.busy)return;const name=await uiPrompt(action==='mkdir'?'文件夹名称':'文件名称','',{title:action==='mkdir'?'新建文件夹':'新建文件',confirmText:'创建',tone:'info'});if(name===null)return;const path=fmNamePath(name);let text;const connection=fmState.connections?.netdisk?.find(x=>x.id===fmState.scope?.profile_id);if(action==='create'&&fmState.scope?.service==='netdisk'&&connection?.provider==='baidu'&&extText(path)){text=await uiPrompt('百度网盘不支持零字节文件，请输入初始文本内容','',{title:'文件初始内容',confirmText:'创建'});if(!text)return;}await fmWorking(async()=>{await fmCall(action,fmState.scope,{path,confirm:true,...(text===undefined?{}:{text})});await fmLoad(fmState.folder);notice('创建成功');});fmRenderRows();}
 async function fmLaunch(item,scope,kind,fallbackKind=null){
+ if(kind==='wps'){try{return await fmOpenNativeWps(item,scope);}catch(e){notice(e.message,true);if(fallbackKind==='preview')return fmLaunch(item,scope,'preview');if(fallbackKind==='chooser')return fmOpenWith(item);return;}}
  // Ordinary text/CSV/code use the actual native document model. The optional
  // Monaco page is embedded only when explicitly selected, with native fallback.
  if(kind==='text'||kind==='code')return fmNativeFileEditor(item,scope,kind==='code');
@@ -5107,13 +5130,14 @@ async function fmOpenEditor(item,scope={...fmState.scope}){
  if(fmImageSupported(item.name))return fmImagePreview(item,scope,fmVisible());
  if(scope.service!=='local'&&fmMediaKind(item.name))return fmMediaPreview(item,scope,fmVisible());
  if(/\.pdf$/i.test(item.name)){
+  if(nativeWpsAvailable())return fmLaunch(item,scope,'wps','preview');
   const s=await editorsCall('settings').catch(()=>({office_enabled:false}));
   return s.office_enabled?fmLaunch(item,scope,'office','preview'):fmLaunch(item,scope,'preview');
  }
  if(extPreview(item.name))return fmLaunch(item,scope,'preview');
  if(/\.csv$/i.test(item.name))return fmTableEditor(item,scope);
  if(extText(item.name))return fmLaunch(item,scope,extPlain(item.name)?'text':'code');
- if(extOffice(item.name)){const s=await editorsCall('settings').catch(()=>({office_enabled:false}));if(s.office_enabled)return fmLaunch(item,scope,'office');if(/\.xlsx$/i.test(item.name))return fmTableEditor(item,scope);if(extOfficeBasic(item.name))return fmOfficePreview(item,scope);return fmOpenWith(item);}
+ if(extOffice(item.name)){if(nativeWpsAvailable())return fmLaunch(item,scope,'wps','chooser');const s=await editorsCall('settings').catch(()=>({office_enabled:false}));if(s.office_enabled)return fmLaunch(item,scope,'office');if(/\.xlsx$/i.test(item.name))return fmTableEditor(item,scope);if(extOfficeBasic(item.name))return fmOfficePreview(item,scope);return fmOpenWith(item);}
  return fmDownload(item,scope);
 }
 async function fmNativeDownload(scope,extra,name){
@@ -5268,13 +5292,13 @@ async function fmOpenWith(item){
  let selected=null;const open=button('打开',async()=>{if(!selected?.enabled)return;d.close();await selected.run();},'primary');open.disabled=true;
  function card(title,description,mark,enabled,run,recommended=false){const b=button('',()=>choose(choice),'fmOpenWithChoice'),text=el('span',undefined,'fmOpenWithChoiceText'),line=el('span',undefined,'fmOpenWithChoiceTitle'),markNode=el('span',mark,'fmOpenWithChoiceIcon'),radio=el('span',undefined,'fmOpenWithRadio'),choice={b,enabled,run};b.disabled=!enabled;b.setAttribute('role','radio');b.setAttribute('aria-checked','false');line.append(el('strong',title));if(recommended&&enabled)line.append(el('small','推荐','fmOpenWithBadge'));if(!enabled)line.append(el('small','未启用','fmOpenWithDisabled'));text.append(line,el('small',description,'muted'));b.append(markNode,text,radio);choices.append(b);b.ondblclick=()=>{if(enabled){choose(choice);open.click();}};if(enabled&&(!selected||recommended))choose(choice);}
  function choose(choice){if(!choice.enabled)return;selected=choice;for(const b of choices.querySelectorAll('button')){b.setAttribute('aria-checked',String(b===choice.b));b.classList.toggle('active',b===choice.b);}open.disabled=false;}
- const image=fmImageSupported(item.name),media=fmMediaKind(item.name),csv=/\.csv$/i.test(item.name),office=extOffice(item.name);
+ const image=fmImageSupported(item.name),media=fmMediaKind(item.name),csv=/\.csv$/i.test(item.name),office=extOffice(item.name),native=nativeWpsAvailable();
  if(image)card('图片查看器','原图预览、缩放和切换','图',true,()=>fmImagePreview(item,scope,candidates),true);
  if(media&&scope.service!=='local')card('影音播放器','原画优先，支持播放控制','▶',true,()=>fmMediaPreview(item,scope,candidates),true);
- if(!image&&extPreview(item.name))card('文件预览','本地 PDF.js · 应用内预览','PDF',true,()=>fmLaunch(item,scope,'preview'),!s.office_enabled);
- if(csv||/\.xlsx$/i.test(item.name))card('内置表格编辑器','单元格编辑、分页及批量粘贴','表',true,()=>fmTableEditor(item,scope),csv||!s.office_enabled);
+ if(!image&&extPreview(item.name))card('文件预览','本地 PDF.js · 应用内预览','PDF',true,()=>fmLaunch(item,scope,'preview'),!native&&!s.office_enabled);
+ if(csv||/\.xlsx$/i.test(item.name))card('内置表格编辑器','单元格编辑、分页及批量粘贴','表',true,()=>fmTableEditor(item,scope),csv||(!native&&!s.office_enabled));
  if(extText(item.name)&&!csv){card('普通文本编辑器','CodeMirror · 应用内编辑','TXT',true,()=>fmLaunch(item,scope,'text'),extPlain(item.name));card('代码编辑器','内置语法高亮、行号、查找和格式化','</>',true,()=>fmLaunch(item,scope,'code'),!extPlain(item.name));if(s.monaco_ready&&/\.[a-z0-9]+$/i.test(item.name))card('Monaco 专业编辑器','可选高级编辑器，加载失败自动回退','M',true,()=>fmLaunch(item,scope,'monaco'));}
- if(office||csv){if(extOfficeBasic(item.name))card('基础只读预览','提取文档文字或表格数据','阅',true,()=>fmOfficePreview(item,scope),!s.office_enabled&&!/\.xlsx$/i.test(item.name));card('ONLYOFFICE Docs',s.office_enabled?(extOfficeEditable(item.name)?(/\.(pdf|csv)$/i.test(item.name)?'ONLYOFFICE 编辑 · 仅同格式安全回传':'完整 Office 编辑和保存'):'只读查看，保留原始格式'):'请在高级设置中配置文档服务','O',s.office_enabled,()=>fmLaunch(item,scope,'office'),office&&s.office_enabled&&!csv);}
+ if(office||csv){if(extOfficeBasic(item.name))card('基础只读预览','提取文档文字或表格数据','阅',true,()=>fmOfficePreview(item,scope),!native&&!s.office_enabled&&!/\.xlsx$/i.test(item.name));if(native)card('本地 WPS Office','Windows 桌面版 · 保存后自动回传','W',true,()=>fmLaunch(item,scope,'wps'),office&&!csv);else card('ONLYOFFICE Docs',s.office_enabled?(extOfficeEditable(item.name)?(/\.(pdf|csv)$/i.test(item.name)?'ONLYOFFICE 编辑 · 仅同格式安全回传':'完整 Office 编辑和保存'):'只读查看，保留原始格式'):'请在高级设置中配置文档服务','O',s.office_enabled,()=>fmLaunch(item,scope,'office'),office&&s.office_enabled&&!csv);}
  card('下载原文件','保存原始格式到本地','↓',true,()=>fmDownload(item,scope));
  footer.append(button('取消',()=>d.close()),open);
 }

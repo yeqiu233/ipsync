@@ -147,3 +147,56 @@ def test_weak_etag_pdf_csv_remain_viewable(env):
         t=start(b,'office',path); cfg=b.office_config(b.get(t),t)['config']
         assert cfg['editorConfig']['mode']=='view'
         assert not cfg['document']['permissions']['edit']
+
+
+def test_native_wps_scoped_roundtrip_and_conflict(env):
+    b,s=env
+    s.files['native.csv']=b'a,b\r\n1,2'
+    token=b.start({'kind':'wps','service':'webdav','profile_id':'default','path':'native.csv'})['session']
+    state=b.get(token,'wps')
+    assert b.wps_metadata(state)=={'name':'native.csv','component':'cell','editable':True,'max_bytes':eb.WPS_CAP}
+    assert b.read(state)==b'a,b\r\n1,2'
+    b.wps_save(state,b'a,b\r\n1,3')
+    assert s.files['native.csv']==b'a,b\r\n1,3'
+    s.files['native.csv']=b'a,b\r\n1,4'
+    with pytest.raises(core.SyncError,match='变化'):b.wps_save(state,b'a,b\r\n1,5')
+    assert s.files['native.csv']==b'a,b\r\n1,4'
+
+def test_native_wps_format_and_readonly(env):
+    b,s=env
+    s.files['native.pdf']=b'%PDF-1.7\nold'
+    token=b.start({'kind':'wps','service':'webdav','profile_id':'default','path':'native.pdf'})['session']
+    state=b.get(token,'wps')
+    assert b.wps_metadata(state)['component']=='pdf'
+    with pytest.raises(core.SyncError,match='PDF'):b.wps_save(state,b'not pdf')
+    assert s.writes==0
+    b.wps_save(state,b'%PDF-1.7\nnew')
+    assert s.files['native.pdf']==b'%PDF-1.7\nnew'
+    s.etag='W/"view"'
+    ro=b.start({'kind':'wps','service':'webdav','profile_id':'default','path':'native.pdf'})['session']
+    view=b.get(ro,'wps')
+    assert not b.wps_metadata(view)['editable']
+    with pytest.raises(core.SyncError,match='查看'):b.wps_save(view,b'%PDF-1.7\nother')
+
+def test_native_wps_http_capability():
+    from test_webui import WebTests
+    import requests
+    case=WebTests()
+    case.setUp()
+    try:
+        folder=case.data/'local-tables';folder.mkdir(exist_ok=True)
+        p=folder/'native.csv';p.write_bytes(b'a,b\n1,2')
+        response=case.post('/api/editors',{'action':'start','kind':'wps','service':'local','profile_id':'local-tables','path':p.name})
+        assert response.ok,response.text
+        token=response.json()['session']
+        headers={'X-IPSync-WPS-Session':token}
+        assert requests.get(case.url+'/api/editor-wps/meta',timeout=5).status_code==400
+        assert requests.get(case.url+'/api/editor-wps/meta',headers=headers,timeout=5).json()['component']=='cell'
+        assert requests.get(case.url+'/api/editor-wps/file',headers=headers,timeout=5).content==b'a,b\n1,2'
+        saved=requests.post(case.url+'/api/editor-wps/file',headers={**headers,'Content-Type':'application/octet-stream'},data=b'a,b\n1,3',timeout=5)
+        assert saved.ok,saved.text
+        assert p.read_bytes()==b'a,b\n1,3'
+        assert requests.post(case.url+'/api/editor-wps/close',headers=headers,timeout=5).ok
+        assert requests.get(case.url+'/api/editor-wps/file',headers=headers,timeout=5).status_code==400
+    finally:
+        case.doCleanups()

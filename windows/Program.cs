@@ -24,6 +24,7 @@ sealed class Desktop : Form {
     readonly NotifyIcon tray=new(){Text="IP Sync"};
     readonly Icon brandIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? (Icon)SystemIcons.Application.Clone();
     Process? host;
+    readonly WpsDocuments wpsDocuments;
     bool exiting;
     readonly HashSet<string> allowedBackends=new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> trustedBackends=new(StringComparer.OrdinalIgnoreCase);
@@ -36,6 +37,7 @@ sealed class Desktop : Form {
         Text="IP Sync";Width=1320;Height=880;MinimumSize=new Size(850,580);
         Directory.CreateDirectory(data);LoadTrust();
         Controls.Add(view);Controls.Add(status);status.BringToFront();
+        wpsDocuments=new WpsDocuments(this,data,(message,error)=>tray.ShowBalloonTip(3000,"IP Sync · 本地 WPS",message.Length>240?message[..240]:message,error?ToolTipIcon.Warning:ToolTipIcon.Info));
         var menu=new ContextMenuStrip{ShowImageMargin=false,ShowCheckMargin=false,Padding=new Padding(5),Font=new Font("Microsoft YaHei UI",10F),BackColor=SystemColors.Window,ForeColor=SystemColors.WindowText};
         if(!SystemInformation.HighContrast)menu.Renderer=new ModernTrayRenderer();
         void Item(string title,Action action){
@@ -49,6 +51,7 @@ sealed class Desktop : Form {
         Item("查看账号密码",()=>_ = ShowCredentials());
         Item("更新令牌设置",ConfigureToken);
         Item("重新加载界面",()=>{ShowWindow();view.CoreWebView2?.Reload();});
+        menu.Items.Add(wpsDocuments.Menu);
         menu.Items.Add(new ToolStripSeparator());
         Item("退出",()=>{exiting=true;Close();});
         tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>ShowWindow();
@@ -200,13 +203,24 @@ sealed class Desktop : Form {
         };
         control.CoreWebView2.Settings.AreHostObjectsAllowed=false;
         control.CoreWebView2.Settings.IsWebMessageEnabled=true;
-        await control.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("if(window.top===window)Object.defineProperty(window,'ipSyncDesktopNavigation',{value:true,writable:false,configurable:false});");
-        control.CoreWebView2.WebMessageReceived+=(_,e)=>{
+        await control.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("if(window.top===window){Object.defineProperty(window,'ipSyncDesktopNavigation',{value:true,writable:false,configurable:false});Object.defineProperty(window,'ipSyncNativeWps',{value:true,writable:false,configurable:false});}");
+        control.CoreWebView2.WebMessageReceived+=async(_,e)=>{
             try{
                 if(Site(e.Source) is not string from||!allowed.Contains(from)||!string.Equals(from,Site(control.CoreWebView2.Source),StringComparison.OrdinalIgnoreCase))return;
                 if(e.WebMessageAsJson.Length>24000)return;
                 using var doc=JsonDocument.Parse(e.WebMessageAsJson);
-                var msg=doc.RootElement;if(msg.GetProperty("type").GetString()!="ipsync-backend-switch")return;
+                var msg=doc.RootElement;string? type=msg.GetProperty("type").GetString();
+                if(type=="ipsync-wps-open"){
+                    string? requestId=msg.GetProperty("requestId").GetString(),token=msg.GetProperty("session").GetString();
+                    if(requestId==null||requestId.Length>80||token==null||!System.Text.RegularExpressions.Regex.IsMatch(token,@"^[A-Za-z0-9_-]{43}$"))return;
+                    bool ok=false;string message;
+                    try{message=await wpsDocuments.OpenAsync(from,token);ok=true;}catch(Exception ex){message=ex.Message;}
+                    if(!control.IsDisposed&&string.Equals(from,Site(core.Source),StringComparison.OrdinalIgnoreCase)){
+                        core.PostWebMessageAsJson(JsonSerializer.Serialize(new{type="ipsync-wps-open-result",requestId,ok,message}));
+                    }
+                    return;
+                }
+                if(type!="ipsync-backend-switch")return;
                 var destination=msg.GetProperty("destination").GetString();
                 if(destination==null||!BackendSwitch(destination)){control.CoreWebView2.PostWebMessageAsJson("{\"type\":\"ipsync-backend-switch-failed\",\"message\":\"切换已取消或地址校验失败\"}");return;}
                 control.CoreWebView2.Navigate(destination);
@@ -232,9 +246,10 @@ sealed class Desktop : Form {
     static void OpenExternal(string uri){if(Uri.TryCreate(uri,UriKind.Absolute,out var u)&&(u.Scheme=="http"||u.Scheme=="https"))Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}
     void Closing(object? sender,FormClosingEventArgs e){
         if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();tray.ShowBalloonTip(1200,"IP Sync","仍在托盘后台运行，右键退出。",ToolTipIcon.Info);return;}
+        if(exiting&&wpsDocuments.HasActive&&!NativeDialog.Confirm(this,"仍有本地 WPS 文档","退出后将停止 WPS 保存回传。本地副本会保留，可从数据目录恢复。是否退出？","退出")){e.Cancel=true;exiting=false;return;}
         tray.Visible=false;
         if(host!=null&&!host.HasExited){try{host.StandardInput.Close();if(!host.WaitForExit(120000)){NativeDialog.Notice(this,"后台任务尚未结束","后台仍在完成任务，请勿强制终止。任务结束后可再次尝试退出。");e.Cancel=true;exiting=false;tray.Visible=true;return;}}catch{}}
-        tray.Dispose();host?.Dispose();
+        wpsDocuments.Dispose();tray.Dispose();host?.Dispose();
     }
 }
 

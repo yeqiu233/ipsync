@@ -20,7 +20,7 @@ python -m pip install --disable-pip-version-check --only-binary=:all: -r require
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
 Copy-Item app "$out/app" -Recurse
 New-Item -ItemType Directory -Force "$out/windows" | Out-Null
-Copy-Item windows/host.py,windows/requirements.txt,windows/IPSync.csproj,windows/Program.cs "$out/windows/"
+Copy-Item windows/host.py,windows/requirements.txt,windows/IPSync.csproj,windows/Program.cs,windows/WpsDocuments.cs "$out/windows/"
 Copy-Item requirements.txt,version.json,config.yaml,windows/README.md "$out/"
 Copy-Item windows/IPSync.ico "$out/"
 Copy-Item windows/icons "$out/icons" -Recurse

@@ -1539,7 +1539,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.93'
+        server_version = 'SyncConsole/1.14.94'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None, same_origin_frame=False):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1842,6 +1842,16 @@ def make_handler(console, username, password):
             if path in ('/login','/login.css','/login.js') or (path=='/' and not self.authenticated()):
                 filename,kind={'/login.css':('login.css','text/css'),'/login.js':('login.js','application/javascript')}.get(path,('login.html','text/html'))
                 self.send(200,(ROOT/'static'/filename).read_bytes(),kind+'; charset=utf-8');return
+            # Scoped desktop WPS endpoints use only the one-file capability returned by an authenticated start request.
+            if path in ('/api/editor-wps/meta','/api/editor-wps/file'):
+                try:
+                    if urlsplit(self.path).query or self.headers.get('Sec-Fetch-Site')=='cross-site':raise core.SyncError('本地编辑请求来源无效')
+                    with bridge.lock:
+                        s=bridge.get(self.headers.get('X-IPSync-WPS-Session'),'wps')
+                        if path.endswith('/meta'):self.send(200,bridge.wps_metadata(s))
+                        else:self.send(200,bridge.read(s),'application/octet-stream',attachment=bridge.metadata(s)['name'])
+                except Exception as exc:self.send(400,{'error':core.safe_error(exc)})
+                return
             # Scoped editor endpoints do not accept browser login as a substitute for a capability.
             if path.startswith('/api/editor-office/file/'):
                 try:
@@ -1977,6 +1987,23 @@ def make_handler(console, username, password):
             path=urlsplit(self.path).path
             if path.startswith('/share/'):
                 self.share_unlock(path);return
+            if path in ('/api/editor-wps/file','/api/editor-wps/close'):
+                try:
+                    if urlsplit(self.path).query or self.headers.get('Sec-Fetch-Site')=='cross-site':raise core.SyncError('本地编辑请求来源无效')
+                    token=self.headers.get('X-IPSync-WPS-Session')
+                    with bridge.lock:
+                        s=bridge.get(token,'wps')
+                        if path.endswith('/close'):
+                            bridge.sessions.pop(token,None);self.send(200,{'ok':True})
+                        else:
+                            size=int(self.headers.get('Content-Length','-1'))
+                            if self.headers.get_content_type()!='application/octet-stream' or not 0<=size<=editor_bridge.WPS_CAP:raise core.SyncError('本地回传文件格式或大小无效')
+                            core.check_file_memory(size,multiplier=3)
+                            raw=self.rfile.read(size)
+                            if len(raw)!=size:raise core.SyncError('本地回传文件不完整')
+                            self.send(200,bridge.wps_save(s,raw))
+                except Exception as exc:self.send(400,{'error':core.safe_error(exc)})
+                return
             if path.startswith('/api/editor-office/callback/'):
                 try:
                     with bridge.lock:
