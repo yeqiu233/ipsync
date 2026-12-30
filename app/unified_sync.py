@@ -322,7 +322,7 @@ def picker_operation(storage,path,obj):
         return {'ok':True}
     if action=='create':
         if obj.get('confirm') is not True:err('请确认新建文件')
-        raw=fm.new_file(path,obj) if Path(path).suffix.lower() in fm.EXT else b''
+        raw=fm.create_payload(path,obj)
         put(storage,path,(core.digest(raw),raw,None),None)
         return {'ok':True}
     if action in ('read','save','stat','delete'):

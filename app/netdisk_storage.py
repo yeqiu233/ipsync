@@ -117,7 +117,7 @@ class NetdiskStorage:
         def add(chunk):
             self._check_stop(stop)
             write(chunk)
-        total=self.client.stream_download(row,add,limit,stop=stop)
+        total=0 if row['size']==0 else self.client.stream_download(row,add,limit,stop=stop)
         self._check_stop(stop)
         # A fresh complete path resolution catches replacements/moves of the
         # file or its parent folders, even during a cached archive prewalk.

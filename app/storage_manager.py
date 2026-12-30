@@ -150,9 +150,12 @@ def create(storage, p, raw):
     if storage.kind!='local':storage.bounded(raw)
     if storage.kind=='server' and storage.remote.sftp and raw==b'':
         storage.remote.create_empty(p,namespace_checked=getattr(storage,'_new_namespace_checked',None)==p);return
-    current, _ = storage.read(p, True)
-    if current is not None:
-        raise core.SyncError('目标已存在，不允许覆盖')
+    # DAV create validates the parent namespace and conditional PUT in apply;
+    # do not attempt to download a missing cloud object before creation.
+    if storage.kind!='webdav':
+        current, _ = storage.read(p, True)
+        if current is not None:
+            raise core.SyncError('目标已存在，不允许覆盖')
     storage.apply(p, raw, None, create=True)
 
 
@@ -1085,7 +1088,7 @@ def operate(storage, obj):
             try: raw=base64.b64decode(obj.get('content',''),validate=True)
             except (ValueError,TypeError,binascii.Error): raise core.SyncError('上传文件编码无效') from None
         else:
-            raw=fm.new_file(p,obj) if Path(p).suffix.lower() in fm.EXT else b''
+            raw=fm.create_payload(p,obj)
         create(storage,p,raw)
     elif action == 'delete':
         if storage.kind=='webdav' and str(obj.get('version','')).startswith(('dav-delete:','dav-delete-meta:','dav-manual:')):

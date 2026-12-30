@@ -8,6 +8,7 @@ import zipfile
 
 import main as core
 import file_browser as browse
+import webdav_read
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
 
@@ -112,12 +113,25 @@ def workbook_bytes(wb):
 
 def new_file(path,obj):
     ext=file_suffix(path)
-    if ext in TEXT: return encode_text(obj,'utf-8')
+    if ext in TEXT:
+        raw=encode_text(obj,'utf-8')
+        return b'\n' if not raw and obj.get('blank_compat') is True else raw
     if ext=='.xlsx':
         wb=Workbook()
         try: return workbook_bytes(wb)
         finally: wb.close()
     raise core.SyncError('新建 Excel 仅支持 XLSX；旧 XLS 和宏工作簿需使用已有文件')
+
+
+def create_payload(path,obj):
+    ext=file_suffix(path)
+    if ext in EXT:return new_file(path,obj)
+    # An explicitly entered initial value can make an extensionless file
+    # usable on remote stores which reject zero-byte objects.
+    if not ext and 'text' in obj:
+        raw=encode_text(obj,'utf-8')
+        return b'\n' if not raw and obj.get('blank_compat') is True else raw
+    return b''
 
 
 def change_sheet(raw,path,obj):
@@ -171,14 +185,32 @@ class Storage:
         if self.kind=='github':
             raw,sha=self.client.read(path,missing)
             return (self.bounded(raw),sha) if sha else (None,None)
-        with self.client.session.get(core.source_url(self.cfg['url'],path),headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'},timeout=self.cfg['timeout'],verify=self.cfg['verify_ssl'],allow_redirects=False,stream=True) as r:
-            if missing and r.status_code==404: return None,None
+        url=core.source_url(self.cfg['url'],path)
+        opts=dict(headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'},timeout=self.cfg['timeout'],verify=self.cfg['verify_ssl'])
+        def consume(r,tag):
             if r.status_code!=200: raise core.SyncError(f'WebDAV 文件读取失败 HTTP {r.status_code}')
             raw=bytearray();available=core.file_memory_available()
             for chunk in r.iter_content(65536):
                 core.check_file_memory(len(raw)+len(chunk),multiplier=2,available=available)
                 raw.extend(chunk);self.bounded(raw)
-            return bytes(raw),r.headers.get('ETag')
+            return bytes(raw),tag
+        with self.client.session.get(url,**opts,allow_redirects=False,stream=True) as r:
+            status=r.status_code
+            if missing and status==404:return None,None
+            if status==200:return consume(r,r.headers.get('ETag'))
+        # AList and other cloud-backed DAV servers redirect file reads to
+        # signed CDN URLs. Use only the guarded read transport; CDN ETags
+        # are NOT valid origin write validators.
+        if status in webdav_read.REDIRECTS:
+            with webdav_read.open_read(self.client.session,url,**opts) as r:return consume(r,None)
+        if status in (403,405):
+            row=self.dav_file_metadata(path)
+            if row is None and missing:return None,None
+            if row and not row['directory'] and row.get('size')==0:return b'',row.get('etag')
+        raise core.SyncError(f'WebDAV 文件读取失败 HTTP {status}')
+    def dav_file_metadata(self,path):
+        parent=path.rpartition('/')[0]
+        return next((e for e in browse.webdav(self.cfg,parent,metadata=True,strict=True) if e['path']==path),None)
     def apply(self,path,raw,version,delete=False,create=False):
         if self.kind=='local':
             p=local_path(self.data,path)
@@ -203,11 +235,19 @@ class Storage:
             if response.status_code not in (200,201): raise core.SyncError(f'GitHub 文件操作失败 HTTP {response.status_code}，请重新读取')
         else:
             if not create and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)): raise core.SyncError('WebDAV 未提供强 ETag，无法安全修改或删除；请使用服务端文件管理器')
+            if create and self.dav_file_metadata(path) is not None:raise core.SyncError('目标已存在，不允许覆盖')
             headers={'If-None-Match':'*'} if create else {'If-Match':version}
             if not delete: headers['Content-Type']='application/octet-stream'
             method='DELETE' if delete else 'PUT'
             with self.client.session.request(method,core.source_url(self.cfg['url'],path),headers=headers,data=None if delete else raw,timeout=self.cfg['timeout'],verify=self.cfg['verify_ssl'],allow_redirects=False) as r:
-                if r.status_code not in (200,201,204): raise core.SyncError(f'WebDAV 文件操作失败 HTTP {r.status_code}，请检查锁定或文件变化后重试')
+                if r.status_code not in (200,201,204):
+                    if create and not raw:raise core.SyncError(f'WebDAV 新建零字节文件失败 HTTP {r.status_code}；存储可能禁止空文件，请填写初始内容后重试')
+                    raise core.SyncError(f'WebDAV 文件操作失败 HTTP {r.status_code}，请检查 PUT 写入权限、锁定或文件变化后重试')
+            # Verify truly empty files by origin metadata: cloud-backed DAV
+            # often cannot return a download link for an empty object.
+            if create and not raw:
+                row=self.dav_file_metadata(path)
+                if row and not row['directory'] and row.get('size')==0:return
         actual,_=self.read(path,True)
         if actual!=(None if delete else raw): raise core.SyncError('文件操作结果校验失败，请重新读取确认')
 
@@ -235,8 +275,10 @@ def operate(storage,obj):
         raw,version=selected_read(storage,path,obj); return {**describe(raw,path,obj.get('sheet',0),obj.get('start',1),obj.get('limit',ROWS)),'version':edit_version(storage,raw,version),'path':path}
     if action not in ('create','save','delete') or obj.get('confirm') is not True: raise core.SyncError('文件操作未经确认')
     if action=='create':
-        raw,version=storage.read(path,True)
-        if raw is not None: raise core.SyncError('文件已存在，请重新选择名称')
+        if storage.kind=='webdav':version=None
+        else:
+            raw,version=storage.read(path,True)
+            if raw is not None: raise core.SyncError('文件已存在，请重新选择名称')
         storage.apply(path,new_file(path,obj),version,create=True)
     else:
         raw,version=selected_read(storage,path,obj)

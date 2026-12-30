@@ -96,6 +96,20 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         result,kind=sm.image_preview(self.console,{**self.scope,'path':'image.png'})
         try:self.assertEqual(kind,'image/png')
         finally:result.close()
+    def test_create_empty_text_dotfile_and_compat_blank(self):
+        self.call('create','folder/empty.txt',confirm=True)
+        self.assertEqual(self.entries['folder/empty.txt']['raw'],b'')
+        with patch.object(nd.Client,'stream_download',side_effect=AssertionError('empty object does not need a download URL')):
+            self.assertEqual(self.call('read','folder/empty.txt')['text'],'')
+        self.call('create','folder/.env',confirm=True,text='KEY=value')
+        self.assertEqual(self.entries['folder/.env']['raw'],b'KEY=value')
+        self.call('create','folder/blank.txt',confirm=True,text='',blank_compat=True)
+        self.assertEqual(self.entries['folder/blank.txt']['raw'],b'\n')
+        self.call('create','folder/README',confirm=True,text='read me')
+        self.assertEqual(self.entries['folder/README']['raw'],b'read me')
+        with self.assertRaises(nd.core.SyncError):self.call('create','folder/blank.txt',confirm=True,text='overwrite')
+        self.assertEqual(self.entries['folder/blank.txt']['raw'],b'\n')
+
     def test_queue_upload_copy_archive_and_hash(self):
         self.call('ensure_dir','folder/sub',confirm=True)
         data=b'contents'

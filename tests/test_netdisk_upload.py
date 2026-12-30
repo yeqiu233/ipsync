@@ -125,12 +125,12 @@ class UploadTests(unittest.TestCase):
             self.assertEqual(headers['Signature'],expect)
             digest=hashlib.md5(self.data).hexdigest()
             if uri.endswith('initMultiUpload'):
-                self.assertEqual(raw,{'parentFolderId':'folder-ID','fileName':quote('你好.txt'),'fileSize':'4','sliceSize':str(10*upload.MIB),'fileMd5':digest,'sliceMd5':digest})
+                self.assertEqual(raw,{'parentFolderId':'folder-ID','fileName':quote('你好.txt'),'fileSize':'4','sliceSize':str(10*upload.MIB),'fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1'})
                 return {'code':'SUCCESS','data':{'uploadFileId':'upload-ID','fileDataExists':0}}
             if uri.endswith('getMultiUploadUrls'):
                 self.assertEqual(raw,{'partInfo':'1-'+base64.b64encode(bytes.fromhex(digest)).decode(),'uploadFileId':'upload-ID'})
                 return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://hb.upload.cloud.189.cn/obj','requestHeader':quote('Content-MD5=abcd==&Date=Mon, 01 Jan 2024 00:00:00 GMT')}}}
-            self.assertEqual(raw,{'uploadFileId':'upload-ID','fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1','opertype':'3'})
+            self.assertEqual(raw,{'uploadFileId':'upload-ID','fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1','opertype':'1'})
             self.assertTrue(uri.endswith('commitMultiUploadFile'))
             return {'code':'SUCCESS'}
         with patch.object(upload,'_transport',side_effect=transport):
@@ -171,6 +171,25 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(client.quark.call_args_list[-1].kwargs['json_data'],{'obj_key':'folder/key','task_id':'task'})
         for bad in ('http://127.0.0.1','https://evil.example','https://aliyuncs.com.evil.example','https://foo.aliyuncs.com:1234','https://foo.aliyuncs.com/x'):
             with self.assertRaises(nd.core.SyncError):upload._quark_oss({**pre,'upload_url':bad})
+
+    def test_quark_zero_byte_and_refresh_rejected_part(self):
+        for provider in ('quark','uc'):
+            client=FixtureClient(provider)
+            pre={'task_id':'task','obj_key':'folder/key','upload_url':'https://oss-cn-test.aliyuncs.com',
+                 'bucket':'my-bucket','upload_id':'upload123','auth_info':'auth',
+                 'callback':{'callbackUrl':'https://drive.quark.cn/callback','callbackBody':'fixture'}}
+            client.quark.side_effect=[{'data':pre,'metadata':{'part_size':2}}, {'data':{'finish':False}},
+                                      {'data':{'auth_key':'old'}},{'data':{'auth_key':'fresh'}},{'data':{'auth_key':'commit'}},{}]
+            with patch.object(upload,'_transport',side_effect=[upload.UploadHTTPError(403,'ExpiredToken'),
+                    {'ETag':'"'+hashlib.md5(b'').hexdigest()+'"'},{}]) as tx:
+                upload.upload(client,self.path,io.BytesIO(),0)
+            self.assertEqual(tx.call_count,3)
+            self.assertEqual([c.kwargs['data'] for c in tx.call_args_list[:2]],[b'',b''])
+            self.assertEqual([c.kwargs['headers']['Authorization'] for c in tx.call_args_list[:2]],['old','fresh'])
+    def test_signed_part_does_not_retry_other_errors(self):
+        send=Mock(side_effect=upload.UploadHTTPError(500))
+        with self.assertRaises(upload.UploadHTTPError):upload._signed_part(send,lambda:False)
+        send.assert_called_once_with(0)
 
     def test_transport_no_redirect_or_untrusted_host(self):
         session=Mock();response=Mock(status_code=302)

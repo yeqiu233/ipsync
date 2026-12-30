@@ -71,6 +71,41 @@ def _string(obj,label,limit=4096):
     return obj
 
 
+class UploadHTTPError(nd.core.SyncError):
+    def __init__(self,status,code=''):
+        self.status=status
+        self.code=code
+        super().__init__('网盘分片请求失败 HTTP '+str(status)+(f' ({code})' if code else ''))
+
+
+def _error_code(response):
+    # Never include response bodies, signed URLs, credentials or signatures.
+    known={'AccessDenied','SignatureDoesNotMatch','InvalidAccessKeyId','RequestTimeTooSkewed',
+           'ExpiredToken','SecurityTokenExpired','InvalidSecurityToken','InvalidToken',
+           'RequestExpired','InvalidPart','InvalidPartOrder','EntityTooSmall','NoSuchUpload',
+           'InvalidSessionKey','Forbidden','AuthorizationFailure','AuthorizationPermissionMismatch'}
+    try:
+        raw=next(iter(response.iter_content(8192)),b'')[:8192]
+        m=re.search(rb'<Code>\s*([A-Za-z0-9_-]{1,48})\s*</Code>',raw)
+        code=m.group(1).decode() if m else ''
+        if not code:
+            obj=json.loads(raw)
+            if isinstance(obj,dict):code=str(obj.get('code') or obj.get('error_code') or obj.get('errno') or '')
+        if code in known or re.fullmatch(r'-?[0-9]{1,10}',code):return code
+    except (ValueError,TypeError,StopIteration,requests.RequestException):pass
+    return ''
+
+
+def _signed_part(send,stop):
+    # Only retry a definitely rejected part. Never retry an ambiguous write,
+    # upload initialization or final commit. The callback fetches a fresh URL/signature.
+    for attempt in range(2):
+        _check(stop)
+        try:return send(attempt)
+        except UploadHTTPError as exc:
+            if attempt or exc.status not in (401,403):raise
+
+
 def _transport(method,url,*,domains,headers=None,params=None,data=None,files=None,want_json=False,stop=lambda:False):
     """Isolated transport: no implicit account cookies or redirect forwarding."""
     _check(stop)
@@ -83,7 +118,7 @@ def _transport(method,url,*,domains,headers=None,params=None,data=None,files=Non
             with session.request(method,url,headers=headers or {},params=params,data=data,files=files,
                                  timeout=(10,120),allow_redirects=False,stream=True) as response:
                 if not 200<=response.status_code<300:
-                    _fail('网盘分片请求失败 HTTP '+str(response.status_code))
+                    raise UploadHTTPError(response.status_code,_error_code(response))
                 if not want_json:return dict(response.headers)
                 raw=bytearray()
                 for chunk in response.iter_content(65536):
@@ -146,8 +181,9 @@ def _baidu(client,path,file,size,target,stop,progress):
         headers={}
         if client.online:
             params['access_token']=client.cfg['credential']
+            headers['User-Agent']='pan.baidu.com'
         else:
-            params.update(app_id=250528)
+            params.update(app_id=250528,channel='chunlei',web=1,clienttype=0)
             headers={'Cookie':client.cfg['credential'],'Referer':'https://pan.baidu.com/','Origin':'https://pan.baidu.com',
                      'User-Agent':client.cfg.get('user_agent') or 'Mozilla/5.0'}
         result=_transport('POST',PCS,domains=('d.pcs.baidu.com',),headers=headers,params=params,
@@ -233,7 +269,7 @@ def _tianyi(client,path,file,size,target,stop,progress):
         return result
     _fresh_target(client,path,target)
     pre=_dict(api('initMultiUpload',{'parentFolderId':remote,'fileName':quote_plus(name),'fileSize':size,'sliceSize':part,
-                                    'fileMd5':md5,'sliceMd5':slice_md5}).get('data'),'天翼预上传')
+                                    'fileMd5':md5,'sliceMd5':slice_md5,'lazyCheck':1}).get('data'),'天翼预上传')
     upload_id=_string(pre.get('uploadFileId'),'天翼上传标识')
     exists=nd.number(pre.get('fileDataExists'),0)
     if exists!=1:
@@ -242,15 +278,17 @@ def _tianyi(client,path,file,size,target,stop,progress):
             payload=_read(file,min(part,size-(i-1)*part))
             if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
             part_info=str(i)+'-'+base64.b64encode(bytes.fromhex(digest)).decode()
-            response=api('getMultiUploadUrls',{'partInfo':part_info,'uploadFileId':upload_id})
-            upload=_dict(_dict(response.get('uploadUrls'),'天翼分片地址').get('partNumber_'+str(i)),'天翼分片')
-            url=_string(upload.get('requestURL'),'天翼分片地址',16384)
-            headers=_tianyi_upload_headers(upload.get('requestHeader'))
-            _transport('PUT',url,domains=('189.cn','ctyun.cn','ctyuncdn.cn'),headers=headers,data=payload,stop=stop)
+            def send(attempt):
+                response=api('getMultiUploadUrls',{'partInfo':part_info,'uploadFileId':upload_id})
+                upload=_dict(_dict(response.get('uploadUrls'),'天翼分片地址').get('partNumber_'+str(i)),'天翼分片')
+                url=_string(upload.get('requestURL'),'天翼分片地址',16384)
+                headers=_tianyi_upload_headers(upload.get('requestHeader'))
+                return _transport('PUT',url,domains=('189.cn','ctyun.cn','ctyuncdn.cn'),headers=headers,data=payload,stop=stop)
+            _signed_part(send,stop)
             progress(min(i*part,size))
     _check(stop)
     _fresh_target(client,path,target)
-    api('commitMultiUploadFile',{'uploadFileId':upload_id,'fileMd5':md5,'sliceMd5':slice_md5,'lazyCheck':1,'opertype':3})
+    api('commitMultiUploadFile',{'uploadFileId':upload_id,'fileMd5':md5,'sliceMd5':slice_md5,'lazyCheck':1,'opertype':1})
     progress(size)
 
 
@@ -287,12 +325,12 @@ def _quark(client,path,file,size,target,stop,progress):
     result=_dict(client.quark('POST','file/update/hash',json_data={'md5':md5,'sha1':sha1,'task_id':task_id}).get('data'),'网盘文件哈希')
     if result.get('finish') is True:
         progress(size);return
-    if not size:_fail('网盘本次上传不支持空文件')
     part=nd.number(_dict(reply.get('metadata'),'网盘上传参数').get('part_size'))
     if part is None or part<1 or part>MAX_PART or (size+part-1)//part>10000:_fail('网盘返回无效分片大小')
     # Recalculate each bounded provider chunk, and compare before sending.
     md5_check,sha1_check,_,blocks=_hashes(file,size,part,stop)
     if md5_check!=md5 or sha1_check!=sha1:_fail('上传源文件内容已变化')
+    if not size:blocks=[md5]
     base,canonical=_quark_oss(pre)
     upload_id=_string(pre.get('upload_id'),'网盘上传标识')
     if not re.fullmatch(r'[A-Za-z0-9._~+/=-]+',upload_id):_fail('网盘上传标识无效')
@@ -306,11 +344,13 @@ def _quark(client,path,file,size,target,stop,progress):
         _check(stop)
         payload=_read(file,min(part,size-(i-1)*part))
         if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
-        date=formatdate(usegmt=True)
-        meta=f'PUT\n\n{mime}\n{date}\nx-oss-date:{date}\nx-oss-user-agent:{OSS_UA}\n{canonical}?partNumber={i}&uploadId={upload_id}'
-        headers={'Authorization':auth(meta),'Content-Type':mime,'Referer':'https://drive.uc.cn/' if client.provider=='uc' else 'https://pan.quark.cn/',
-                 'x-oss-date':date,'x-oss-user-agent':OSS_UA}
-        result=_transport('PUT',base,domains=('aliyuncs.com',),headers=headers,params={'partNumber':i,'uploadId':upload_id},data=payload,stop=stop)
+        def send(attempt):
+            date=formatdate(usegmt=True)
+            meta=f'PUT\n\n{mime}\n{date}\nx-oss-date:{date}\nx-oss-user-agent:{OSS_UA}\n{canonical}?partNumber={i}&uploadId={upload_id}'
+            headers={'Authorization':auth(meta),'Content-Type':mime,'Referer':'https://drive.uc.cn/' if client.provider=='uc' else 'https://pan.quark.cn/',
+                     'x-oss-date':date,'x-oss-user-agent':OSS_UA}
+            return _transport('PUT',base,domains=('aliyuncs.com',),headers=headers,params={'partNumber':i,'uploadId':upload_id},data=payload,stop=stop)
+        result=_signed_part(send,stop)
         etag=next((v for k,v in result.items() if k.lower()=='etag'),None)
         if not isinstance(etag,str) or not re.fullmatch(r'(?:[A-Fa-f0-9]{32}|"[A-Fa-f0-9]{32}")',etag):_fail('网盘分片返回校验标识异常')
         etags.append(etag);progress(min(i*part,size))
@@ -369,7 +409,14 @@ def _aliyun(client,path,file,size,target,stop,progress):
         data=_read(file,min(part,max(0,size-(i-1)*part)))
         if size and hashlib.md5(data).hexdigest()!=blocks[i-1]:_fail('上传源文件内容已变化')
         if nd.url_secrets(client.cfg,links[i]):_fail('阿里云盘上传地址包含账号授权信息')
-        _transport('PUT',links[i],domains=('aliyundrive.net','aliyundrive.cloud','aliyundrive.com','alipan.com','aliyuncs.com'),data=data,stop=stop)
+        def send(attempt):
+            nonlocal links,issued
+            if attempt:
+                links=urls(client.aliyun('openFile/getUploadUrl',read=True,drive_id=drive,file_id=file_id,upload_id=upload_id,part_info_list=parts))
+                issued=time.monotonic()
+            if nd.url_secrets(client.cfg,links[i]):_fail('阿里云盘上传地址包含账号授权信息')
+            return _transport('PUT',links[i],domains=('aliyundrive.net','aliyundrive.cloud','aliyundrive.com','alipan.com','aliyuncs.com'),data=data,stop=stop)
+        _signed_part(send,stop)
         progress(min(i*part,size))
     _check(stop)
     client.aliyun('openFile/complete',drive_id=drive,file_id=file_id,upload_id=upload_id)
@@ -466,6 +513,9 @@ def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
     action={'baidu':_baidu,'tianyi':_tianyi,'quark':_quark,'uc':_quark,'aliyun':_aliyun,'115':_pan115}.get(client.provider)
     if not action:_fail('当前网盘不支持上传')
     try:action(client,path,file,size,target,stop,progress)
+    except UploadHTTPError as exc:
+        hint='；当前存储可能不支持零字节文件，请填写初始内容' if not size else '；请检查网盘授权、上传权限和服务器时间' if exc.status in (401,403) else '；请刷新确认后重试'
+        _fail(nd.PROVIDERS[client.provider]+'：'+str(exc)+hint)
     finally:client.cache.clear()
     progress(size)
     return {'submitted':True}
