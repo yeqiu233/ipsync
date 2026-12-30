@@ -15,7 +15,8 @@ def main():
     try:
         local = case.data / 'local-tables'
         local.mkdir(exist_ok=True)
-        (local / 'hello.txt').write_text('synthetic TXT content', encoding='utf-8')
+        (local / 'hello.txt').write_bytes(b'synthetic TXT content\r\nsynthetic TXT content')
+        (local / 'sheet.csv').write_text('name,value\nfoo,foo', encoding='utf-8')
         (local / '.env').write_text('SAMPLE=example', encoding='utf-8')
         def route(r):
             u = urlsplit(r.request.url)
@@ -59,15 +60,34 @@ def main():
             assert 'SAMPLE=example' in page.locator('.fileTabPane:not([hidden])').inner_text()
             page.locator('.fileTabSelect').filter(has_text='hello.txt').click()
             assert page.locator('.fileTabWindowPath').text_content() == 'hello.txt'
-            page.locator('.fileTabPane:not([hidden]) .CodeMirror').evaluate("(e)=>e.CodeMirror.setValue('updated synthetic')")
+            page.locator('.fileTabPane:not([hidden])').get_by_role('button', name='替换', exact=True).click()
+            search = page.locator('.fileSearchDialog[open]')
+            search.get_by_label('查找内容', exact=True).fill('synthetic TXT content')
+            search.get_by_label('替换为', exact=True).fill('updated synthetic')
+            search.get_by_role('button', name='查找全部', exact=True).click()
+            assert search.locator('.fileSearchResult').count() == 2
+            search.get_by_role('button', name='全部替换', exact=True).click()
+            search.get_by_role('button', name='关闭', exact=True).click()
             page.locator('.fileTabPane:not([hidden])').get_by_role('button', name='保存文件', exact=True).click()
-            page.wait_for_function("document.querySelectorAll('.fileTab').length===1")
-            assert (local / 'hello.txt').read_text(encoding='utf-8') == 'updated synthetic'
+            page.locator('.fileTab').nth(1).wait_for(state='detached')
+            assert (local / 'hello.txt').read_bytes() == b'updated synthetic\r\nupdated synthetic'
+            page.locator('.fileTabMinimize').click()
+            page.locator('.fmFileName').filter(has_text='sheet.csv').first.click()
+            pane = page.locator('.fileTabPane:not([hidden])')
+            pane.get_by_role('button', name='替换', exact=True).click()
+            search = page.locator('.fileSearchDialog[open]')
+            search.get_by_label('查找内容', exact=True).fill('foo')
+            search.get_by_label('替换为', exact=True).fill('bar')
+            search.get_by_role('button', name='全部替换', exact=True).click()
+            search.get_by_role('button', name='关闭', exact=True).click()
+            pane.get_by_role('button', name='保存文件', exact=True).click()
+            page.locator('.fileTab').nth(1).wait_for(state='detached')
+            assert (local / 'sheet.csv').read_text(encoding='utf-8') == 'name,value\nbar,bar'
             assert not errors, errors
             browser.close()
     finally:
         case.doCleanups()
-    print('Document workspace: visible TXT, .env, two tabs, switch and save passed')
+    print('Document workspace: TXT and CSV search/replace, .env, tabs and save passed')
 
 if __name__ == '__main__':
     main()
