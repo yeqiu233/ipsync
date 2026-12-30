@@ -224,7 +224,7 @@ function netdiskEdit(existing=null){
  for(const v of netdiskOrder){const t=netdiskNames[v];
   const o=el('option',t);o.value=v;provider.input.append(o);
   const b=button('',()=>{if(existing||provider.input.value===v)return;provider.input.value=v;provider.input.onchange();},'netdiskProviderOption');b.dataset.provider=v;
-  const text=el('span',undefined,'netdiskProviderOptionText');text.append(el('strong',t),el('small',netdiskBrand[v].method,'muted'));b.append(netdiskMark(v),text);b.setAttribute('aria-label',t);b.setAttribute('aria-pressed','false');choices.append(b);
+  const text=el('span',undefined,'netdiskProviderOptionText');text.append(el('strong',t));b.append(netdiskMark(v),text);b.title=t+' · '+netdiskBrand[v].method;b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed','false');choices.append(b);
  }
  choices.hidden=!!existing;
  for(const [v,t] of [['openlist','OpenList 公共授权'],['openapi','官方开放平台授权'],['cookie','网页登录 / Cookie']]){const o=el('option',t);o.value=v;mode.input.append(o);}

@@ -3925,7 +3925,7 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .netdiskOwnApp{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .netdiskOwnApp[hidden],.netdiskAuthLinkRow .field[hidden],.netdiskOpenlistPanel a[hidden]{display:none!important}
 .netdiskEmptyMarks{flex-wrap:wrap;justify-content:center}
-@media(max-width:600px){.netdiskProviderChoices{grid-template-columns:repeat(2,minmax(0,1fr))}.netdiskOwnApp{grid-template-columns:1fr}}
+@media(max-width:600px){.netdiskOwnApp{grid-template-columns:1fr}}
 .netdiskMark{display:grid;place-items:center;width:46px;height:46px;border:1px solid color-mix(in srgb,var(--nd-accent,#008fe5) 18%,#fff);border-radius:13px;background:#fff;flex:none;box-shadow:0 3px 12px color-mix(in srgb,var(--nd-accent,#008fe5) 12%,transparent)}
 .netdiskMark img{display:block;width:32px;height:32px;object-fit:contain}
 .netdiskMark[data-provider="baidu"] img{width:34px;height:32px}
@@ -3980,42 +3980,51 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 /* The provider editor has a compact new window identity, while preserving the
    application's usual window resizing/remembering behavior. */
 .netdiskDialogV2{width:min(740px,calc(100% - 24px));--dialog-default-width:min(740px,calc(100% - 24px));max-height:90dvh}
-.netdiskDialogV2 .externalEditorBody{padding:16px 18px 20px}
-.netdiskEditShell{display:grid;gap:12px;width:100%;max-width:760px;margin-inline:auto}
-.netdiskEditHero{display:flex;align-items:center;gap:12px;min-width:0;padding:12px 14px;border:1px solid color-mix(in srgb,var(--nd-accent,#1686e8) 24%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--nd-accent,#1686e8) 6%,var(--surface));}
-.netdiskHeroInfo{display:grid;flex:1;min-width:0;gap:4px}
-.netdiskHeroInfo strong{font-size:calc(18px * var(--system-font-scale,1));font-weight:750;line-height:1.3;overflow-wrap:anywhere}
-.netdiskHeroInfo small{font-size:12px}
-.netdiskEditSection{display:grid;gap:12px;border:1px solid var(--line);background:var(--surface);padding:14px;border-radius:12px;min-width:0}
+.netdiskDialogV2 .externalEditorBody{padding:10px 14px 14px}
+.netdiskEditShell{display:grid;gap:8px;width:100%;max-width:760px;margin-inline:auto;container:netdisk-editor / inline-size}
+.netdiskEditHero{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border:1px solid color-mix(in srgb,var(--nd-accent,#1686e8) 24%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--nd-accent,#1686e8) 6%,var(--surface));}
+.netdiskHeroMark .netdiskMark{width:34px;height:34px;border-radius:9px}
+.netdiskHeroMark .netdiskMark[data-provider] img{width:25px;height:25px}
+.netdiskHeroInfo{display:grid;flex:1;min-width:0;gap:2px}
+.netdiskHeroInfo strong{font-size:calc(16px * var(--system-font-scale,1));font-weight:750;line-height:1.3;overflow-wrap:anywhere}
+.netdiskHeroInfo small{font-size:11px}
+.netdiskEditSection{display:grid;gap:8px;border:1px solid var(--line);background:var(--surface);padding:10px;border-radius:10px;min-width:0}
 .netdiskSectionTitle{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .netdiskSectionTitle strong{font-size:14px;font-weight:700}
 .netdiskSectionTitle small{font-size:11px}
-.netdiskProviderChoices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.netdiskProviderChoices{display:grid;grid-template-columns:repeat(6,minmax(94px,1fr));gap:5px;min-width:0;overflow-x:auto;padding:3px;scrollbar-width:thin}
 .netdiskProviderChoices[hidden]{display:none}
-.netdiskProviderOption{display:flex;align-items:center;gap:8px;padding:9px 8px;min-width:0;min-height:64px;border:1px solid var(--line);background:var(--surface2);border-radius:10px;text-align:left;color:var(--text)}
-.netdiskProviderOption .netdiskMark{width:34px;height:34px;border-radius:9px;box-shadow:none}
-.netdiskProviderOption .netdiskMark img{width:24px;height:24px}
-.netdiskProviderOptionText{display:grid;gap:4px;min-width:0}
-.netdiskProviderOptionText strong{font-size:12px;line-height:1.35}
-.netdiskProviderOptionText small{font-size:10px;line-height:1.25;overflow-wrap:anywhere}
+.netdiskProviderOption{display:flex;align-items:center;justify-content:center;gap:4px;padding:5px 3px;min-width:0;min-height:40px;height:auto;border:1px solid var(--line);background:var(--surface2);border-radius:8px;text-align:center;color:var(--text)}
+.netdiskProviderOption .netdiskMark{width:26px;height:26px;border-radius:7px;box-shadow:none}
+.netdiskProviderOption .netdiskMark[data-provider] img{width:19px;height:19px}
+.netdiskProviderOption .netdiskTextMark{font-size:11px}
+.netdiskProviderOptionText{display:block;min-width:0}
+.netdiskProviderOptionText strong{display:block;font-size:12px;line-height:1.3;white-space:nowrap}
+.netdiskProviderOption:focus-visible{outline-offset:0}
+@container netdisk-editor (max-width:620px){
+ .netdiskProviderChoices{grid-template-columns:repeat(6,minmax(54px,1fr));gap:4px}
+ .netdiskProviderOption{flex-direction:column;gap:3px;padding:4px 2px;min-height:50px}
+ .netdiskProviderOptionText strong{font-size:11px}
+}
 .netdiskProviderOption[aria-pressed="true"]{border-color:var(--nd-accent);background:color-mix(in srgb,var(--nd-accent) 8%,var(--surface));box-shadow:inset 0 0 0 1px var(--nd-accent)}
-.netdiskDialogV2 .netdiskForm{gap:12px}
+.netdiskDialogV2 .netdiskForm{gap:8px}
 .netdiskDialogV2 .netdiskForm .field:nth-child(4){grid-column:1/-1}
+.netdiskDialogV2 .field{gap:4px}
 .netdiskDialogV2 .field>span{font-size:12px}
-.netdiskDialogV2 .field input,.netdiskDialogV2 .field select{min-height:38px;padding-block:7px;font-size:13px}
-.netdiskDialogV2 .netdiskOpenlistPanel,.netdiskDialogV2 .netdiskQrPanel{border:none;margin:0;padding:0;gap:10px;text-align:left;background:none}
+.netdiskDialogV2 .field input,.netdiskDialogV2 .field select{min-height:34px;padding-block:5px;font-size:13px}
+.netdiskDialogV2 .netdiskOpenlistPanel,.netdiskDialogV2 .netdiskQrPanel{border:none;margin:0;padding:0;gap:7px;text-align:left;background:none}
 .netdiskDialogV2 .netdiskQrPanel{display:grid;min-width:0}
 .netdiskDialogV2 .netdiskQrPanel[hidden],.netdiskDialogV2 .netdiskOpenlistPanel[hidden]{display:none}
-.netdiskAuthHead{display:grid;gap:4px;color:var(--text)}
+.netdiskAuthHead{display:grid;gap:2px;color:var(--text)}
 .netdiskAuthHead strong{font-size:14px;font-weight:700}
 .netdiskAuthHead small{font-size:12px}
 .netdiskStep{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
 .netdiskStep strong{font-weight:650;color:var(--text)}
-.netdiskStepNo{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--soft);color:var(--accent);font-weight:700;flex:none}
+.netdiskStepNo{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--soft);color:var(--accent);font-weight:700;flex:none}
 .netdiskAuthLinkRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
-.netdiskAuthLinkRow .netdiskAuthLink{display:flex;align-items:center;justify-content:center;text-decoration:none;min-height:38px;border:1px solid var(--accent);background:var(--accent);color:white!important;padding:7px 12px;border-radius:8px;font-weight:650;font-size:12px;white-space:nowrap}
+.netdiskAuthLinkRow .netdiskAuthLink{display:flex;align-items:center;justify-content:center;text-decoration:none;min-height:34px;border:1px solid var(--accent);background:var(--accent);color:white!important;padding:5px 10px;border-radius:8px;font-weight:650;font-size:12px;white-space:nowrap}
 .netdiskLoginHelp,.netdiskDialogV2 .netdiskPasswordPanel p,.netdiskDialogV2 .netdiskManualAuth small{font-size:11px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
-.netdiskDialogV2 .netdiskPasswordPanel{margin:0;padding:0;gap:10px;align-items:start}
+.netdiskDialogV2 .netdiskPasswordPanel{margin:0;padding:0;gap:7px;align-items:start}
 .netdiskDialogV2 .netdiskPasswordPanel>button{grid-column:1/-1;width:100%;min-height:38px}
 .netdiskDialogV2 .netdiskPasswordInput{display:flex;align-items:stretch;min-width:0;gap:6px}
 .netdiskDialogV2 .netdiskPasswordInput input{min-width:0;flex:1}
@@ -4033,7 +4042,7 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .netdiskDialogV2 .netdiskQrPanel .netdiskLoginStatus[data-state="ok"]{color:#16934b;background:color-mix(in srgb,#16a34a 10%,var(--surface))}
 .netdiskDialogV2 .netdiskQrPanel .netdiskLoginStatus[data-state="working"]{color:var(--accent);background:var(--soft)}
 .netdiskDialogV2 .netdiskQrPanel>p:last-child{text-align:center;font-size:11px;color:var(--muted)}
-.netdiskDialogV2 .netdiskManualAuth{margin:0;padding:10px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface2)}
+.netdiskDialogV2 .netdiskManualAuth{margin:0;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--surface2)}
 .netdiskDialogV2 .netdiskManualAuth summary{font-size:12px;font-weight:620;margin:0}
 .netdiskDialogV2 .netdiskManualAuth[open] summary{margin-bottom:10px}
 .netdiskDialogV2 .netdiskManualAuth .field{margin-top:8px}
@@ -4048,12 +4057,14 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .netdiskCredentialFieldHead{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .netdiskCredentialField textarea{display:block;width:100%;min-height:62px;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical;user-select:text}
 @media(max-width:680px){
- .netdiskDialogV2 .externalEditorBody{padding:10px}
- .netdiskEditSection{padding:10px}
- .netdiskProviderOption{flex-direction:column;justify-content:center;min-height:62px;gap:5px;padding:7px 3px}
- .netdiskProviderOptionText small{display:none}
+ .netdiskDialogV2 .externalEditorBody{padding:8px}
+ .netdiskEditSection{padding:8px}
+ .netdiskProviderChoices{grid-template-columns:repeat(6,minmax(54px,1fr));gap:4px}
+ .netdiskProviderOption{flex-direction:column;gap:3px;padding:4px 2px;min-height:50px}
+ .netdiskProviderOptionText strong{font-size:11px}
+ .netdiskDialogV2 .field input,.netdiskDialogV2 .field select,.netdiskAuthLinkRow .netdiskAuthLink{min-height:38px}
  .netdiskAuthLinkRow{grid-template-columns:minmax(0,1fr)}
- .netdiskEditHero{padding:10px}
+ .netdiskEditHero{padding:7px 9px}
  .netdiskCardHead{gap:8px}
  .netdiskCardIdentity strong{font-size:14px}
 }
