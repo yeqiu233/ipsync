@@ -8,7 +8,7 @@ using Microsoft.Web.WebView2.WinForms;
 static class Program {
     [STAThread] static int Main(string[] args) {
         ApplicationConfiguration.Initialize();
-        if(args.Length==1&&args[0]=="--dialog-smoke")return NativeDialog.SmokeTest();
+        if(args.Length==1&&args[0]=="--dialog-smoke")return NativeDialog.SmokeTest()==0?NativeFullScreenWindow.SmokeTest():1;
         string root=AppContext.BaseDirectory;
         string key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToUpperInvariant())));
         using var mutex=new Mutex(true,@"Local\IPSync-"+key,out bool first);
@@ -55,7 +55,7 @@ sealed class Desktop : Form {
         Shown+=async(_,_)=>await StartAsync();
         FormClosing+=Closing;
     }
-    void ShowWindow(){Show();WindowState=FormWindowState.Normal;Activate();}
+    void ShowWindow(){Show();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;Activate();}
     void ConfigureToken(){
         var path=Path.Combine(root,"update-token.txt");
         string original;
@@ -178,6 +178,26 @@ sealed class Desktop : Form {
                 allowed.Add(target);return true;
             }catch{return false;}
         }
+        // HTML fullscreen alone fills the WebView, not the containing Windows window.
+        // Each WebView (including popup windows) owns its own monitor/window state.
+        var owner=control.FindForm()??throw new InvalidOperationException("WebView has no host window");
+        var fullScreen=new NativeFullScreenWindow(owner);
+        var core=control.CoreWebView2;
+        core.ContainsFullScreenElementChanged+=(_,_)=>{
+            if(core.ContainsFullScreenElement&&owner.Visible&&Site(core.Source) is string site&&allowed.Contains(site))
+                fullScreen.Enter();
+            else fullScreen.Exit();
+        };
+        core.NavigationCompleted+=(_,_)=>{if(!core.ContainsFullScreenElement)fullScreen.Exit();};
+        core.ProcessFailed+=(_,e)=>{
+            if(e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)
+                fullScreen.Exit();
+        };
+        owner.VisibleChanged+=async(_,_)=>{
+            if(owner.Visible||!fullScreen.Active)return;
+            fullScreen.Exit();
+            try{await core.ExecuteScriptAsync("if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});");}catch{}
+        };
         control.CoreWebView2.Settings.AreHostObjectsAllowed=false;
         control.CoreWebView2.Settings.IsWebMessageEnabled=true;
         await control.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("if(window.top===window)Object.defineProperty(window,'ipSyncDesktopNavigation',{value:true,writable:false,configurable:false});");
@@ -218,6 +238,80 @@ sealed class Desktop : Form {
     }
 }
 
+
+// Keep the native host and the HTML Fullscreen API in sync without rebuilding the
+// WebView or touching the system taskbar globally.
+sealed class NativeFullScreenWindow {
+    readonly Form owner;
+    Rectangle normalBounds;
+    FormWindowState previousState;
+    FormBorderStyle previousBorder;
+    Size previousMinimum,previousMaximum;
+    bool previousTopMost;
+    public bool Active {get;private set;}
+    public NativeFullScreenWindow(Form owner){
+        this.owner=owner;
+        // Let Alt+Tab work normally; reclaim the taskbar area when activated again.
+        owner.Activated+=(_,_)=>{if(Active)owner.TopMost=true;};
+        owner.Deactivate+=(_,_)=>{if(Active)owner.TopMost=previousTopMost;};
+    }
+    public void Enter(){
+        if(Active||owner.IsDisposed||!owner.Visible)return;
+        var display=Screen.FromControl(owner).Bounds; // Full monitor, not WorkingArea.
+        previousState=owner.WindowState;
+        normalBounds=previousState==FormWindowState.Normal?owner.Bounds:owner.RestoreBounds;
+        previousBorder=owner.FormBorderStyle;
+        previousMinimum=owner.MinimumSize;
+        previousMaximum=owner.MaximumSize;
+        previousTopMost=owner.TopMost;
+        Active=true;
+        owner.SuspendLayout();
+        try{
+            owner.WindowState=FormWindowState.Normal;
+            owner.MinimumSize=Size.Empty;
+            owner.MaximumSize=Size.Empty;
+            owner.FormBorderStyle=FormBorderStyle.None;
+            owner.Bounds=display;
+            owner.TopMost=true;
+        }finally{owner.ResumeLayout(true);}
+    }
+    public void Exit(){
+        if(!Active)return;
+        Active=false;
+        if(owner.IsDisposed||owner.Disposing)return;
+        owner.SuspendLayout();
+        try{
+            owner.TopMost=previousTopMost;
+            owner.WindowState=FormWindowState.Normal;
+            owner.FormBorderStyle=previousBorder;
+            owner.MinimumSize=previousMinimum;
+            owner.MaximumSize=previousMaximum;
+            if(normalBounds.Width>0&&normalBounds.Height>0)owner.Bounds=normalBounds;
+            owner.WindowState=previousState;
+        }finally{owner.ResumeLayout(true);}
+    }
+    // Exercise native geometry in the existing Windows smoke-test entry point.
+    public static int SmokeTest(){
+        try{
+            using var form=new Form{StartPosition=FormStartPosition.Manual,Bounds=new Rectangle(50,50,640,480),MinimumSize=new Size(320,240)};
+            form.Show();Application.DoEvents();
+            var full=new NativeFullScreenWindow(form);
+            var initial=form.Bounds;
+            var display=Screen.FromControl(form).Bounds;
+            full.Enter();Application.DoEvents();
+            if(!full.Active||form.FormBorderStyle!=FormBorderStyle.None||form.Bounds!=display||form.ClientSize!=display.Size)return 1;
+            full.Enter();full.Exit();Application.DoEvents();
+            if(full.Active||form.FormBorderStyle!=FormBorderStyle.Sizable||form.Bounds!=initial||form.TopMost||form.MinimumSize!=new Size(320,240))return 1;
+            form.WindowState=FormWindowState.Maximized;Application.DoEvents();
+            display=Screen.FromControl(form).Bounds;
+            full.Enter();Application.DoEvents();
+            if(form.Bounds!=display||form.WindowState!=FormWindowState.Normal)return 1;
+            full.Exit();Application.DoEvents();
+            if(full.Active||form.WindowState!=FormWindowState.Maximized||form.FormBorderStyle!=FormBorderStyle.Sizable||form.TopMost)return 1;
+            return 0;
+        }catch{return 1;}
+    }
+}
 
 // Shared native dialog system. No dependency on the web frontend or network.
 // Native tray menu retains keyboard navigation, system DPI scaling and accessibility.
