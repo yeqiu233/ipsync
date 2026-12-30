@@ -46,14 +46,19 @@ def main():
             assert box and box['x'] >= 0 and box['y'] >= 0 and box['x'] + box['width'] <= 1441 and box['y'] + box['height'] <= 901, box
             assert page.locator('iframe.fileTabFrame').count() == 0
             assert not page.locator('.fileTabNativeEditor .fileWorkspaceHeader').is_visible()
+            assert page.locator('.fileTabWindowHeader').count() == 0
+            assert page.locator('.dialogWindowBar .fileTabMinimize').is_visible()
+            assert page.locator('.fileTabWindowPath').text_content() == 'hello.txt'
             assert page.locator('.fileTabNativeEditor .fileWorkspaceFooter .fileWorkspaceBadge').is_visible()
             page.locator('.fileTabMinimize').click()
             page.locator('.fmFileName').filter(has_text='.env').first.click()
             page.locator('.fileTab.active').get_by_text('.env', exact=True).wait_for()
             assert page.locator('.fileTab').count() == 2
+            assert page.locator('.fileTabWindowPath').text_content() == '.env'
             page.locator('.fileTabPane:not([hidden]) .CodeMirror').wait_for()
             assert 'SAMPLE=example' in page.locator('.fileTabPane:not([hidden])').inner_text()
             page.locator('.fileTabSelect').filter(has_text='hello.txt').click()
+            assert page.locator('.fileTabWindowPath').text_content() == 'hello.txt'
             page.locator('.fileTabPane:not([hidden]) .CodeMirror').evaluate("(e)=>e.CodeMirror.setValue('updated synthetic')")
             page.locator('.fileTabPane:not([hidden])').get_by_role('button', name='保存文件', exact=True).click()
             page.wait_for_function("document.querySelectorAll('.fileTab').length===1")

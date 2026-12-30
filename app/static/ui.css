@@ -4551,16 +4551,18 @@ dialog.windowedDialog.fileTabWorkspace[open]{display:flex;flex-direction:column;
  width:min(960px,calc(100vw - 36px))!important;height:min(680px,calc(var(--dialog-vh,100dvh) - 36px))!important;max-width:none;max-height:none;
 }
 dialog.fileTabWorkspace[hidden],.fileTabPane[hidden],.fileTabDock[hidden]{display:none!important}
-.fileTabWindowHeader{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:5px 10px;flex:none;min-width:0;border-bottom:1px solid var(--line)}
-.fileTabWindowHeader h2{font-size:calc(13px * var(--system-font-scale,1));margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fileTabWindowHeader button{min-height:28px;padding:3px 9px;font-size:12px;flex:none}
-.fileTabStrip{display:flex;align-items:stretch;gap:3px;padding:4px 5px 0;min-width:0;overflow-x:auto;flex:none;background:var(--surface2);border-bottom:1px solid var(--line);scrollbar-width:thin}
+dialog.windowedDialog.fileTabWorkspace[open]>.dialogWindowBar>.dialogWindowCaption{display:flex;align-items:center;gap:8px;padding:0 9px;min-width:0}
+dialog.windowedDialog.fileTabWorkspace[open]>.dialogWindowBar>.dialogWindowCaption::before{display:none!important;content:none!important}
+.fileTabWindowTitle{font-size:calc(12px * var(--system-font-scale,1));font-weight:650;line-height:1.3;flex:none;margin:0;white-space:nowrap;color:var(--text)}
+.fileTabWindowPath{flex:1;min-width:0;text-align:center;font-size:calc(11px * var(--system-font-scale,1));font-weight:400;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+dialog.windowedDialog.fileTabWorkspace[open]>.dialogWindowBar>.fileTabMinimize{display:grid!important}
+.fileTabStrip{display:flex;align-items:stretch;gap:3px;padding:2px 5px 0;min-width:0;overflow-x:auto;flex:none;background:var(--surface2);border-bottom:1px solid var(--line);scrollbar-width:thin}
 .fileTab{display:flex;align-items:center;flex:0 0 auto;max-width:245px;min-width:80px;border:1px solid var(--line);border-bottom:2px solid transparent;border-radius:7px 7px 0 0;background:var(--surface2);overflow:hidden}
 .fileTab.active{background:var(--surface);border-bottom-color:var(--accent);color:var(--accent)}
-.fileTabSelect{display:flex;align-items:center;gap:5px;min-height:33px;padding:3px 5px 3px 8px;min-width:0;border:0;background:transparent;box-shadow:none;text-align:left;border-radius:0;color:inherit;font-size:12px}
+.fileTabSelect{display:flex;align-items:center;gap:4px;min-height:27px;padding:2px 5px 2px 7px;min-width:0;border:0;background:transparent;box-shadow:none;text-align:left;border-radius:0;color:inherit;font-size:12px}
 .fileTabSelect svg{width:15px;height:15px;flex:none}
 .fileTabSelect span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.fileTabClose{flex:none;padding:0;width:25px;min-height:25px;background:transparent;border:0;border-radius:5px;box-shadow:none;color:var(--muted);font-size:18px;line-height:1}
+ .fileTabClose{flex:none;padding:0;width:22px;min-height:22px;background:transparent;border:0;border-radius:5px;box-shadow:none;color:var(--muted);font-size:18px;line-height:1}
 .fileTabClose:hover{background:var(--badBg);color:var(--bad)}
 .fileTabArea{position:relative;flex:1 1 0;min-width:0;min-height:0;display:flex;overflow:hidden}
 .fileTabPane{width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
@@ -4574,7 +4576,21 @@ dialog.fileTabWorkspace[hidden],.fileTabPane[hidden],.fileTabDock[hidden]{displa
 .fileTabNativeEditor .fileWorkspaceMain{grid-row:2}
 .fileTabNativeEditor .fileWorkspaceTabs{grid-row:3}
 .fileTabNativeEditor .fileWorkspaceFooter{grid-row:4}
-.fileTabNativeEditor .fileWorkspaceFooter .fileWorkspaceBadge{flex:none}
+.fileTabNativeEditor .fileWorkspaceFooter .fileWorkspaceBadge{flex:none;padding:2px 6px;font-size:calc(11px * var(--system-font-scale,1))}
+.fileTabNativeEditor .fileWorkspaceTools{padding:3px 7px;gap:4px;min-height:0}
+.fileTabNativeEditor .fileWorkspaceTools button,.fileTabNativeEditor .fileWorkspaceTabs button{min-height:26px;height:auto;padding:3px 6px;font-size:calc(11px * var(--system-font-scale,1));line-height:1.3}
+.fileTabNativeEditor .fileWorkspaceTools input{min-height:26px;height:auto;padding:3px 6px}
+.fileTabNativeEditor .fileEditorMode{padding:2px 6px;margin-right:1px;font-size:calc(11px * var(--system-font-scale,1))}
+.fileTabNativeEditor .fileWorkspaceTabs{padding:3px 7px;gap:4px}
+.fileTabNativeEditor .fileWorkspaceFooter{padding:3px 8px;gap:5px;min-height:0}
+.fileTabNativeEditor .fileWorkspaceFooter p{margin:0;font-size:calc(11px * var(--system-font-scale,1));line-height:1.35}
+.fileTabNativeEditor .fileWorkspaceFooter .actions{gap:4px}
+.fileTabNativeEditor .fileWorkspaceFooter button{min-height:28px;height:auto;padding:3px 9px;font-size:calc(11px * var(--system-font-scale,1));line-height:1.3}
+@media(max-width:900px){
+ .fileTabNativeEditor .fileWorkspaceTools button,.fileTabNativeEditor .fileWorkspaceTools input,.fileTabNativeEditor .fileWorkspaceTabs button,.fileTabNativeEditor .fileWorkspaceFooter button{min-height:34px}
+ .fileTabNativeEditor .fileWorkspaceTools{padding:3px 5px}
+ .fileTabNativeEditor .fileWorkspaceFooter{padding:4px 6px}
+}
 .fileTabOfficePreview{flex:1 1 auto;overflow:auto;padding:8px 10px;display:grid;align-content:start;gap:6px;min-height:0}
 .fileTabOfficePreview>p{margin:0}.fileTabOfficePreview pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .fileTabOfficeFooter{flex:none;display:flex;justify-content:flex-end;gap:5px;padding:6px 10px;border-top:1px solid var(--line)}
@@ -4606,7 +4622,7 @@ dialog.fmOpenWithV2>.externalEditorFoot>button{min-width:76px;min-height:34px}
 @media(max-width:900px){
  :root dialog.windowedDialog.fileTabWorkspace[open]:not(.dialogSized){width:calc(100vw - 12px)!important;height:calc(var(--dialog-vh,100dvh) - 12px)!important}
  .fileTab{max-width:162px}.fileTabSelect{min-height:37px}.fileTabClose{width:30px;min-height:32px}
- .fileTabWindowHeader button{min-height:34px}.fileTabDock{min-height:40px}
+ .fileTabDock{min-height:40px}
  .fmOpenWithChoice{min-height:56px}
 }
 

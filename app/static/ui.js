@@ -2857,11 +2857,11 @@ let fmDocumentWorkspace=null;
 function fmDocumentKey(item,scope,kind){return JSON.stringify([scope.service,scope.profile_id,scope.owner,scope.repo,scope.branch,item.path,item.id||'',kind]);}
 function fmDocumentShell(){
  if(fmDocumentWorkspace?.d.open)return fmDocumentWorkspace;
- const d=el('dialog',undefined,'externalEditorDialog fileTabWorkspace'),header=el('header',undefined,'fileTabWindowHeader'),title=el('h2','文件工作区'),tabs=el('div',undefined,'fileTabStrip'),area=el('div',undefined,'fileTabArea'),dock=button('文件工作区',()=>reveal(),'fileTabDock'),entries=new Map();
+ const d=el('dialog',undefined,'externalEditorDialog fileTabWorkspace'),header=el('header',undefined,'fileTabWindowHeader'),title=el('h2','文件工作区','fileTabWindowTitle'),pathLabel=el('span','','fileTabWindowPath'),tabs=el('div',undefined,'fileTabStrip'),area=el('div',undefined,'fileTabArea'),dock=button('文件工作区',()=>reveal(),'fileTabDock'),entries=new Map();
  d.setAttribute('aria-label','文件工作区');tabs.setAttribute('role','tablist');dock.hidden=true;let active=null,closing=false;
- const minimize=button('最小化',()=>{d.hidden=true;dock.hidden=false;},'fileTabMinimize'),close=button('关闭窗口',()=>void closeAll(),'dialogClose');header.append(title,minimize,close);d.append(header,tabs,area);document.body.append(d,dock);
+ const minimize=button('',()=>{d.hidden=true;dock.hidden=false;},'dialogWindowMax fileTabMinimize'),close=button('关闭窗口',()=>void closeAll(),'dialogClose');minimize.title='最小化';minimize.setAttribute('aria-label','最小化');dialogWindowIcon(minimize,'minimize');pathLabel.setAttribute('aria-live','polite');header.append(title,close);d.append(header,tabs,area);document.body.append(d,dock);
  function reveal(){d.hidden=false;dock.hidden=true;if(active)activate(active);}
- function activate(entry){if(!entries.has(entry.key))return;active=entry;for(const x of entries.values()){const selected=x===entry;x.panel.hidden=!selected;x.tab.classList.toggle('active',selected);x.select.setAttribute('aria-selected',String(selected));x.select.tabIndex=selected?0:-1;}dock.textContent='文件工作区 · '+entries.size;title.textContent='文件工作区 · '+entry.item.name;requestAnimationFrame(()=>{try{entry.frame?.contentWindow?.dispatchEvent(new Event('resize'));}catch(_){} });}
+ function activate(entry){if(!entries.has(entry.key))return;active=entry;for(const x of entries.values()){const selected=x===entry;x.panel.hidden=!selected;x.tab.classList.toggle('active',selected);x.select.setAttribute('aria-selected',String(selected));x.select.tabIndex=selected?0:-1;}dock.textContent='文件工作区 · '+entries.size;pathLabel.textContent=entry.item.path||entry.item.name;pathLabel.title=pathLabel.textContent;requestAnimationFrame(()=>{try{entry.frame?.contentWindow?.dispatchEvent(new Event('resize'));}catch(_){} });}
  function remove(entry){if(!entries.delete(entry.key))return;entry.tab.remove();entry.panel.remove();if(active===entry)active=null;if(entries.size){activate(active||[...entries.values()].at(-1));}else{d.close();}}
  function state(entry){try{return entry.state?.()||entry.frame?.contentWindow?.ipSyncEmbeddedFile?.state()||{};}catch(_){return {};}}
  async function dispose(entry){if(entry.dispose)return entry.dispose();let embedded=null;try{embedded=entry.frame?.contentWindow?.ipSyncEmbeddedFile;}catch(_){}if(embedded)return embedded.dispose();if(entry.session){await editorsCall('close',{session:entry.session});entry.session=null;}return true;}
@@ -2871,7 +2871,11 @@ function fmDocumentShell(){
  const before=e=>{if([...entries.values()].some(x=>{const s=state(x);return s.dirty||s.saving;})){e.preventDefault();e.returnValue='';}};
  d.addEventListener('cancel',e=>{e.preventDefault();void closeAll();});d.addEventListener('close',()=>{window.removeEventListener('beforeunload',before);window.removeEventListener('message',receive);dock.remove();d.remove();if(fmDocumentWorkspace?.d===d)fmDocumentWorkspace=null;},{once:true});
  window.addEventListener('beforeunload',before);window.addEventListener('message',receive);
- enhanceDialogWindow(d);d.show();d.uiBindLayout?.();d.uiNormalizeButtons?.();d.uiRestoreLayout?.();
+ enhanceDialogWindow(d);
+ const chrome=d.querySelector(':scope > .dialogWindowBar'),caption=chrome.querySelector('.dialogWindowCaption');
+ caption.removeAttribute('aria-hidden');caption.replaceChildren(title,pathLabel);
+ chrome.querySelector('.dialogWindowFit').replaceWith(minimize);header.remove();
+ d.show();d.uiBindLayout?.();d.uiNormalizeButtons?.();d.uiRestoreLayout?.();
  fmDocumentWorkspace={d,entries,area,tabs,reveal,activate,remove,closeEntry};
  return fmDocumentWorkspace;
 }
