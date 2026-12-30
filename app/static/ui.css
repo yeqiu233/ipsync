@@ -4656,13 +4656,15 @@ dialog.fileSearchDialog>.externalEditorBody{display:flex;flex-direction:column;a
 .fileSearchRow>textarea,.fileSearchRow>input{width:100%;min-width:0;min-height:29px;height:29px;max-height:72px;padding:4px 7px;line-height:19px;resize:none;font-size:calc(12px * var(--system-font-scale,1));border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text)}
 .fileSearchExtras{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .fileSearchExtras select,.fileSearchOptions summary{min-height:27px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;font-size:calc(11px * var(--system-font-scale,1));background:var(--surface);color:var(--text)}
-.fileSearchOptions{position:relative;min-width:82px}
+.fileSearchExtras>select{display:inline-block;flex:0 0 110px;width:110px;max-width:110px;min-width:0;margin:0;box-sizing:border-box}
+.fileSearchOptions{position:relative;flex:0 0 82px;width:82px;min-width:0;margin:0}
+.fileSearchOptions>summary{width:100%;box-sizing:border-box}
 .fileSearchOptions summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:5px;list-style:none}
 .fileSearchOptions summary::after{content:'▾';font-size:10px}
 .fileSearchOptionBody{display:grid;gap:6px;padding:9px;border:1px solid var(--line);background:var(--surface);border-radius:7px;box-shadow:var(--shadow);position:absolute;top:calc(100% + 4px);left:0;min-width:140px;z-index:5}
 .fileSearchOptionBody .check{display:flex;gap:6px;align-items:center;white-space:nowrap;font-size:12px}
 .fileSearchOptionBody input{width:15px;height:15px;min-height:0}
-.fileSearchScope{margin-left:auto;font-size:10px}
+.fileSearchScope{flex:1 1 auto;text-align:right;margin-left:auto;font-size:10px;min-width:0}
 .fileSearchStatus{margin:0;min-height:13px;line-height:1.4;font-size:calc(11px * var(--system-font-scale,1))}
 .fileSearchResults{display:grid;gap:3px;border:1px solid var(--line);border-radius:7px;padding:4px;max-height:182px;overflow:auto;min-width:0}
 .fileSearchResult{display:flex;align-items:center;gap:7px;min-width:0;min-height:26px;padding:3px 6px;border:0;border-radius:5px;text-align:left;background:var(--surface);color:var(--text);font-size:11px;box-shadow:none}

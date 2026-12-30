@@ -5079,7 +5079,7 @@ async function fmSearchRequest(query){
 async function fmRunSearch(){const s=fmState,term=$('fmSearch').value.trim().toLowerCase(),mode=$('fmSearchScope').value;if(s.busy||!s.ready)return;if(!term){fmClearSearch();fmRenderRows();return;}if(mode==='current'){s.searchResults=null;s.searchWarning='';s.readNotice='';s.selected.clear();fmRenderRows();return;}await fmSearchRequest({path:mode==='storage'?'':s.folder,term,mode:'name'});}
 function fmNamePath(name){const n=name.trim();if(!n||n==='.'||n==='..'||/[\\/\x00-\x1f]/.test(n))throw new Error('请输入有效名称，不包含路径分隔符');return (fmState.folder?fmState.folder+'/':'')+n;}
 async function fmNew(action){if(!fmState.ready||fmState.busy)return;const name=await uiPrompt(action==='mkdir'?'文件夹名称':'文件名称','',{title:action==='mkdir'?'新建文件夹':'新建文件',confirmText:'创建',tone:'info'});if(name===null)return;const path=fmNamePath(name);let text;const connection=fmState.connections?.netdisk?.find(x=>x.id===fmState.scope?.profile_id);if(action==='create'&&fmState.scope?.service==='netdisk'&&connection?.provider==='baidu'&&extText(path)){text=await uiPrompt('百度网盘不支持零字节文件，请输入初始文本内容','',{title:'文件初始内容',confirmText:'创建'});if(!text)return;}await fmWorking(async()=>{await fmCall(action,fmState.scope,{path,confirm:true,...(text===undefined?{}:{text})});await fmLoad(fmState.folder);notice('创建成功');});fmRenderRows();}
-async function fmLaunch(item,scope,kind){
+async function fmLaunch(item,scope,kind,fallbackKind=null){
  // Ordinary text/CSV/code use the actual native document model. The optional
  // Monaco page is embedded only when explicitly selected, with native fallback.
  if(kind==='text'||kind==='code')return fmNativeFileEditor(item,scope,kind==='code');
@@ -5089,7 +5089,7 @@ async function fmLaunch(item,scope,kind){
  const tab=window.open('about:blank','_blank');if(tab)tab.opener=null;
  try{const request={...scope,path:item.path,...(scope.service==='netdisk'?{item_id:item.id}:{})},r=await editorsCall('start',{kind,...request}),href='/editor/office#'+r.session;
   if(tab)tab.location.href=href;else{const {d,body,footer}=editorModal('打开 ONLYOFFICE',item.name),a=el('a','点击打开');a.href=href;a.target='_blank';a.rel='noopener noreferrer';body.append(a);footer.append(button('关闭',()=>d.close()));}
- }catch(e){if(tab)tab.close();notice(e.message,true);}
+ }catch(e){if(tab)tab.close();if(fallbackKind){notice('ONLYOFFICE 打开失败，已切换内置预览：'+e.message,true);return fmLaunch(item,scope,fallbackKind);}notice(e.message,true);}
 }
 function fmNativeFileEditor(item,scope,codeMode=false){
  const operator=obj=>fmCall(obj.action,scope,{...obj,...(scope.service==='netdisk'?{item_id:item.id}:{})});
@@ -5102,6 +5102,10 @@ async function fmOpenEditor(item,scope={...fmState.scope}){
  if(!item||item.directory)return;
  if(fmImageSupported(item.name))return fmImagePreview(item,scope,fmVisible());
  if(scope.service!=='local'&&fmMediaKind(item.name))return fmMediaPreview(item,scope,fmVisible());
+ if(/\.pdf$/i.test(item.name)){
+  const s=await editorsCall('settings').catch(()=>({office_enabled:false}));
+  return s.office_enabled?fmLaunch(item,scope,'office','preview'):fmLaunch(item,scope,'preview');
+ }
  if(extPreview(item.name))return fmLaunch(item,scope,'preview');
  if(/\.csv$/i.test(item.name))return fmTableEditor(item,scope);
  if(extText(item.name))return fmLaunch(item,scope,extPlain(item.name)?'text':'code');
@@ -5263,10 +5267,10 @@ async function fmOpenWith(item){
  const image=fmImageSupported(item.name),media=fmMediaKind(item.name),csv=/\.csv$/i.test(item.name),office=extOffice(item.name);
  if(image)card('图片查看器','原图预览、缩放和切换','图',true,()=>fmImagePreview(item,scope,candidates),true);
  if(media&&scope.service!=='local')card('影音播放器','原画优先，支持播放控制','▶',true,()=>fmMediaPreview(item,scope,candidates),true);
- if(!image&&extPreview(item.name))card('文件预览','本地 PDF.js · 应用内预览','PDF',true,()=>fmLaunch(item,scope,'preview'),true);
+ if(!image&&extPreview(item.name))card('文件预览','本地 PDF.js · 应用内预览','PDF',true,()=>fmLaunch(item,scope,'preview'),!s.office_enabled);
  if(csv||/\.xlsx$/i.test(item.name))card('内置表格编辑器','单元格编辑、分页及批量粘贴','表',true,()=>fmTableEditor(item,scope),csv||!s.office_enabled);
  if(extText(item.name)&&!csv){card('普通文本编辑器','CodeMirror · 应用内编辑','TXT',true,()=>fmLaunch(item,scope,'text'),extPlain(item.name));card('代码编辑器','内置语法高亮、行号、查找和格式化','</>',true,()=>fmLaunch(item,scope,'code'),!extPlain(item.name));if(s.monaco_ready&&/\.[a-z0-9]+$/i.test(item.name))card('Monaco 专业编辑器','可选高级编辑器，加载失败自动回退','M',true,()=>fmLaunch(item,scope,'monaco'));}
- if(office||csv){if(extOfficeBasic(item.name))card('基础只读预览','提取文档文字或表格数据','阅',true,()=>fmOfficePreview(item,scope),!s.office_enabled&&!/\.xlsx$/i.test(item.name));card('ONLYOFFICE Docs',s.office_enabled?(extOfficeEditable(item.name)?(/\.(pdf|csv)$/i.test(item.name)?'ONLYOFFICE 编辑 · 仅同格式安全回传':'完整 Office 编辑和保存'):'只读查看，保留原始格式'):'请在高级设置中配置文档服务','O',s.office_enabled,()=>fmLaunch(item,scope,'office'),office&&s.office_enabled&&!csv&&!extPreview(item.name));}
+ if(office||csv){if(extOfficeBasic(item.name))card('基础只读预览','提取文档文字或表格数据','阅',true,()=>fmOfficePreview(item,scope),!s.office_enabled&&!/\.xlsx$/i.test(item.name));card('ONLYOFFICE Docs',s.office_enabled?(extOfficeEditable(item.name)?(/\.(pdf|csv)$/i.test(item.name)?'ONLYOFFICE 编辑 · 仅同格式安全回传':'完整 Office 编辑和保存'):'只读查看，保留原始格式'):'请在高级设置中配置文档服务','O',s.office_enabled,()=>fmLaunch(item,scope,'office'),office&&s.office_enabled&&!csv);}
  card('下载原文件','保存原始格式到本地','↓',true,()=>fmDownload(item,scope));
  footer.append(button('取消',()=>d.close()),open);
 }
