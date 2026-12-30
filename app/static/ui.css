@@ -3921,7 +3921,6 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 [data-provider="uc"]{--nd-accent:#f07920;--nd-tint:#fff0e4}
 [data-provider="115"]{--nd-accent:#187ccb;--nd-tint:#e7f3ff}
 [data-provider="aliyun"]{--nd-accent:#665af6;--nd-tint:#eeebff}
-.netdiskTextMark{color:var(--nd-accent);font-size:15px;font-weight:800;line-height:1;font-family:system-ui,sans-serif}
 .netdiskOwnApp{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .netdiskOwnApp[hidden],.netdiskAuthLinkRow .field[hidden],.netdiskOpenlistPanel a[hidden]{display:none!important}
 .netdiskEmptyMarks{flex-wrap:wrap;justify-content:center}
@@ -3985,7 +3984,6 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .netdiskEditHero{display:flex;align-items:center;gap:7px;min-width:0;padding:4px 8px;border:1px solid color-mix(in srgb,var(--nd-accent,#1686e8) 24%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--nd-accent,#1686e8) 6%,var(--surface));}
 .netdiskHeroMark .netdiskMark{width:26px;height:26px;border-radius:7px;box-shadow:none}
 .netdiskHeroMark .netdiskMark[data-provider] img{width:19px;height:19px}
-.netdiskHeroMark .netdiskTextMark{font-size:11px}
 .netdiskHeroInfo{display:flex;align-items:baseline;flex-wrap:wrap;flex:1;min-width:0;gap:1px 8px}
 .netdiskHeroInfo strong{font-size:calc(14px * var(--system-font-scale,1));font-weight:750;line-height:1.3;overflow-wrap:anywhere}
 .netdiskHeroInfo small{font-size:11px;line-height:1.3;overflow-wrap:anywhere}
@@ -3999,7 +3997,6 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .netdiskProviderOption{display:flex;align-items:center;justify-content:center;gap:4px;padding:5px 3px;min-width:0;min-height:40px;height:auto;border:1px solid var(--line);background:var(--surface2);border-radius:8px;text-align:center;color:var(--text)}
 .netdiskProviderOption .netdiskMark{width:26px;height:26px;border-radius:7px;box-shadow:none}
 .netdiskProviderOption .netdiskMark[data-provider] img{width:19px;height:19px}
-.netdiskProviderOption .netdiskTextMark{font-size:11px}
 .netdiskProviderOptionText{display:block;min-width:0}
 .netdiskProviderOptionText strong{display:block;font-size:12px;line-height:1.3;white-space:nowrap}
 .netdiskProviderOption:focus-visible{outline-offset:0}
@@ -4010,7 +4007,9 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 }
 .netdiskProviderOption[aria-pressed="true"]{border-color:var(--nd-accent);background:color-mix(in srgb,var(--nd-accent) 8%,var(--surface));box-shadow:inset 0 0 0 1px var(--nd-accent)}
 .netdiskDialogV2 .netdiskForm{gap:8px}
-.netdiskDialogV2 .netdiskForm .field:nth-child(4){grid-column:1/-1}
+.netdiskDialogV2 .netdiskAuthorizationFields{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+.netdiskDialogV2 .netdiskAuthorizationFields.twoFields{grid-template-columns:repeat(2,minmax(0,1fr))}
+.netdiskDialogV2 .netdiskAuthorizationFields[hidden]{display:none}
 .netdiskDialogV2 .field{gap:4px}
 .netdiskDialogV2 .field>span{font-size:12px}
 .netdiskDialogV2 .field input,.netdiskDialogV2 .field select{min-height:34px;padding-block:5px;font-size:13px}

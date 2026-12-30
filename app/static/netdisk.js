@@ -7,17 +7,19 @@ function netdiskRequireSecureCredentials(){if(location.protocol!=='https:'&&!['1
 let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0;
 // Pagination is account-based (4 × 3 on desktop), not viewport-based.
 const netdiskPageSize=12;
+// UC, 115 and Aliyun marks are locally bundled PNG conversions of the official site favicons.
+// Sources: https://drive.uc.cn/favicon.ico ; https://115.com/favicon.ico ; https://www.alipan.com/ (rel=icon).
 const netdiskBrand={
  baidu:{subtitle:'百度网盘 · 个人文件',method:'OpenList 授权',image:'/netdisk-baidu.png'},
  tianyi:{subtitle:'天翼云盘 · 个人云',method:'账号密码登录',image:'/netdisk-tianyi.png'},
  quark:{subtitle:'夸克网盘 · 网页会话',method:'扫码登录',image:'/netdisk-quark.png'},
- uc:{subtitle:'UC 网盘 · 网页会话',method:'网页登录 Cookie',mark:'UC'},
- '115':{subtitle:'115 网盘 · 官方开放平台',method:'授权令牌',mark:'115'},
- aliyun:{subtitle:'阿里云盘 · 开放平台',method:'公共 / 自有授权',mark:'阿里'}
+ uc:{subtitle:'UC 网盘 · 网页会话',method:'网页登录 Cookie',image:'/netdisk-uc.png'},
+ '115':{subtitle:'115 网盘 · 官方开放平台',method:'授权令牌',image:'/netdisk-115.png'},
+ aliyun:{subtitle:'阿里云盘 · 开放平台',method:'公共 / 自有授权',image:'/netdisk-aliyun.png'}
 };
 function netdiskMark(provider){
  const mark=el('span',undefined,'netdiskMark');mark.dataset.provider=provider;mark.setAttribute('aria-hidden','true');
- const brand=netdiskBrand[provider];if(brand.image){const img=el('img');img.src=brand.image;img.alt='';img.draggable=false;mark.append(img);}else mark.append(el('strong',brand.mark,'netdiskTextMark'));return mark;
+ const brand=netdiskBrand[provider];const img=el('img');img.src=brand.image;img.alt='';img.draggable=false;mark.append(img);return mark;
 }
 function netdiskSize(bytes){
  if(!Number.isSafeInteger(bytes)||bytes<0)return '—';
@@ -231,6 +233,7 @@ function netdiskEdit(existing=null){
  provider.input.value=existing?.provider||'baidu';provider.input.disabled=!!existing;
  mode.input.value=existing?existing.authorization||'cookie':'openlist';
  const drive=field('阿里云盘空间','select');for(const [v,t] of [['resource','资源库'],['backup','备份盘'],['default','默认空间']]){const o=el('option',t);o.value=v;drive.input.append(o);}drive.input.value=existing?.drive_type||'resource';
+ const authorizationFields=el('div',undefined,'netdiskAuthorizationFields');authorizationFields.append(mode.wrap,drive.wrap);fields.append(authorizationFields);
  const online=el('section',undefined,'netdiskOpenlistPanel'),region=el('select');
  for(const [v,t] of [['global','OpenList 全球站'],['china','OpenList 国内站']]){const o=el('option',t);o.value=v;region.append(o);}region.value=existing?.openlist_region||'global';
  const regionLabel=el('label',undefined,'field');regionLabel.append(el('span','授权服务'),region);
@@ -307,7 +310,7 @@ function netdiskEdit(existing=null){
  function update(){
   const baidu=provider.input.value==='baidu',tianyi=provider.input.value==='tianyi',quark=provider.input.value==='quark',uc=provider.input.value==='uc',ali=provider.input.value==='aliyun',pan115=provider.input.value==='115',ol=isOnline(),publicMode=mode.input.value==='openlist';
   for(const option of mode.input.options){const allowed=baidu?['cookie','openlist']:ali?['openlist','openapi']:pan115?['openapi']:['cookie'];option.disabled=!allowed.includes(option.value);option.hidden=option.disabled;}
-  mode.wrap.hidden=!(baidu||ali);online.hidden=!ol;auth.hidden=!(tianyi||quark);fallback.hidden=ol;drive.wrap.hidden=!ali;regionLabel.hidden=!publicMode;ownApp.hidden=!(ali&&!publicMode);platformLink.hidden=!(ali&&!publicMode||pan115);
+  mode.wrap.hidden=!(baidu||ali);authorizationFields.hidden=!(baidu||ali);authorizationFields.classList.toggle('twoFields',ali);online.hidden=!ol;auth.hidden=!(tianyi||quark);fallback.hidden=ol;drive.wrap.hidden=!ali;regionLabel.hidden=!publicMode;ownApp.hidden=!(ali&&!publicMode);platformLink.hidden=!(ali&&!publicMode||pan115);
   const selected=provider.input.value;hero.dataset.provider=selected;
   if(heroMark.dataset.provider!==selected){heroMark.replaceChildren(netdiskMark(selected));heroMark.dataset.provider=selected;}
   heroName.textContent=label.input.value.trim()||netdiskNames[selected];
