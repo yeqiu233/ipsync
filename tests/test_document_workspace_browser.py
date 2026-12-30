@@ -45,6 +45,8 @@ def main():
             box = workspace.bounding_box()
             assert box and box['x'] >= 0 and box['y'] >= 0 and box['x'] + box['width'] <= 1441 and box['y'] + box['height'] <= 901, box
             assert page.locator('iframe.fileTabFrame').count() == 0
+            assert not page.locator('.fileTabNativeEditor .fileWorkspaceHeader').is_visible()
+            assert page.locator('.fileTabNativeEditor .fileWorkspaceFooter .fileWorkspaceBadge').is_visible()
             page.locator('.fileTabMinimize').click()
             page.locator('.fmFileName').filter(has_text='.env').first.click()
             page.locator('.fileTab.active').get_by_text('.env', exact=True).wait_for()

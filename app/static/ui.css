@@ -4568,7 +4568,13 @@ dialog.fileTabWorkspace[hidden],.fileTabPane[hidden],.fileTabDock[hidden]{displa
 .fileTabPlaceholder{margin:auto;padding:15px;text-align:center;overflow-wrap:anywhere;color:var(--muted)}
 .fileTabDock{position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:1199;border-color:var(--accent);background:var(--surface);color:var(--accent);box-shadow:var(--shadow);border-radius:9px;min-height:36px}
  .recordDialog.fileWorkspace.fileTabNativeEditor[open]{display:flex;position:relative!important;inset:auto!important;margin:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;flex:1 1 0;border:0;border-radius:0;padding:0;box-shadow:none;overflow:hidden}
-.fileTabNativeEditor .fileWorkspaceShell{flex:1 1 0;min-height:0}
+.fileTabNativeEditor .fileWorkspaceShell{flex:1 1 0;min-height:0;grid-template-rows:auto minmax(0,1fr) auto auto}
+.fileTabNativeEditor .fileWorkspaceHeader[hidden]{display:none!important}
+.fileTabNativeEditor .fileWorkspaceTools{grid-row:1}
+.fileTabNativeEditor .fileWorkspaceMain{grid-row:2}
+.fileTabNativeEditor .fileWorkspaceTabs{grid-row:3}
+.fileTabNativeEditor .fileWorkspaceFooter{grid-row:4}
+.fileTabNativeEditor .fileWorkspaceFooter .fileWorkspaceBadge{flex:none}
 .fileTabOfficePreview{flex:1 1 auto;overflow:auto;padding:8px 10px;display:grid;align-content:start;gap:6px;min-height:0}
 .fileTabOfficePreview>p{margin:0}.fileTabOfficePreview pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .fileTabOfficeFooter{flex:none;display:flex;justify-content:flex-end;gap:5px;padding:6px 10px;border-top:1px solid var(--line)}
