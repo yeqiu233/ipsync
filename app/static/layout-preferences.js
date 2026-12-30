@@ -102,6 +102,52 @@ spacingIntegratedScopes.settingNetdisk=[...spacingIntegratedScopes.settingWebdav
 for(const scope of ['filesView','global','preset1','preset2','preset3'])spacingIntegratedScopes[scope].push(...["storagePickerWidth","storagePickerHeight","storagePickerRadius","storagePickerRowHeight","storagePickerSearchHeight","storagePickerFooterHeight"]);
 for(const scope of ["filesView","terminalHosts","terminalCommands","logsView","quality","terminalView","global","preset1","preset2","preset3"])spacingIntegratedScopes[scope]=[...(spacingIntegratedScopes[scope]||[]),...["tableRowMode","tableRowFixedHeight","tableRowMaxHeight","tableRowFontSize"]];
 for(const [scope,fields] of Object.entries(spacingIntegratedScopes))spacingPages[scope].fields=[...new Set([...spacingPages[scope].fields,...fields])];
+// Current file tools and media windows use independent device-aware controls.
+const spacingExtraFields={
+ fileToolPadding:['内容区内边距',0,32,8,'px'],fileToolGap:['工具与内容间距',0,32,6,'px'],
+ fileListHeight:['列表行最小高度',20,100,34,'px'],fileListFontSize:['列表文字字号',8,24,13,'px'],fileListRadius:['列表圆角',0,24,8,'px'],
+ playerButtonHeight:['播放控制按钮高度',20,56,32,'px'],playerButtonGap:['播放控制按钮间距',0,20,4,'px'],playerMenuWidth:['播放列表宽度',150,550,320,'px'],playerMenuRowHeight:['播放列表行高',24,80,34,'px'],playerMenuFontSize:['播放列表字号',8,24,12,'px'],
+ terminalFileHeadHeight:['终端文件表头高度',18,72,28,'px'],terminalFileRowHeight:['终端文件行高',20,100,36,'px'],terminalFileFontSize:['终端文件列表字号',8,24,12,'px']
+};
+Object.assign(moduleFields,spacingExtraFields);Object.assign(spacingFields,spacingExtraFields);
+const fileToolFields=['fileToolPadding','fileToolGap','fileListHeight','fileListFontSize','fileListRadius'];
+const spacingExtraScopes={
+ terminalFiles:{label:'　终端 · 文件列表',root:'#terminalView',parent:'terminalMain',fields:['terminalFileHeadHeight','terminalFileRowHeight','terminalFileFontSize']},
+ mediaVideo:{label:'视频播放器',root:'#filesView',fields:['fileToolPadding','fileToolGap','playerButtonHeight','playerButtonGap','playerMenuWidth','playerMenuRowHeight','playerMenuFontSize']},
+ mediaAudio:{label:'音乐播放器',root:'#filesView',fields:fileToolFields},
+ mediaImage:{label:'图片预览',root:'#filesView',fields:['fileToolPadding','fileToolGap']},
+ filesTransfer:{label:'全局传输中心',root:'#filesView',fields:fileToolFields},
+ filesRecycle:{label:'文件回收站',root:'#filesView',fields:fileToolFields},
+ filesShare:{label:'分享管理',root:'#filesView',fields:fileToolFields},
+ filesFavorites:{label:'我的收藏',root:'#filesView',fields:fileToolFields},
+ filesTools:{label:'文件搜索、互传与操作',root:'#filesView',fields:['fileToolPadding','fileToolGap']},
+ overviewDiagnostics:{label:'主机检查与资源监控',root:'#overview',fields:['fileToolPadding','fileToolGap','fileListHeight','fileListFontSize','fileListRadius']}
+};
+Object.assign(spacingPages,spacingExtraScopes);
+for(const scope of ['global','preset1','preset2','preset3'])spacingPages[scope].fields=[...new Set([...spacingPages[scope].fields,...Object.keys(spacingExtraFields)])];
+const spacingExtraTargets={mediaVideo:'.fmVisualDialog.fmMediaDialog',mediaAudio:'.fmAudioQueueDialog',mediaImage:'.fmImageDialog',filesTransfer:'.fmTransferCenterDialog',filesRecycle:'.fmRecycleCenterDialog',filesShare:'.fmShareManagerDialog',filesFavorites:'.fmFavoritesDialog',filesTools:':is(.fmAdvancedSearchDialog,.fmExchangeDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmPropertyDialog,.fmOpenWithDialog)',overviewDiagnostics:':is(.overviewInspectDialog,.resourceMonitorDialog)'};
+function spacingExtraCSS(values,device,scope,audit=()=>{}){
+ const prefix='body[data-spacing-active]:not(#layoutPriorityA):not(#layoutPriorityB):not(#layoutPriorityC)',root=scope==='terminalFiles'?prefix+':has(#terminalView:not([hidden])) #terminalView .termFileWorkspace':prefix+' '+spacingExtraTargets[scope],rules=[];
+ const add=(field,sel,prop,shape)=>{const target=root+sel; audit(scope,field,target,prop);const resolved=spacingResolved(values,device,scope,field);if(resolved.value===null||resolved.builtin)return;const value=resolved.value+'px';rules.push(target+'{'+(shape?shape(value):prop+':'+value+'!important')+'}');};
+ if(scope==='terminalFiles'){
+  add('terminalFileHeadHeight',' .fmTable th','height',v=>'height:'+v+'!important;min-height:'+v+'!important');
+  add('terminalFileRowHeight',' .fmTable tbody tr','height',v=>'height:'+v+'!important;min-height:'+v+'!important');
+  add('terminalFileFontSize',' .fmTable td','font-size');
+ }else{
+  add('fileToolPadding',' > .externalEditorBody','padding');add('fileToolGap',' > .externalEditorBody','gap');add('fileToolGap',' > .externalEditorFoot','gap');
+  if(scope==='mediaVideo'){
+   add('playerButtonHeight',' .fmVideoBar :is(.fmVideoBarButton,.fmVideoTextButton)','height',v=>'height:'+v+'!important;min-height:'+v+'!important');
+   add('playerButtonGap',' .fmVideoBarGroup','gap');
+   add('playerMenuWidth',' .fmVideoMenu[data-kind=list]','width',v=>'width:min('+v+',calc(100% - 12px))!important');
+   add('playerMenuRowHeight',' .fmVideoMenu[data-kind=list]>.fmVideoPlaylistItem','height',v=>'height:'+v+'!important;min-height:'+v+'!important;max-height:'+v+'!important;line-height:normal!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important');
+   add('playerMenuFontSize',' .fmVideoPlaylistItem','font-size');
+  }else if(spacingPages[scope].fields.includes('fileListHeight')){
+   const row=scope==='mediaAudio'?' .fmAudioQueueRow':scope==='overviewDiagnostics'?' :is(.oiView tr,.rmProcessRow)':' :is(.fmShareRow,.fmFavoriteRow)';
+   add('fileListHeight',row,'min-height',v=>'min-height:'+v+'!important');add('fileListFontSize',row,'font-size');add('fileListFontSize',row+' :is(strong,small,button)','font-size');add('fileListRadius',row,'border-radius');
+  }
+ }
+ return rules.join('\n');
+}
 function spacingFormat(f,v){
  if(['moduleColumns','cardColumns','rankColumns'].includes(f)&&v===0)return '0（默认列数）';
  if(f==='tableRowMaxHeight'&&v===0)return '0（不限高度）';
@@ -287,6 +333,7 @@ function spacingActiveScope(){
  return Object.hasOwn(spacingPages,activeView)?activeView:'overview';
 }
 function spacingCSS(values,device,scope,audit=()=>{}){
+ if(Object.hasOwn(spacingExtraScopes,scope))return spacingExtraCSS(values,device,scope,audit);
  const root=spacingPages[scope]?.root;if(!root)return '';
  const prefix='body[data-spacing-active]:not(#layoutPriorityA):not(#layoutPriorityB):not(#layoutPriorityC):has('+root+':not([hidden]))',scoped=prefix+' '+root,declarations=[],rules=[];
  function selector(sel){return sel==='main'?prefix+' main':sel.startsWith('@')?prefix+' '+sel.slice(1):scoped+sel;}
@@ -911,7 +958,7 @@ function bindTableFit(table,pageSize){
 function spacingRefresh(draft={}){
  const scope=spacingActiveScope(),device=spacingMedia.matches?'mobile':'desktop',values=spacingRead();
  let css;
- try{css=spacingCSS({...values,...draft},device,scope);}
+ try{const merged={...values,...draft};css=spacingCSS(merged,device,scope)+'\n'+Object.keys(spacingExtraScopes).map(k=>spacingExtraCSS(merged,device,k)).join('\n');}
  catch(error){
   // Do not persist a fallback or erase custom layouts when an override cannot be applied.
   console.error('IP Sync: 布局参数应用失败，使用内置紧凑规则',error);
@@ -1004,6 +1051,7 @@ const spacingFieldGroups=[
  {label:'文件管理 · 连接选择框',description:'默认宽高、圆角、搜索框和结果行尺寸；拖拽后的个人尺寸优先，可通过恢复默认重新使用此处参数。',fields:["storagePickerWidth","storagePickerHeight","storagePickerRadius","storagePickerRowHeight","storagePickerSearchHeight","storagePickerFooterHeight"]},
  {label:'优选统计 · 工具栏尺寸',description:'数据来源及统计周期控件尺寸。',fields:["toolbarControlHeight","toolbarSourceMinWidth","toolbarPeriodInset"]},
  {label:'分页与自动行高',description:'桌面按设置固定分页并分配剩余高度；手机任务列表可自行选择分页数量、自然滚动。',fields:["taskPageCount","overviewPageCount","rankRowCount","taskAutoMinHeight"]},
+ {label:'文件与媒体窗口',description:'独立调整当前设备中的播放器、传输、回收站等弹窗内容区及列表。未设置时保留程序原样式。',fields:Object.keys(spacingExtraFields)},
  {label:'排列方式',description:'模块列数、卡片列数和国家分布列数按设置值固定；0 使用固定默认列数。',fields:['moduleColumns','rankColumns']}
 ];
 function spacingGlyph(name){
@@ -1039,11 +1087,11 @@ function renderSpacingPreferences(){
  function opt(select,v,label){const o=el('option',label);o.value=v;select.append(o);}
  const basePanel=el('section',undefined,'spacingGlobalProfiles spacingBaseInfo'),baseHead=sectionHead('默认布局：紧凑布局',null,'layers');
  baseHead.append(status);
- basePanel.append(baseHead,el('p','所有页面统一使用一套手动尺寸与列数，基础默认参数作为所有页面的继承起点；需要单独调整时，在“设置范围”中选择具体页面或模块。窄屏设备将保留固定布局并允许横向滚动。','muted'));
+ basePanel.append(baseHead,el('p','所有页面统一使用一套手动尺寸与列数，基础默认参数作为所有页面的继承起点；需要单独调整时，在“设置范围”中选择具体页面或模块。电脑端和移动端独立适配，文件工具与影音播放窗口也可单独设置。','muted'));
  basePanel.append(el('p','移动端使用独立布局参数。调整仅预览，不自动保存；保存并应用只提交当前设备和范围。离开界面布局将放弃未保存预览。','muted'));panel.append(basePanel);
  const workspace=el('section',undefined,'spacingWorkspace'),bar=el('div',undefined,'spacingScopeBar'),scopeWrap=el('label',undefined,'spacingScopeControl'),scope=el('select');
  const scopeTitle=el('span','设置范围','spacingControlLabel');scopeWrap.append(scopeTitle,scope);
- const roots=[['基础默认',['global']],['系统状态',['overview','overviewMetrics','overviewSync','overviewDns','quality','qualityMetrics','qualityRank','qualityToolbar']],['业务页面',['tasksView','dnsView','filesView','terminalView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']],['高级设置',['settings','settingWebdav','settingNetdisk','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced']],['其他',['logsView','sidebar']]];
+ const roots=[['基础默认',['global']],['系统状态',['overview','overviewMetrics','overviewSync','overviewDns','quality','qualityMetrics','qualityRank','qualityToolbar']],['业务页面',['tasksView','dnsView','filesView','terminalView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']],['高级设置',['settings','settingWebdav','settingNetdisk','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced']],['文件与影音窗口',['terminalFiles','mediaVideo','mediaAudio','mediaImage','filesTransfer','filesRecycle','filesShare','filesFavorites','filesTools','overviewDiagnostics']],['其他',['logsView','sidebar']]];
  const added=new Set();
  for(const [name,keys] of roots){const group=el('optgroup');group.label=name;for(const k of keys){if(!spacingPages[k])continue;opt(group,k,spacingPages[k].label);added.add(k);}scope.append(group);}
  for(const [k,p] of Object.entries(spacingPages))if(spacingIsPage(k)&&!added.has(k))opt(scope,k,p.label);

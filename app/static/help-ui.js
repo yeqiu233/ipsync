@@ -43,6 +43,7 @@
     const tab=active||({archive:'unifiedArchiveView',oneway:'unifiedOnewayView',twoway:'unifiedTwowayView'}[stored]);
     return ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView'].includes(tab)?tab:'unifiedArchiveView';
    }
+   if(view.id==='terminalView'){if(anchor.closest('.termFileWorkspace,#termFiles'))return 'terminal.files';const tab=view.querySelector('.moduleNavButton.active')?.id;return ({termMainTab:'terminal.main',termHostsTab:'terminal.hosts',termCommandsTab:'terminal.commands',termSettingsTab:'terminal.settings'})[tab]||'terminal.main';}
    if(view.id==='settings')return 'settings.'+(view.dataset.settingPage||'webdav');
    if(view.id==='overview'&&anchor.closest('#qualityStatusModule'))return 'quality';
    return view.id;
@@ -54,7 +55,12 @@
    const navKey=anchor.dataset.view||(anchor.dataset.setting?'settings.'+anchor.dataset.setting:(anchor.id||nameOf(anchor)));
    return {kind:'nav',navKey};
   }
-  if(anchor.closest('dialog'))return {kind:'dialog'};
+  const dialog=anchor.closest('dialog');
+  if(dialog){
+   const map=[['.fmVisualDialog.fmMediaDialog','media.video'],['.fmAudioQueueDialog','media.audio'],['.fmImageDialog','media.image'],['.fmTransferCenterDialog','files.transfer'],['.fmRecycleCenterDialog','files.recycle'],['.fmShareManagerDialog,.fmShareDialog','files.share'],['.fmFavoritesDialog','files.favorites'],['.fmAdvancedSearchDialog,.fmExchangeDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmPropertyDialog,.fmOpenWithDialog','files.tools'],['.overviewInspectDialog,.resourceMonitorDialog','overview.diagnostics']];
+   const item=map.find(([selector])=>dialog.matches(selector));
+   return {kind:'dialog',...(item?{moduleId:item[1],part:anchor.closest('.externalEditorHead,.dialogWindowBar')?'topNav':'page'}:{})};
+  }
   const moduleId=moduleIdFor(anchor);
   const topNav=!!anchor.closest('.pageHead,.modulePageActions,.taskPageActions,#fmStorageHost,#fmWindowActions,#workbar');
   return {kind:'module',moduleId,part:topNav?'topNav':'page'};
@@ -64,10 +70,11 @@
   if(!helpLoaded||!p.enabled)return false;
   if(!p.itemsEnabled||p.items[info.itemId]===false)return false;
   if(info.kind==='nav')return p.leftNav&&p.navItems[info.navKey]!==false;
-  if(info.kind==='dialog')return p.dialogsEnabled;
+  if(info.kind==='dialog'){if(!p.dialogsEnabled)return false;if(!info.moduleId)return true;const m=p.modules[info.moduleId]||{};return p.modulesEnabled&&m.enabled!==false&&m[info.part]!==false;}
   if(info.kind==='module'){
    if(!p.modulesEnabled)return false;
    const module=p.modules[info.moduleId]||{};
+   if(info.moduleId.startsWith('terminal.')&&(p.modules.terminalView?.enabled===false||p.modules.terminalView?.[info.part]===false))return false;
    if(info.moduleId==='quality'&&(p.modules.overview?.enabled===false||p.modules.overview?.[info.part]===false))return false;
    return module.enabled!==false&&module[info.part]!==false;
   }
@@ -198,6 +205,7 @@
  function lookup(name,anchor){
   const exact=Object.hasOwn(catalog,name)?catalog[name]:null;
   if(exact)return exact;
+  const aria=normalize(anchor.getAttribute('aria-label')||anchor.title);if(aria&&Object.hasOwn(catalog,aria)&&!anchor.closest('.fmVideoBar,.fmVideoMenu'))return catalog[aria];
   const prefix=name.split(' · ')[0];
   if(prefix!==name&&Object.hasOwn(catalog,prefix))return catalog[prefix];
   return anchor.matches('button,h1,h2,h3,h4')?null:contextDescription(anchor);

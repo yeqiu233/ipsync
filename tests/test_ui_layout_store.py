@@ -87,6 +87,24 @@ class HelpSettingsPersistenceTests(unittest.TestCase):
 
 
 class DisplayPreferencesPersistenceTests(unittest.TestCase):
+    def test_new_media_and_file_settings_sync_and_reset(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"prefs.json";store=DisplayPreferencesStore(path)
+            video={"mirror":False,"loop":"list","autoNext":True,"ratio":"auto","buffer":True}
+            changes={"fm.video.settings":video,"mediaPlaybackMode":"relay","fm.files.1.columnWidths":[36,220,120,90,84,40],"ssh.files.columnWidths":[36,200,80,90,140,80,40],"fm.files.1.view":"details","videoDefaultRate":"1.25","transferPageSize":50,"visualWidth":1100,"spacing.desktop.mediaVideo.playerMenuWidth":330,"spacing.mobile.terminalFiles.terminalFileRowHeight":30}
+            store.update({"action":"save","changes":changes})
+            self.assertEqual(DisplayPreferencesStore(path).read()["settings"],changes)
+            store.update({"action":"initialize_media","changes":{"mediaPlaybackMode":"direct"}})
+            self.assertEqual(store.read()["settings"]["mediaPlaybackMode"],"relay")
+            store.update({"action":"clear_file_columns"})
+            self.assertNotIn("ssh.files.columnWidths",store.read()["settings"])
+            self.assertEqual(store.read()["settings"]["fm.video.settings"],video)
+            store.update({"action":"clear_file_views"})
+            self.assertNotIn("fm.files.1.view",store.read()["settings"])
+            for bad in ({"fm.files.1.columnWidths":[30]}, {"videoDefaultRate":"100"}, {"spacing.desktop.mediaVideo.playerMenuWidth":9999}):
+                with self.assertRaises(ValueError):store.update({"action":"save","changes":bad})
+
+
     def test_two_origins_share_preferences_without_overwriting(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "ui-display-preferences.json"

@@ -666,8 +666,8 @@ let uiWindowLayoutsLoaded=false,uiWindowLayoutsReady=Promise.resolve(),uiWindowL
 const uiWindowLayoutPending=new Map();
 const uiIsWindowLayoutKey=key=>/^(?:contentFit\.v\d+\.|viewportFit\.v\d+\.|dialog\.|fm\.window\.)/.test(String(key));
 const systemFonts={default:'Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif',yahei:'"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif',system:'system-ui,-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif',heiti:'"SimHei","Heiti SC","Noto Sans CJK SC",sans-serif',serif:'"Songti SC","SimSun","Noto Serif CJK SC",serif'};
-const systemDefaults={font:'default',fontSize:14,editorFontSize:14,gap:'default',radius:0,navWidth:0,pageSize:20,refreshSeconds:5,unifiedRefreshSeconds:3,rememberWindows:true,dialogMode:'fixed',largeWidth:1060,largeHeight:800,outputWidth:1060,outputHeight:760,workspaceWidth:960,workspaceHeight:680,mediumWidth:880,mediumHeight:650,normalWidth:680,normalHeight:520,fileWidth:960,fileHeight:660,windowDefaultsRevision:2,rememberTextarea:true,rememberPage:true,rememberView:true,startView:'overview',editorWrap:false,editorLineNumbers:true};
-const systemDialogGroups=[['large','大型任务','任务设置、万物同源、历史详情等'],['output','输出组合','同步任务输出字段及数据预览'],['workspace','工作区与选择器','文件选择、计划管理、任务分组'],['medium','中型工具','DNS 数据、服务器编辑、文件分享管理等'],['normal','普通设置','确认框、普通表单、定时设置等'],['file','文件编辑窗口','文本及表格编辑器的默认尺寸']];
+const systemDefaults={font:'default',fontSize:14,editorFontSize:14,gap:'default',radius:0,navWidth:0,pageSize:20,refreshSeconds:5,unifiedRefreshSeconds:3,rememberWindows:true,dialogMode:'fixed',largeWidth:1060,largeHeight:800,outputWidth:1060,outputHeight:760,workspaceWidth:960,workspaceHeight:680,mediumWidth:880,mediumHeight:650,normalWidth:680,normalHeight:520,fileWidth:960,fileHeight:660,windowDefaultsRevision:2,rememberTextarea:true,rememberPage:true,rememberView:true,startView:'overview',editorWrap:false,editorLineNumbers:true,fmDefaultView:'details',fmDefaultPane:'none',sshDefaultView:'details',sshDefaultPane:'none',rememberFileViews:true,rememberFileColumns:true,videoDefaultQuality:'auto',videoDefaultRate:'1',videoAutoAudioRepair:true,transferPageSize:30,recyclePageSize:30,transferDateRange:'all',visualWidth:940,visualHeight:720,audioWidth:760,audioHeight:620,transferWidth:960,transferHeight:650,diagnosticWidth:1100,diagnosticHeight:740};
+const systemDialogGroups=[['large','大型任务','任务设置、万物同源、历史详情等'],['output','输出组合','同步任务输出字段及数据预览'],['workspace','工作区与选择器','文件选择、计划管理、任务分组'],['medium','中型工具','DNS 数据、服务器编辑、文件分享管理等'],['normal','普通设置','确认框、普通表单、定时设置等'],['file','文件编辑窗口','文本及表格编辑器的默认尺寸'],['visual','视频与图片预览','影音播放器和图片查看窗口'],['audio','音乐播放器','播放队列与音频控制窗口'],['transfer','文件传输与回收','传输中心、回收站及分享管理'],['diagnostic','系统诊断','当前主机检查和资源监控']];
 // Previously saved preference objects include every default; migrate only values equal to the old built-in defaults.
 const previousWindowDefaults={largeWidth:1360,largeHeight:960,outputWidth:1360,outputHeight:1100,workspaceWidth:1200,workspaceHeight:850,mediumWidth:1060,mediumHeight:800,normalWidth:900,normalHeight:720,fileWidth:1800,fileHeight:2400};
 function validPageSize(n){return Number.isInteger(n)&&n>=1&&n<=1000;}
@@ -683,7 +683,13 @@ function normalizeSystemPreferences(raw){
  if([3,5,10,15,30,60].includes(raw.unifiedRefreshSeconds))p.unifiedRefreshSeconds=raw.unifiedRefreshSeconds;
  if(validPageSize(raw.pageSize))p.pageSize=raw.pageSize;
  if([3,5,10,15,30,60].includes(raw.refreshSeconds))p.refreshSeconds=raw.refreshSeconds;
- for(const k of ['rememberWindows','rememberTextarea','rememberPage','rememberView','editorWrap','editorLineNumbers'])if(typeof raw[k]==='boolean')p[k]=raw[k];
+ for(const k of ['rememberWindows','rememberTextarea','rememberPage','rememberView','editorWrap','editorLineNumbers','rememberFileViews','rememberFileColumns','videoAutoAudioRepair'])if(typeof raw[k]==='boolean')p[k]=raw[k];
+ for(const k of ['fmDefaultView','sshDefaultView'])if(['xl','large','medium','small','list','details','tiles','content'].includes(raw[k]))p[k]=raw[k];
+ for(const k of ['fmDefaultPane','sshDefaultPane'])if(['none','details','preview'].includes(raw[k]))p[k]=raw[k];
+ if(['auto','original'].includes(raw.videoDefaultQuality))p.videoDefaultQuality=raw.videoDefaultQuality;
+ if(['0.5','0.75','1','1.25','1.5','2'].includes(raw.videoDefaultRate))p.videoDefaultRate=raw.videoDefaultRate;
+ for(const k of ['transferPageSize','recyclePageSize'])if([10,20,30,50,100].includes(raw[k]))p[k]=raw[k];
+ if(['all','1','7','15','30'].includes(raw.transferDateRange))p.transferDateRange=raw.transferDateRange;
  if(Object.hasOwn(titles,normalizeView(raw.startView)))p.startView=normalizeView(raw.startView);
  p.dialogMode='fixed'; // Old automatic sizing preferences no longer apply.
  for(const [k] of systemDialogGroups)for(const axis of ['Width','Height']){const key=k+axis,n=raw[key];if(Number.isInteger(n)&&n>=320&&n<=2400&&(raw.windowDefaultsRevision===2||n!==previousWindowDefaults[key]))p[key]=n;}
@@ -700,9 +706,15 @@ function applySystemPreferences(){
 // The authenticated server owns display preferences. Browser storage is a cache and legacy migration source only.
 const displayPendingKey='ipsync.displayPending.v1';
 const fmViewModes={xl:'超大图标',large:'大图标',medium:'中图标',small:'小图标',list:'列表',details:'详细信息',tiles:'平铺',content:'内容'};
-const displayLayoutKey=key=>/^(?:fm\.files\.\d+|ssh\.files)\.(?:view|pane)$/.test(key)||/^(?:pageSize|page|textarea|systemPrefs\.fold|panel\.tasks|panel\.settings)\.[A-Za-z0-9._-]{1,180}$/.test(key)||/^[A-Za-z0-9._-]{1,180}\.sort$/.test(key)||/^fm\.[A-Za-z0-9._-]{1,180}\.expanded$/.test(key)||['terminal.page','terminal.actions','terminal.moreKeys','terminal.filesHidden.mobile','terminal.filesHidden.desktop','fm.actions','quality.detailPageSize','audioQueue.mode'].includes(key);
+const displayMediaKeys=['fm.video.settings','mediaPlaybackMode','imagePlaybackMode'];
+const displayColumnKey=key=>/^(?:fm\.files\.\d+|ssh\.files)\.columnWidths$/.test(key);
+function videoPreferences(raw={}){return {mirror:raw?.mirror===true,loop:['none','single','list'].includes(raw?.loop)?raw.loop:'none',autoNext:raw?.loop==='list'||raw?.autoNext===true,ratio:['auto','4:3','16:9'].includes(raw?.ratio)?raw.ratio:'auto',buffer:raw?.buffer!==false};}
+const displayLayoutKey=key=>displayMediaKeys.includes(key)||displayColumnKey(key)||/^(?:fm\.files\.\d+|ssh\.files)\.(?:view|pane)$/.test(key)||/^(?:pageSize|page|textarea|systemPrefs\.fold|panel\.tasks|panel\.settings)\.[A-Za-z0-9._-]{1,180}$/.test(key)||/^[A-Za-z0-9._-]{1,180}\.sort$/.test(key)||/^fm\.[A-Za-z0-9._-]{1,180}\.expanded$/.test(key)||['terminal.page','terminal.actions','terminal.moreKeys','terminal.filesHidden.mobile','terminal.filesHidden.desktop','fm.actions','quality.detailPageSize','audioQueue.mode'].includes(key);
 function validDisplayLayout(k,v){
  if(!displayLayoutKey(k))return false;
+ if(k==='fm.video.settings')return !!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===5&&Object.keys(videoPreferences(v)).every(key=>Object.hasOwn(v,key)&&v[key]===videoPreferences(v)[key]);
+ if(['mediaPlaybackMode','imagePlaybackMode'].includes(k))return ['auto','direct','openlist','relay'].includes(v);
+ if(displayColumnKey(k))return v===null||Array.isArray(v)&&v.length===(k.startsWith('ssh.')?7:6)&&v.every(n=>Number.isInteger(n)&&n>=20&&n<=2400);
  if(k.startsWith('pageSize.')||k==='quality.detailPageSize')return validPageSize(v);
  if(k.startsWith('page.'))return Number.isInteger(v)&&v>0&&v<=1000000;
  if(k.startsWith('textarea.'))return !!v&&Number.isFinite(v.height)&&v.height>=40&&v.height<=16000;
@@ -747,6 +759,8 @@ function legacyDisplayPreferences(source=null){
   for(const k of ['collapseSync','collapseDns']){const value=get(displaySpecialKeys[k]);if(['true','false'].includes(value))result[k]=value==='true';}
  }catch(_){}
  let layout={};try{layout=JSON.parse(get(uiPrefsKey)||'{}')||{};}catch(_){}
+ if(layout['fm.video.settings'])layout['fm.video.settings']=videoPreferences(layout['fm.video.settings']);
+ for(const [legacy,key] of [['ipsync.mediaPlaybackMode','mediaPlaybackMode'],['ipsync.imagePlaybackMode','imagePlaybackMode']]){const v=get(legacy);if(['auto','direct','openlist','relay'].includes(v)&&!Object.hasOwn(layout,key))layout[key]=v;}
  for(const [k,v] of Object.entries(layout))if(validDisplayLayout(k,v))result[k]=k.startsWith('textarea.')?{height:v.height}:k.endsWith('.sort')?{sort:v.sort,asc:v.asc}:v;
  for(const k of (source?Object.keys(source):Object.keys(localStorage)))if(k.startsWith('ipsync.pageSize.')){const n=Number(get(k)),key='pageSize.'+k.slice('ipsync.pageSize.'.length);if(validPageSize(n)&&!Object.hasOwn(result,key))result[key]=n;}
  return result;
@@ -773,7 +787,7 @@ function applySharedDisplayPreferences(values){
  for(const k of Object.keys(layout))if(displayLayoutKey(k))delete layout[k];
  for(const [k,v] of Object.entries(values)){if(displaySystemKey(k))p[k]=v;else if(displayLayoutKey(k))layout[k]=v;}
  localStorage.setItem(systemPrefsKey,JSON.stringify(normalizeSystemPreferences(p)));
- localStorage.setItem(uiPrefsKey,JSON.stringify(layout));
+ localStorage.setItem(uiPrefsKey,JSON.stringify(layout));for(const k of ['ipsync.mediaPlaybackMode','ipsync.imagePlaybackMode'])localStorage.removeItem(k);
  for(const k of Object.keys(localStorage))if(k.startsWith('ipsync.pageSize.'))localStorage.removeItem(k);
  for(const [k,storage] of Object.entries(displaySpecialKeys)){if(Object.hasOwn(values,k))localStorage.setItem(storage,k==='navFloatPosition'?JSON.stringify(values[k]):String(values[k]));else localStorage.removeItem(storage);}
  if(Object.hasOwn(values,'terminalPrefs')||Object.hasOwn(values,'terminalFunctions'))localStorage.setItem('ipsync.terminalPrefs',JSON.stringify({...values.terminalPrefs,...values.terminalFunctions}));
@@ -789,6 +803,7 @@ async function loadDisplayPreferences(){
   if(!response.settings?.extrasInitialized){const extras=Object.fromEntries(Object.entries(legacy).filter(([k])=>['qualityRankSize','collapseSync','collapseDns','quality.detailPageSize','audioQueue.mode','fm.actions'].includes(k)||k.startsWith('panel.')||k.startsWith('terminal.')||k.endsWith('.sort')||k.endsWith('.expanded')||/^(?:fm\.files\.\d+|ssh\.files)\.(?:view|pane)$/.test(k)));if(Object.keys(extras).length)response=await api('/api/ui-preferences',{action:'initialize_extras',changes:extras});}
   const terminal=legacyTerminalPreferences(),missing=Object.fromEntries(Object.entries(terminal).filter(([k])=>!Object.hasOwn(response.settings||{},k)));
   if(Object.keys(missing).length)response=await api('/api/ui-preferences',{action:'initialize_terminal',changes:missing});
+  const media=Object.fromEntries(Object.entries(legacy).filter(([k,v])=>(displayMediaKeys.includes(k)||displayColumnKey(k))&&v!==null&&!Object.hasOwn(response.settings||{},k)));if(Object.keys(media).length)response=await api('/api/ui-preferences',{action:'initialize_media',changes:media});
   if(response.settings!==null&&response.settings&&typeof response.settings==='object')applySharedDisplayPreferences({...response.settings,...displayPending});else {spacingAccept({...spacingRead(),...displayPending});spacingRefresh();}
  }catch(e){notice('界面偏好暂未同步：'+e.message,true);}
  finally{displayLoaded=true;flushDisplayPreferences();}
@@ -833,6 +848,20 @@ function renderSystemPreferences(){
  layout.grid.append(select('电脑端导航栏宽度','固定或浮动导航均适用；移动端不变。',[[0,'默认宽度'],...([218,240,260,280,300].map(v=>[v,v+' px']))],p.navWidth,v=>saveSystemPreference('navWidth',Number(v))));
  layout.grid.append(toggle('记忆上次访问页面','重新打开时优先返回上次页面；关闭时使用默认启动页面。',p.rememberView,v=>saveSystemPreference('rememberView',v)),select('默认启动页面','未记忆页面时使用。',Object.entries(titles),p.startView,v=>saveSystemPreference('startView',v)),toggle('记忆列表页码','关闭后重新打开时从第 1 页开始，独立每页数量不受影响。',p.rememberPage,v=>saveSystemPreference('rememberPage',v)));
  const la=el('div',undefined,'actions systemPrefActions');la.append(button('统一应用默认分页',async()=>{if(!await uiConfirm('将所有已记忆的列表分页设置恢复为当前默认每页数量？',{title:'恢复分页',confirmText:'应用'}))return;await ensureSaved();await resetSharedDisplay('clear_pages');const old=readSystemLayout();for(const k of Object.keys(old))if(/^(pageSize|page)\./.test(k))delete old[k];localStorage.setItem(uiPrefsKey,JSON.stringify(old));for(const k of Object.keys(localStorage))if(k.startsWith('ipsync.pageSize.'))localStorage.removeItem(k);location.reload();}));layout.card.append(la);
+ const files=card('文件管理与终端文件','分别设置文件管理和在线终端文件的初始视图，手动调整的列宽仅在电脑端使用。','files');
+ const modes=Object.entries(fmViewModes),panes=[['none','不显示'],['details','详细信息'],['preview','文件预览']],updateFiles=(key,value)=>{saveSystemPreference(key,value);window.dispatchEvent(new Event('ipSharedDisplayLoaded'));};
+ files.grid.append(select('文件管理默认查看方式','新窗口未保存个人视图时使用。',modes,p.fmDefaultView,v=>updateFiles('fmDefaultView',v)),select('文件管理默认窗格','选择默认显示内容。',panes,p.fmDefaultPane,v=>updateFiles('fmDefaultPane',v)),select('在线终端默认查看方式','独立于文件管理的 SSH 文件列表。',modes,p.sshDefaultView,v=>updateFiles('sshDefaultView',v)),select('在线终端默认窗格','终端文件列表的侧栏预览或详情。',panes,p.sshDefaultPane,v=>updateFiles('sshDefaultPane',v)),toggle('记忆各文件窗口查看方式','关闭后新窗口使用上面设置的默认查看方式与窗格。',p.rememberFileViews,v=>updateFiles('rememberFileViews',v)),toggle('记忆文件表格列宽','保留电脑端拖动的列宽；手机端仍自动适配。',p.rememberFileColumns,v=>updateFiles('rememberFileColumns',v)));
+ const fileActions=el('div',undefined,'actions systemPrefActions');
+ async function resetFileLayout(columns){if(!await uiConfirm(columns?'清除文件管理及在线终端保存的列宽？':'清除文件窗口独立的查看方式与窗格？',{title:'恢复文件列表布局',confirmText:'恢复默认'}))return;await resetSharedDisplay(columns?'clear_file_columns':'clear_file_views');const old=readSystemLayout();for(const k of Object.keys(old))if(columns?displayColumnKey(k):/^(?:fm\.files\.\d+|ssh\.files)\.(?:view|pane)$/.test(k))delete old[k];localStorage.setItem(uiPrefsKey,JSON.stringify(old));window.dispatchEvent(new Event('ipSharedDisplayLoaded'));notice('文件列表布局已恢复默认。');}
+ fileActions.append(button('恢复所有文件列宽',()=>resetFileLayout(true)),button('恢复文件查看方式',()=>resetFileLayout(false)));files.card.append(fileActions);
+ const media=card('影音播放与图片预览','原画优先，兼容音轨和流式封装按实际媒体能力处理。以下设置与播放器内的选项同步。','media');
+ const video=videoPreferences(uiPreference('fm.video.settings',{})),saveVideo=(key,value)=>{video[key]=value;if(key==='loop'&&value==='list')video.autoNext=true;if(key==='autoNext'&&!value&&video.loop==='list')video.loop='none';uiRemember('fm.video.settings',videoPreferences(video));renderSystemPreferences();};
+ const routes=[['auto','智能线路'],['direct','网盘直连'],['openlist','OpenList 中转'],['relay','IP Sync 中转']];
+ media.grid.append(select('默认影音播放线路','实际线路不可用时视频可退回 IP Sync 中转。',routes,fmPlaybackMode(),v=>uiRemember('mediaPlaybackMode',v)),select('默认图片查看线路','存储类型不支持时使用智能线路。',routes,fmPlaybackMode('ipsync.imagePlaybackMode'),v=>uiRemember('imagePlaybackMode',v)),select('默认视频画质','自动优先原画，仅不兼容时处理；原画不自动转码。',[['auto','自动'],['original','原画']],p.videoDefaultQuality,v=>saveSystemPreference('videoDefaultQuality',v)),select('默认播放倍速','新打开的视频使用此倍速。',['0.5','0.75','1','1.25','1.5','2'].map(v=>[v,v+'×']),p.videoDefaultRate,v=>saveSystemPreference('videoDefaultRate',v)),select('视频循环方式','与视频播放设置中的单集或列表循环同步。',[['none','不循环'],['single','单集循环'],['list','列表循环']],video.loop,v=>saveVideo('loop',v)),toggle('播完自动切集','列表循环开启时自动切集。',video.autoNext,v=>saveVideo('autoNext',v)),select('视频画面比例','选择原始比例或强制显示比例。',[['auto','自动'],['4:3','4:3'],['16:9','16:9']],video.ratio,v=>saveVideo('ratio',v)),toggle('镜像画面','默认水平翻转画面，不修改原视频。',video.mirror,v=>saveVideo('mirror',v)),toggle('显示缓冲进度','控制进度条中的缓存标记，不关闭预缓存。',video.buffer,v=>saveVideo('buffer',v)),toggle('自动识别并兼容音轨','自动检测原画无声情况；可关闭并在播放器手动启用声音兼容。',p.videoAutoAudioRepair,v=>saveSystemPreference('videoAutoAudioRepair',v)),select('音乐默认播放顺序','与音乐播放队列同步。',[['sequence','顺序播放'],['shuffle','随机播放']],uiPreference('audioQueue.mode','sequence'),v=>uiRemember('audioQueue.mode',v)));
+ media.card.append(el('p','原画中转目标预缓存约 2 分钟，流式兼容前后各约 3 分钟，实际受浏览器内存、网速和文件索引限制。','muted'));
+ const transfer=card('传输中心与回收站','设置统一列表分页与传输历史默认筛选。只改变显示，不修改后台任务及回收数据。','transfer');
+ const counts=[10,20,30,50,100].map(n=>[n,n+' 条 / 页']);
+ transfer.grid.append(select('传输中心每页数量','下次打开传输中心生效。',counts,p.transferPageSize,v=>saveSystemPreference('transferPageSize',Number(v))),select('回收站每页数量','下次打开回收站生效。',counts,p.recyclePageSize,v=>saveSystemPreference('recyclePageSize',Number(v))),select('传输中心默认日期','按任务创建时间筛选。',[['all','全部日期'],...['1','7','15','30'].map(n=>[n,'最近 '+n+' 天'])],p.transferDateRange,v=>saveSystemPreference('transferDateRange',v)));
  const editor=card('文件编辑体验','应用于内置文本编辑器；不改变 Office 或在线终端配置。','editor');editor.grid.append(toggle('长行自动换行','新打开的文本文件中启用自动换行。',p.editorWrap,v=>saveSystemPreference('editorWrap',v)),toggle('显示代码行号','新打开的专业代码编辑器显示行号。',p.editorLineNumbers,v=>saveSystemPreference('editorLineNumbers',v)));
  const runtime=card('状态与日志刷新','仅控制网页状态刷新，不影响后台任务的监控间隔和执行计划。','refresh');
  runtime.grid.append(select('界面刷新间隔','状态面板及当前运行日志自动刷新。',[3,5,10,15,30,60].map(x=>[x,x+' 秒']),p.refreshSeconds,v=>saveSystemPreference('refreshSeconds',Number(v))));
@@ -860,8 +889,8 @@ function renderSystemPreferences(){
   });
   w.append(el('strong',title+'（天）'),input,el('small',desc+' 默认30天，范围1–3650天。','muted'));history.grid.append(w);
  }
-  const reset=card('恢复默认设置','恢复服务器共享的界面偏好、窗口尺寸、列表分页及折叠状态，不删除任务、连接、认证信息或其他业务配置。','reset');
- const ra=el('div',undefined,'actions systemPrefActions');ra.append(button('一键恢复默认设置',async()=>{if(!await uiConfirm('恢复所有系统界面偏好并刷新页面？任务、账号、Token、文件、终端命令及业务配置不会被删除。',{title:'恢复默认设置',confirmText:'恢复默认',tone:'warning'}))return;await ensureSaved();await resetSharedDisplay('reset');await window.ipHelp?.resetSettings();await clearSystemLayout();for(const key of [systemPrefsKey,'ipsync.contextHelp.v1','ip-sync-theme','ipsync.themePalette','ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup'])localStorage.removeItem(key);for(const key of Object.keys(localStorage))if(key.startsWith('ipsync.pageSize.'))localStorage.removeItem(key);location.reload();},'danger'));reset.card.append(ra);
+  const reset=card('恢复默认设置','恢复服务器共享的界面偏好、播放器偏好、文件列宽、窗口尺寸、列表分页及折叠状态，不删除任务、连接、认证信息或其他业务配置。','reset');
+ const ra=el('div',undefined,'actions systemPrefActions');ra.append(button('一键恢复默认设置',async()=>{if(!await uiConfirm('恢复所有系统界面偏好并刷新页面？任务、账号、Token、文件、终端命令及业务配置不会被删除。',{title:'恢复默认设置',confirmText:'恢复默认',tone:'warning'}))return;await ensureSaved();await resetSharedDisplay('reset');await window.ipHelp?.resetSettings();await clearSystemLayout();for(const key of [systemPrefsKey,'ipsync.contextHelp.v1','ip-sync-theme','ipsync.themePalette','ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup','ipsync.mediaPlaybackMode','ipsync.imagePlaybackMode'])localStorage.removeItem(key);for(const key of Object.keys(localStorage))if(key.startsWith('ipsync.pageSize.'))localStorage.removeItem(key);location.reload();},'danger'));reset.card.append(ra);
 }
 
 
@@ -929,9 +958,9 @@ function renderHelpPreferences(searchValue='',itemScroll=0){
   navList.append(row);
  }
  navHelp.card.append(navList);
- const moduleHelp=card('模块帮助设置','每个模块可以独立控制模块总开关、顶部导航栏帮助和页面内容帮助。上级总开关关闭时，下级开关显示为关闭并暂不可操作。','contextHelpModules');
+ const moduleHelp=card('模块帮助设置','每个模块可以独立控制模块总开关、顶部导航栏帮助和页面内容帮助（包括文件工具及播放器弹窗）。上级总开关关闭时，下级开关显示为关闭并暂不可操作。','contextHelpModules');
  moduleHelp.grid.append(helpToggle('所有模块帮助总开关','关闭后所有模块的顶部导航及页面内容帮助隐藏。',all&&hp.modulesEnabled,p=>p.modulesEnabled=!p.modulesEnabled,!all));
- const helpModules=[['overview','系统状态 · 概览及总控'],['quality','优选统计'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settings.webdav','WebDAV 配置'],['settings.netdisk','网盘配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.layout','界面布局'],['settings.help','帮助设置'],['logsView','运行日志'],['externalEditor','独立文件编辑窗口']];
+ const helpModules=[['overview','系统状态 · 概览及总控'],['quality','优选统计'],['tasksView','任务管理'],['dnsView','DNS 管理'],['filesView','文件管理'],['terminalView','在线终端'],['unifiedArchiveView','压缩上传'],['unifiedOnewayView','单向同步'],['unifiedTwowayView','双向同步'],['settings.webdav','WebDAV 配置'],['settings.netdisk','网盘配置'],['settings.github','GitHub 配置'],['settings.cloudflare','Cloudflare 配置'],['settings.monitor','定时监控配置'],['settings.editor','编辑器配置'],['settings.advanced','系统设置'],['settings.layout','界面布局'],['settings.help','帮助设置'],['logsView','运行日志'],['terminal.main','在线终端 · 会话'],['terminal.hosts','在线终端 · 主机管理'],['terminal.commands','在线终端 · 快速命令'],['terminal.settings','在线终端 · 终端配置'],['terminal.files','在线终端 · 文件列表'],['files.transfer','全局传输中心'],['files.recycle','文件回收站'],['files.share','分享管理'],['files.favorites','我的收藏'],['files.tools','高级搜索、万物互传与文件工具'],['media.video','视频播放器'],['media.audio','音乐播放器'],['media.image','图片预览'],['overview.diagnostics','主机检查与资源监控'],['externalEditor','独立文件编辑窗口']];
  const moduleList=el('div',undefined,'systemPrefHelpModuleList');
  for(const [key,label] of helpModules){
   const row=el('div',undefined,'systemPrefHelpModuleRow helpPrefModuleRow'),heading=el('div',undefined,'helpPrefModuleHeading'),head=el('strong',label),controls=el('div',undefined,'systemPrefHelpModuleControls'),state=hp.modules[key]||{},parentOn=all&&hp.modulesEnabled,enabled=parentOn&&state.enabled!==false;
@@ -2023,9 +2052,9 @@ const migrationGroups=[
  ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['taskPlans','全局及共享任务计划'],['taskGroups','同步与 DNS 任务分组'],['dns_filters','DNS 读取分组'],['ip_groups','IP 批量管理分组'],['link_rules','批量链接映射与命名']]],
  ['万物同源',[['unified','压缩上传、单向 / 双向同步任务及分组、并行设置']]],
  ['系统设置',[['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['history','历史记录保留期限'],['office','Office 编辑器'],['instances','多后端列表']]],
- ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','通用界面、窗口尺寸、分页及帮助设置'],['uiLayout','界面布局（间距、模块尺寸、独立方案、手动全局布局）'],['layoutDevice','预览设备参数及布局模块折叠状态'],['configFolds','配置页面折叠状态']]]
+ ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','通用界面、文件列表列宽、影音播放、窗口尺寸、分页及帮助设置'],['uiLayout','界面布局（间距、模块尺寸、独立方案、手动全局布局）'],['layoutDevice','预览设备参数及布局模块折叠状态'],['configFolds','配置页面折叠状态']]]
 ];
-const migrationLocal={layoutDevice:['ipsync.layoutPreview.v1','ipsync.layoutFolds.v1'],instances:['ipsync.instances.v1'],terminalPrefs:['ipsync.terminalPrefs'],terminalFunctions:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.themePalette','ipsync.uiLayout.v1',systemPrefsKey,'ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};
+const migrationLocal={layoutDevice:['ipsync.layoutPreview.v1','ipsync.layoutFolds.v1'],instances:['ipsync.instances.v1'],terminalPrefs:['ipsync.terminalPrefs'],terminalFunctions:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.themePalette','ipsync.uiLayout.v1',systemPrefsKey,'ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup','ipsync.mediaPlaybackMode','ipsync.imagePlaybackMode',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};
 const migrationServerUI=new Set(['uiPrefs','uiLayout','terminalPrefs','terminalFunctions']);
 function migrationServerUIData(k,value){
  if(k==='uiLayout')return value;
@@ -3095,7 +3124,7 @@ function fmCreateAudioQueue(){
 }
 
 const fmPlaybackLabels={auto:'智能播放',direct:'网盘直连',openlist:'OpenList 中转',relay:'IP Sync 中转'};
-function fmPlaybackMode(storageKey='ipsync.mediaPlaybackMode'){try{const v=localStorage.getItem(storageKey);return Object.hasOwn(fmPlaybackLabels,v)?v:'auto';}catch(_){return 'auto';}}
+function fmPlaybackMode(storageKey='ipsync.mediaPlaybackMode'){try{const key=storageKey.endsWith('imagePlaybackMode')?'imagePlaybackMode':'mediaPlaybackMode',v=uiPreference(key,localStorage.getItem(storageKey));return Object.hasOwn(fmPlaybackLabels,v)?v:'auto';}catch(_){return 'auto';}}
 function fmPlaybackSetService(select,service){
  const webdav=service===true||service==='webdav',direct=webdav||service==='netdisk';
  for(const o of select.options)o.disabled=o.value==='direct'?!direct:o.value==='openlist'?!webdav:false;
@@ -3107,7 +3136,7 @@ function fmPlaybackSelect(service,onChange,kind='media'){
  const select=el('select');select.dataset.playbackKey=storageKey;select.setAttribute('aria-label',photo?'查看线路':'播放线路');select.title=(photo?'查看':'播放')+'线路（智能模式自动回退，手动模式不自动切换）';
  for(const [key,label] of Object.entries(fmPlaybackLabels)){const o=el('option',photo&&key==='auto'?'智能查看':label);o.value=key;select.append(o);}
  fmPlaybackSetService(select,service);
- select.addEventListener('change',()=>{try{localStorage.setItem(storageKey,select.value);}catch(_){}onChange(select.value);});return select;
+ select.addEventListener('change',()=>{uiRemember(storageKey.endsWith('imagePlaybackMode')?'imagePlaybackMode':'mediaPlaybackMode',select.value);onChange(select.value);});return select;
 }
 function fmPlaybackOrder(mode,after=''){
  const order=mode==='auto'?['direct','openlist','relay']:[mode];
@@ -3581,9 +3610,9 @@ function fmMediaPreview(item,scope,items=[]){
  for(const entry of Array.isArray(items)?items:[]){if(!entry.directory&&fmMediaKind(entry.name)==='video'&&entry.path.split('/').slice(0,-1).join('/')===parent&&!seen.has(entry.path)){seen.add(entry.path);queue.push({...entry});}}
  if(!seen.has(item.path))queue.unshift({...item});
  let index=queue.findIndex(e=>e.path===item.path);item=queue[index];
- const stored=uiPreference('fm.video.settings',{})||{},prefs={mirror:stored.mirror===true,loop:['none','single','list'].includes(stored.loop)?stored.loop:'none',autoNext:stored.autoNext===true,ratio:['auto','4:3','16:9'].includes(stored.ratio)?stored.ratio:'auto',buffer:stored.buffer!==false};
+ const defaults=readSystemPreferences(),prefs=videoPreferences(uiPreference('fm.video.settings',{}));
  if(prefs.loop==='list')prefs.autoNext=true;
- let quality='auto',codec='default',normalize='off',audioTrack='0',audioTracks=[],inspectPromise=null,audioTried=false,audioBaseline=null,compatMethod='normal',outputCodec='default',fallbackNote='',actualContainer='',formatChecked=false;
+ let quality=defaults.videoDefaultQuality,codec='default',normalize='off',audioTrack='0',audioTracks=[],inspectPromise=null,audioTried=false,audioBaseline=null,compatMethod='normal',outputCodec='default',fallbackNote='',actualContainer='',formatChecked=false;
  const {d,body,footer}=editorModal('视频预览',item.name,true,'fmMediaDialog fmVisualDialog'),player=el('video');
  body.classList.add('fmVisualBody');footer.classList.add('fmVisualFooter');
  player.controls=true;player.preload='auto';player.playsInline=true;player.className='fmMediaPlayer';
@@ -3700,7 +3729,7 @@ function fmMediaPreview(item,scope,items=[]){
  }
  function repairAudio(){if(closed)return;audioTried=true;if(mode==='native'&&!needsProfile()){startAudioRepair();return;}const state=snapshot();if(quality==='original')quality='auto';gestures.refresh();prepare(state,needsProfile()?profileMethod():quickMethod());}
  function watchAudio(){
-  if(closed||mode!=='native'||audioOnly||quality!=='auto'||player.paused||player.muted||player.volume===0||audioTried)return;
+  if(closed||mode!=='native'||!readSystemPreferences().videoAutoAudioRepair||audioOnly||quality!=='auto'||player.paused||player.muted||player.volume===0||audioTried)return;
   const bytes=player.webkitAudioDecodedByteCount;if(!Number.isFinite(bytes))return;
   if(!audioBaseline){audioBaseline={bytes,time:player.currentTime};return;}
   if(player.currentTime<audioBaseline.time||bytes>audioBaseline.bytes){audioBaseline={bytes,time:player.currentTime};return;}
@@ -3741,7 +3770,7 @@ function fmMediaPreview(item,scope,items=[]){
   else setStatus(streamBuffer?'该位置尚未缓存，请等待缓冲后再跳转。':'当前媒体源不支持该位置跳转，可尝试兼容播放。');
  },locked=>{footer.inert=locked;d.classList.toggle('fmVideoDialogLocked',locked);},{get:()=>({...prefs,quality,codec,normalize,queue,index,audioTracks,audioTrack,bufferedStream:liveCompat,streamNative:liveCompat&&!streamBuffer,streamDuration,streamOffset,pendingStreamTime:liveCompat&&restoreTarget?.seq===generation?restoreTarget.time:undefined}),audioElement:()=>audioOnly,change,codecSupported,next,select:selectTrack,inspectAudio:()=>inspectAudio(true),audioRepair:repairAudio});
  const compatible=button('兼容播放',()=>mode==='native'?prepare(snapshot(),needsProfile()?profileMethod():quickMethod()):original(snapshot()),'secondary');
- async function loadNative({after='',time=0,resume=false,rate=1}={}){
+ async function loadNative({after='',time=0,resume=false,rate=Number(defaults.videoDefaultRate)}={}){
   const canceled=release();mode='native';busy=false;liveCompat=false;audioBaseline=null;fallbackNote=after?'已自动切换可用线路':'';const seq=++generation;clearTimeout(directTimer);clearTimeout(seekTimer);routeAbort?.abort();routeAbort=new AbortController();
   gestures.cancelBoost();routeKey='';route='';restoreTarget={time,resume,rate,seq};compatible.textContent='兼容播放';player.pause();player.removeAttribute('src');player.load();
   setStatus(after?'当前线路不可用，正在尝试下一条线路…':'正在获取播放地址…');await canceled;if(closed||seq!==generation)return;
@@ -3813,7 +3842,7 @@ function fmMediaPreview(item,scope,items=[]){
  player.addEventListener('timeupdate',watchAudio);
  for(const event of ['timeupdate','progress','loadedmetadata','seeking'])player.addEventListener(event,reportBuffer);
  player.addEventListener('loadedmetadata',()=>{
-  if(mode==='native'&&quality==='auto'&&actualContainer&&actualContainer!=='mpegts'&&!audioTried&&!Number.isFinite(player.webkitAudioDecodedByteCount)){
+  if(mode==='native'&&readSystemPreferences().videoAutoAudioRepair&&quality==='auto'&&actualContainer&&actualContainer!=='mpegts'&&!audioTried&&!Number.isFinite(player.webkitAudioDecodedByteCount)){
    const seq=generation;inspectAudio().then(r=>{if(closed||seq!==generation||mode!=='native'||audioTried)return;const c=r?.audio_tracks?.[0]?.codec;const mime={ac3:'audio/mp4; codecs="ac-3"',eac3:'audio/mp4; codecs="ec-3"',dts:'audio/mp4; codecs="dtsc"',truehd:'audio/mp4; codecs="mlpa"'}[c];if(mime&&!player.canPlayType(mime))repairAudio();});
   }
   clearTimeout(directTimer);setStatus(modeLabel()+' · '+fmFormatMediaDuration(streamDuration||player.duration));visual();
@@ -4009,7 +4038,7 @@ async function fmTransferCenter(){
  const filter=el('select'),dateMode=el('select'),search=el('input'),from=el('input'),to=el('input'),labels={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};
  function options(select,values,initial){for(const [v,n] of values){const o=el('option',n);o.value=v;select.append(o);}select.value=initial;}
  options(filter,[['','全部任务'],...Object.entries(labels)],'');filter.setAttribute('aria-label','任务状态');
- options(dateMode,[['all','全部日期'],...['1','7','15','30'].map(n=>[n,'最近 '+n+' 天']),['single','指定日期'],['range','自定义范围']],'all');dateMode.setAttribute('aria-label','日期筛选');dateMode.title='按创建时间筛选，最近天数包含今天';
+ options(dateMode,[['all','全部日期'],...['1','7','15','30'].map(n=>[n,'最近 '+n+' 天']),['single','指定日期'],['range','自定义范围']],readSystemPreferences().transferDateRange);dateMode.setAttribute('aria-label','日期筛选');dateMode.title='按创建时间筛选，最近天数包含今天';
  search.type='search';search.value='';search.maxLength=512;search.placeholder='搜索文件名、路径或类型';search.setAttribute('aria-label','搜索传输任务');
  const today=fmTransferDayText(new Date());for(const input of [from,to]){input.type='date';input.min='1970-01-01';input.value=today;}
  from.setAttribute('aria-label','开始日期');to.setAttribute('aria-label','结束日期');
@@ -4026,7 +4055,7 @@ async function fmTransferCenter(){
  async function draw(force=false){
   if(!d.open||!force&&searchTimer!==undefined)return;
   if(busy){if(force)pending=true;return;}
-  let criteria;try{criteria={page,page_size:30,state:filter.value,query:search.value.trim(),...fmTransferDateBounds(dateMode.value,from.value,to.value)};}catch(e){showError(e.message);results.replaceChildren();summary.textContent='';count.textContent='第 1 页 / 共 0 条';prev.disabled=next.disabled=true;return;}
+  let criteria;try{criteria={page,page_size:readSystemPreferences().transferPageSize,state:filter.value,query:search.value.trim(),...fmTransferDateBounds(dateMode.value,from.value,to.value)};}catch(e){showError(e.message);results.replaceChildren();summary.textContent='';count.textContent='第 1 页 / 共 0 条';prev.disabled=next.disabled=true;return;}
   busy=true;const requestRevision=revision;
   try{
    const r=await fmStorageCall('workspace_tasks',{},criteria);if(!d.open||requestRevision!==revision)return;
@@ -4065,7 +4094,7 @@ async function fmRecycleCenter(){
  let page=1,busy=false,total=0;const count=el('span','','muted'),prev=button('上一页',()=>{if(!busy){page--;return draw();}}),next=button('下一页',()=>{if(!busy){page++;return draw();}}),refresh=button('刷新',()=>{if(!busy)return draw();}),clear=button('一键清空',clearAll,'danger');
  clear.disabled=true;clear.title='永久删除所有分页、所有存储中可安全清理的回收记录';
  function setBusy(value){busy=value;clear.disabled=value||!total;refresh.disabled=value;for(const b of body.querySelectorAll('button'))b.disabled=value;if(value)prev.disabled=next.disabled=true;}
- async function draw(){const r=await fmStorageCall('workspace_recycle_list',{}, {page,page_size:30});if(!d.open)return;page=r.page;total=r.total;count.textContent='第 '+page+' 页 / 共 '+total+' 条';prev.disabled=busy||page<=1;next.disabled=busy||page*r.page_size>=total;clear.disabled=busy||!total;body.replaceChildren();for(const x of r.items){const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',x.path),el('small',x.scope.service+' · '+({moving:'移动结果待核对',recycled:'已移入回收站',purging:'正在清理'}[x.state]||x.state)+' · '+new Date(x.time*1000).toLocaleString(),'muted'));row.append(info);if(['recycled','moving'].includes(x.state)){row.append(button('恢复原位置',async()=>{if(busy||!await uiConfirm('恢复 '+x.path+'？原位置必须不存在。',{title:'回收站恢复',confirmText:'恢复'}))return;await fmStorageCall('workspace_restore',x.scope,{id:x.id,confirm:true});await draw();}));}if(['recycled','purging'].includes(x.state)){const cloud=x.scope.service==='netdisk',actionLabel=cloud?'直接删除':'永久删除',recursive=x.native_recursive&&x.directory;
+ async function draw(){const r=await fmStorageCall('workspace_recycle_list',{}, {page,page_size:readSystemPreferences().recyclePageSize});if(!d.open)return;page=r.page;total=r.total;count.textContent='第 '+page+' 页 / 共 '+total+' 条';prev.disabled=busy||page<=1;next.disabled=busy||page*r.page_size>=total;clear.disabled=busy||!total;body.replaceChildren();for(const x of r.items){const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',x.path),el('small',x.scope.service+' · '+({moving:'移动结果待核对',recycled:'已移入回收站',purging:'正在清理'}[x.state]||x.state)+' · '+new Date(x.time*1000).toLocaleString(),'muted'));row.append(info);if(['recycled','moving'].includes(x.state)){row.append(button('恢复原位置',async()=>{if(busy||!await uiConfirm('恢复 '+x.path+'？原位置必须不存在。',{title:'回收站恢复',confirmText:'恢复'}))return;await fmStorageCall('workspace_restore',x.scope,{id:x.id,confirm:true});await draw();}));}if(['recycled','purging'].includes(x.state)){const cloud=x.scope.service==='netdisk',actionLabel=cloud?'直接删除':'永久删除',recursive=x.native_recursive&&x.directory;
        row.append(button(x.state==='purging'?'继续清理':actionLabel,async()=>{const description=cloud?'跳过 IP Sync 回收站，最终恢复规则由网盘决定。':'此操作不可恢复，仅清理已回收对象。';if(busy||!await uiConfirm(actionLabel+' '+x.path+' 及其内容？'+description+(recursive?'\n文件夹按网盘原生操作处理其当前全部内容，不逐个统计数量和容量。':''),{title:actionLabel,confirmText:actionLabel,tone:'warning'}))return;await fmStorageCall('workspace_purge',x.scope,{id:x.id,confirm:true,...(recursive?{native_recursive_confirm:true}:{})});await draw();}));}body.append(row);}if(!r.items.length)body.append(el('p','回收站为空','muted'));if(busy)for(const b of body.querySelectorAll('button'))b.disabled=true;}
  async function clearAll(){
   if(busy||!total)return;setBusy(true);
@@ -4283,7 +4312,7 @@ function fmBindColumnResize(table,layoutKey){
   handles.forEach((handle,i)=>handle.setAttribute('aria-valuenow',String(widths?.[i]??Math.round(header[i].getBoundingClientRect().width||minimum[i]))));
  }
  function measure(){return header.map((th,i)=>Math.round(Math.max(minimum[i],Math.min(maximum[i],th.getBoundingClientRect().width||widths?.[i]||minimum[i]))));}
- function persist(){uiRemember(storageKey,widths);}
+ function persist(){if(readSystemPreferences().rememberFileColumns)uiRemember(storageKey,widths);}
  function reset(){apply(null);persist();}
  header.slice(0,-1).forEach((th,index)=>{
   const handle=el('span',undefined,'fmColumnResize');handle.tabIndex=0;handle.setAttribute('role','separator');
@@ -4318,9 +4347,9 @@ function fmBindColumnResize(table,layoutKey){
    apply(fmAdjustedColumnWidths(measure(),minimum,maximum,index,(e.key==='ArrowRight'?1:-1)*(e.shiftKey?32:12)));persist();
   });
  });
- const saved=uiPreference(storageKey);
- if(Array.isArray(saved)&&saved.length===header.length&&saved.every(v=>typeof v==='number'&&Number.isFinite(v)&&v>0))apply(saved);
- else apply(null);
+ function restore(){if(!table.isConnected&&table.parentElement===null)return;const saved=readSystemPreferences().rememberFileColumns?uiPreference(storageKey):null;
+  if(Array.isArray(saved)&&saved.length===header.length&&saved.every(v=>typeof v==='number'&&Number.isFinite(v)&&v>0))apply(saved);else apply(null);}
+ restore();window.addEventListener('ipSharedDisplayLoaded',()=>{if(table.isConnected&&!drag)restore();});
 }
 function createFileController(root,updateCaption,ssh=null){
   const storagePanel=root.querySelector('.fmStoragePanel');
@@ -4378,7 +4407,9 @@ const cardAllLabel=el('label');cardAllLabel.append(cardAll,el('span','全选'));
 for(const [key,label] of [['name','名称'],['modified','修改时间'],['type','类型'],['size','大小']]){const b=button(label,()=>{if(fmState.sort===key)fmState.asc=!fmState.asc;else{fmState.sort=key;fmState.asc=true;}uiRemember(fmLayoutKey+'.sort',{sort:fmState.sort,asc:fmState.asc});fmRenderRows();});b.dataset.cardSort=key;cardTools.append(b);}
 viewWrap.insertBefore(cardTools,$('fmEmpty'));viewWrap.insertBefore(cards,$('fmEmpty'));
 cardAll.onchange=()=>{const entries=pageSlice(fmVisible(),fmPagerState);for(const item of entries){if(cardAll.checked)fmState.selected.add(item.path);else fmState.selected.delete(item.path);}fmRenderRows();};
-let viewMode=uiPreference(fmLayoutKey+'.view','details'),paneMode=uiPreference(fmLayoutKey+'.pane','none');
+function defaultFileView(){const p=readSystemPreferences();return {mode:ssh?p.sshDefaultView:p.fmDefaultView,pane:ssh?p.sshDefaultPane:p.fmDefaultPane};}
+function savedFileView(){const p=readSystemPreferences(),d=defaultFileView();return {mode:p.rememberFileViews?uiPreference(fmLayoutKey+'.view',d.mode):d.mode,pane:p.rememberFileViews?uiPreference(fmLayoutKey+'.pane',d.pane):d.pane};}
+let {mode:viewMode,pane:paneMode}=savedFileView();
 if(!Object.hasOwn(fmViewModes,viewMode))viewMode='details';
 if(!['none','details','preview'].includes(paneMode))paneMode='none';
 let thumbsAbort=null,thumbsObserver=null,thumbQueue=[],thumbActive=0,thumbGeneration=0;
@@ -4419,7 +4450,7 @@ function drawViewPane(){
  else if(paneMode==='preview'&&!item.directory){viewPane.append(button(fmMediaKind(item.name)&&fmState.scope?.service!=='local'?'在线播放':'打开文件',()=>fmMediaKind(item.name)&&fmState.scope?.service!=='local'?fmMediaPreview(item,{...fmState.scope},fmVisible()):fmOpenEditor(item)));}
  if(paneMode==='details'||!item.directory){viewPane.append(el('small','类型：'+fmType(item),'muted'),el('small','大小：'+(item.directory?'—':fmFormatSize(item.size)),'muted'),el('small','修改时间：'+fmModifiedLabel(item.modified),'muted'));if(ssh)viewPane.append(el('small','权限：'+(item.permissions||'—'),'muted'));}
 }
-function setView(mode,pane){if(mode&&Object.hasOwn(fmViewModes,mode)){viewMode=mode;uiRemember(fmLayoutKey+'.view',viewMode);}if(pane&&['none','details','preview'].includes(pane)){paneMode=pane;uiRemember(fmLayoutKey+'.pane',paneMode);}fmRenderRows();}
+function setView(mode,pane){if(mode&&Object.hasOwn(fmViewModes,mode)){viewMode=mode;if(readSystemPreferences().rememberFileViews)uiRemember(fmLayoutKey+'.view',viewMode);}if(pane&&['none','details','preview'].includes(pane)){paneMode=pane;if(readSystemPreferences().rememberFileViews)uiRemember(fmLayoutKey+'.pane',paneMode);}fmRenderRows();}
 function showViewMenu(x,y){
  document.querySelector('.fmViewMenu')?.dispatchEvent(new Event('dismiss'));
  const menu=el('div',undefined,'sshContextMenu fmContextMenu fmViewMenu');menu.setAttribute('role','menu');menu.setAttribute('aria-label','查看方式');
@@ -4433,7 +4464,7 @@ function showViewMenu(x,y){
  (document.fullscreenElement||document.body).append(menu);const rect=viewButton.getBoundingClientRect();menu.style.left=Math.max(4,Math.min(x??rect.left,innerWidth-menu.offsetWidth-4))+'px';menu.style.top=Math.max(4,Math.min(y??rect.bottom+4,innerHeight-menu.offsetHeight-4))+'px';
  viewButton.setAttribute('aria-expanded','true');document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);window.addEventListener('resize',dismiss);
 }
-window.addEventListener('ipSharedDisplayLoaded',()=>{if(!root.isConnected)return;const mode=uiPreference(fmLayoutKey+'.view','details'),pane=uiPreference(fmLayoutKey+'.pane','none');if(Object.hasOwn(fmViewModes,mode)&&['none','details','preview'].includes(pane)&&(mode!==viewMode||pane!==paneMode)){viewMode=mode;paneMode=pane;fmRenderRows();}});
+window.addEventListener('ipSharedDisplayLoaded',()=>{if(!root.isConnected)return;const {mode,pane}=savedFileView();if(Object.hasOwn(fmViewModes,mode)&&['none','details','preview'].includes(pane)&&(mode!==viewMode||pane!==paneMode)){viewMode=mode;paneMode=pane;fmRenderRows();}});
 viewButton.addEventListener('click',()=>{const existing=document.querySelector('.fmViewMenu');if(existing&&viewButton.getAttribute('aria-expanded')==='true'){existing.dispatchEvent(new Event('dismiss'));return;}showViewMenu();});
 function fmSavedFavorites(){
  const entries=uiPreference('fm.folderFavorites',[]);
@@ -5090,8 +5121,8 @@ const pageHelpContent={
  overview:['运行总览',[['任务状态','查看普通同步、DNS 任务的最近执行结果、下次执行时间与统计；可手动执行、预览或查看历史。'],['优选统计','切换顶部「优选统计」页面，选择数据来源和周期后读取统计；可查看国家明细、复制或删除记录。'],['自动同步流程','从 WebDAV 表格提取数据，自定义组合并去重，写入 GitHub 文本、WebDAV 或本地汇总表格。']]],
  tasksView:['任务管理',[['输出规则','读取手动指定的 IP 列，按指定顺序拼接其他列，空字段自动跳过。'],['任务操作','拖动卡片排序；设置中可配置源文件、目标路径、监控策略与输出列。页面开关及排序自动保存；任务弹窗修改后点击完成保存，关闭则放弃。']]],
  dnsView:['DNS 管理',[['先预览，再启用自动同步','DNS 任务仅管理选定域名、记录名称及类型。按日期优先、同日网速降序筛选。'],['上传策略','保守上传保留相同 IP，全量上传重建记录组。无符合条件的 IP 时保留原记录，数量不足时用符合保护规则的旧 IP 补足。'],['任务设置','拖动卡片排序；页面开关及排序自动保存；任务弹窗修改后点击完成保存，关闭则放弃。历史记录可查看变更前后 IP。']]],
- filesView:['文件管理',[['存储连接','先选择 WebDAV、GitHub 或服务器类型，再通过搜索下拉选择连接；可收藏常用连接并查看最近使用。'],['多窗口工作区','支持多窗口浏览、文件与文件夹上传、下载、复制及移动。'],['打开与预览','文本、表格使用内置或可选在线编辑器；点击音频、视频文件可在线播放，支持格式取决于浏览器。'],['传输保护','同名文件不会自动覆盖。跨存储移动先复制并校验，再安全删除源文件。']]],
- settings:['高级设置',[['连接与运行','管理 WebDAV、GitHub、Cloudflare 连接组、定时监控配置和编辑器服务。'],['保存与备份','完成当前输入或选择后自动保存配置；可在系统设置底部导入或导出配置。导出文件可能包含认证信息，请妥善保管。']]],
+ filesView:['文件管理',[['存储连接','支持 WebDAV、GitHub、服务器、本地授权目录及原生网盘；可搜索连接、收藏并查看最近使用。'],['多窗口工作区','支持多窗口浏览、文件与文件夹上传、下载、复制及移动。'],['打开与预览','支持图片、音乐播放队列、视频原画优先、音轨兼容、清晰度与倍速选择；流式兼容可定位跳转，未缓存位置需重新读取。'],['列表与传输','文件名单行显示，电脑端拖动表头列宽。支持停止搜索、压缩解压、哈希计算、传输中心与回收站。'],['传输保护','同名文件不会自动覆盖。跨存储移动先复制并校验，再安全删除源文件。']]],
+ settings:['高级设置',[['连接与运行','管理 WebDAV、原生网盘、GitHub、Cloudflare 连接组、定时监控和编辑器服务。'],['界面与播放','在界面布局中按电脑或移动端分别调整页面、终端文件、媒体及传输窗口；系统设置管理文件视图、列宽、播放偏好和分页。'],['保存与备份','完成当前输入或选择后自动保存配置；可在系统设置底部导入或导出配置。导出文件可能包含认证信息，请妥善保管。']]],
  logsView:['运行日志',[['日志查看','按同步任务、DNS 任务、系统分类查看最近运行日志，支持级别筛选、搜索、分页、暂停刷新和复制。'],['日志清理','清空日志仅影响运行日志，不会删除任务配置或远程文件。任务详细历史请在对应任务中查看。']]]
 };
 for(const b of document.querySelectorAll('[data-page-help]'))b.addEventListener('click',()=>{const help=pageHelpContent[b.dataset.pageHelp];if(!help)return;const {d,body,footer}=editorModal(help[0]+' · 使用说明','功能与操作指南',false,'pageGuideDialog');for(const [title,text] of help[1]){const section=el('section',undefined,'pageGuideItem');section.append(el('h3',title),el('p',text,'muted'));body.append(section);}footer.append(button('知道了',()=>d.close(),'primary'));});

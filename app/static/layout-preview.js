@@ -95,7 +95,7 @@ function layoutPreviewState(device){
 function layoutPreviewRemember(device,state){
  try{let saved=JSON.parse(localStorage.getItem(layoutPreviewStorage)||'{}');if(!saved||typeof saved!=='object'||Array.isArray(saved))saved={};saved[device]=layoutPreviewNormalize(device,state);localStorage.setItem(layoutPreviewStorage,JSON.stringify(saved));}catch(_){}
 }
-const layoutPreviewPages=['overview','quality','tasksView','dnsView','filesView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView','settingWebdav','settingNetdisk','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced','logsView'];
+const layoutPreviewPages=['overview','quality','tasksView','dnsView','filesView','terminalMain','terminalHosts','terminalCommands','terminalSettings','unifiedArchiveView','unifiedOnewayView','unifiedTwowayView','settingWebdav','settingNetdisk','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingLayout','settingHelp','settingAdvanced','logsView','terminalFiles','mediaVideo','mediaAudio','mediaImage','filesTransfer','filesRecycle','filesShare','filesFavorites','filesTools','overviewDiagnostics'];
 let layoutPreviewSource=null,layoutPreviewLastPage='overview',layoutPreviewDispose=null;
 function layoutPreviewTemplate(){
  if(!layoutPreviewSource)layoutPreviewSource=fetch('/',{credentials:'same-origin',cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('无法读取页面模板');return r.text();}).then(html=>{
@@ -142,6 +142,7 @@ function layoutPreviewCaptureCurrent(){
  }catch(_){}
 }
 function layoutPreviewRealRoot(target){
+ if(Object.hasOwn(spacingExtraScopes,target))return null;
  const root=spacingPages[target]?.root;if(!root)return null;
  const node=document.querySelector(root);if(!node)return null;
  if(['overview','tasksView','dnsView','filesView','logsView'].includes(target))return lpCopyNode(node);
@@ -164,6 +165,7 @@ function lpSnapshot(id,selector){
 }
 async function layoutPreviewCollect(target){
  const live={nodes:{},countries:[],total:0,root:layoutPreviewRealRoot(target),sidebar:lpSnapshot('appSidebar'),navOpen:lpSnapshot('navOpen')};
+ if(Object.hasOwn(spacingExtraScopes,target))return live;
  const collect=(...ids)=>{for(const id of ids){const n=lpSnapshot(id);if(n)live.nodes[id]=n;}};
  if(target==='overview')collect('overviewMetrics','syncStatusGroup','dnsStatusGroup','running','runningHint','count','errorCount','last','lastDate','taskBadge','dnsTaskBadge');
  else if(target==='tasksView')collect('tasks');
@@ -230,9 +232,46 @@ function lpRealSettings(doc,target,live){
    return;
   }
   const id={monitor:'monitorTool',editor:'editorTool',advanced:'systemPreferences',layout:'layoutPreferences',help:'helpPreferences'}[key];
-  if(id)copy(id,key==='monitor'?'<div class="monitorTopGrid"><section class="panel monitorSettingsCard">'+plain(live.config||{})+'</section></div>':lpEmpty('当前页面尚未加载'));
+  if(id){
+   const sample=(title,fields)=>'<section class="panel systemPrefCard"><div class="systemPrefHeading"><h3>'+title+'</h3></div><div class="systemPrefBody"><div class="systemPrefGrid">'+lpFields(fields)+'</div></div></section>';
+   const fallback=key==='monitor'?'<div class="monitorTopGrid"><section class="panel monitorSettingsCard">'+plain(live.config||{})+'</section></div>':key==='advanced'?sample('外观与字体',[['字体大小','14 px'],['明暗模式','浅色']])+sample('文件管理与终端文件',[['文件管理默认查看方式','详细信息'],['记忆文件表格列宽','开启']])+sample('影音播放与图片预览',[['默认视频画质','自动'],['默认播放倍速','1×']])+sample('传输中心与回收站',[['传输中心每页数量','30'],['回收站每页数量','30']]):key==='help'?sample('全局帮助开关',[['启用全局帮助','开启']])+sample('模块帮助设置',[['在线终端 · 文件列表','开启'],['视频播放器','开启'],['全局传输中心','开启']]):lpEmpty('当前页面尚未加载');
+   copy(id,fallback);
+  }
   if(key==='advanced'&&live.nodes.advancedPanel)copy('advancedPanel','');
  }
+}
+// No live media, credentials or remote requests are used for these layout samples.
+function lpFileWindow(doc,ssh=false){
+ const template=doc.getElementById('fmWindowTemplate');if(!template)return null;
+ const node=template.content.querySelector('.fmWorkspace')?.cloneNode(true);if(!node)return null;
+ node.querySelector('.fmStoragePanel')?.remove();const table=node.querySelector('.fmTable'),heading=table?.tHead?.rows[0];
+ if(ssh&&heading){const fav=heading.querySelector('.fmFavoriteCell');for(const key of ['size','type','modified'])heading.insertBefore(heading.querySelector('[data-fm-sort="'+key+'"]').closest('th'),fav);const p=doc.createElement('th');p.className='fmPermissions';p.textContent='权限';heading.insertBefore(p,fav);}
+ if(heading)for(const cell of [...heading.cells].slice(0,-1)){const grip=doc.createElement('span');grip.className='fmColumnResize';cell.append(grip);}
+ const rows=[['▣ 备份目录','—','文件夹','2026/12/29 18:30','drwxr-xr-x'],['▤ 示例视频文件名很长时保持单行显示.mkv','1.5 GB','MKV','2026/12/29 20:12','-rw-r--r--'],['♫ 音频文件.flac','32.4 MB','FLAC','2026/12/28 14:06','-rw-r--r--']];
+ const body=table?.tBodies[0];if(body)body.innerHTML=rows.map(([name,size,type,modified,perms])=>'<tr><td><input type="checkbox"></td><td class="fmName">'+lpEscape(name)+'</td>'+(ssh?'<td>'+size+'</td><td>'+type+'</td><td>'+modified+'</td><td class="fmPermissions">'+perms+'</td>':'<td>'+modified+'</td><td>'+type+'</td><td>'+size+'</td>')+'<td class="fmFavoriteCell">☆</td></tr>').join('');
+ const empty=node.querySelector('#fmEmpty');if(empty)empty.hidden=true;const crumb=node.querySelector('#fmBreadcrumb');if(crumb)crumb.textContent='/ 示例目录';const status=node.querySelector('#fmStatus');if(status)status.textContent='布局示例 · 3 项';
+ for(const n of node.querySelectorAll('[id]')){n.dataset.fmId=n.id;n.removeAttribute('id');}
+ if(ssh){node.classList.add('termFileWorkspace');return node;}
+ const frame=doc.createElement('section');frame.className='fmWindow';frame.style.cssText='position:relative;width:100%;height:100%;min-height:200px;inset:auto';frame.innerHTML='<header class="fmTitleBar"><div class="fmTitleText"><strong>文件管理 · 布局示例</strong></div><div class="fmWindowControls">□ ×</div></header>';frame.append(node);return frame;
+}
+function lpExtraDialog(doc,target){
+ const title=spacingPages[target].label.trim(),node=doc.createElement('section');
+ const cls={mediaVideo:'fmVisualDialog fmMediaDialog',mediaAudio:'fmAudioQueueDialog fmMediaDialog',mediaImage:'fmVisualDialog fmImageDialog',filesTransfer:'fmTransferCenterDialog',filesRecycle:'fmRecycleCenterDialog',filesShare:'fmShareManagerDialog',filesFavorites:'fmFavoritesDialog',filesTools:'fmAdvancedSearchDialog',overviewDiagnostics:'overviewInspectDialog'}[target];
+ if(!cls)return;
+ node.className='externalEditorDialog layoutPreviewExtraDialog '+cls;node.style.cssText='position:fixed;z-index:100;left:5%;right:5%;top:8%;bottom:8%;width:auto;max-width:960px;margin:auto;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 16px 40px #0005';
+ const row=(name,desc,actions='')=>'<div class="fmShareRow"><div><strong>'+name+'</strong><small class="muted">'+desc+'</small></div>'+actions+'</div>';
+ let content='';
+ if(target==='mediaVideo')content='<strong class="fmImageName">示例视频.mkv</strong><div class="fmMediaStage video fmVideoCustomBar fmVideoControlsVisible fmVideoMenuOpen" style="min-height:210px;flex:1;background:#343434"><div style="margin:auto;color:#ddd">视频画面 · 原画示例</div><div class="fmVideoBar"><input class="fmVideoTimeline" type="range" value="42"><div class="fmVideoBarRow"><div class="fmVideoBarGroup">'+lpButtons('▶','›')+'<span class="fmVideoClock">00:42 / 02:30</span></div><div class="fmVideoBarGroup right"><button class="fmVideoTextButton">原画</button><button class="fmVideoTextButton">倍速</button><button class="fmVideoBarButton">⚙</button><button class="fmVideoBarButton">☰</button><button class="fmVideoBarButton">♪</button><button class="fmVideoBarButton">⛶</button></div></div><div class="fmVideoMenu" data-kind="list"><strong>播放列表 · 3 项</strong>'+['第一集 · 示范视频.mkv','第二集 · 文件名称很长仍保持单行.mkv','第三集 · 示例.mkv'].map(x=>'<button class="fmVideoMenuChoice fmVideoPlaylistItem">'+x+'</button>').join('')+'</div></div></div><p class="fmMediaStatus muted">原画播放 · 智能线路</p>';
+ else if(target==='mediaAudio')content='<div class="fmMediaStage audio"><span class="fmMediaArtwork">♫</span><strong class="fmAudioNow">示例音频.flac</strong></div><div class="fmAudioQueueTools">'+lpButtons('顺序播放','清空队列')+'</div><div class="fmAudioQueueList">'+['01 示例音频.flac','02 示例音频.mp3','03 示例音频.wav'].map(x=>'<div class="fmAudioQueueRow"><button class="fmAudioQueuePick">'+x+'</button><button>×</button></div>').join('')+'</div>';
+ else if(target==='mediaImage')content='<strong class="fmImageName">示例图片.png</strong><div class="fmImageStage" style="min-height:200px;flex:1;display:grid;place-items:center;background:#343434;color:white">图片预览区域</div><div class="fmMediaStatus muted">原画查看 · 1440 × 1920</div>';
+ else if(target==='filesTransfer')content='<div class="fmTransferFilters"><div class="fmTransferFilterRow"><input placeholder="搜索文件名、路径或类型"><select><option>全部任务</option></select><select><option>最近 7 天</option></select></div></div><div class="fmTransferSummary muted">执行中 1 · 成功 2</div><div class="fmTransferResults">'+row('示例压缩任务','执行中 · 38%', '<progress value="38" max="100"></progress>'+lpButtons('暂停','取消'))+row('示例下载任务','成功 · 1.2 GB',lpButtons('详情'))+'</div>';
+ else if(target==='filesRecycle')content=row('示例文件.zip','WebDAV · 已移入回收站',lpButtons('恢复原位置','永久删除'))+row('示例目录','服务器 · 已移入回收站',lpButtons('恢复原位置'));
+ else if(target==='filesShare')content='<input placeholder="搜索文件名称或路径">'+row('示例分享文件','有效期 2 小时',lpButtons('复制','撤销'));
+ else if(target==='filesFavorites')content='<strong class="fmFavoriteHeading">常用目录 · 2 项</strong>'+['备份目录','视频目录'].map(x=>'<div class="fmFavoriteRow"><button class="fmFavoriteOpen">'+x+'</button><button>★</button></div>').join('');
+ else if(target==='overviewDiagnostics')content='<div class="oiToolbar"><input placeholder="搜索检查记录">'+lpButtons('刷新')+'</div><div class="oiView">'+lpTable(['指标','当前值','状态'],[['CPU','12%','正常'],['内存','43%','正常'],['存储','56%','正常']])+'</div>';
+ else content='<div class="fmToolbar">'+lpButtons('当前及子目录','搜索','停止')+'</div><label class="field"><span>搜索名称</span><input placeholder="文件名"></label><p class="muted">只读布局示例，不执行真实操作。</p>';
+ node.innerHTML='<header class="dialogWindowBar"><strong>'+title+'</strong><span style="margin-left:auto">□ ×</span></header><div class="externalEditorBody" style="display:flex;flex-direction:column;gap:8px;padding:10px;min-height:0;flex:1;overflow:auto">'+content+'</div><footer class="externalEditorFoot actions" style="padding:8px">'+lpButtons('刷新','关闭')+'</footer>';
+ doc.body.append(node);
 }
 function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},countries:[],total:0}){
  const doc=new DOMParser().parseFromString(html,'text/html'),get=id=>doc.getElementById(id),set=(id,body)=>{const n=get(id);if(n)n.innerHTML=body;},show=(id,visible=true)=>{const n=get(id);if(n)n.hidden=!visible;},text=(id,value)=>{if(get(id))get(id).textContent=value;};
@@ -302,12 +341,12 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
  }else if(target==='filesView'){
   copy('fmDesktop',lpEmpty('暂无已打开的文件窗口'));copy('fmWindowTabs');copy('fmDockCount');
  }else if(target.startsWith('terminal')){
-  show('termMain',target==='terminalMain');show('serverPanel',target==='terminalHosts');show('termAux',target==='terminalCommands'||target==='terminalSettings');
-  const tabs={terminalMain:'termMainTab',terminalHosts:'termHostsTab',terminalCommands:'termCommandsTab',terminalSettings:'termSettingsTab'};
+  show('termMain',target==='terminalMain'||target==='terminalFiles');show('serverPanel',target==='terminalHosts');show('termAux',target==='terminalCommands'||target==='terminalSettings');
+  const tabs={terminalMain:'termMainTab',terminalFiles:'termMainTab',terminalHosts:'termHostsTab',terminalCommands:'termCommandsTab',terminalSettings:'termSettingsTab'};
   for(const [k,id] of Object.entries(tabs))get(id)?.classList.toggle('active',k===target);
-  if(target==='terminalMain'){
+  if(target==='terminalMain'||target==='terminalFiles'){
    copy('termStatus');copy('termTabs');copy('termHost');show('termSessionBar',!!live.nodes.termTabs?.children.length);
-   set('termScreens','<div class="termScreen" style="height:100%;padding:16px;font-family:monospace;background:#101820;color:#b9e3bc">'+lpEscape(live.nodes.termTabs?.children.length?'已存在终端会话 · 不复制会话输出':'暂无终端会话')+'</div>');show('termDivider',false);show('termFiles',false);
+   set('termScreens','<div class="termScreen" style="height:100%;padding:16px;font-family:monospace;background:#101820;color:#b9e3bc">'+lpEscape(live.nodes.termTabs?.children.length?'已存在终端会话 · 不复制会话输出':'暂无终端会话')+'</div>');show('termDivider',false);show('termFiles',false);if(target==='terminalFiles'){const file=lpFileWindow(doc,true);if(file){get('termFiles').replaceChildren(file);show('termFiles');show('termDivider');get('termFiles').style.cssText='width:52%;flex:1';}}
   }else if(target==='terminalHosts'){
    const rows=(live.hosts||[]).map(h=>[lpEscape(h.label),lpEscape(h.host),lpEscape(h.port),lpEscape(h.protocol),lpButtons('检测','编辑')]);
    set('serverContent',rows.length?'<div class="termHostTableWrap">'+lpTable(['名称','主机地址','端口','协议','操作'],rows,'termHostTable')+'</div>':lpEmpty(live.error||'暂无主机'));
@@ -325,6 +364,8 @@ function layoutPreviewDocument(html,target,device,appearance,live={nodes:{},coun
   }
  }else if(target.startsWith('setting'))lpRealSettings(doc,target,live);
  else if(target==='logsView'){copy('logs','<tr><td colspan="5">暂无日志</td></tr>');copy('logCount');copy('logPager');}
+ if(target==='filesView'&&!get('fmDesktop')?.querySelector('.fmWindow')){const sample=lpFileWindow(doc);if(sample)get('fmDesktop').replaceChildren(sample);}
+ if(Object.hasOwn(spacingExtraTargets,target))lpExtraDialog(doc,target);
  // Scrub copied live markup as well as the original static template.
  doc.querySelectorAll('script,iframe,object,embed,dialog,canvas,video,audio,base,meta[http-equiv]:not([http-equiv="Content-Security-Policy"])').forEach(n=>n.remove());
  doc.querySelectorAll('link').forEach(n=>{if(n.rel!=='stylesheet'||!/^\/(?:ui|help-ui|mobile-shell|mobile-tasks|mobile-files|mobile-management|mobile-pagination)\.css(?:\?v=[\d.]+)?$/.test(n.getAttribute('href')||''))n.remove();});
