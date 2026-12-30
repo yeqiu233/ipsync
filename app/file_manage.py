@@ -14,13 +14,17 @@ from openpyxl.cell.cell import MergedCell
 TEXT = set('.txt .md .csv .sh .json .jsom .yaml .yml .log .js .ts .jsx .tsx .py .html .htm .css .sql .xml .ini .toml .conf .java .cs .cpp .c .h .go .rs .kt .ps1 .bat .env .dockerfile .properties .cfg .hxx .hpp .vue .svelte'.split())
 EXCEL = {'.xls','.xlsx','.xlsm'}
 EXT = TEXT | EXCEL
+# Path.suffix is empty for Unix dotfiles and common extensionless configuration files.
+TEXT_NAMES = {'.env':'.env','dockerfile':'.dockerfile','makefile':'.conf','.gitignore':'.conf','.dockerignore':'.conf'}
+def file_suffix(path):
+    return TEXT_NAMES.get(Path(path).name.lower(),Path(path).suffix.lower())
 MAX = float('inf')
 ROWS, COLS = 100, 40
 
 
 def filename(value):
     path=browse.directory(value)
-    if not path or Path(path).suffix.lower() not in EXT:
+    if not path or file_suffix(path) not in EXT:
         raise core.SyncError('请选择支持的普通文件（TXT、MD、CSV、JSON、YAML、SH、Excel）')
     return path
 
@@ -66,7 +70,7 @@ def cell_display(v):
 
 
 def describe(raw, path, sheet=0, start=1, limit=ROWS):
-    ext=Path(path).suffix.lower()
+    ext=file_suffix(path)
     if ext in TEXT:
         for enc in ('utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf-8','gb18030'):
             try: text=raw.decode(enc);break
@@ -107,7 +111,7 @@ def workbook_bytes(wb):
 
 
 def new_file(path,obj):
-    ext=Path(path).suffix.lower()
+    ext=file_suffix(path)
     if ext in TEXT: return encode_text(obj,'utf-8')
     if ext=='.xlsx':
         wb=Workbook()
@@ -117,7 +121,7 @@ def new_file(path,obj):
 
 
 def change_sheet(raw,path,obj):
-    ext=Path(path).suffix.lower()
+    ext=file_suffix(path)
     if ext not in ('.xlsx','.xlsm'): raise core.SyncError('旧 XLS 不支持直接保存，请先转换为 XLSX')
     changes=obj.get('changes'); sheet=obj.get('sheet',0)
     if not isinstance(changes,list) or len(changes)>4000 or type(sheet) is not int or sheet<0: raise core.SyncError('单元格修改无效')
@@ -239,6 +243,6 @@ def operate(storage,obj):
         if obj.get('version')!=edit_version(storage,raw,version): raise core.SyncError('文件已被修改，请重新打开后再操作')
         if action=='delete': storage.apply(path,None,version,delete=True)
         else:
-            ext=Path(path).suffix.lower(); payload=encode_text(obj,obj.get('encoding','utf-8')) if ext in TEXT else change_sheet(raw,path,obj)
+            ext=file_suffix(path); payload=encode_text(obj,obj.get('encoding','utf-8')) if ext in TEXT else change_sheet(raw,path,obj)
             if payload!=raw: storage.apply(path,payload,version)
     return {'ok':True}
