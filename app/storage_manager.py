@@ -628,6 +628,31 @@ def delete_tree(storage,p,obj):
     if storage.kind=='server':
         a=storage.remote;a.protect_namespace(p);rows=server_snapshot(a,p,True)
         if server_manifest(rows)!=obj.get('version'):raise core.SyncError('源目录已变化，请刷新并重新确认')
+        if a.ftp:
+            # FTP has no transactional directory rename/delete. Renaming the
+            # entire tree before removal can strand it as ipsync-delete-temp
+            # when MLSD metadata changes or the server refuses a child deletion.
+            # Verify the confirmed manifest and delete exact entries in place.
+            identities={}
+            for rel,d,token in rows:
+                if not d:continue
+                q=p+('/'+rel if rel else '')
+                facts=a.ftp_facts(q,True)
+                if a.facts_token(facts)!=token:raise core.SyncError('源目录已变化，请重新确认')
+                identities[q]=facts.get('unique')
+            count=0
+            try:
+                for rel,d,token in reversed(rows):
+                    q=p+('/'+rel if rel else '')
+                    if d:
+                        now=a.ftp_facts(q,True)
+                        if identities[q] and now.get('unique')!=identities[q]:raise core.SyncError('目录已被替换，停止删除')
+                        # remove_entry checks that RMD targets an actually empty directory.
+                    elif a.entry_token(q)!=token:raise core.SyncError('文件已变化，停止删除')
+                    a.remove_entry(q,d);count+=1
+            except Exception as exc:
+                raise core.SyncError('已删除 '+str(count)+' 项，剩余项目保留在原目录 /'+p+'；'+core.safe_error(exc)) from None
+            return {'ok':True,'deleted':count}
         backup=server_stage(p,'delete-temp')
         a.rename_directory(p,backup)
         count=0

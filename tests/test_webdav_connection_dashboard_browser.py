@@ -48,7 +48,7 @@ def main():
             assert case.get('/api/config').json()['config']['webdav']['url']
             expect(section.get_by_text('共享名称',exact=True)).to_be_visible()
             expect(section.get_by_text('DATA',exact=True)).to_be_visible()
-            assert section.bounding_box()['height']<250
+            assert section.bounding_box()['height']<315
             page.screenshot(path='/tmp/ipsync-webdav-dashboard.png')
             panel.locator('[data-webdav-alias]').filter(has=page.get_by_text('NAS FTP',exact=True)).click()
             expect(section.locator('select')).to_have_value('ftp')

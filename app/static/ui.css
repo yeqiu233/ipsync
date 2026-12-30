@@ -4835,3 +4835,37 @@ dialog.serverEditDialog .webdavProtocolChooser>button{align-items:center;justify
  #settings .webdavConnectionDetails{grid-template-columns:minmax(0,1fr)}
  #settings .webdavConnectionDetail:last-child{grid-column:auto}
 }
+
+/* Connection configuration has a full-width canvas; increase information
+   prominence without expanding unrelated dialogs or crowding mobile. */
+@media(min-width:901px){
+ #settings [data-profile-service=webdav]>.heading{padding:12px 16px;margin-bottom:8px}
+ #settings [data-profile-service=webdav] .settingsIntro>.profileTabs{gap:7px;margin-top:8px;padding-top:7px}
+ #settings [data-profile-service=webdav] .profileTabList .profileTab{min-height:34px;padding-inline:14px;font-size:calc(13px * var(--system-font-scale,1))}
+ #settings [data-profile-service=webdav] .configCardGrid{gap:9px}
+ #settings [data-profile-service=webdav] .configCard{padding:13px 16px}
+ #settings [data-profile-service=webdav] .configCard h3{font-size:calc(14px * var(--system-font-scale,1));margin-bottom:8px}
+ #settings [data-profile-service=webdav] .configCardFields{gap:9px 12px}
+ #settings [data-profile-service=webdav] .configCardFields .field{gap:5px}
+ #settings [data-profile-service=webdav] .field>span{font-size:calc(13px * var(--system-font-scale,1))}
+ #settings [data-profile-service=webdav] .field :is(input:not([type=checkbox]):not([type=radio]),select){min-height:36px;padding:6px 9px;font-size:calc(14px * var(--system-font-scale,1))}
+ #settings [data-profile-service=webdav] .eyeButton{min-height:36px;width:36px;min-width:36px}
+ #settings [data-profile-service=webdav] .webdavProtocolConnections{padding:12px 15px}
+ #settings [data-profile-service=webdav] .webdavProtocolConnections>.configCardFields{gap:11px}
+ #settings .webdavConnectionHeader{gap:16px}
+ #settings .webdavConnectionIdentity{gap:10px}
+ #settings .webdavConnectionIcon{width:42px;height:42px;border-radius:10px}
+ #settings .webdavConnectionIcon svg{width:23px;height:23px}
+ #settings .webdavConnectionName small{font-size:calc(11px * var(--system-font-scale,1))}
+ #settings .webdavConnectionName h3{font-size:calc(18px * var(--system-font-scale,1))}
+ #settings .webdavConnectionHeader>.webdavModeField>span{font-size:calc(13px * var(--system-font-scale,1))}
+ #settings .webdavConnectionHeader>.webdavModeField>select{width:132px;min-height:36px}
+ #settings [data-profile-service=webdav] .webdavConnectionActions{gap:7px}
+ #settings [data-profile-service=webdav] .webdavConnectionActions button{min-height:36px;padding:6px 12px;font-size:calc(13px * var(--system-font-scale,1))}
+ #settings .webdavConnectionDetails{gap:9px}
+ #settings .webdavConnectionDetail{padding:12px 15px;border-radius:9px}
+ #settings .webdavConnectionDetail h3{font-size:calc(14px * var(--system-font-scale,1));margin:0 0 7px!important}
+ #settings .webdavConnectionDetailRow{grid-template-columns:104px minmax(0,1fr);gap:10px;min-height:36px;padding:6px 0}
+ #settings .webdavConnectionDetailRow dt{font-size:calc(13px * var(--system-font-scale,1))}
+ #settings .webdavConnectionDetailRow dd{font-size:calc(15px * var(--system-font-scale,1));font-weight:650}
+}

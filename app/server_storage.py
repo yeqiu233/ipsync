@@ -411,7 +411,8 @@ class Remote:
                 self.conn=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=c['timeout']) if c['protocol']=='ftps' else ftplib.FTP(timeout=c['timeout'])
                 self.conn.connect(c['host'],c['port']);self.conn.login(c['username'],c.get('password',''))
                 if c['protocol']=='ftps':self.conn.prot_p()
-                self.conn.cwd(c['root'])
+                from ftp_storage import FTPTransport
+                self.conn=FTPTransport(self.conn,c['root'])
                 # Interactive readers already require MLSD on their first path check.
                 if not getattr(self,'interactive_read',False):self.list('')
             return self
@@ -443,6 +444,8 @@ class Remote:
             if watch:watch.finish()
     def validate_root(self):
         root=self.cfg['root']
+        if self.ftp:
+            self.conn.validate_root();return
         if not self.sftp:
             self.conn.cwd(root)
             return
@@ -464,6 +467,8 @@ class Remote:
     def sftp(self):return self.cfg['protocol']=='sftp'
     @property
     def smb(self):return self.cfg['protocol']=='smb'
+    @property
+    def ftp(self):return self.cfg['protocol'] in ('ftp','ftps')
     def absolute(self,p):
         p=browse.directory(p)
         if any(ord(ch)<32 or ord(ch)==127 for ch in p):raise core.SyncError('文件路径无效')
@@ -616,7 +621,20 @@ class Remote:
             raise core.SyncError('目录包含链接、特殊文件或无法完整读取的项目，已停止操作，未忽略任何项目')
         return rows
 
+    def ftp_facts(self,p,directory=False):
+        self.verify(p,directory=directory)
+        name=p.rsplit('/',1)[-1]
+        facts=next((f for n,f in self.conn.mlsd(self.absolute(p.rpartition('/')[0])) if n==name),None)
+        if not facts or facts.get('type','').lower()!=('dir' if directory else 'file'):raise core.SyncError('源路径不存在或类型已变化')
+        return facts
+
+    @staticmethod
+    def facts_token(facts):
+        fields=[facts.get(k) for k in ('type','unique','modify','size')]
+        return 'native:'+core.digest(json.dumps([fields],ensure_ascii=False).encode())
+
     def entry_token(self,p,directory=False):
+        if self.ftp:return self.facts_token(self.ftp_facts(p,directory))
         if self.sftp:
             v=self.sftp_attributes(p,directory=directory)
             fields=[v.st_mode,v.st_uid,v.st_gid,v.st_size,v.st_mtime]
@@ -718,6 +736,7 @@ class Remote:
             self.verify(p.rpartition('/')[0],directory=True)
             if self.occupied(p):raise core.SyncError('目标已存在')
         (self.conn.mkdir if self.sftp else self.conn.mkd)(self.absolute(p))
+        if self.ftp:self.verify(p,directory=True)
     def create_empty(self,p,*,namespace_checked=False):
         self.protect_namespace(p)
         # The caller has already checked sibling portability conflicts and
@@ -737,7 +756,17 @@ class Remote:
         if create and old is not None or not create and ver!=version:raise core.SyncError('文件已变化或目标已存在')
         a=self.absolute(p)
         if delete:
-            (self.conn.remove if self.sftp else self.conn.delete)(a);return
+            (self.conn.remove if self.sftp else self.conn.delete)(a)
+            if self.ftp and self.occupied(p):raise core.SyncError('删除未确认，请刷新')
+            return
+        if self.ftp and create and raw==b'':
+            # Create a true empty file directly. Some NAS FTP roots reject
+            # dot-prefixed temporary files or renaming them into the root.
+            self.verify(p.rpartition('/')[0],directory=True)
+            if self.occupied(p):raise core.SyncError('目标已存在，不允许覆盖')
+            self.conn.storbinary('STOR '+a,io.BytesIO(b''))
+            if self.read(p,limit)[0]!=b'':raise core.SyncError('新建结果不是 0 字节文件，请刷新核对')
+            return
         tmp=(p.rpartition('/')[0]+'/' if '/' in p else '')+'.ipsync-'+secrets.token_hex(16)
         t=self.absolute(tmp)
         try:

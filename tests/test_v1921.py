@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import threading
+import posixpath
 import pytest
 import server_storage as ss
 import storage_manager as sm
@@ -12,18 +13,21 @@ class FTP:
     files={'/root/a.txt':b'old','/root/folder/b.txt':b'b'}
     def connect(self,*args):pass
     def login(self,*args):pass
-    def cwd(self,path):assert path in self.dirs
-    def mlsd(self,path):
+    def cwd(self,path):assert path in self.dirs;self.current=path
+    def full(self,path):return posixpath.normpath(posixpath.join(self.current,path))
+    def mlsd(self,path=''):
+        path=self.full(path)
         for p in self.dirs:
             if p.rpartition('/')[0]==path:yield p.rsplit('/',1)[-1],{'type':'dir'}
         for p,data in self.files.items():
             if p.rpartition('/')[0]==path:yield p.rsplit('/',1)[-1],{'type':'file','size':str(len(data))}
         yield 'link',{'type':'OS.unix=slink'}
-    def retrbinary(self,cmd,fn):fn(self.files[cmd[5:]])
-    def storbinary(self,cmd,f):self.files[cmd[5:]]=f.read()
-    def rename(self,src,dst):self.files[dst]=self.files.pop(src)
-    def delete(self,path):del self.files[path]
-    def mkd(self,path):self.dirs.add(path)
+    def retrbinary(self,cmd,fn,**kw):fn(self.files[self.full(cmd[5:])])
+    def storbinary(self,cmd,f,**kw):self.files[self.full(cmd[5:])]=f.read()
+    def rename(self,src,dst):self.files[self.full(dst)]=self.files.pop(self.full(src))
+    def delete(self,path):del self.files[self.full(path)]
+    def mkd(self,path):self.dirs.add(self.full(path))
+    def rmd(self,path):self.dirs.remove(self.full(path))
     def close(self):pass
 
 @pytest.fixture
