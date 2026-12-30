@@ -51,7 +51,8 @@ def main():
                 panel.locator('.webdavProtocolConnections select').wait_for()
                 expect(panel.locator('.webdavProtocolConnections select')).to_have_value('smb')
                 assert not panel.locator('[data-profile-tab="default"]').is_visible()
-                assert panel.locator('.webdavLegacySettings').is_visible()
+                assert panel.locator('.webdavLegacySettings').count()==0
+                assert case.get('/api/config').json()['config']['webdav']['url']
                 panel.locator('.webdavProtocolConnections select').select_option('webdav')
                 form=page.locator('.serverEditDialog[open]')
                 form.locator('[name=url]').fill('http://127.0.0.1:5005')

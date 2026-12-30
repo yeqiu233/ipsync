@@ -2329,7 +2329,7 @@ function connectionGroupPanel(service){
   else {
     const password=secretField('WebDAV 密码',key,'password'),control=password.querySelector('.secretControl'),row=el('div',undefined,'webdavPasswordRow');
     password.classList.add('webdavPasswordField');control.replaceWith(row);row.append(control);
-    panel=connectionPanel(service,group(profileTitles[service],'源表格所在的 WebDAV 服务；可直接检测未保存的配置。',field('WebDAV 根地址',settings,'url'),secretField('WebDAV 账号',key,'username','text'),password,check('验证 WebDAV TLS 证书',settings,'verify_ssl',true),field('WebDAV 请求超时（秒）',settings,'timeout','number',30)),id,row);
+    panel=connectionPanel(service,group(profileTitles[service],'管理 WebDAV、SMB、FTP、FTPS 存储连接。',field('WebDAV 根地址',settings,'url'),secretField('WebDAV 账号',key,'username','text'),password,check('验证 WebDAV TLS 证书',settings,'verify_ssl',true),field('WebDAV 请求超时（秒）',settings,'timeout','number',30)),id,row);
     row.lastElementChild.classList.add('webdavConnectionTest');
   }
   const title=panel.querySelector('.heading h2');title.textContent=profileTitles[service];
@@ -4899,6 +4899,7 @@ function fmBindPickerResize(){
 }
 fmBindPickerResize();
 function fmRenderConnectionMenu(){
+ const protocolLabel=c=>String(c.protocol||'webdav').toUpperCase()==='WEBDAV'?'WebDAV':String(c.protocol||'').toUpperCase();
  const service=fmState.connectionService||'webdav',all=fmGroupConnections(fmState.connections,service),prefs=fmReadConnectionPrefs(),byId=new Map(all.map(c=>[String(c.id),c])),query=$('fmConnectionSearch').value.trim().toLocaleLowerCase();
  const favorites=prefs.favorites.filter(x=>x.service===service).map(x=>byId.get(x.id)).filter(Boolean);
  const recent=prefs.recent.filter(x=>x.service===service).map(x=>byId.get(x.id)).filter(Boolean);
@@ -4910,9 +4911,9 @@ function fmRenderConnectionMenu(){
   for(const c of items){
    const id=String(c.id),key=fmConnectionKey(service,id),favorite=prefs.favorites.some(x=>x.service===service&&x.id===id),current=fmState.scope?.service===(c.category==='webdav'?'server':service)&&String(fmState.scope?.profile_id)===id;
    const row=el('div',undefined,'fmConnectionOption'),pick=button('',()=>{fmSetConnectionMenu(false);return fmSelectConnection(service,c);},'fmConnectionPick');
-   pick.append(fileIcon(true),el('span',fmConnectionLabel(c)));if(c.category==='webdav')pick.append(el('small',String(c.protocol).toUpperCase(),'fmConnectionSelectedBadge'));
+   pick.append(fileIcon(true),el('span',fmConnectionLabel(c)));if(service==='webdav')pick.append(el('small',protocolLabel(c),'fmConnectionSelectedBadge fmConnectionProtocolBadge'));
    if(service==='netdisk'&&c.needs_reauth)pick.append(el('small','待重新授权','fmConnectionSelectedBadge'));
-   if(current)pick.append(el('small','当前','fmConnectionSelectedBadge'));
+   if(current&&service!=='webdav')pick.append(el('small','当前','fmConnectionSelectedBadge'));
    pick.title=fmConnectionLabel(c);pick.setAttribute('aria-pressed',String(current));
    const star=button(favorite?'★':'☆',()=>{},'fmConnectionFavorite');
    star.textContent=favorite?'★':'☆';star.title=favorite?'取消收藏':'收藏连接';star.setAttribute('aria-label',(favorite?'取消收藏 ':'收藏 ')+fmConnectionLabel(c));star.setAttribute('aria-pressed',String(favorite));
@@ -4927,7 +4928,7 @@ function fmRenderConnectionMenu(){
   box.append(wrap);
  };
  if(query){
-  const matches=all.filter(c=>(fmConnectionLabel(c)+' '+(c.protocol||'')).toLocaleLowerCase().includes(query));
+  const matches=all.filter(c=>(fmConnectionLabel(c)+' '+(service==='webdav'?protocolLabel(c):(c.protocol||''))).toLocaleLowerCase().includes(query));
   section(allBox,'搜索结果',matches);
   if(!matches.length)allBox.append(el('p','没有找到匹配的连接','fmConnectionEmpty'));
  }else{

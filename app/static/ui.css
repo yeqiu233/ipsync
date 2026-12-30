@@ -4718,8 +4718,6 @@ dialog.windowedDialog>.dialogWindowResize:hover::after,.fmWindow .fmResizeGrip:h
 .webdavProtocolConnections[hidden],.configCardGrid[hidden],.profileTab[hidden]{display:none!important}
 .webdavProtocolConnections .serverFields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}
 .webdavProtocolConnections .serverFields .field>strong{padding:8px 10px;border:1px solid var(--border);border-radius:6px;overflow:hidden;text-overflow:ellipsis;font-weight:500}
-.webdavLegacySettings{margin-top:8px}.webdavLegacySettings>summary{cursor:pointer;font-weight:600;padding:4px 0}
-.webdavLegacySettings .configCardGrid{margin-top:8px}
 @media(max-width:680px){.webdavProtocolConnections .serverFields{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* Compact connection settings; checkbox controls must never inherit text-field height. */
@@ -4756,9 +4754,6 @@ dialog.serverEditDialog .webdavProtocolChooser>button{padding:6px 8px;gap:2px}
  padding:5px 7px;min-height:28px;line-height:1.35;border-color:var(--line)
 }
 #settings [data-profile-service=webdav] .webdavProtocolConnections .actions{padding:4px 0 0;border:0;border-radius:0;gap:5px}
-#settings [data-profile-service=webdav] .webdavLegacySettings{margin:0}
-#settings [data-profile-service=webdav] .webdavLegacySettings>summary{margin:0;padding:2px 0}
-#settings [data-profile-service=webdav] .webdavLegacySettings[open] .configCardGrid{margin-top:5px}
 @media(min-width:901px) and (pointer:fine){
  dialog.serverEditDialog[open] .serverFormCard .field :is(input:not([type=checkbox]):not([type=radio]),select),
  #settings [data-profile-service=webdav] .field :is(input:not([type=checkbox]):not([type=radio]),select){
@@ -4793,4 +4788,50 @@ dialog.serverEditDialog .webdavProtocolChooser>button{padding:6px 8px;gap:2px}
  dialog.windowedDialog.serverEditDialog[open]:not(.dialogSized):has(.webdavProtocolChooser){
   --dialog-default-width:430px;--dialog-default-height:220px
  }
+}
+
+/* NAS connection dashboard: short header controls, three concise information cards. */
+#settings [data-profile-service=webdav] .webdavProtocolConnections{padding:9px 11px}
+#settings [data-profile-service=webdav] .webdavProtocolConnections>.configCardFields{gap:8px}
+#settings .webdavConnectionHeader{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+#settings .webdavConnectionIdentity{display:flex;align-items:center;gap:8px;min-width:130px;flex:1}
+#settings .webdavConnectionIcon{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:8px;color:var(--accent);background:var(--soft)}
+#settings .webdavConnectionIcon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#settings .webdavConnectionName{display:grid;gap:1px;min-width:0}
+#settings .webdavConnectionName small{font-size:calc(10px * var(--system-font-scale,1));line-height:1.2}
+#settings .webdavConnectionName h3{font-size:calc(15px * var(--system-font-scale,1));margin:0!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:350px}
+#settings .webdavConnectionHeader>.webdavModeField{display:flex;flex-direction:row;align-items:center;gap:7px;flex:0 0 auto}
+#settings .webdavConnectionHeader>.webdavModeField>span{white-space:nowrap;font-size:calc(12px * var(--system-font-scale,1))}
+#settings .webdavConnectionHeader>.webdavModeField>select{width:112px;min-height:30px;padding:4px 7px}
+#settings [data-profile-service=webdav] .webdavConnectionActions{padding:0;gap:5px;margin-left:auto}
+#settings .webdavConnectionDetails{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0}
+#settings .webdavConnectionDetail{min-width:0;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+#settings .webdavConnectionDetail h3{font-size:calc(12px * var(--system-font-scale,1));margin:0 0 5px!important}
+#settings .webdavConnectionDetail dl{margin:0;display:grid;gap:0}
+#settings .webdavConnectionDetailRow{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px;align-items:center;min-height:26px;padding:4px 0}
+#settings .webdavConnectionDetailRow+.webdavConnectionDetailRow{border-top:1px solid var(--line)}
+#settings .webdavConnectionDetailRow dt{color:var(--muted);font-size:calc(12px * var(--system-font-scale,1))}
+#settings .webdavConnectionDetailRow dd{margin:0;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(13px * var(--system-font-scale,1));font-weight:600}
+dialog.serverEditDialog .webdavProtocolChooser>button{align-items:center;justify-content:center;min-height:40px}
+#fmStorageHost .fmConnectionProtocolBadge{min-width:46px;text-align:center;font-variant-numeric:tabular-nums}
+#fmStorageHost .fmConnectionResizeBar{gap:2px;padding-right:1px}
+#fmStorageHost .fmConnectionResizeGrip{width:14px;min-width:14px}
+#fmStorageHost .fmConnectionResizeGrip::after{right:1px;bottom:2px}
+@media(pointer:coarse){#fmStorageHost .fmConnectionResizeGrip{width:26px;min-width:26px;height:38px}
+ #fmStorageHost .fmConnectionResizeGrip::after{width:12px;height:12px;right:6px;bottom:4px}
+}
+@media(max-width:900px){
+ #settings .webdavConnectionDetails{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #settings .webdavConnectionDetail:last-child{grid-column:1/-1}
+}
+@media(max-width:680px){
+ #settings [data-profile-service=webdav] .webdavProtocolConnections{padding:7px 8px}
+ #settings .webdavConnectionHeader{gap:7px}
+ #settings .webdavConnectionIdentity{min-width:0;flex:1 1 140px}
+ #settings .webdavConnectionName h3{max-width:100%}
+ #settings .webdavConnectionHeader>.webdavModeField{gap:4px}
+ #settings .webdavConnectionHeader>.webdavModeField>select{width:100px;min-height:36px}
+ #settings [data-profile-service=webdav] .webdavConnectionActions{width:100%;margin:0;justify-content:flex-end}
+ #settings .webdavConnectionDetails{grid-template-columns:minmax(0,1fr)}
+ #settings .webdavConnectionDetail:last-child{grid-column:auto}
 }
