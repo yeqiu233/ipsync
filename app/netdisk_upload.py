@@ -255,25 +255,25 @@ def _tianyi(client,path,file,size,target,stop,progress):
 
 
 def _quark_oss(pre):
-    bucket=_string(pre.get('bucket'),'夸克上传存储桶')
-    key=_string(pre.get('obj_key'),'夸克上传对象')
+    bucket=_string(pre.get('bucket'),'网盘上传存储桶')
+    key=_string(pre.get('obj_key'),'网盘上传对象')
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]',bucket) or not re.fullmatch(r'[A-Za-z0-9._/-]{1,1024}',key) or any(x in ('','.','..') for x in key.split('/')):
-        _fail('夸克上传对象地址异常')
-    raw=_string(pre.get('upload_url'),'夸克上传地址')
+        _fail('网盘上传对象地址异常')
+    raw=_string(pre.get('upload_url'),'网盘上传地址')
     try:
         u=urlsplit(raw)
         if u.scheme not in ('http','https') or u.username or u.password or u.port not in (None,80,443) or u.path not in ('','/') or u.query or u.fragment or not u.hostname:
             raise ValueError()
         host=u.hostname
-    except ValueError:_fail('夸克上传地址异常')
-    if host!='aliyuncs.com' and not host.endswith('.aliyuncs.com'):_fail('夸克上传地址不受信任')
+    except ValueError:_fail('网盘上传地址异常')
+    if host!='aliyuncs.com' and not host.endswith('.aliyuncs.com'):_fail('网盘上传地址不受信任')
     return 'https://'+bucket+'.'+host+'/'+quote(key,safe='/'),'/'+bucket+'/'+key
 
 
 def _quark(client,path,file,size,target,stop,progress):
     parent,name,remote=target
     # Bound the number of hash-loop reads independently of provider chunks.
-    if size>MAX_PART*10000:_fail('夸克网盘文件分片数量过大')
+    if size>MAX_PART*10000:_fail('网盘文件分片数量过大')
     md5,sha1,_,_=_hashes(file,size,4*MIB,stop)
     mime=mimetypes.guess_type(name)[0] or 'application/octet-stream'
     now=time.time_ns()//1_000_000
@@ -281,26 +281,26 @@ def _quark(client,path,file,size,target,stop,progress):
     _fresh_target(client,path,target)
     reply=client.quark('POST','file/upload/pre',json_data={'ccp_hash_update':True,'dir_name':'','file_name':name,
         'format_type':mime,'l_created_at':now,'l_updated_at':now,'pdir_fid':remote,'size':size,'same_path_reuse':False})
-    pre=_dict(reply.get('data'),'夸克预上传')
-    task_id=_string(pre.get('task_id'),'夸克任务标识')
+    pre=_dict(reply.get('data'),'网盘预上传')
+    task_id=_string(pre.get('task_id'),'网盘任务标识')
     _check(stop)
-    result=_dict(client.quark('POST','file/update/hash',json_data={'md5':md5,'sha1':sha1,'task_id':task_id}).get('data'),'夸克文件哈希')
+    result=_dict(client.quark('POST','file/update/hash',json_data={'md5':md5,'sha1':sha1,'task_id':task_id}).get('data'),'网盘文件哈希')
     if result.get('finish') is True:
         progress(size);return
-    if not size:_fail('夸克网盘本次上传不支持空文件')
-    part=nd.number(_dict(reply.get('metadata'),'夸克上传参数').get('part_size'))
-    if part is None or part<1 or part>MAX_PART or (size+part-1)//part>10000:_fail('夸克网盘返回无效分片大小')
+    if not size:_fail('网盘本次上传不支持空文件')
+    part=nd.number(_dict(reply.get('metadata'),'网盘上传参数').get('part_size'))
+    if part is None or part<1 or part>MAX_PART or (size+part-1)//part>10000:_fail('网盘返回无效分片大小')
     # Recalculate each bounded provider chunk, and compare before sending.
     md5_check,sha1_check,_,blocks=_hashes(file,size,part,stop)
     if md5_check!=md5 or sha1_check!=sha1:_fail('上传源文件内容已变化')
     base,canonical=_quark_oss(pre)
-    upload_id=_string(pre.get('upload_id'),'夸克上传标识')
-    if not re.fullmatch(r'[A-Za-z0-9._~+/=-]+',upload_id):_fail('夸克上传标识无效')
-    auth_info=_string(pre.get('auth_info'),'夸克上传认证')
+    upload_id=_string(pre.get('upload_id'),'网盘上传标识')
+    if not re.fullmatch(r'[A-Za-z0-9._~+/=-]+',upload_id):_fail('网盘上传标识无效')
+    auth_info=_string(pre.get('auth_info'),'网盘上传认证')
     def auth(meta):
         _check(stop)
-        result=_dict(client.quark('POST','file/upload/auth',json_data={'auth_info':auth_info,'auth_meta':meta,'task_id':task_id}).get('data'),'夸克签名')
-        return _string(result.get('auth_key'),'夸克上传签名')
+        result=_dict(client.quark('POST','file/upload/auth',json_data={'auth_info':auth_info,'auth_meta':meta,'task_id':task_id}).get('data'),'网盘签名')
+        return _string(result.get('auth_key'),'网盘上传签名')
     etags=[]
     for i,digest in enumerate(blocks,1):
         _check(stop)
@@ -308,30 +308,144 @@ def _quark(client,path,file,size,target,stop,progress):
         if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
         date=formatdate(usegmt=True)
         meta=f'PUT\n\n{mime}\n{date}\nx-oss-date:{date}\nx-oss-user-agent:{OSS_UA}\n{canonical}?partNumber={i}&uploadId={upload_id}'
-        headers={'Authorization':auth(meta),'Content-Type':mime,'Referer':'https://pan.quark.cn/',
+        headers={'Authorization':auth(meta),'Content-Type':mime,'Referer':'https://drive.uc.cn/' if client.provider=='uc' else 'https://pan.quark.cn/',
                  'x-oss-date':date,'x-oss-user-agent':OSS_UA}
         result=_transport('PUT',base,domains=('aliyuncs.com',),headers=headers,params={'partNumber':i,'uploadId':upload_id},data=payload,stop=stop)
         etag=next((v for k,v in result.items() if k.lower()=='etag'),None)
-        if not isinstance(etag,str) or not re.fullmatch(r'(?:[A-Fa-f0-9]{32}|"[A-Fa-f0-9]{32}")',etag):_fail('夸克网盘分片返回校验标识异常')
+        if not isinstance(etag,str) or not re.fullmatch(r'(?:[A-Fa-f0-9]{32}|"[A-Fa-f0-9]{32}")',etag):_fail('网盘分片返回校验标识异常')
         etags.append(etag);progress(min(i*part,size))
     _check(stop)
     _fresh_target(client,path,target)
     body=('<?xml version="1.0" encoding="UTF-8"?>\n<CompleteMultipartUpload>\n'+
           ''.join(f'<Part>\n<PartNumber>{i}</PartNumber>\n<ETag>{escape(etag)}</ETag>\n</Part>\n' for i,etag in enumerate(etags,1))+'</CompleteMultipartUpload>').encode()
     content_md5=base64.b64encode(hashlib.md5(body).digest()).decode()
-    callback=_dict(pre.get('callback'),'夸克上传回调')
+    callback=_dict(pre.get('callback'),'网盘上传回调')
     # OSS, rather than this server, invokes the callback. Restrict it to the
     # fields returned by Quark, never use it as a local HTTP destination.
-    callback={'callbackUrl':_string(callback.get('callbackUrl'),'夸克上传回调地址',8192),
-              'callbackBody':_string(callback.get('callbackBody'),'夸克上传回调内容',8192)}
+    callback={'callbackUrl':_string(callback.get('callbackUrl'),'网盘上传回调地址',8192),
+              'callbackBody':_string(callback.get('callbackBody'),'网盘上传回调内容',8192)}
     cb=base64.b64encode(json.dumps(callback,separators=(',',':'),ensure_ascii=False).encode()).decode()
     date=formatdate(usegmt=True)
     meta=f'POST\n{content_md5}\napplication/xml\n{date}\nx-oss-callback:{cb}\nx-oss-date:{date}\nx-oss-user-agent:{OSS_UA}\n{canonical}?uploadId={upload_id}'
-    headers={'Authorization':auth(meta),'Content-MD5':content_md5,'Content-Type':'application/xml','Referer':'https://pan.quark.cn/',
+    headers={'Authorization':auth(meta),'Content-MD5':content_md5,'Content-Type':'application/xml','Referer':'https://drive.uc.cn/' if client.provider=='uc' else 'https://pan.quark.cn/',
              'x-oss-callback':cb,'x-oss-date':date,'x-oss-user-agent':OSS_UA}
     _transport('POST',base,domains=('aliyuncs.com',),headers=headers,params={'uploadId':upload_id},data=body,stop=stop)
     _check(stop)
     client.quark('POST','file/upload/finish',json_data={'obj_key':pre['obj_key'],'task_id':task_id})
+
+
+def _aliyun(client,path,file,size,target,stop,progress):
+    """Official OpenAPI multipart upload via per-file signed URLs."""
+    parent,name,remote=target
+    part=max(20*MIB,(size+9999)//10000)
+    if part>MAX_PART:_fail('阿里云盘文件分片数量过大')
+    count=max(1,(size+part-1)//part)
+    parts=[{'part_number':i} for i in range(1,count+1)]
+    _,_,_,blocks=_hashes(file,size,part,stop)
+    _check(stop);_fresh_target(client,path,target)
+    drive=client.aliyun_drive()
+    created=client.aliyun('openFile/create',drive_id=drive,parent_file_id=remote,name=name,type='file',
+                          check_name_mode='refuse',size=size,part_info_list=parts)
+    if created.get('exist') is True:_fail('阿里云盘目标已存在，不允许覆盖')
+    file_id=_string(created.get('file_id'),'阿里云盘文件 ID')
+    if created.get('rapid_upload') is True:
+        if size:_fail('阿里云盘返回未请求的秒传结果，请核对目标文件')
+        progress(size);return
+    upload_id=_string(created.get('upload_id'),'阿里云盘上传 ID')
+    def urls(result):
+        out={}
+        for row in nd.obj_list(result.get('part_info_list')):
+            i=nd.number(row.get('part_number'))
+            if i is None or i<1 or i>count or i in out:_fail('阿里云盘分片编号异常')
+            out[i]=nd.check_url(row.get('upload_url'),('aliyundrive.net','aliyundrive.cloud','aliyundrive.com','alipan.com','aliyuncs.com'))
+        if len(out)!=count:_fail('阿里云盘分片地址不完整')
+        return out
+    links=urls(created);issued=time.monotonic()
+    for i in range(1,count+1):
+        _check(stop)
+        if time.monotonic()-issued>45*60:
+            links=urls(client.aliyun('openFile/getUploadUrl',read=True,drive_id=drive,file_id=file_id,upload_id=upload_id,part_info_list=parts))
+            issued=time.monotonic()
+        data=_read(file,min(part,max(0,size-(i-1)*part)))
+        if size and hashlib.md5(data).hexdigest()!=blocks[i-1]:_fail('上传源文件内容已变化')
+        if nd.url_secrets(client.cfg,links[i]):_fail('阿里云盘上传地址包含账号授权信息')
+        _transport('PUT',links[i],domains=('aliyundrive.net','aliyundrive.cloud','aliyundrive.com','alipan.com','aliyuncs.com'),data=data,stop=stop)
+        progress(min(i*part,size))
+    _check(stop)
+    client.aliyun('openFile/complete',drive_id=drive,file_id=file_id,upload_id=upload_id)
+
+
+def _pan115(client,path,file,size,target,stop,progress):
+    """115 official upload initiation + scoped, signed OSS transfer."""
+    import xml.etree.ElementTree as ET
+    parent,name,remote=target
+    part=max(20*MIB,(size+9999)//10000)
+    if part>MAX_PART:_fail('115 网盘文件分片数量过大')
+    _,sha1,_,blocks=_hashes(file,size,part,stop)
+    first=hashlib.sha1(_read(file,min(size,128*1024))).hexdigest().upper();file.seek(0)
+    form={'file_name':name,'file_size':size,'target':'U_1_'+remote,'fileid':sha1.upper(),'preid':first}
+    _fresh_target(client,path,target);_check(stop)
+    pre=_dict(client.p115('POST','upload/init',data=form).get('data'),'115 预上传')
+    for _ in range(4):
+        if nd.number(pre.get('status')) not in (6,7,8):break
+        m=re.fullmatch(r'([0-9]+)-([0-9]+)',str(pre.get('sign_check','')))
+        if not m:_fail('115 文件校验范围无效')
+        start,end=map(int,m.groups())
+        if not 0<=start<=end<size or end-start+1>MAX_PART:_fail('115 文件校验范围无效')
+        file.seek(start);sign=hashlib.sha1(_read(file,end-start+1)).hexdigest().upper();file.seek(0)
+        _check(stop);_fresh_target(client,path,target)
+        pre=_dict(client.p115('POST','upload/init',data={**form,'sign_key':_string(pre.get('sign_key'),'115 校验标识'),'sign_val':sign}).get('data'),'115 预上传')
+    if nd.number(pre.get('status'))==2:progress(size);return
+    if nd.number(pre.get('status'))!=1:_fail('115 未完成预上传')
+    _check(stop)
+    tok=_dict(client.p115('GET','upload/get_token').get('data'),'115 上传授权')
+    raw=_string(pre.get('endpoint') or tok.get('endpoint'),'115 上传地址');u=urlsplit(raw if '://' in raw else 'https://'+raw)
+    if u.scheme not in ('http','https') or not u.hostname or not re.fullmatch(r'oss(?:-[a-z0-9-]+)?\.aliyuncs\.com',u.hostname) or u.username or u.password or u.path not in ('','/') or u.query or u.fragment or u.port not in (None,80,443):_fail('115 OSS 地址异常')
+    bucket=_string(pre.get('bucket'),'115 存储桶');key=_string(pre.get('object'),'115 上传对象',1024)
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]',bucket) or not re.fullmatch(r'[A-Za-z0-9._/-]{1,1024}',key) or any(x in ('','.','..') for x in key.split('/')):_fail('115 OSS 对象地址异常')
+    base='https://'+bucket+'.'+u.hostname+'/'+quote(key,safe='/');resource='/'+bucket+'/'+key
+    ak=_string(tok.get('AccessKeyId'),'115 上传密钥标识');secret_key=_string(tok.get('AccessKeySecret'),'115 上传密钥');security=_string(tok.get('SecurityToken'),'115 上传令牌',16384)
+    callback=_dict(pre.get('callback'),'115 上传回调')
+    cb={k:base64.b64encode(_string(callback.get(v),'115 上传回调',16384).encode()).decode() for k,v in [('x-oss-callback','callback'),('x-oss-callback-var','callback_var')]}
+    def oss(method,query='',body=b'',final=False,xml=False):
+        _check(stop);date=formatdate(usegmt=True);digest=base64.b64encode(hashlib.md5(body).digest()).decode() if body else '';ctype='application/xml' if final and query else 'application/octet-stream' if method=='PUT' else ''
+        extra={'x-oss-security-token':security};extra.update(cb if final else {})
+        canonical=''.join(k+':'+extra[k]+'\n' for k in sorted(extra))
+        meta=f'{method}\n{digest}\n{ctype}\n{date}\n{canonical}{resource}'+('?' + query if query else '')
+        h={'Date':date,'Authorization':'OSS '+ak+':'+base64.b64encode(hmac.new(secret_key.encode(),meta.encode(),hashlib.sha1).digest()).decode(),**extra}
+        if digest:h['Content-MD5']=digest
+        if ctype:h['Content-Type']=ctype
+        url=base+('?' + query if query else '')
+        if not xml:return _transport(method,url,domains=('aliyuncs.com',),headers=h,data=body,stop=stop)
+        nd.check_url(url,('aliyuncs.com',))
+        try:
+            with requests.Session() as session:
+                session.trust_env=False
+                with session.request(method,url,headers=h,data=body,timeout=(10,120),allow_redirects=False,stream=True) as response:
+                    if response.status_code!=200:_fail('115 OSS 上传初始化失败')
+                    raw=bytearray()
+                    for chunk in response.iter_content(65536):
+                        _check(stop);raw.extend(chunk)
+                        if len(raw)>MAX_RESPONSE:_fail('115 OSS 响应过大')
+            return ET.fromstring(raw)
+        except (requests.RequestException,ET.ParseError):_fail('115 OSS 初始化响应异常')
+    if size<=part:
+        payload=_read(file,size)
+        if size and hashlib.md5(payload).hexdigest()!=blocks[0]:_fail('上传源文件内容已变化')
+        _fresh_target(client,path,target);oss('PUT',body=payload,final=True);progress(size);return
+    root=oss('POST','uploads',xml=True);uid=next((e.text for e in root.iter() if e.tag.rsplit('}',1)[-1]=='UploadId'),None)
+    if not isinstance(uid,str) or not re.fullmatch(r'[A-Za-z0-9._~-]{1,1024}',uid):_fail('115 OSS 上传标识异常')
+    etags=[]
+    for i,digest in enumerate(blocks,1):
+        payload=_read(file,min(part,size-(i-1)*part))
+        if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
+        reply=oss('PUT',f'partNumber={i}&uploadId={uid}',payload)
+        etag=next((v for k,v in reply.items() if k.lower()=='etag'),None)
+        if not isinstance(etag,str) or etag.strip('"').lower()!=digest:_fail('115 OSS 分片校验失败')
+        etags.append(etag);progress(min(i*part,size))
+    _fresh_target(client,path,target);_check(stop)
+    body=('<CompleteMultipartUpload>'+''.join(f'<Part><PartNumber>{i}</PartNumber><ETag>{escape(e)}</ETag></Part>' for i,e in enumerate(etags,1))+'</CompleteMultipartUpload>').encode()
+    oss('POST','uploadId='+uid,body,final=True);progress(size)
 
 
 def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
@@ -349,7 +463,7 @@ def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
     except (AttributeError,TypeError,OSError):_fail('上传源必须是可定位文件')
     client.cache.clear()
     target=client.check_target(path)
-    action={'baidu':_baidu,'tianyi':_tianyi,'quark':_quark}.get(client.provider)
+    action={'baidu':_baidu,'tianyi':_tianyi,'quark':_quark,'uc':_quark,'aliyun':_aliyun,'115':_pan115}.get(client.provider)
     if not action:_fail('当前网盘不支持上传')
     try:action(client,path,file,size,target,stop,progress)
     finally:client.cache.clear()

@@ -31,7 +31,7 @@ class NetdiskTests(unittest.TestCase):
     def test_migration_full_and_redacted_roundtrip(self):
         from netdisk_storage import revision
         configs={}
-        for provider in nd.PROVIDERS:
+        for provider in ('baidu','tianyi','quark','uc'):
             ident=self.save(provider)
             configs[ident]=nd.saved(self.console,ident)
         open_id='f'*20
@@ -69,6 +69,105 @@ class NetdiskTests(unittest.TestCase):
                 full['entries'][open_id]['workspace_revision']='b'*32
                 with self.assertRaises(nd.core.SyncError):nd.migration_prepare(target,full,True)
                 self.assertEqual(nd.records(target),restored)
+
+    def test_new_netdisk_token_migration(self):
+        from netdisk_storage import revision
+        rows={}
+        for provider,extra in [('115',{'auth_mode':'openapi'}),('aliyun',{'auth_mode':'openlist','drive_type':'backup'}),('aliyun',{'auth_mode':'openapi','drive_type':'resource','client_id':'client-id','client_secret':'app-secret'})]:
+            ident=('%020d' % (len(rows)+1))
+            cfg=nd.validate({'provider':provider,'label':provider,'refresh_token':'refresh-token-test',**extra},{})
+            cfg.update(credential='access-token-test',workspace_revision='a'*32,expires_at=2000000000)
+            rows[ident]=cfg
+        nd.persist(self.console,rows)
+        full=nd.migration_export(self.console,True);redacted=nd.migration_export(self.console,False)
+        self.assertNotIn('app-secret',json.dumps(redacted))
+        self.assertNotIn('refresh-token-test',json.dumps(redacted))
+        with tempfile.TemporaryDirectory() as d:
+            target=SimpleNamespace(data=Path(d),lock=threading.RLock())
+            restored,missing=nd.migration_prepare(target,full,True)
+            self.assertEqual(missing,0)
+            self.assertEqual(restored,rows)
+            stripped,missing=nd.migration_prepare(target,full,False)
+            self.assertEqual(missing,3)
+            self.assertTrue(all(nd.public(i,c)['needs_reauth'] for i,c in stripped.items()))
+            self.assertEqual(revision(restored['0'*19+'1']), 'a'*32)
+
+    def test_new_providers_list_quota_download_and_refresh(self):
+        uc=self.save('uc')
+        with nd.Client(nd.saved(self.console,uc)) as client:
+            data={'code':0,'status':200,'data':{'list':[{'fid':'u1','file':True,'file_name':'x.txt','size':3,'updated_at':1000}]},'metadata':{'_total':1}}
+            with patch.object(client.session,'request',return_value=Response(data)) as request:
+                rows,end=client._list_page('','0',1)
+                self.assertTrue(end);self.assertEqual(rows[0]['id'],'u1')
+                self.assertIn('pc-api.uc.cn',request.call_args.args[1]);self.assertEqual(request.call_args.kwargs['params']['pr'],'UCBrowser')
+                self.assertEqual(request.call_args.kwargs['headers']['Referer'],'https://drive.uc.cn/')
+        cfg=nd.validate({'provider':'115','refresh_token':'refresh-token-test'},{})
+        cfg.update(credential='access-token-test')
+        with nd.Client(cfg) as client:
+            data={'state':True,'code':0,'data':[{'fid':'11','pid':'0','fc':'1','fn':'x.txt','fs':3,'upt':1000,'pc':'pickcode'}],'count':1}
+            with patch.object(nd,'check_url',side_effect=lambda u,d:u),patch.object(client.session,'request',return_value=Response(data)) as request:
+                rows,end=client._list_page('','0',1)
+                self.assertTrue(end);self.assertEqual(rows[0]['pick_code'],'pickcode')
+                self.assertEqual(request.call_args.kwargs['headers']['Authorization'],'Bearer access-token-test')
+                self.assertNotIn('Cookie',request.call_args.kwargs['headers'])
+            with patch.object(client,'p115',return_value={'data':{'11':{'url':{'url':'https://example.115cdn.net/file'}}}}):
+                self.assertEqual(client.download_link(rows[0]),'https://example.115cdn.net/file')
+            with patch.object(client,'p115',return_value={'data':{'rt_space_info':{'all_total':{'size':100},'all_use':{'size':20}}}}):
+                self.assertEqual(client.quota()['free_bytes'],80)
+            with patch.object(client,'request',return_value={'code':0,'data':{'access_token':'next-access-token','refresh_token':'next-refresh-token','expires_in':3600}}) as request:
+                client.refresh_access();self.assertEqual(client.cfg['refresh_token'],'next-refresh-token')
+                self.assertEqual(request.call_args.args[1],nd.PAN115_REFRESH)
+        cfg=nd.validate({'provider':'aliyun','refresh_token':'refresh-token-test','drive_type':'backup'},{})
+        cfg.update(credential='access-token-test')
+        with nd.Client(cfg) as client:
+            with patch.object(client,'aliyun',side_effect=[{'backup_drive_id':'101'},
+                {'items':[{'file_id':'f1','drive_id':'101','parent_file_id':'root','type':'folder','name':'one'}],'next_marker':'marker-2'},
+                {'items':[{'file_id':'f2','drive_id':'101','parent_file_id':'root','type':'file','name':'two','size':5}],'next_marker':''}]) as api:
+                rows=client.list('')
+                self.assertEqual([r['id'] for r in rows],['f1','f2'])
+                self.assertEqual(api.call_args.kwargs['marker'],'marker-2')
+            with patch.object(client,'aliyun',return_value={'personal_space_info':{'total_size':400,'used_size':100}}):
+                self.assertEqual(client.quota()['free_bytes'],300)
+            with patch.object(client,'aliyun',return_value={'url':'https://cn-beijing-data.aliyundrive.net/example'}):
+                self.assertEqual(client.download_link(rows[1]),'https://cn-beijing-data.aliyundrive.net/example')
+
+    def test_aliyun_browse_cursor_survives_new_client(self):
+        cfg=nd.validate({'provider':'aliyun','refresh_token':'refresh-token-test'},{})
+        cfg.update(credential='access-token-test',workspace_revision='a'*32)
+        ident='e'*20;nd.persist(self.console,{ident:cfg})
+        def api(client,action,**kw):
+            if action=='user/getDriveInfo':return {'resource_drive_id':'123'}
+            page=kw['marker']
+            return {'items':[{'file_id':'first' if not page else 'second','drive_id':'123','parent_file_id':'root','type':'file','name':'first' if not page else 'second','size':1}], 'next_marker':'next' if not page else ''}
+        with patch.object(nd.Client,'aliyun',api):
+            first=nd.manage(self.console,{'action':'list','id':ident,'browse':True,'path':''})
+            self.assertIsNotNone(first['next_cursor'])
+            second=nd.manage(self.console,{'action':'list','id':ident,'browse':True,'path':'','browse_cursor':first['next_cursor']})
+            self.assertEqual(second['entries'][0]['name'],'second')
+            self.assertIsNone(second['next_cursor'])
+            self.assertEqual(nd.saved(self.console,ident)['drive_id'],'123')
+
+    def test_new_netdisk_upload_routes(self):
+        import io
+        import netdisk_upload as upload
+        target=('','sample.txt','root')
+        client=SimpleNamespace(provider='aliyun',cache={},cfg={},check_target=lambda p:target,aliyun_drive=lambda:'1')
+        with patch.object(nd,'check_url',side_effect=lambda u,d:u),patch.object(upload,'_transport') as transport:
+            client.aliyun=lambda action,**kw: {'file_id':'file1','upload_id':'upload1','part_info_list':[{'part_number':1,'upload_url':'https://example.aliyundrive.net/upload'}]} if action=='openFile/create' else {}
+            upload.upload(client,'sample.txt',io.BytesIO(b'abc'),3)
+            self.assertEqual(transport.call_args.args[0],'PUT')
+            self.assertEqual(transport.call_args.kwargs['data'],b'abc')
+        target=('','sample.txt','0')
+        client=SimpleNamespace(provider='115',cache={},cfg={},check_target=lambda p:target)
+        def api(method,action,**kw):
+            if action=='upload/init':return {'data':{'status':1,'bucket':'example-bucket','object':'sample','callback':{'callback':'{}','callback_var':'{}'}}}
+            return {'data':{'endpoint':'https://oss-cn-beijing.aliyuncs.com','AccessKeyId':'example-id','AccessKeySecret':'example-secret','SecurityToken':'example-token'}}
+        client.p115=api
+        with patch.object(upload,'_transport') as transport:
+            upload.upload(client,'sample.txt',io.BytesIO(b'abc'),3)
+            self.assertEqual(transport.call_args.args[0],'PUT')
+            self.assertTrue(transport.call_args.kwargs['headers']['Authorization'].startswith('OSS example-id:'))
+            self.assertNotIn('Cookie',transport.call_args.kwargs['headers'])
 
     def test_connection_secret_redaction_and_edit(self):
         ident=self.save('baidu',root='/apps/test',refresh_token='refresh-secret',client_secret='app-secret',client_id='key')

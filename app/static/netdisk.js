@@ -1,6 +1,7 @@
 /* Native netdisk connections: secrets never appear in connection listings. */
-const netdiskNames={baidu:'百度网盘',tianyi:'天翼云盘',quark:'夸克网盘'};
-const netdiskRoots={baidu:'/',tianyi:'-11',quark:'0'};
+const netdiskNames={baidu:'百度网盘',tianyi:'天翼云盘',quark:'夸克网盘',uc:'UC 网盘','115':'115 网盘',aliyun:'阿里云盘'};
+const netdiskRoots={baidu:'/',tianyi:'-11',quark:'0',uc:'0','115':'0',aliyun:'root'};
+const netdiskOrder=['baidu','tianyi','quark','uc','115','aliyun'];
 const netdiskCall=(action,extra={})=>api('/api/netdisk',{action,...extra});
 function netdiskRequireSecureCredentials(){if(location.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(location.hostname))throw Error('远程设置或查看凭据请先启用 HTTPS');}
 let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0;
@@ -9,24 +10,27 @@ const netdiskPageSize=12;
 const netdiskBrand={
  baidu:{subtitle:'百度网盘 · 个人文件',method:'OpenList 授权',image:'/netdisk-baidu.png'},
  tianyi:{subtitle:'天翼云盘 · 个人云',method:'账号密码登录',image:'/netdisk-tianyi.png'},
- quark:{subtitle:'夸克网盘 · 网页会话',method:'扫码登录',image:'/netdisk-quark.png'}
+ quark:{subtitle:'夸克网盘 · 网页会话',method:'扫码登录',image:'/netdisk-quark.png'},
+ uc:{subtitle:'UC 网盘 · 网页会话',method:'网页登录 Cookie',mark:'UC'},
+ '115':{subtitle:'115 网盘 · 官方开放平台',method:'授权令牌',mark:'115'},
+ aliyun:{subtitle:'阿里云盘 · 开放平台',method:'公共 / 自有授权',mark:'阿里'}
 };
 function netdiskMark(provider){
  const mark=el('span',undefined,'netdiskMark');mark.dataset.provider=provider;mark.setAttribute('aria-hidden','true');
- const img=el('img');img.src=netdiskBrand[provider].image;img.alt='';img.draggable=false;mark.append(img);return mark;
+ const brand=netdiskBrand[provider];if(brand.image){const img=el('img');img.src=brand.image;img.alt='';img.draggable=false;mark.append(img);}else mark.append(el('strong',brand.mark,'netdiskTextMark'));return mark;
 }
 function netdiskSize(bytes){
  if(!Number.isSafeInteger(bytes)||bytes<0)return '—';
  const units=['B','KB','MB','GB','TB','PB'];let n=bytes,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++;}
  return (i===0?String(n):n.toLocaleString('zh-CN',{maximumFractionDigits:2}))+' '+units[i];
 }
-function netdiskAuthLabel(x){return x.needs_reauth?'待重新授权':x.authorization==='openlist'?'OpenList 公共授权':x.has_credential?(x.has_login?'账号密码登录':'网页登录'):'未授权';}
-function netdiskViewCredentials(x,kind=x.authorization==='openlist'?'token':'cookie'){
- const online=x.authorization==='openlist',token=kind==='token',optional=online&&x.provider==='baidu'&&!token;
+function netdiskAuthLabel(x){return x.needs_reauth?'待重新授权':x.authorization==='openlist'?'OpenList 公共授权':x.authorization==='openapi'?'官方开放平台授权':x.has_credential?(x.has_login?'账号密码登录':'网页登录'):'未授权';}
+function netdiskViewCredentials(x,kind=x.authorization!=='cookie'?'token':'cookie'){
+ const online=x.authorization!=='cookie',token=kind==='token',optional=x.authorization==='openlist'&&x.provider==='baidu'&&!token;
  let hasCookie=!!(x.has_cookie||(!online&&x.has_credential));
  const {d,body,footer}=editorModal(token?'查看授权令牌':'查看 Cookie',x.label,false,'netdiskCredentialDialog');
  const badge=el('div',undefined,'netdiskCredentialIntro'),identity=el('div');
- identity.append(el('strong',netdiskNames[x.provider]+' · '+x.label),el('small',token?'OpenList 公共授权令牌，与网页登录 Cookie 相互独立。':optional?'OpenList 不签发网页 Cookie，可在百度官网登录同一账号后单独保存。':'以下是此连接保存的网页登录态。','muted'));badge.append(netdiskMark(x.provider),identity);
+ identity.append(el('strong',netdiskNames[x.provider]+' · '+x.label),el('small',token?'开放平台授权令牌，与网页登录 Cookie 相互独立。':optional?'OpenList 不签发网页 Cookie，可在百度官网登录同一账号后单独保存。':'以下是此连接保存的网页登录态。','muted'));badge.append(netdiskMark(x.provider),identity);
  const warning=el('p','登录凭据等同于账号访问权限，请仅在自己的可信设备上查看或复制，不要分享给他人。','netdiskCredentialWarning');
  const list=el('div',undefined,'netdiskCredentialFields'),status=el('p','','muted');status.setAttribute('role','status');
  let current=null,loading=false,generation=0;
@@ -41,9 +45,9 @@ function netdiskViewCredentials(x,kind=x.authorization==='openlist'?'token':'coo
   try{
    const response=await netdiskCall('reveal_credentials',{id:x.id,kind,confirm:true});
    if(!d.open||g!==generation)return;
-   if(response.authorization!==(online?'openlist':'cookie'))throw Error('连接授权方式已变化，请刷新配置页。');
+   if(response.authorization!==x.authorization)throw Error('连接授权方式已变化，请刷新配置页。');
    current=response.fields||{};
-   const fields=token?[['access_token','Access Token'],['refresh_token','Refresh Token']]:[['cookie','网页 Cookie'],['user_agent','浏览器标识 / User-Agent']];
+   const fields=token?[['access_token','Access Token'],['refresh_token','Refresh Token'],['client_secret','应用密钥']]:[['cookie','网页 Cookie'],['user_agent','浏览器标识 / User-Agent']];
    for(const [key,label] of fields){
     const value=current[key];if(typeof value!=='string'||!value)continue;
     const block=el('section',undefined,'netdiskCredentialField'),head=el('div',undefined,'netdiskCredentialFieldHead'),output=el('textarea');
@@ -125,8 +129,8 @@ function renderNetdiskPage(force=false){
  box.classList.toggle('netdiskPaged',!!netdiskEntries.length);
  if(!netdiskEntries.length){
   const empty=el('section',undefined,'netdiskEmpty'),marks=el('div',undefined,'netdiskEmptyMarks');
-  for(const p of Object.keys(netdiskBrand))marks.append(netdiskMark(p));
-  empty.append(marks,el('h3','把网盘集中到这里'),el('p','添加百度、天翼或夸克网盘，授权后查看容量并管理文件。','muted'),button('添加网盘',()=>netdiskEdit(),'primary'));box.append(empty);netdiskFitGrid();return;
+  for(const p of netdiskOrder)marks.append(netdiskMark(p));
+  empty.append(marks,el('h3','把网盘集中到这里'),el('p','添加百度、天翼、夸克、UC、115 或阿里云盘，授权后查看容量并管理文件。','muted'),button('添加网盘',()=>netdiskEdit(),'primary'));box.append(empty);netdiskFitGrid();return;
  }
  const queue=[];
  for(const x of entries){
@@ -143,7 +147,7 @@ function renderNetdiskPage(force=false){
   const capStatus=el('p','尚未查询容量，点击刷新读取','netdiskCapacityStatus muted');capacity.append(capHead,metric,progress,capMeta,capStatus);
   const actions=el('div',undefined,'netdiskCardActions'),open=button(x.needs_reauth?'重新授权':'打开文件',()=>x.needs_reauth?netdiskEdit(x):openNetdiskFiles(x.id),'primary netdiskCardPrimary');
   const edit=button('编辑 / 授权',()=>netdiskEdit(x));
-  const view=button(x.authorization==='openlist'?'查看令牌':'查看 Cookie',()=>netdiskViewCredentials(x));
+  const view=button(x.authorization!=='cookie'?'查看令牌':'查看 Cookie',()=>netdiskViewCredentials(x));
   view.disabled=!x.has_credential||x.needs_reauth;
   actions.append(open,edit,view);
   const more=el('details',undefined,'netdiskCardMore'),moreMenu=el('div',undefined,'netdiskCardMoreMenu');
@@ -152,7 +156,7 @@ function renderNetdiskPage(force=false){
   if(!x.needs_reauth){
    if(x.provider==='baidu')moreMenu.append(button('查看 Cookie',()=>{more.open=false;netdiskViewCredentials(x,'cookie');}));
    moreMenu.append(button('测试连接',async()=>{more.open=false;const r=await netdiskCall('test',{id:x.id});notice('连接成功 · 根目录 '+r.count+' 项');setConnection('ok','连接正常');}));
-   if(x.authorization==='openlist')moreMenu.append(button('刷新令牌',async()=>{more.open=false;await netdiskCall('refresh_token',{id:x.id});notice('百度授权令牌已更新');await loadNetdisks();}));
+   if(x.authorization!=='cookie')moreMenu.append(button('刷新令牌',async()=>{more.open=false;await netdiskCall('refresh_token',{id:x.id});notice('网盘授权令牌已更新');await loadNetdisks();}));
   }
   moreMenu.append(button('移除连接',async()=>{more.open=false;if(!await uiConfirm('仅移除 IP Sync 中的连接配置，不删除网盘文件。',{title:'移除 '+x.label,confirmText:'移除',tone:'warning'}))return;await netdiskCall('remove_connection',{id:x.id,confirm:true});await loadNetdisks();},'danger'));
   actions.append(more);card.append(head,root,capacity,actions);box.append(card);
@@ -217,27 +221,32 @@ function netdiskEdit(existing=null){
   const wrap=el('label',undefined,'field'),input=type==='select'?el('select'):el('input');if(type!=='select'){input.type=type;input.value=value;input.placeholder=placeholder;input.autocomplete='off';}wrap.append(el('span',label),input);fields.append(wrap);return {wrap,input};
  }
  const provider=field('网盘类型','select'),label=field('连接名称','text',existing?.label||'','例如：我的网盘'),root=field('根目录 / 文件夹 ID','text',existing?.root||'/'),mode=field('授权方式','select');provider.wrap.hidden=true;
- for(const [v,t] of Object.entries(netdiskNames)){
+ for(const v of netdiskOrder){const t=netdiskNames[v];
   const o=el('option',t);o.value=v;provider.input.append(o);
   const b=button('',()=>{if(existing||provider.input.value===v)return;provider.input.value=v;provider.input.onchange();},'netdiskProviderOption');b.dataset.provider=v;
   const text=el('span',undefined,'netdiskProviderOptionText');text.append(el('strong',t),el('small',netdiskBrand[v].method,'muted'));b.append(netdiskMark(v),text);b.setAttribute('aria-label',t);b.setAttribute('aria-pressed','false');choices.append(b);
  }
  choices.hidden=!!existing;
- for(const [v,t] of [['openlist','OpenList 公共授权（推荐）'],['cookie','网页登录 / Cookie']]){const o=el('option',t);o.value=v;mode.input.append(o);}
+ for(const [v,t] of [['openlist','OpenList 公共授权'],['openapi','官方开放平台授权'],['cookie','网页登录 / Cookie']]){const o=el('option',t);o.value=v;mode.input.append(o);}
  provider.input.value=existing?.provider||'baidu';provider.input.disabled=!!existing;
  mode.input.value=existing?existing.authorization||'cookie':'openlist';
+ const drive=field('阿里云盘空间','select');for(const [v,t] of [['resource','资源库'],['backup','备份盘'],['default','默认空间']]){const o=el('option',t);o.value=v;drive.input.append(o);}drive.input.value=existing?.drive_type||'resource';
  const online=el('section',undefined,'netdiskOpenlistPanel'),region=el('select');
  for(const [v,t] of [['global','OpenList 全球站'],['china','OpenList 国内站']]){const o=el('option',t);o.value=v;region.append(o);}region.value=existing?.openlist_region||'global';
  const regionLabel=el('label',undefined,'field');regionLabel.append(el('span','授权服务'),region);
  const openLink=el('a','打开 OpenList 授权页');openLink.target='_blank';openLink.rel='noopener noreferrer';openLink.className='netdiskLoginLink';
  const refresh=el('input');refresh.type='password';refresh.autocomplete='new-password';refresh.placeholder=existing?.has_refresh?'已保存，留空保留':'粘贴 OpenList 页面获取的 Refresh Token';
  const refreshLabel=el('label',undefined,'field');refreshLabel.append(el('span','刷新令牌 / Refresh Token'),refresh);
- const onlineTip=el('p','授权时选择百度网盘验证登录和 OpenList 公共参数；后续续期通过所选站点，文件操作直连百度。','muted netdiskLoginHelp');
- const onlineHead=el('div',undefined,'netdiskAuthHead');onlineHead.append(el('strong','OpenList 公共授权'),el('small','无需申请百度开放平台开发者应用','muted'));
+ const onlineTip=el('p','','muted netdiskLoginHelp');
+ const clientId=el('input');clientId.type='text';clientId.autocomplete='off';clientId.value=existing?.client_id||'';clientId.placeholder='开放平台应用 ID';
+ const clientSecret=el('input');clientSecret.type='password';clientSecret.autocomplete='new-password';clientSecret.placeholder=existing?.has_client_secret?'已保存，留空保留':'开放平台应用密钥';
+ const ownApp=el('div',undefined,'netdiskOwnApp'),idLabel=el('label',undefined,'field'),secretLabel=el('label',undefined,'field');idLabel.append(el('span','应用 ID'),clientId);secretLabel.append(el('span','应用密钥'),clientSecret);ownApp.append(idLabel,secretLabel);
+ const platformLink=el('a','开放平台');platformLink.target='_blank';platformLink.rel='noopener noreferrer';platformLink.className='netdiskLoginLink';
+ const onlineHead=el('div',undefined,'netdiskAuthHead');onlineHead.append(el('strong','OpenList 公共授权'),el('small','使用授权令牌','muted'));
  const onlineStep=el('div',undefined,'netdiskStep');onlineStep.append(el('span','1','netdiskStepNo'),el('strong','选择授权服务并登录'));
  const tokenStep=el('div',undefined,'netdiskStep');tokenStep.append(el('span','2','netdiskStepNo'),el('strong','复制刷新令牌，完成连接'));
  openLink.classList.add('netdiskAuthLink');const optRow=el('div',undefined,'netdiskAuthLinkRow');optRow.append(regionLabel,openLink);
- online.append(onlineHead,onlineStep,optRow,tokenStep,refreshLabel,onlineTip);
+ online.append(onlineHead,onlineStep,optRow,platformLink,ownApp,tokenStep,refreshLabel,onlineTip);
  const auth=el('section',undefined,'netdiskQrPanel'),authHead=el('div',undefined,'netdiskAuthHead'),authTitle=el('strong'),authSubtitle=el('small',undefined,'muted'),qrBox=el('div',undefined,'netdiskQrImage'),status=el('p',existing?.has_credential?'已授权，可更新登录态。':'请选择登录方式。','muted');
  status.setAttribute('role','status');status.classList.add('netdiskLoginStatus');authHead.append(authTitle,authSubtitle);
  const tip=el('p','用对应的网盘手机 App 扫码，并在手机上确认登录。','muted');
@@ -285,19 +294,20 @@ function netdiskEdit(existing=null){
  const ok=button('保存连接',async()=>{
   if(saving||ok.disabled)return;saving=true;update();
   try{
-   const config={provider:provider.input.value,label:label.input.value||netdiskNames[provider.input.value],root:root.input.value,auth_mode:isOnline()?'openlist':'cookie'};
-   if(isOnline()){config.refresh_token=refresh.value.trim();config.openlist_region=region.value;}
+   const config={provider:provider.input.value,label:label.input.value||netdiskNames[provider.input.value],root:root.input.value,auth_mode:mode.input.value};
+   if(isOnline()){config.refresh_token=refresh.value.trim();if(mode.input.value==='openlist')config.openlist_region=region.value;if(config.provider==='aliyun'){config.drive_type=drive.input.value;if(mode.input.value==='openapi'){config.client_id=clientId.value.trim();config.client_secret=clientSecret.value;}}}
    else config.credential=cookie.value;
    if(pendingLogin)netdiskRequireSecureCredentials();
    const result=await netdiskCall('save',{id:existing?.id,auth_id:(!isOnline()&&ready)?authId:undefined,config,...(!isOnline()&&ready&&pendingLogin?{login_credentials:pendingLogin}:{})});
-   pendingLogin=null;authId='';ready=false;refresh.value='';cookie.value='';d.close();await loadNetdisks(false,result.entry?.id);notice('网盘连接已保存');
+   pendingLogin=null;authId='';ready=false;refresh.value='';cookie.value='';clientSecret.value='';d.close();await loadNetdisks(false,result.entry?.id);notice('网盘连接已保存');
   }finally{saving=false;update();}
  },'primary');
- function isOnline(){return provider.input.value==='baidu'&&mode.input.value==='openlist';}
- function hasCurrent(){return !!existing?.has_credential&&(isOnline()?existing.authorization==='openlist'&&existing.openlist_region===region.value:existing.authorization!=='openlist');}
+ function isOnline(){return ['openlist','openapi'].includes(mode.input.value);}
+ function hasCurrent(){return !!existing?.has_credential&&existing.authorization===mode.input.value&&(mode.input.value!=='openlist'||existing.openlist_region===region.value)&&!(provider.input.value==='aliyun'&&mode.input.value==='openapi'&&existing.client_id!==clientId.value.trim());}
  function update(){
-  const baidu=provider.input.value==='baidu',tianyi=provider.input.value==='tianyi',quark=provider.input.value==='quark',ol=isOnline();
-  mode.wrap.hidden=!baidu;online.hidden=!ol;auth.hidden=baidu;fallback.hidden=ol;
+  const baidu=provider.input.value==='baidu',tianyi=provider.input.value==='tianyi',quark=provider.input.value==='quark',uc=provider.input.value==='uc',ali=provider.input.value==='aliyun',pan115=provider.input.value==='115',ol=isOnline(),publicMode=mode.input.value==='openlist';
+  for(const option of mode.input.options){const allowed=baidu?['cookie','openlist']:ali?['openlist','openapi']:pan115?['openapi']:['cookie'];option.disabled=!allowed.includes(option.value);option.hidden=option.disabled;}
+  mode.wrap.hidden=!(baidu||ali);online.hidden=!ol;auth.hidden=!(tianyi||quark);fallback.hidden=ol;drive.wrap.hidden=!ali;regionLabel.hidden=!publicMode;ownApp.hidden=!(ali&&!publicMode);platformLink.hidden=!(ali&&!publicMode||pan115);
   const selected=provider.input.value;hero.dataset.provider=selected;
   if(heroMark.dataset.provider!==selected){heroMark.replaceChildren(netdiskMark(selected));heroMark.dataset.provider=selected;}
   heroName.textContent=label.input.value.trim()||netdiskNames[selected];
@@ -310,16 +320,22 @@ function netdiskEdit(existing=null){
   start.hidden=!quark;tip.hidden=!quark;qrBox.hidden=!quark;
   passwordPanel.hidden=!tianyi||ready;
   cancel.hidden=!authId&&!busy;actions.hidden=!quark&&cancel.hidden;
-  summary.textContent=baidu?'网页登录 Cookie（直接填写）':tianyi?'手动 Cookie 登录（官网验证后）':'备用：手动填写网页 Cookie';
+  summary.textContent=baidu||uc?'网页登录 Cookie（直接填写）':tianyi?'手动 Cookie 登录（官网验证后）':'备用：手动填写网页 Cookie';
   // Preselect the public Baidu driver on OpenList's own token tool.
   const origin=region.value==='china'?'https://api-cn.oplist.org/':'https://api.oplist.org/';
-  openLink.href=origin+'#'+btoa(JSON.stringify({driver_txt:'baiduyun_go',server_use:'true'}));
-  webLink.href={baidu:'https://pan.baidu.com/',tianyi:'https://cloud.189.cn/',quark:'https://pan.quark.cn/'}[provider.input.value];
+  openLink.href=pan115?'https://api.oplist.org/':origin+'#'+btoa(JSON.stringify({driver_txt:ali?'alicloud_qr':'baiduyun_go',server_use:publicMode?'true':'false'}));
+  openLink.textContent=pan115?'打开令牌工具（选择 115 验证）':'打开 OpenList 授权页';
+  onlineHead.querySelector('strong').textContent=publicMode?'OpenList 公共授权':'官方开放平台授权';
+  onlineHead.querySelector('small').textContent=pan115?'使用合法授权的 Refresh Token，直接向 115 官方续期':publicMode?'无需申请个人开放平台应用':'使用自己的开放平台应用';
+  onlineStep.querySelector('strong').textContent=pan115?'选择 115 网盘验证，获取令牌':publicMode?'选择授权服务并登录':'使用自己的应用授权';
+  platformLink.href=pan115?'https://open.115.com/':'https://www.alipan.com/developer/f';
+  onlineTip.textContent=pan115?'可使用自己的应用或 OpenList 令牌工具取得授权，复制 Refresh Token 后由 IP Sync 直接连接 115 官方 API。':ali?(publicMode?'公共授权令牌续期通过所选 OpenList 服务，文件操作直连阿里云盘。':'填写自己的应用 ID、密钥与对应 Refresh Token，续期和文件访问均直连阿里官方接口。'):'授权时选择百度网盘验证登录和 OpenList 公共参数；文件操作直连百度。';
+  webLink.href={baidu:'https://pan.baidu.com/',tianyi:'https://cloud.189.cn/',quark:'https://pan.quark.cn/',uc:'https://drive.uc.cn/','115':'https://115.com/',aliyun:'https://www.alipan.com/'}[provider.input.value];
   start.disabled=busy||saving;start.textContent=authId||ready?'重新扫码':'扫码登录';
   cancel.disabled=(!authId&&!busy)||saving;
-  provider.input.disabled=!!existing||saving;mode.input.disabled=saving;region.disabled=saving;refresh.disabled=saving;
+  provider.input.disabled=!!existing||saving;mode.input.disabled=saving;region.disabled=saving;refresh.disabled=saving;clientId.disabled=saving;clientSecret.disabled=saving;drive.input.disabled=saving;
   cookie.disabled=busy||ready||saving;username.disabled=busy||saving;password.disabled=busy||saving;loginPassword.disabled=busy||saving;togglePassword.disabled=busy||saving;remember.disabled=busy||saving;loadSavedBtn.disabled=busy||saving||readingSaved||ready;
-  ok.disabled=saving||busy||(ol?(!refresh.value.trim()&&!hasCurrent()):(!ready&&(!!authId||(!cookie.value&&!hasCurrent()))));
+  ok.disabled=saving||busy||(ol?(!refresh.value.trim()&&!hasCurrent()||ali&&!publicMode&&(!clientId.value.trim()||!clientSecret.value&&!existing?.has_client_secret||existing?.client_id!==clientId.value.trim()&&!clientSecret.value)):(!ready&&(!!authId||(!cookie.value&&!hasCurrent()))));
  }
  async function discard(id){if(id)try{await netdiskCall('auth_cancel',{auth_id:id});}catch(_){}}
  async function reset(message='已取消登录。'){
@@ -387,13 +403,13 @@ function netdiskEdit(existing=null){
   }catch(e){username.value='';password.value='';if(d.open&&g===generation)await reset(e.message);}
   finally{account='';pass='';}
  }
- provider.input.onchange=()=>{root.input.value=netdiskRoots[provider.input.value];mode.input.value=provider.input.value==='baidu'?'openlist':'cookie';cookie.value='';refresh.value='';username.value='';password.value='';fallback.open=provider.input.value==='baidu'&&!isOnline();reset('请选择登录方式。');};
- mode.input.onchange=()=>{cookie.value='';refresh.value='';fallback.open=provider.input.value==='baidu'&&!isOnline();reset('请选择登录方式。');};
+ provider.input.onchange=()=>{root.input.value=netdiskRoots[provider.input.value];mode.input.value=['baidu','aliyun'].includes(provider.input.value)?'openlist':provider.input.value==='115'?'openapi':'cookie';cookie.value='';refresh.value='';clientId.value='';clientSecret.value='';username.value='';password.value='';fallback.open=['baidu','uc'].includes(provider.input.value)&&!isOnline();reset('请选择登录方式。');};
+ mode.input.onchange=()=>{cookie.value='';refresh.value='';clientSecret.value='';fallback.open=['baidu','uc'].includes(provider.input.value)&&!isOnline();reset('请选择登录方式。');};
  region.onchange=()=>{refresh.value='';update();};
  label.input.addEventListener('input',update);
- refresh.addEventListener('input',update);
+ refresh.addEventListener('input',update);clientId.addEventListener('input',update);clientSecret.addEventListener('input',update);drive.input.addEventListener('change',update);
  cookie.addEventListener('input',()=>{if(cookie.value&&(authId||busy))reset('已切换至手动 Cookie 登录。');update();});
- d.addEventListener('close',()=>{username.value='';password.value='';refresh.value='';cookie.value='';reset();});footer.append(button('取消',()=>d.close()),ok);fallback.open=provider.input.value==='baidu'&&!isOnline();update();if(existing?.has_login&&provider.input.value==='tianyi')void loadSavedLogin();
+ d.addEventListener('close',()=>{username.value='';password.value='';refresh.value='';cookie.value='';clientSecret.value='';reset();});footer.append(button('取消',()=>d.close()),ok);fallback.open=['baidu','uc'].includes(provider.input.value)&&!isOnline();update();if(existing?.has_login&&provider.input.value==='tianyi')void loadSavedLogin();
 }
 async function openNetdiskFiles(preferred=null){return fmOpenNetdiskWorkspace(preferred);}
 $('netdiskAdd').addEventListener('click',()=>netdiskEdit());

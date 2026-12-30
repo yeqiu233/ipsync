@@ -2051,7 +2051,7 @@ const migrationGroups=[
  ['在线终端',[['hosts','主机管理与分组'],['terminalPrefs','终端配置（字体、主题、光标等）'],['terminalFunctions','终端功能（默认主机、布局、快捷入口）'],['terminalCommands','快速命令与分组']]],
  ['任务与 DNS',[['sync','同步任务'],['dns','DNS 任务'],['taskPlans','全局及共享任务计划'],['taskGroups','同步与 DNS 任务分组'],['dns_filters','DNS 读取分组'],['ip_groups','IP 批量管理分组'],['link_rules','批量链接映射与命名']]],
  ['万物同源',[['unified','压缩上传、单向 / 双向同步任务及分组、并行设置']]],
- ['系统设置',[['netdisk','网盘连接（百度、天翼、夸克及授权）'],['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['history','历史记录保留期限'],['office','Office 编辑器'],['instances','多后端列表']]],
+ ['系统设置',[['netdisk','网盘连接（全部原生网盘及授权）'],['webdav','WebDAV 连接组'],['github','GitHub 连接组'],['cloudflare','Cloudflare 连接组'],['monitor','监控与日志策略'],['history','历史记录保留期限'],['office','Office 编辑器'],['instances','多后端列表']]],
  ['优选统计与界面',[['quality','优选来源及字段设置'],['uiPrefs','通用界面、文件列表列宽、影音播放、窗口尺寸、分页及帮助设置'],['uiLayout','界面布局（间距、模块尺寸、独立方案、手动全局布局）'],['layoutDevice','预览设备参数及布局模块折叠状态'],['configFolds','配置页面折叠状态']]]
 ];
 const migrationLocal={layoutDevice:['ipsync.layoutPreview.v1','ipsync.layoutFolds.v1'],instances:['ipsync.instances.v1'],terminalPrefs:['ipsync.terminalPrefs'],terminalFunctions:['ipsync.terminalPrefs'],terminalCommands:['ipsync.terminalCommands','ipsync.commandGroups'],uiPrefs:['ip-sync-theme','ipsync.themePalette','ipsync.uiLayout.v1',systemPrefsKey,'ipsync.navFloatPosition','ipsync.navPinned','ipsync.qualityRankSize','ipsync.collapse.syncStatusGroup','ipsync.collapse.dnsStatusGroup','ipsync.mediaPlaybackMode','ipsync.imagePlaybackMode',...['tasks','dnsTasks','statusList','dnsStatusList','runtimeLogs'].map(k=>'ipsync.pageSize.'+k)]};

@@ -3918,6 +3918,14 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 [data-provider="baidu"]{--nd-accent:#1686e8;--nd-tint:#e7f4ff}
 [data-provider="tianyi"]{--nd-accent:#1674d5;--nd-tint:#eaf2ff}
 [data-provider="quark"]{--nd-accent:#079a9b;--nd-tint:#e3f7f5}
+[data-provider="uc"]{--nd-accent:#f07920;--nd-tint:#fff0e4}
+[data-provider="115"]{--nd-accent:#187ccb;--nd-tint:#e7f3ff}
+[data-provider="aliyun"]{--nd-accent:#665af6;--nd-tint:#eeebff}
+.netdiskTextMark{color:var(--nd-accent);font-size:15px;font-weight:800;line-height:1;font-family:system-ui,sans-serif}
+.netdiskOwnApp{display:grid;gap:8px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.netdiskOwnApp[hidden],.netdiskAuthLinkRow .field[hidden],.netdiskOpenlistPanel a[hidden]{display:none!important}
+.netdiskEmptyMarks{flex-wrap:wrap;justify-content:center}
+@media(max-width:600px){.netdiskProviderChoices{grid-template-columns:repeat(2,minmax(0,1fr))}.netdiskOwnApp{grid-template-columns:1fr}}
 .netdiskMark{display:grid;place-items:center;width:46px;height:46px;border:1px solid color-mix(in srgb,var(--nd-accent,#008fe5) 18%,#fff);border-radius:13px;background:#fff;flex:none;box-shadow:0 3px 12px color-mix(in srgb,var(--nd-accent,#008fe5) 12%,transparent)}
 .netdiskMark img{display:block;width:32px;height:32px;object-fit:contain}
 .netdiskMark[data-provider="baidu"] img{width:34px;height:32px}
