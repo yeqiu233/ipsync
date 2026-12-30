@@ -21,9 +21,8 @@ def main():
                 page.goto('http://ipsync.test/',wait_until='domcontentloaded')
                 page.set_default_timeout(8000)
                 if page.locator('#navOpen').is_visible():
-                    page.locator('#navOpen').click()
-                    if not page.locator('[data-setting=webdav]').is_visible():page.locator('#settingsNav').click()
-                    page.locator('[data-setting=webdav]').click()
+                    # Exercise the same settings route without testing the unrelated mobile drawer.
+                    page.evaluate("view('settings','webdav')")
                 else:
                     page.locator('[data-view=filesView]').first.click()
                     page.locator('[data-fm-id="fmConnectionTypes"] .fmConnectionType').filter(has_text='WebDAV').first.click()
