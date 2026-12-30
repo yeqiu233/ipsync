@@ -360,27 +360,6 @@ def _active_lock_token(lock,owner,url,*,require_owner):
     return tokens[0] if len(tokens)==1 and tokens[0] else None
 
 
-def _empty_lock_token(response,owner,url):
-    # Check the header even if a proxy altered its capitalization or
-    # stripped angle brackets. If it is malformed, also inspect the XML.
-    values=[v for k,v in response.headers.items() if k.lower()=='lock-token']
-    token=_normal_lock_token(values[0]) if len(values)==1 else None
-    if token:return token
-    root=_dav_xml(response)
-    if root is None:return None
-    locks=_dav_desc(root,'activelock')
-    owned=[t for lock in locks if (t:=_active_lock_token(lock,owner,url,require_owner=True))]
-    if len(owned)==1:return owned[0]
-    # A direct exclusive LOCK response with a single active lock describes
-    # the just-issued lock even if this NAS omits the owner element.
-    if len(locks)==1 and not any(_dav_text(x) for x in _dav_nodes(locks[0],'owner')):
-        return _active_lock_token(locks[0],owner,url,require_owner=False)
-    if not locks:
-        tokens=[_normal_lock_token(_dav_text(h)) for t in _dav_desc(root,'locktoken') for h in _dav_nodes(t,'href')]
-        if len(tokens)==1:return tokens[0]
-    return None
-
-
 def _dav_lockdiscovery(session,url,opts):
     """Return exact target's active lock elements and a safe diagnostic."""
     body=b'''<D:propfind xmlns:D="DAV:"><D:prop><D:lockdiscovery/><D:resourcetype/><D:getcontentlength/></D:prop></D:propfind>'''
@@ -404,15 +383,6 @@ def _dav_lockdiscovery(session,url,opts):
         if not len(properties[0]) and not _dav_text(properties[0]):return [],'PROPFIND 无活动锁'
         return None,'PROPFIND 锁属性结构异常'
     return locks,'PROPFIND 返回活动锁'
-
-
-def _discover_own_lock(session,url,owner,opts):
-    locks,stage=_dav_lockdiscovery(session,url,opts)
-    if locks is None:return None,False,stage
-    if not locks:return None,True,stage
-    tokens=[t for lock in locks if (t:=_active_lock_token(lock,owner,url,require_owner=True))]
-    if len(tokens)==1:return tokens[0],False,'PROPFIND 找回本次锁'
-    return None,False,'PROPFIND 未找到本次锁令牌'
 
 
 def dav_delete_lock_info(session,cfg,path):
@@ -462,82 +432,6 @@ def dav_delete_methods(session,cfg,path):
     known=allow & {'OPTIONS','GET','HEAD','PROPFIND','PUT','DELETE','MOVE','COPY','MKCOL','LOCK','UNLOCK'}
     if known:return '服务端'+('声明允许 DELETE，但实际拒绝' if 'DELETE' in known else '未声明允许 DELETE')
     return '服务端未返回方法列表'
-
-
-def dav_create_empty_with_lock(session,cfg,path,metadata,recheck):
-    """RFC 4918 sections 7.3 / 9.10.4: LOCK on an unmapped URL creates
-    an empty, non-collection resource. Only use it when the configured DAV
-    endpoint advertises write locks, and release exactly our issued token.
-    A legacy lock-null server may require a zero-byte conditional PUT while
-    holding that lock to persist the resource after UNLOCK.
-    """
-    parent=path.rpartition('/')[0]
-    url=core.source_url(cfg['url'],path)
-    parent_url=(core.source_url(cfg['url'],parent) if parent else cfg['url']).rstrip('/')+'/'
-    opts=dict(timeout=cfg['timeout'],verify=cfg['verify_ssl'],allow_redirects=False)
-    with session.request('OPTIONS',parent_url,headers={'Cache-Control':'no-cache'},**opts) as response:
-        status=response.status_code
-        if status in (401,403):raise core.SyncError(f'WebDAV OPTIONS HTTP {status}，无法确认该目录的写入能力')
-        if status not in (200,204):return NativeDeleteUnavailable(f'标准 WebDAV OPTIONS HTTP {status}，未确认支持写锁')
-        allow={x.strip().upper() for x in str(response.headers.get('Allow','')).split(',') if x.strip()}
-        classes={x.strip().strip('"') for x in str(response.headers.get('DAV','')).split(',') if x.strip()}
-    if not ({'LOCK','UNLOCK'}<=allow or '2' in classes):
-        return NativeDeleteUnavailable('NAS 未声明支持 WebDAV LOCK/UNLOCK')
-    recheck()
-    import uuid
-    owner='urn:uuid:'+str(uuid.uuid4())
-    body=f'''<?xml version="1.0" encoding="UTF-8"?>
-<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>
-<D:locktype><D:write/></D:locktype><D:owner><D:href>{owner}</D:href></D:owner></D:lockinfo>'''.encode('utf-8')
-    with session.request('LOCK',url,data=body,headers={'Content-Type':'application/xml; charset=utf-8',
-              'Depth':'0','Timeout':'Second-60','If-None-Match':'*','Cache-Control':'no-cache, no-store'},stream=True,**opts) as response:
-        status=response.status_code
-        token=_empty_lock_token(response,owner,url) if status in (200,201) else None
-    if status not in (200,201):
-        if status in (405,501):return NativeDeleteUnavailable(f'NAS 不支持 LOCK 新建空文件 HTTP {status}')
-        raise core.SyncError(f'WebDAV LOCK 创建空文件失败 HTTP {status}，不会覆盖或强制解除其他锁')
-    if not token:
-        token,no_lock,stage=_discover_own_lock(session,url,owner,opts)
-        if not token:
-            row=metadata()
-            if no_lock and status==201 and row and not row['directory'] and row.get('size')==0:
-                # Confirm the resource is real, not a lock-null placeholder.
-                return True
-            if status==200:raise core.SyncError('LOCK 锁定了已存在的目标，禁止覆盖；'+stage)
-            visible='目录中已出现 0 字节文件' if row and not row['directory'] and row.get('size')==0 else '目录尚未确认 0 字节文件'
-            raise core.SyncError(f'WebDAV LOCK HTTP {status} 未返回可用锁令牌；{stage}；{visible}，请刷新核对（不会猜测或解除其他锁）')
-    put_status=None
-    try:
-        # 200 means the lock belongs to a pre-existing resource. Never PUT
-        # to it, even if its size is zero. Release our lock in finally.
-        if status!=201:raise core.SyncError('LOCK 时发现目标已存在，禁止覆盖')
-        row=metadata()
-        if row is not None and (row['directory'] or row.get('size') not in (None,0)):
-            raise core.SyncError('LOCK 后目标并非新建空文件，禁止覆盖')
-        # Compatible with RFC 2518 lock-null resources: explicitly persist
-        # a zero-byte body using only the newly acquired token.
-        with session.request('PUT',url,data=b'',headers={'If':f'({token})',
-                'Content-Type':'application/octet-stream','Content-Length':'0','Cache-Control':'no-cache'},**opts) as response:
-            put_status=response.status_code
-    finally:
-        try:
-            with session.request('UNLOCK',url,headers={'Lock-Token':token},**opts) as response:
-                released=response.status_code in (200,204)
-        except requests.RequestException:released=False
-        if not released:raise core.SyncError('WebDAV 新建操作的写锁未能释放，请等待短时锁过期后刷新核对')
-    # Some servers correctly persist an empty resource on LOCK alone, even
-    # when PUT returns 405. Others remove lock-null placeholders on UNLOCK.
-    # Never claim success on a lock marker; the caller must verify the file
-    # exists after UNLOCK in the origin's directory listing.
-    row=metadata()
-    for delay in (.15,.35):
-        if row is not None:break
-        time.sleep(delay);row=metadata()
-    if row is None:
-        raise core.SyncError(f'WebDAV LOCK 后空文件未持久保存（持锁 PUT HTTP {put_status}），NAS 未接受空文件创建')
-    if row['directory'] or row.get('size') not in (None,0):
-        raise core.SyncError('WebDAV 创建结果不是 0 字节普通文件，请刷新核对')
-    return True
 
 
 def alist_create_empty(cfg,path,recheck):
