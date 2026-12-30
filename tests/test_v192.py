@@ -108,3 +108,42 @@ def test_http_local_removed_and_monaco_auth(tmp_path):
             with patch.object(eb.monaco_install,'install') as install:
                 assert post({'action':'install_monaco'}).ok;install.assert_called_once()
     finally:server.shutdown();server.server_close();thread.join()
+
+
+def test_pdf_csv_office_associations_and_safe_roundtrip(env):
+    b,s=env
+    s.files['sample.pdf']=b'%PDF-1.7\nold'
+    s.files['sample.csv']='编号,内容\r\n1,旧'.encode('gb18030')
+    pdf=start(b,'office','sample.pdf')
+    csv=start(b,'office','sample.csv')
+    for token,ext,typ in ((pdf,'pdf','pdf'),(csv,'csv','cell')):
+        state=b.get(token)
+        config=b.office_config(state,token)['config']
+        assert config['documentType']==typ
+        assert config['document']['fileType']==ext
+        assert config['document']['permissions']['edit']
+    def callback(token,ext,data):
+        state=b.get(token)
+        obj={'key':state['key'],'status':6,'url':'https://docs.example/cache/result.'+ext,'filetype':ext}
+        auth='Bearer '+eb.sign({'payload':obj},'a-long-test-secret')
+        with patch.object(eb.requests,'get') as get:
+            resp=get.return_value.__enter__.return_value;resp.status_code=200;resp.iter_content.return_value=[data]
+            return b.callback(token,obj,auth)
+    assert callback(csv,'xlsx',b'not csv')=={'error':1}
+    assert s.files['sample.csv']=='编号,内容\r\n1,旧'.encode('gb18030')
+    assert callback(pdf,'pdf',b'not a PDF')=={'error':1}
+    assert s.files['sample.pdf']==b'%PDF-1.7\nold'
+    assert callback(csv,'csv','编号,内容\r\n1,新'.encode('utf-8'))=={'error':0}
+    assert s.files['sample.csv']=='编号,内容\r\n1,新'.encode('gb18030')
+    pdf=start(b,'office','sample.pdf')  # mock storage uses one shared ETag counter
+    assert callback(pdf,'pdf',b'%PDF-1.7\nnew')=={'error':0}
+    assert s.files['sample.pdf']==b'%PDF-1.7\nnew'
+
+def test_weak_etag_pdf_csv_remain_viewable(env):
+    b,s=env
+    s.files['sample.pdf']=b'%PDF-1.7\nold';s.files['sample.csv']=b'a,b'
+    s.etag='W/"view"'
+    for path in ('sample.pdf','sample.csv'):
+        t=start(b,'office',path); cfg=b.office_config(b.get(t),t)['config']
+        assert cfg['editorConfig']['mode']=='view'
+        assert not cfg['document']['permissions']['edit']

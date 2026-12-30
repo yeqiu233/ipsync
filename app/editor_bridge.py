@@ -26,10 +26,10 @@ import markdown_preview
 
 # ONLYOFFICE can view legacy, macro and template formats, but exporting to a
 # different format must never overwrite the source file.
-OFFICE_EDITABLE = {'.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp'}
+OFFICE_EDITABLE = {'.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.csv', '.pdf'}
 OFFICE = {**dict.fromkeys('.doc .docx .docm .dot .dotx .dotm .odt .ott .rtf .fodt .sxw .stw .wps .wpt'.split(),'word'),
           **dict.fromkeys('.xls .xlsx .xlsm .xlsb .xlt .xltx .xltm .ods .ots .fods .sxc .csv .tsv .et .ett'.split(),'cell'),
-          **dict.fromkeys('.ppt .pptx .pptm .pot .potx .potm .pps .ppsx .ppsm .odp .otp .fodp .sxi .dps .dpt'.split(),'slide')}
+          **dict.fromkeys('.ppt .pptx .pptm .pot .potx .potm .pps .ppsx .ppsm  .odp .otp .fodp .sxi .dps .dpt'.split(),'slide'), '.pdf':'pdf'}
 ODF_MIME = {'.odt':b'application/vnd.oasis.opendocument.text','.ods':b'application/vnd.oasis.opendocument.spreadsheet','.odp':b'application/vnd.oasis.opendocument.presentation'}
 TEXT = set('.txt .md .csv .json .jsom .yaml .yml .sh .js .ts .jsx .tsx .py .html .htm .css .sql .xml .ini .toml .conf .log .java .cs .cpp .c .h .go .rs .kt .ps1 .bat .env .dockerfile .txt .log .properties .cfg .hxx .hpp .vue .svelte'.split())
 LOCAL = TEXT | set('.doc .docx .xls .xlsx .xlsm .ppt .pptx .odt .ods .odp .rtf'.split())
@@ -133,10 +133,17 @@ class Bridge:
                     if v.get('finished_at'): self.sessions.pop(k,None)
             if len(self.sessions)>=32: raise core.SyncError('编辑会话过多，请关闭不再使用的会话')
             raw,version=fm.selected_read(storage,p,obj)
-            if scope['service']=='webdav' and (kind!='office' or ext in OFFICE_EDITABLE) and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)): raise core.SyncError('WebDAV 未提供强 ETag，无法安全回传')
+            csv_encoding=None
+            if kind=='office' and ext=='.csv':
+                try: _,csv_encoding=self.decode(raw)
+                except core.SyncError: pass  # Other encodings can still be viewed in ONLYOFFICE.
+            office_editable=kind=='office' and ext in OFFICE_EDITABLE and (ext!='.csv' or csv_encoding is not None)
+            if scope['service']=='webdav' and (kind!='office' or office_editable) and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)):
+                if kind=='office' and ext in ('.csv','.pdf'): office_editable=False
+                else: raise core.SyncError('WebDAV 未提供强 ETag，无法安全回传')
             if kind!='office': self.decode(raw)
             token=secrets.token_urlsafe(32)
-            s={'kind':kind,'path':p,'scope':scope,'cfg':cfg,'cap':cap,'digest':core.digest(raw),'version':version,'expires':time.monotonic()+TTL,'status':'已打开，等待保存','key':secrets.token_hex(24),'office':settings}
+            s={'kind':kind,'path':p,'scope':scope,'cfg':cfg,'cap':cap,'digest':core.digest(raw),'version':version,'expires':time.monotonic()+TTL,'status':'已打开，等待保存','key':secrets.token_hex(24),'office':settings,'office_editable':office_editable,'csv_encoding':csv_encoding}
             self.sessions[token]=s
             return {'session':token,'name':p.rsplit('/',1)[-1],'cap':None if cap==float('inf') else cap}
     @staticmethod
@@ -180,7 +187,7 @@ class Bridge:
         return result
     def office_config(self,s,token):
         settings=s['office']; name=s['path'].rsplit('/',1)[-1];ext=Path(name).suffix.lower();base=settings['sync_url']
-        editable=ext in OFFICE_EDITABLE
+        editable=s.get('office_editable',ext in OFFICE_EDITABLE)
         obj={'width':'100%','height':'100%','document':{'fileType':ext[1:],'key':s['key'],'title':name,'url':base+'/api/editor-office/file/'+token,'permissions':{'edit':editable,'download':True}},'documentType':OFFICE[ext],'editorConfig':{'mode':'edit' if editable else 'view','lang':'zh-CN','callbackUrl':base+'/api/editor-office/callback/'+token,'user':{'id':'ipsync','name':'IP Sync'},'customization':{'forcesave':editable}}}
         obj['token']=sign(obj,settings['secret']);return {'config':obj,'office_url':settings['office_url']}
     def handle(self,obj):
@@ -269,10 +276,10 @@ class Bridge:
                 if s.get('finished_at'): return {'error':0} if status in (2,4) else {'error':1}
                 if status in (2,6):
                     ext=Path(s['path']).suffix.lower()
-                    if ext not in OFFICE_EDITABLE:raise core.SyncError('当前格式只允许查看，不允许覆盖原文件')
+                    if ext not in OFFICE_EDITABLE or not s.get('office_editable',ext in OFFICE_EDITABLE):raise core.SyncError('当前格式或连接只允许查看，不允许覆盖原文件')
                     returned=obj.get('filetype')
                     if returned is not None and (payload.get('filetype')!=returned or not isinstance(returned,str) or returned.lower().lstrip('.')!=ext[1:]):raise core.SyncError('文档服务器返回格式与原文件不一致，拒绝覆盖')
-                    if ext in ODF_MIME and returned is None:raise core.SyncError('文档服务器未确认原始 ODF 格式，拒绝覆盖')
+                    if (ext in ODF_MIME or ext=='.csv') and returned is None:raise core.SyncError('文档服务器未确认原始文件格式，拒绝覆盖')
                     url=obj.get('url')
                     if not isinstance(url,str) or payload.get('url')!=url: raise core.SyncError('回调下载地址未签名')
                     u=urlsplit(url)
@@ -289,6 +296,15 @@ class Bridge:
                                 info=archive.getinfo('mimetype')
                                 if info.file_size>128 or archive.read(info)!=ODF_MIME[ext]:raise ValueError('format')
                         except (ValueError,KeyError,zipfile.BadZipFile):raise core.SyncError('返回文档不是原始 ODF 格式，拒绝覆盖') from None
+                    if ext=='.pdf' and not re.match(rb'%PDF-[12]\.\d',bytes(raw[:8])):
+                        raise core.SyncError('文档服务器未返回有效 PDF，拒绝覆盖')
+                    if ext=='.csv':
+                        # A CSV callback must be explicitly signed as CSV, contain text,
+                        # and be encodable in the original file encoding (including BOM).
+                        if not s.get('csv_encoding'):raise core.SyncError('未确认原始 CSV 编码，拒绝覆盖')
+                        text,_=self.decode(bytes(raw))
+                        try: raw=text.encode(s['csv_encoding'])
+                        except UnicodeError:raise core.SyncError('返回 CSV 无法按原文件编码保存，拒绝覆盖') from None
                     self.save(s,bytes(raw))
                     if status==2: s['finished_at']=time.monotonic()
                 elif status==4: s['status']='文档已关闭，无待保存修改';s['finished_at']=time.monotonic()

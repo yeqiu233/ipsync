@@ -2915,7 +2915,7 @@ function dnsIpGroupsDialog(onChanged){
 }
 
 // External editors: independent opt-in settings and per-file scoped sessions.
-const extOfficeEditable=p=>/\.(docx|xlsx|pptx|odt|ods|odp)$/i.test(p);
+const extOfficeEditable=p=>/\.(docx|xlsx|pptx|odt|ods|odp|pdf|csv)$/i.test(p);
 const extLegacyOffice=p=>/\.(doc|docm|dot|dotx|dotm|ott|rtf|fodt|sxw|stw|wps|wpt|xls|xlsm|xlsb|xlt|xltx|xltm|ots|fods|sxc|tsv|et|ett|ppt|pptm|pot|potx|potm|pps|ppsx|ppsm|otp|fodp|sxi|dps|dpt)$/i.test(p);
 const extOffice=p=>extOfficeEditable(p)||extLegacyOffice(p);
 const extOfficeBasic=p=>/\.(docx|pptx|xlsx|xls|xlsm)$/i.test(p);
@@ -3016,7 +3016,7 @@ async function editorSettings(){
     const mount=$('editorTool'),body=el('div',undefined,'editorPageGrid editorSettingsStudio');
     mount.replaceChildren(body);editorPageReady=true;
     function card(title,subtitle,kind){const node=el('section',undefined,'externalEditorCard editorStudioCard '+kind),head=el('header',undefined,'editorStudioHead'),heading=el('div',undefined,'editorStudioHeading');heading.append(el('h3',title),el('span',subtitle,'muted'));head.append(heading);node.append(head);return {node,head};}
-    const officeCard=card('ONLYOFFICE Docs','Word、Excel、PPT 与 ODF · 编辑或只读查看','editorOfficeCard'),office=officeCard.node;
+    const officeCard=card('ONLYOFFICE Docs','Word、Excel、PPT、ODF、PDF 与 CSV · 编辑或查看','editorOfficeCard'),office=officeCard.node;
     const officeBadge=el('span',s.office_enabled?'已配置':'未配置','tag '+(s.office_enabled?'good':'warn'));officeCard.head.append(officeBadge);
     const officeFields=el('div',undefined,'editorOfficeFields'),officeActions=el('div',undefined,'editorStudioActions');
     const a=editorField('文档服务器根地址','url',s.office_url),b=editorField('IP Sync 回调根地址','url',s.sync_url||location.origin),c=editorField('JWT 密钥','password',s.secret||'');
@@ -5266,7 +5266,7 @@ async function fmOpenWith(item){
  if(!image&&extPreview(item.name))card('文件预览','本地 PDF.js · 应用内预览','PDF',true,()=>fmLaunch(item,scope,'preview'),true);
  if(csv||/\.xlsx$/i.test(item.name))card('内置表格编辑器','单元格编辑、分页及批量粘贴','表',true,()=>fmTableEditor(item,scope),csv||!s.office_enabled);
  if(extText(item.name)&&!csv){card('普通文本编辑器','CodeMirror · 应用内编辑','TXT',true,()=>fmLaunch(item,scope,'text'),extPlain(item.name));card('代码编辑器','内置语法高亮、行号、查找和格式化','</>',true,()=>fmLaunch(item,scope,'code'),!extPlain(item.name));if(s.monaco_ready&&/\.[a-z0-9]+$/i.test(item.name))card('Monaco 专业编辑器','可选高级编辑器，加载失败自动回退','M',true,()=>fmLaunch(item,scope,'monaco'));}
- if(office||csv){if(extOfficeBasic(item.name))card('基础只读预览','提取文档文字或表格数据','阅',true,()=>fmOfficePreview(item,scope),!s.office_enabled&&!/\.xlsx$/i.test(item.name));card('ONLYOFFICE Docs',s.office_enabled?(extOfficeEditable(item.name)?'完整 Office 编辑和保存':'只读查看，保留原始格式'):'请在高级设置中配置文档服务','O',s.office_enabled,()=>fmLaunch(item,scope,'office'),office&&s.office_enabled);}
+ if(office||csv){if(extOfficeBasic(item.name))card('基础只读预览','提取文档文字或表格数据','阅',true,()=>fmOfficePreview(item,scope),!s.office_enabled&&!/\.xlsx$/i.test(item.name));card('ONLYOFFICE Docs',s.office_enabled?(extOfficeEditable(item.name)?(/\.(pdf|csv)$/i.test(item.name)?'ONLYOFFICE 编辑 · 仅同格式安全回传':'完整 Office 编辑和保存'):'只读查看，保留原始格式'):'请在高级设置中配置文档服务','O',s.office_enabled,()=>fmLaunch(item,scope,'office'),office&&s.office_enabled&&!csv&&!extPreview(item.name));}
  card('下载原文件','保存原始格式到本地','↓',true,()=>fmDownload(item,scope));
  footer.append(button('取消',()=>d.close()),open);
 }
