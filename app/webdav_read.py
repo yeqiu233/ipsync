@@ -381,34 +381,87 @@ def _empty_lock_token(response,owner,url):
     return None
 
 
-def _discover_own_lock(session,url,owner,opts):
-    """Read the exact resource's lockdiscovery property. Recover only a lock
-    with this request's unique owner marker, never an unrelated user's lock.
-    Return token, explicit no-active-lock flag, and a credential-free stage.
-    """
+def _dav_lockdiscovery(session,url,opts):
+    """Return exact target's active lock elements and a safe diagnostic."""
     body=b'''<D:propfind xmlns:D="DAV:"><D:prop><D:lockdiscovery/><D:resourcetype/><D:getcontentlength/></D:prop></D:propfind>'''
     try:
         with session.request('PROPFIND',url,data=body,headers={'Depth':'0','Content-Type':'application/xml; charset=utf-8',
                      'Cache-Control':'no-cache'},stream=True,**opts) as response:
             status=response.status_code
-            if status!=207:return None,False,f'PROPFIND HTTP {status}'
+            if status!=207:return None,f'PROPFIND HTTP {status}'
             root=_dav_xml(response)
-    except requests.RequestException:return None,False,'PROPFIND 连接失败'
-    if root is None:return None,False,'PROPFIND 锁属性无法解析'
+    except requests.RequestException:return None,'PROPFIND 连接失败'
+    if root is None:return None,'PROPFIND 锁属性无法解析'
     matches=[r for r in _dav_desc(root,'response') if any(_same_lock_url(url,_dav_text(h)) for h in _dav_nodes(r,'href'))]
-    if len(matches)!=1:return None,False,'PROPFIND 未返回目标文件属性'
+    if len(matches)!=1:return None,'PROPFIND 未返回目标文件属性'
     properties=[]
     for ps in _dav_nodes(matches[0],'propstat'):
         if not any(re.search(r'\b200\b',_dav_text(st)) for st in _dav_nodes(ps,'status')):continue
         for prop in _dav_nodes(ps,'prop'):properties.extend(_dav_nodes(prop,'lockdiscovery'))
-    if len(properties)!=1:return None,False,'PROPFIND 未返回有效 lockdiscovery'
+    if len(properties)!=1:return None,'PROPFIND 未返回有效 lockdiscovery'
     locks=_dav_nodes(properties[0],'activelock')
     if not locks:
-        if not len(properties[0]) and not _dav_text(properties[0]):return None,True,'PROPFIND 无活动锁'
-        return None,False,'PROPFIND 锁属性结构异常'
+        if not len(properties[0]) and not _dav_text(properties[0]):return [],'PROPFIND 无活动锁'
+        return None,'PROPFIND 锁属性结构异常'
+    return locks,'PROPFIND 返回活动锁'
+
+
+def _discover_own_lock(session,url,owner,opts):
+    locks,stage=_dav_lockdiscovery(session,url,opts)
+    if locks is None:return None,False,stage
+    if not locks:return None,True,stage
     tokens=[t for lock in locks if (t:=_active_lock_token(lock,owner,url,require_owner=True))]
     if len(tokens)==1:return tokens[0],False,'PROPFIND 找回本次锁'
     return None,False,'PROPFIND 未找到本次锁令牌'
+
+
+def dav_delete_lock_info(session,cfg,path):
+    """Read-only exact-file lock discovery for a separately confirmed
+    unlock-and-delete action. Never offer a parent, recursive, shared or
+    multiple lock. This function does not unlock anything.
+    """
+    url=core.source_url(cfg['url'],path)
+    opts=dict(timeout=cfg['timeout'],verify=cfg['verify_ssl'],allow_redirects=False)
+    locks,stage=_dav_lockdiscovery(session,url,opts)
+    if locks is None or not locks:return None,stage
+    if len(locks)!=1:return None,'目标有多个写锁，不自动解除'
+    lock=locks[0]
+    scopes=_dav_nodes(lock,'lockscope')
+    if len(scopes)!=1 or len(_dav_nodes(scopes[0],'exclusive'))!=1:return None,'未确认单一独占写锁'
+    roots=[_dav_text(h) for r in _dav_nodes(lock,'lockroot') for h in _dav_nodes(r,'href')]
+    depths=_dav_nodes(lock,'depth')
+    # RFC2518 omitted lockroot, but depth 0 still identifies a direct lock.
+    if roots:
+        if len(roots)!=1 or not _same_lock_url(url,roots[0]):return None,'写锁属于其他路径，未解除'
+    elif len(depths)!=1 or _dav_text(depths[0])!='0':return None,'无法确认写锁仅限当前文件'
+    token=_active_lock_token(lock,'',url,require_owner=False)
+    if not token:return None,'服务端未提供可安全使用的当前文件锁令牌'
+    return token,'当前文件存在单独写锁'
+
+
+def dav_unlock_confirmed_file(session,cfg,path,token):
+    # Token is obtained and checked in the same authenticated request, never
+    # accepted from an untrusted client body or applied to any other URL.
+    url=core.source_url(cfg['url'],path)
+    with session.request('UNLOCK',url,headers={'Lock-Token':token},
+            timeout=cfg['timeout'],verify=cfg['verify_ssl'],allow_redirects=False) as response:
+        status=response.status_code
+    if status not in (200,204):raise core.SyncError(f'WebDAV UNLOCK HTTP {status}，未解除该文件写锁')
+
+
+def dav_delete_methods(session,cfg,path):
+    """Return only known HTTP methods, never raw headers, server body or URL."""
+    url=core.source_url(cfg['url'],path)
+    try:
+        with session.request('OPTIONS',url,headers={'Cache-Control':'no-cache'},timeout=cfg['timeout'],verify=cfg['verify_ssl'],
+                allow_redirects=False,stream=True) as response:
+            status=response.status_code
+            allow={x.strip().upper() for x in str(response.headers.get('Allow','')).split(',')}
+    except requests.RequestException:return 'OPTIONS 连接失败'
+    if status not in (200,204):return f'OPTIONS HTTP {status}'
+    known=allow & {'OPTIONS','GET','HEAD','PROPFIND','PUT','DELETE','MOVE','COPY','MKCOL','LOCK','UNLOCK'}
+    if known:return '服务端'+('声明允许 DELETE，但实际拒绝' if 'DELETE' in known else '未声明允许 DELETE')
+    return '服务端未返回方法列表'
 
 
 def dav_create_empty_with_lock(session,cfg,path,metadata,recheck):

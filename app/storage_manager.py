@@ -448,9 +448,32 @@ def dav_delete_file(storage,p,obj):
     def confirmed():
         if not absent():raise core.SyncError('WebDAV 文件删除结果未确认，文件仍存在，请刷新检查')
         return {'ok':True}
+    if obj.get('allow_unlock_delete') is True:
+        if not manual or snapshot['size'] not in (0,None):
+            raise core.SyncError('仅允许确认后解除当前空文件的独占写锁')
+        token,reason=webdav_read.dav_delete_lock_info(storage.client.session,c,p)
+        supplied=obj.get('unlock_version')
+        if not token or not isinstance(supplied,str) or supplied!=core.digest((snapshot['version']+'\0'+token).encode()):
+            raise core.SyncError('写锁已变化，请刷新后重新确认；未解除任何锁')
+        recheck()
+        webdav_read.dav_unlock_confirmed_file(storage.client.session,c,p,token)
+        # RFC 2518 lock-null resources disappear when unlocked. In that
+        # case there is no remaining object to DELETE.
+        if absent():return {'ok':True}
+        recheck() # a remaining resource must still match the confirmed one
     status,hint,provider_code=remove(headers)
     native_reason=None
     if status in (200,204):return confirmed()
+    if manual and status in (405,423):
+        if absent():return {'ok':True}
+        # A new LOCK can leave a lock-null placeholder (RFC2518 DELETE
+        # responds 405). Offer a separately confirmed target-specific UNLOCK.
+        if manual and snapshot['size'] in (0,None) and obj.get('allow_unlock_delete') is not True:
+            token,reason=webdav_read.dav_delete_lock_info(storage.client.session,c,p)
+            if token:raise core.SyncError(f'WebDAV HTTP {status}；空文件存在单独写锁，请确认解除该文件写锁后删除')
+        else:reason='未确认可单独解除的空文件写锁'
+        methods=webdav_read.dav_delete_methods(storage.client.session,c,p)
+        raise core.SyncError(f'WebDAV 文件删除失败 HTTP {status}；{reason}；{methods}，请检查 NAS 共享目录的删除权限或服务端限制')
     if status==500:
         # A cloud driver may commit the delete before the DAV wrapper fails.
         if absent():return {'ok':True}
@@ -990,7 +1013,14 @@ def operate(storage, obj):
             import file_workspace as ws
             return {'version':'dav-tree:'+ws.fingerprint(ws.dav_manual_rows(storage,p,True)),'size':None}
         snap=dav_manual_snapshot(storage,p,obj.get('directory') is True)
-        return {'version':snap['version'],'size':snap['size'],'webdav_native_delete_candidate':webdav_read.alist_delete_candidate(storage.cfg)}
+        result={'version':snap['version'],'size':snap['size'],'webdav_native_delete_candidate':webdav_read.alist_delete_candidate(storage.cfg)}
+        if obj.get('unlock_delete_check') is True:
+            if obj.get('delete_check') is not True or obj.get('directory') is True or snap['size'] not in (0,None):
+                raise core.SyncError('仅允许单独确认空文件的写锁解除')
+            token,reason=webdav_read.dav_delete_lock_info(storage.client.session,storage.cfg,p)
+            if not token:raise core.SyncError('无法确认可解除的当前文件写锁：'+reason)
+            result['unlock_version']=core.digest((snap['version']+'\0'+token).encode())
+        return result
     if action=='properties':
         if storage.kind=='netdisk' and obj.get('item_id') and (storage.entry(p) or {}).get('id')!=obj['item_id']:raise core.SyncError('网盘项目已变化，请刷新')
         return properties(storage,p,obj.get('calculate') is True)

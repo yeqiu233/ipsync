@@ -5281,7 +5281,21 @@ async function fmDelete(){
    catch(e){try{await fmLoad(fmState.folder);}catch(_){}throw e;}
    await fmLoad(fmState.folder);notice('已'+label);return;
   }
-  let ok=0,errors=[];for(let i=0;i<items.length;i++){const e=items[i];try{fmMessage('正在删除 '+(i+1)+'/'+items.length+' · '+e.name+'…');await fmCall('delete',scope,{path:e.path,directory:!!e.directory,version:stats[i].version,confirm:true,allow_unlocked_delete:false,allow_compat_delete:stats[i].webdav_compat_delete===true,allow_fast_compat_delete:stats[i].webdav_fast_compat_delete===true,allow_native_delete:stats[i].webdav_native_delete_candidate===true});ok++;}catch(err){errors.push(e.name+'：'+err.message);}}
+  let ok=0,errors=[];for(let i=0;i<items.length;i++){
+   const e=items[i],payload={path:e.path,directory:!!e.directory,version:stats[i].version,confirm:true,allow_unlocked_delete:false,allow_compat_delete:stats[i].webdav_compat_delete===true,allow_fast_compat_delete:stats[i].webdav_fast_compat_delete===true,allow_native_delete:stats[i].webdav_native_delete_candidate===true};
+   try{
+    fmMessage('正在删除 '+(i+1)+'/'+items.length+' · '+e.name+'…');
+    try{await fmCall('delete',scope,payload);}
+    catch(err){
+     if(scope.service!=='webdav'||e.directory||!String(err.message).includes('空文件存在单独写锁，请确认解除该文件写锁后删除'))throw err;
+     const locked=await fmCall('stat',scope,{path:e.path,directory:false,manual_dav:true,delete_check:true,unlock_delete_check:true});
+     if(locked.version!==payload.version||!locked.unlock_version)throw Error('文件或写锁已变化，请刷新后重新确认');
+     if(!await uiConfirm('以下空文件存在单独写锁，可能是此前新建留下的临时锁占位。\n'+e.path+'\n确认没有其他客户端正在编辑这个文件后，解除该文件的写锁并彻底删除？不会解除其他文件或目录的锁。',{title:'确认解锁并删除',confirmText:'解锁并删除',tone:'danger',fileOperation:true}))throw err;
+     await fmCall('delete',scope,{...payload,allow_unlock_delete:true,unlock_version:locked.unlock_version});
+    }
+    ok++;
+   }catch(err){errors.push(e.name+'：'+err.message);}
+  }
   fmMessage('正在刷新文件列表…');await fmLoad(fmState.folder);notice('删除成功 '+ok+'/'+items.length+(errors.length?'；'+errors.join('；'):''),!!errors.length);
  });fmRenderRows();
 }
