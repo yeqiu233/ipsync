@@ -58,7 +58,7 @@ def test_real_protocol_files_and_category(tmp_path,protocol):
             cfg=make_config(protocol,port)
             saved=call(case,'/api/server-connections',{'action':'save','config':cfg})
             result=call(case,'/api/server-connections',{'action':'test','id':saved['id']})
-            assert result['count']==1
+            assert (result['readable'] and result['count'] is None) if protocol=='smb' else result['count']==1
             scope={'service':'server','profile_id':saved['id']}
             def files(action,path='',**kw):return call(case,'/api/storage/files',{'action':action,**scope,'path':path,**kw})
             # Classification is metadata only, real storage remains safe server scope.

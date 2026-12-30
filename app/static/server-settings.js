@@ -9,6 +9,7 @@ async function serverCheck(action,args,hostname){
  if(!r.ok)throw Error('连接检测未通过');
  return r;
 }
+function serverTestLabel(r){return r.share_list?'连接成功 · '+r.count+' 个可访问共享':r.readable?'连接成功 · 共享可读取':'连接成功 · '+r.count+' 项';}
 const serverProtocols=[['sftp','SFTP（SSH）'],['ftps','FTPS（TLS）'],['ftp','FTP']];
 const webdavServerProtocols=[['smb','SMB（NAS 共享）'],['ftp','FTP'],['ftps','FTPS（TLS）']];
 function serverField(form,label,key,type,value,options=[]){
@@ -43,18 +44,18 @@ async function serverEdit(existing,refresh,opts={}){
   const pass=serverField(auth,'私钥口令（可选）','passphrase','password',credentials.passphrase||'');serverSecret(pass,existing?.has_passphrase?'已保存 · 留空保留':'未设置可留空');
   const keyWrap=el('div',undefined,'secretControl');key.parentElement.append(keyWrap);keyWrap.append(key);key.classList.add('secretMasked');const keyEye=button('',()=>{const visible=!key.classList.toggle('secretMasked');keyEye.setAttribute('aria-pressed',String(visible));keyEye.title=visible?'隐藏私钥':'显示私钥';keyEye.setAttribute('aria-label',keyEye.title);},'secondary eyeButton');keyEye.innerHTML='<svg viewBox="0 0 24 24" fill="none"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';keyEye.title='显示私钥';keyEye.setAttribute('aria-label','显示私钥');keyEye.setAttribute('aria-pressed','false');keyWrap.append(keyEye);
   const options=section('访问范围');
-  const share=serverField(options,'SMB 共享名称','share','text',initial.share||'');share.placeholder='例如 我的文件、Media';
+  const share=serverField(options,'SMB 共享名称（选填）','share','text',initial.share||'');share.placeholder='留空显示全部可访问共享';
   const rootDir=serverField(options,'根目录','root','text',(!switching&&initial.root)||'/');
   const timeout=serverField(options,'连接超时（秒）','timeout','number',initial.timeout||30);timeout.min='3';timeout.max='120';
   const publicLink=el('label',undefined,'check serverWide'),publicCheck=el('input');publicCheck.type='checkbox';publicCheck.checked=!!initial.public_links;publicLink.append(publicCheck,el('span','允许外链分享与外部播放'));options.append(publicLink);
   const hint=el('p','','muted serverFormHint');body.append(hint);const error=el('p','','errorText');error.setAttribute('role','alert');error.hidden=true;body.append(error);
-  function sync(reset=false){if(reset)port.value=protocol.value==='sftp'?22:protocol.value==='smb'?445:21;const ssh=protocol.value==='sftp',smb=protocol.value==='smb';share.closest('.field').hidden=!smb;rootDir.placeholder=smb?'共享内目录，/ 表示整个共享':'服务器绝对根目录';mode.parentElement.hidden=!ssh;if(!ssh)mode.value='password';const useKey=ssh&&mode.value==='key';pwd.closest('.field').hidden=useKey;key.closest('.field').hidden=!useKey;pass.closest('.field').hidden=!useKey;hint.textContent=(protocol.value==='ftp'?'FTP 为明文协议，仅用于可信网络。':ssh?'首次检测连接时确认信任服务器。' :smb?'SMB 2/3，需要 NAS 账号和共享名称，不支持 SMB1 或 DFS。':'FTPS 自动验证 TLS 证书。')+(publicCheck.checked?' 分享仅限根目录已隔离的账号。':'');}
-  protocol.addEventListener('change',()=>{if(protocol.value==='webdav'&&existing){d.close();webdavHttpEdit(existing,refresh).catch(fail);return;}rootDir.value='/';sync(true);});mode.addEventListener('change',()=>sync());publicCheck.addEventListener('change',()=>sync());sync();
+  function sync(reset=false){if(reset)port.value=protocol.value==='sftp'?22:protocol.value==='smb'?445:21;const ssh=protocol.value==='sftp',smb=protocol.value==='smb';share.closest('.field').hidden=!smb;rootDir.placeholder=smb?(share.value.trim()?'共享内目录，/ 表示整个共享':'/ 表示 NAS 共享列表'):'服务器绝对根目录';mode.parentElement.hidden=!ssh;if(!ssh)mode.value='password';const useKey=ssh&&mode.value==='key';pwd.closest('.field').hidden=useKey;key.closest('.field').hidden=!useKey;pass.closest('.field').hidden=!useKey;hint.textContent=(protocol.value==='ftp'?'FTP 为明文协议，仅用于可信网络。':ssh?'首次检测连接时确认信任服务器。' :smb?'SMB 2/3，留空共享名称显示 NAS 共享列表；指定名称直接进入共享，不支持 SMB1 或 DFS。':'FTPS 自动验证 TLS 证书。')+(publicCheck.checked?' 分享仅限根目录已隔离的账号。':'');}
+  protocol.addEventListener('change',()=>{if(protocol.value==='webdav'&&existing){d.close();webdavHttpEdit(existing,refresh).catch(fail);return;}rootDir.value='/';sync(true);});mode.addEventListener('change',()=>sync());share.addEventListener('input',()=>sync());publicCheck.addEventListener('change',()=>sync());sync();
   const testArea=el('div',undefined,'serverTestArea'),testStatus=el('span','可在保存前检测连接','serverTestStatus muted');testStatus.setAttribute('role','status');testStatus.setAttribute('aria-live','polite');
   const fields=[name,group,description,protocol,host,port,user,mode,pwd,key,pass,rootDir,share,timeout,publicCheck];let busy=false,verified=null;
   function readConfig(testing=false){
     const config={group:group.value.trim(),description:description.value.trim(),label:name.value.trim()||(testing?host.value.trim():''),protocol:protocol.value,host:host.value.trim(),port:Number(port.value),username:user.value,root:rootDir.value.trim(),timeout:Number(timeout.value),auth_mode:mode.value,public_links:publicCheck.checked,category,share:protocol.value==='smb'?share.value.trim():'',...(opts.webdavProfile||existing?.webdav_profile?{webdav_profile:opts.webdavProfile||existing.webdav_profile}:{})};
-    if(!config.label||!config.host||!config.username)throw Error('请填写连接名称、主机地址和用户名');if(config.protocol==='smb'&&!config.share)throw Error('请填写 SMB 共享名称');
+    if(!config.label||!config.host||!config.username)throw Error('请填写连接名称、主机地址和用户名');if(config.protocol==='smb'&&!config.share&&config.root!=='/'){rootDir.setAttribute('aria-invalid','true');rootDir.focus();throw Error('共享名称留空时，根目录请填写 /');}
     if(mode.value==='password'){if(pwd.value||!existing)config.password=pwd.value;}
     else {if(key.value||!existing)config.private_key=key.value;if(pass.value||!existing||key.value)config.passphrase=pass.value;}
     return config;
@@ -62,13 +63,13 @@ async function serverEdit(existing,refresh,opts={}){
   function connectionKey(config){const {label,group,description,public_links,...identity}=config;return JSON.stringify(identity);}
   function status(text,kind=''){testStatus.textContent=text;testStatus.className='serverTestStatus '+(kind?'tag '+kind:'muted');}
   function setBusy(value){busy=value;for(const field of fields)field.disabled=value;saveBtn.disabled=testBtn.disabled=value;const close=d.querySelector('.dialogWindowClose');if(close)close.disabled=value;}
-  function invalidate(){verified=null;status('配置已修改，可重新检测');error.hidden=true;}
+  function invalidate(){verified=null;rootDir.removeAttribute('aria-invalid');status('配置已修改，可重新检测');error.hidden=true;}
   for(const field of fields)if(![name,group,description,publicCheck].includes(field)){field.addEventListener('input',invalidate);field.addEventListener('change',invalidate);}
   const args=existing?{id:existing.id}:{};
-  const testBtn=button('检测连接',async()=>{if(busy)return;verified=null;error.hidden=true;setBusy(true);status('正在检测…');try{
-    const config=readConfig(true),r=await serverCheck('test_draft',{...args,config},config.host);
+  const testBtn=button('检测连接',async()=>{if(busy)return;verified=null;error.hidden=true;let config;try{config=readConfig(true);}catch(e){status('请完善连接配置','warn');error.textContent=e.message;error.hidden=false;return;}setBusy(true);status('正在检测…');try{
+    const r=await serverCheck('test_draft',{...args,config},config.host);
     if(!d.open)return;if(!r){status('已取消检测');return;}
-    verified={key:connectionKey(config),fingerprint:r.fingerprint||'',sftp_ok:r.sftp_ok};if(r.sftp_ok===false){status('SSH 成功 · SFTP 不可用');error.textContent=r.message||'文件子系统不可用，仍可使用 SSH 终端';error.hidden=false;}else status('连接成功 · '+r.count+' 项','good');
+    verified={key:connectionKey(config),fingerprint:r.fingerprint||'',sftp_ok:r.sftp_ok};if(r.sftp_ok===false){status('SSH 成功 · SFTP 不可用');error.textContent=r.message||'文件子系统不可用，仍可使用 SSH 终端';error.hidden=false;}else status(serverTestLabel(r),'good');
   }catch(e){if(d.open){status('检测失败','bad');error.textContent=e.message;error.hidden=false;}}finally{setBusy(false);}},'secondary serverTestButton');
   const saveBtn=button('保存',async()=>{if(busy)return;setBusy(true);error.hidden=true;try{
     const config=readConfig(),trusted=verified&&verified.key===connectionKey(config)&&verified.fingerprint;
@@ -183,8 +184,8 @@ function webdavProtocolPanel(panel,preferred,id,settings,switchTo){
    for(const tab of tabs.querySelectorAll('[data-profile-tab]')){tab.classList.remove('active');tab.setAttribute('aria-pressed','false');}
    const title=el('h3','连接信息'),form=el('div',undefined,'serverFields'),c=selected;
    const data=(label,value)=>{const wrap=el('div',undefined,'field');wrap.append(el('span',label),el('strong',value));return wrap;};
-   form.append(data('组名称',c.label),webdavModeField(c.protocol,next=>next==='webdav'?webdavHttpEdit(c,reload):serverEdit(c,reload,{protocol:next})),data('主机地址',c.host),data('端口',String(c.port)),...(c.protocol==='smb'?[data('共享名称',c.share)]:[]),data('根目录',c.root),data('账号',c.username));
-   const actions=el('div',undefined,'actions');actions.append(button('检测连接',async()=>{const result=await serverCheck('test',{id:c.id},c.host);if(result)notice('连接成功 · '+result.count+' 项');}),button('编辑',()=>serverEdit(c,reload),'primary'),button(c.webdav_profile?'恢复原 WebDAV':'删除此组',async()=>{
+   form.append(data('组名称',c.label),webdavModeField(c.protocol,next=>next==='webdav'?webdavHttpEdit(c,reload):serverEdit(c,reload,{protocol:next})),data('主机地址',c.host),data('端口',String(c.port)),...(c.protocol==='smb'?[data('共享名称',c.share||'全部可访问共享')]:[]),data('根目录',c.root),data('账号',c.username));
+   const actions=el('div',undefined,'actions');actions.append(button('检测连接',async()=>{const result=await serverCheck('test',{id:c.id},c.host);if(result)notice(serverTestLabel(result));}),button('编辑',()=>serverEdit(c,reload),'primary'),button(c.webdav_profile?'恢复原 WebDAV':'删除此组',async()=>{
     if(c.webdav_profile)return webdavHttpEdit(c,reload);
     if(await uiConfirm('删除连接组「'+c.label+'」？不会删除 NAS 文件。',{title:'删除连接组',confirmText:'删除',tone:'danger'})){await serverApi('delete',{id:c.id,confirm:true});switchTo('default');}
    },'danger'));

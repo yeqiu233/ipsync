@@ -8,6 +8,8 @@ import datetime
 import errno
 import re
 import stat
+import time
+from types import SimpleNamespace
 
 import main as core
 
@@ -35,18 +37,75 @@ class SMBTransport:
         self.kw=dict(username=cfg['username'],password=cfg.get('password',''),port=cfg['port'],
                      connection_timeout=cfg['timeout'],connection_cache=self.cache,
                      auth_protocol='ntlm',require_signing=True)
-        self.base='\\\\'+cfg['host']+'\\'+cfg['share']
+        self.all_shares=not cfg['share'];self.host_base='\\\\'+cfg['host']
+        self.base=self.host_base+('\\'+cfg['share'] if cfg['share'] else '')
+        self._shares=None;self._shares_at=0
         try:
             client.register_session(cfg['host'],**self.kw)
             # Inspect the selected share before any file request. A DFS
             # namespace is outside the supported direct-share workflow.
-            from smbclient._pool import get_smb_tree
-            tree,_=get_smb_tree(self.base,**self.kw)
-            if tree.is_dfs_share:raise core.SyncError('SMB DFS 共享不受支持，请填写 NAS 实际共享名称')
+            if not self.all_shares:self._tree(self.cfg['share'])
             self.connected=True
             self.cwd(cfg['root'])
         except BaseException:
             self.close();raise
+
+    def _tree(self,name):
+        from smbclient._pool import get_smb_tree
+        tree,_=get_smb_tree(self.host_base+'\\'+name,**self.kw)
+        if tree.is_dfs_share:raise core.SyncError('SMB DFS 共享不受支持，请填写 NAS 实际共享名称')
+        return tree
+
+    def _share_root(self,name):
+        self._tree(name)
+        v=self.client.lstat(self.host_base+'\\'+name+'\\',**self.kw)
+        if v.st_file_attributes&REPARSE or not stat.S_ISDIR(v.st_mode):raise core.SyncError('共享根目录类型无效')
+        return v
+
+    def shares(self):
+        """Only ordinary, visible disk shares with a readable root are exposed."""
+        if not self.all_shares:return [self.cfg['share']]
+        if self._shares is not None and time.monotonic()-self._shares_at<20:return list(self._shares)
+        from smb_shares import list_shares
+        try:raw=list_shares(self.client,self.cfg['host'],self.kw,self.cfg['timeout'])
+        except core.SyncError:raise
+        except Exception as exc:raise core.SyncError('SMB 共享列表读取失败（'+type(exc).__name__+'），请检查该账号的共享可见范围，或填写具体共享名称') from None
+        names=[];seen=set()
+        for name,kind in raw:
+            # Skip special/hidden administrative shares, printer/IPC devices, DFS.
+            if kind!=0 or not component(name) or name.endswith('$') or name.casefold() in seen:continue
+            seen.add(name.casefold())
+            try:
+                self._share_root(name)
+                it=self.client.scandir(self.host_base+'\\'+name+'\\',**self.kw)
+                try:next(it,None)
+                finally:it.close()
+            except core.SyncError:continue # special or DFS
+            except Exception as exc:
+                status=getattr(exc,'ntstatus',getattr(exc,'status',None))
+                if status in (0xc0000022,0xc00000cc,0xc0000034,0xc000003a,0xc00000ba,0xc000000f,0xc00000c9) or getattr(exc,'errno',None) in (errno.EACCES,errno.ENOENT,errno.ENOTDIR):continue
+                raise
+            names.append(name)
+        self._shares=tuple(names);self._shares_at=time.monotonic()
+        return names
+
+    def _share_name(self,name):
+        actual=next((n for n in self.shares() if n.casefold()==name.casefold()),None)
+        if not actual:raise core.SyncError('SMB 共享不存在或当前账号不可访问，请刷新共享列表')
+        return actual
+
+    def protect(self,path):
+        parts=self._parts(path)
+        if (self.all_shares and len(parts)<2) or path==self.cfg['root']:
+            raise core.SyncError('禁止修改或删除 SMB 共享入口，请进入共享目录后操作')
+        return parts
+
+    def probe(self):
+        if self.all_shares:return len(self.shares())
+        it=self.mlsd(self.cfg['root'])
+        try:next(it,None)
+        finally:it.close()
+        return None
 
     def close(self):
         self.connected=False
@@ -58,9 +117,13 @@ class SMBTransport:
         if any(not component(p) for p in parts):raise core.SyncError('SMB 路径含不支持的名称')
         root=self.cfg['root'].strip('/').split('/') if self.cfg['root'].strip('/') else []
         if parts[:len(root)]!=root:raise core.SyncError('SMB 路径超出配置根目录')
+        if self.all_shares and parts:parts[0]=self._share_name(parts[0])
         return parts
 
     def _unc_parts(self,parts):
+        if self.all_shares:
+            if not parts:raise core.SyncError('NAS 共享根层不是实际文件目录')
+            return self.host_base+'\\'+'\\'.join(parts)+('\\' if len(parts)==1 else '')
         return self.base+('\\'+'\\'.join(parts) if parts else '\\')
 
     def _unc(self,path):
@@ -68,7 +131,10 @@ class SMBTransport:
 
     def _check(self,path,*,directory=False,missing=False):
         parts=self._parts(path)
-        for n in range(len(parts)+1):
+        if self.all_shares and not parts:
+            return SimpleNamespace(st_mode=stat.S_IFDIR|0o555,st_size=0,st_mtime=0,st_file_attributes=DIRECTORY)
+        if self.all_shares:self._tree(parts[0])
+        for n in range(1 if self.all_shares else 0,len(parts)+1):
             try:v=self.client.lstat(self._unc_parts(parts[:n]),**self.kw)
             except OSError as e:
                 if missing and n==len(parts) and (e.errno==errno.ENOENT or getattr(e,'ntstatus',None)==0xc000000f):return None
@@ -91,6 +157,9 @@ class SMBTransport:
 
     def mlsd(self,path):
         self._check(path,directory=True)
+        if self.all_shares and path=='/':
+            for name in self.shares():yield name,{'type':'dir','size':'0','modify':'','unique':'share:'+name}
+            return
         for item in self.client.scandir(self._unc(path),**self.kw):
             info=item.smb_info;name=item.name;attr=info.file_attributes
             kind='special' if not component(name) or attr&REPARSE else 'dir' if attr&DIRECTORY else 'file'
@@ -104,8 +173,9 @@ class SMBTransport:
     def open(self,path,mode='rb'):
         from smbprotocol.open import CreateOptions
         if mode=='rb':
-            self._check(path)
+            if not stat.S_ISREG(self._check(path).st_mode):raise core.SyncError('SMB 路径不是普通文件')
         elif mode in ('xb','wx'):
+            self.protect(path)
             self._check(path.rpartition('/')[0] or '/',directory=True)
             mode='xb'
         else:raise core.SyncError('SMB 不支持未经校验的写入模式')
@@ -123,13 +193,13 @@ class SMBTransport:
             while chunk:=stream.read(blocksize):f.write(chunk)
 
     def mkd(self,path):
+        self.protect(path)
         self._check(path.rpartition('/')[0] or '/',directory=True)
         self.client.mkdir(self._unc(path),**self.kw)
 
     def _existing(self,path):
         # Verify exact path and its ancestors; source may be a file or dir.
-        parts=self._parts(path)
-        if path==self.cfg['root']:raise core.SyncError('禁止修改 SMB 根目录')
+        parts=self.protect(path)
         self._check(path.rpartition('/')[0] or '/',directory=True)
         v=self.client.lstat(self._unc_parts(parts),**self.kw)
         if v.st_file_attributes & REPARSE or not (stat.S_ISREG(v.st_mode) or stat.S_ISDIR(v.st_mode)):
@@ -140,7 +210,10 @@ class SMBTransport:
         from smbclient._io import SMBRawIO,SMBFileTransaction,set_info
         from smbprotocol.open import CreateOptions,FilePipePrinterAccessMask
         from smbprotocol.file_info import FileRenameInformation
-        self._existing(source);self._check(target.rpartition('/')[0] or '/',directory=True)
+        self._existing(source);target_parts=self.protect(target)
+        if self.all_shares and self._parts(source)[0].casefold()!=target_parts[0].casefold():
+            raise core.SyncError('SMB 不支持跨共享原地重命名，请使用复制或移动传输')
+        self._check(target.rpartition('/')[0] or '/',directory=True)
         # Same authenticated share, no DFS resolution. SetInfo can publish a
         # new destination atomically without opening a nonexistent target
         # (several servers return STATUS_NO_SUCH_FILE for that probe).
@@ -151,7 +224,7 @@ class SMBTransport:
             with SMBFileTransaction(src) as transaction:
                 info=FileRenameInformation()
                 info['replace_if_exists']=bool(replace)
-                info['file_name']='\\'.join(self._parts(target))
+                info['file_name']='\\'.join(target_parts[1:] if self.all_shares else target_parts)
                 set_info(transaction,info)
 
     def rename(self,source,target):

@@ -575,17 +575,24 @@ def server_transfer(source,destination,obj,directory):
     p,target=path(obj.get('path','')),path(obj.get('target',''))
     action=obj.get('action');a,b=source.remote,destination.remote
     if action not in ('copy','move') or obj.get('confirm') is not True:raise core.SyncError('请确认文件操作')
+    b.protect_namespace(target)
+    if action=='move':a.protect_namespace(p)
     if all(source.cfg.get(k)==destination.cfg.get(k) for k in ('host','port','username')):
-        aa=a.absolute(p);bb=b.absolute(target)
+        aa=a.physical_path(p);bb=b.physical_path(target)
         if aa==bb or bb.startswith(aa.rstrip('/')+'/'):raise core.SyncError('不能传输到自身或子目录')
     version=obj.get('version')
-    if action=='move' and same_scope(source,destination):
+    if action=='move' and same_scope(source,destination) and a.same_share(p,target):
         current=a.entry_token(p,directory) if isinstance(version,str) and version.startswith('native:') else server_manifest(server_snapshot(a,p,directory))
         if current!=version:raise core.SyncError('源路径已变化，请刷新并重新确认')
         a.rename_entry(p,target,directory)
         return {'ok':True,'native':True}
     rows=server_snapshot(a,p,directory)
-    if server_manifest(rows)!=version:raise core.SyncError('源路径已变化，请刷新并重新确认')
+    if isinstance(version,str) and version.startswith('native:'):
+        # The single logical NAS scope may span different SMB trees. A native
+        # token binds the chosen source; copy into a destination-local stage
+        # and retain a recoverable source sibling only after verification.
+        if a.entry_token(p,directory)!=version:raise core.SyncError('源路径已变化，请刷新并重新确认')
+    elif server_manifest(rows)!=version:raise core.SyncError('源路径已变化，请刷新并重新确认')
     b.verify(target.rpartition('/')[0],directory=True)
     if b.occupied(target):raise core.SyncError('目标已存在，不允许覆盖')
     stage=server_stage(target,'copy-temp')
@@ -619,7 +626,7 @@ def delete_tree(storage,p,obj):
         remove_dav_tree(storage,p,None,verify_locked=check)
         return {'ok':True}
     if storage.kind=='server':
-        a=storage.remote;rows=server_snapshot(a,p,True)
+        a=storage.remote;a.protect_namespace(p);rows=server_snapshot(a,p,True)
         if server_manifest(rows)!=obj.get('version'):raise core.SyncError('源目录已变化，请刷新并重新确认')
         backup=server_stage(p,'delete-temp')
         a.rename_directory(p,backup)
@@ -652,6 +659,8 @@ def transfer_tree(source,destination,obj):
     p,target=path(obj.get('path','')),path(obj.get('target',''))
     action=obj.get('action')
     if action not in ('copy','move') or obj.get('confirm') is not True: raise core.SyncError('请确认文件夹操作')
+    if destination.kind=='server':destination.remote.protect_namespace(target)
+    if source.kind=='server' and action=='move':source.remote.protect_namespace(p)
     if same_scope(source,destination) and (target==p or target.startswith(p+'/')): raise core.SyncError('不能传输到自身或子目录')
     # Also reject overlapping WebDAV roots even when configured as different profiles.
     if source.kind==destination.kind=='webdav' and hasattr(source,'cfg') and hasattr(destination,'cfg') and dav_account(source)==dav_account(destination):
@@ -659,11 +668,11 @@ def transfer_tree(source,destination,obj):
         if b==a or b.startswith(a+'/'): raise core.SyncError('不能传输到自身或子目录')
     if source.kind==destination.kind=='server' and all(source.cfg.get(k)==destination.cfg.get(k) for k in ('host','port','username')):
         import posixpath
-        a=posixpath.join(source.cfg['root'],p); b=posixpath.join(destination.cfg['root'],target)
+        a=source.remote.physical_path(p); b=destination.remote.physical_path(target)
         if b==a or b.startswith(a.rstrip('/')+'/'): raise core.SyncError('不能传输到自身或子目录')
     if source.kind==destination.kind=='server' and str(obj.get('version','')).startswith(('native:','stream:')):
         return server_transfer(source,destination,obj,True)
-    if action=='move' and source.kind=='server' and same_scope(source,destination):
+    if action=='move' and source.kind=='server' and same_scope(source,destination) and source.remote.same_share(p,target):
         version=obj.get('version')
         if isinstance(version,str) and version.startswith('native:'):
             current=source.remote.directory_token(p)

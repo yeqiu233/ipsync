@@ -434,7 +434,10 @@ def netdisk_transfer(console,obj):
     with scope_lock(console,source_ep,dest_ep),contextlib.ExitStack() as stack:
         source=stack.enter_context(adapter(console,source_ep))
         dest=source if source_ep==dest_ep else stack.enter_context(adapter(console,dest_ep))
-        guarded_path(source,p);guarded_path(dest,q);verify_namespace(dest,q)
+        guarded_path(source,p);guarded_path(dest,q)
+        if source.kind=='server' and action=='move':source.remote.protect_namespace(p)
+        if dest.kind=='server':dest.remote.protect_namespace(q)
+        verify_namespace(dest,q)
         if stream.entry(dest,q):fail('目标已存在，禁止覆盖')
         if q.rpartition('/')[0] and not (stream.entry(dest,q.rpartition('/')[0]) or {}).get('directory'):fail('目标父目录不存在')
         version=transfer_version(source,p,directory,obj.get('item_id'))
@@ -752,7 +755,9 @@ class Workspace:
         def write_checked(storage,p):
             if stop():fail('操作已暂停')
             if seal(self.console,job['scope'])!=job['seal'] or job.get('source') and seal(self.console,job['source'])!=job['source_seal']:fail('传输期间连接配置已变化，禁止继续发布')
-            guarded_path(storage,p);verify_namespace(storage,p)
+            guarded_path(storage,p)
+            if storage.kind=='server':storage.remote.protect_namespace(p)
+            verify_namespace(storage,p)
             if stop():fail('任务已暂停或取消')
         try:
             endpoints=[job['scope']]+([job['source']] if job.get('source') else [])
@@ -780,7 +785,7 @@ class Workspace:
                     sp=guarded_path(src,job['source_path'])
                     if src.kind==dest.kind=='local' and (dest.locate(p)==src.locate(sp) or dest.locate(p).is_relative_to(src.locate(sp))):fail('源目标重叠')
                     if src.kind==dest.kind=='server' and all(src.cfg.get(k)==dest.cfg.get(k) for k in ('host','port','username')):
-                        a,b=src.remote.absolute(sp),dest.remote.absolute(p)
+                        a,b=src.remote.physical_path(sp),dest.remote.physical_path(p)
                         if a==b or b.startswith(a.rstrip('/')+'/'):fail('源目标重叠')
                     options={'id':ident,'sync_options':{'resume':not job['directory']},'_guard':lambda:write_checked(dest,p),'_report':lambda stage,path,done,total:report(stage,done,total)}
                     if not job['directory']:
@@ -1072,6 +1077,7 @@ class Workspace:
             for item in items:
                 if not isinstance(item,dict):fail('删除项目格式无效')
                 p=guarded_path(storage,path(item['path']));directory=item.get('directory') is True
+                if storage.kind=='server':storage.remote.protect_namespace(p)
                 snapshot=collect(storage,p,directory)
                 if netdisk and item.get('item_id') and (storage.entry(p) or {}).get('id')!=item['item_id']:fail('网盘项目已变化，请刷新')
                 count+=len(snapshot);total+=sum(e.get('size') or 0 for e in snapshot if not e['directory'])
@@ -1366,6 +1372,7 @@ class Workspace:
                 plans=[];seen=set()
                 for item in items:
                     old=guarded_path(storage,path(item['path']));new=guarded_path(storage,path(item['target']));e=stream.entry(storage,old)
+                    if storage.kind=='server':storage.remote.protect_namespace(old);storage.remote.protect_namespace(new)
                     if not e or old.rpartition('/')[0]!=new.rpartition('/')[0] or new in seen or stream.entry(storage,new):fail('重命名目标已存在或无效：'+new)
                     verify_namespace(storage,new);seen.add(new);plans.append((old,new,bool(e['directory']),collect(storage,old,bool(e['directory']))))
                 done=[]

@@ -593,7 +593,9 @@ class Manager:
         c=self.saved_endpoint(e,service)
         if service=='server':
             # Treat different logins on the same host as a shared filesystem.
-            return ('server',str(c['host']).lower()),str(c.get('root','/')).rstrip('/')+'/'+p
+            location=str(c.get('root','/')).rstrip('/')+'/'+p
+            if c.get('protocol')=='smb':location=((('/'+c['share']) if c.get('share') else '')+location).casefold()
+            return ('server',str(c['host']).lower()),location
         if service=='github':
             return ('github',str(c['owner']).lower(),str(c['repo']).lower(),c['branch']),p
         url=urlsplit(c['url'])

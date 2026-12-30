@@ -105,7 +105,8 @@ def validate(obj, previous):
     c['root']=posixpath.normpath(c['root']); c['root']='/' + c['root'].lstrip('/')
     if c['protocol']=='smb':
         from smb_storage import component
-        if ':' in c['host'] or not component(c['share']) or c['share'].upper() in ('IPC$','ADMIN$') or any(not component(x) for x in c['root'].strip('/').split('/') if x):raise core.SyncError('请填写 SMB 主机、共享名称及共享内根目录，不能使用特殊名称')
+        if ':' in c['host'] or c['share'] and (not component(c['share']) or c['share'].upper() in ('IPC$','ADMIN$')) or any(not component(x) for x in c['root'].strip('/').split('/') if x):raise core.SyncError('SMB 主机、共享名称或根目录无效，不能使用特殊名称')
+        if not c['share'] and c['root']!='/':raise core.SyncError('共享名称留空时根目录须为 /，表示 NAS 共享列表')
     else:c['share']=''
     if previous and c['protocol']!=previous.get('protocol') and 'port' not in obj:c.pop('port',None)
     c.setdefault('port',22 if c['protocol']=='sftp' else 445 if c['protocol']=='smb' else 21);c.setdefault('timeout',30)
@@ -192,6 +193,9 @@ def test_connection(c,data,accepted=None):
             except Exception as exc:
                 return {'ok':True,'ssh_ok':True,'sftp_ok':False,'count':None,'fingerprint':c['fingerprint'],'message':core.safe_error(exc)}
         return {'ok':True,'ssh_ok':True,'sftp_ok':True,'count':count,'fingerprint':c['fingerprint']}
+    if c['protocol']=='smb':
+        with Remote(c,data) as remote:count=remote.conn.probe()
+        return {'ok':True,'count':count,'share_list':not c['share'],'readable':True,'fingerprint':''}
     with Remote(c,data) as remote:count=len(remote.list(''))
     return {'ok':True,'count':count,'fingerprint':c.get('fingerprint','')}
 
@@ -294,7 +298,11 @@ def manage(console,obj):
         profile=(obj.get('config') or {}).get('webdav_profile','') if isinstance(obj.get('config'),dict) else ''
         ident=profile[1:] if isinstance(profile,str) and re.fullmatch(r'p[a-f0-9]{20}',profile) and profile[1:] not in profiles(data) else secrets.token_hex(10)
     if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('服务器标识无效')
-    with console.lock:
+    # Match migration lock order when changing a saved connection. The same
+    # relative path would mean a different share when the NAS root mode changes.
+    unified=getattr(console,'unified',None)
+    gate=unified.lock if action=='save' and not new_connection and unified is not None else contextlib.nullcontext()
+    with gate,console.lock:
         items=profiles(data)
         if action=='test':c=saved(data,ident)
         elif action=='save':
@@ -306,6 +314,15 @@ def manage(console,obj):
             else:c=validate(obj.get('config'),items.get(ident,{}))
             if items.get(ident,{}).get('webdav_profile') and c.get('webdav_profile')!=items[ident]['webdav_profile']:raise core.SyncError('连接组关联不可直接修改')
             webdav_binding(console,items,ident,c)
+            old=items.get(ident,{})
+            was_root=old.get('protocol')=='smb' and not old.get('share')
+            is_root=c['protocol']=='smb' and not c.get('share')
+            if old and was_root!=is_root and unified is not None:
+                import yaml
+                config=yaml.safe_load(console.path().read_bytes())
+                if any(isinstance(t.get('source'),str) and t['source'].startswith('server://'+ident+'/') for t in config.get('tasks',[])+config.get('dns_tasks',[])) or any(
+                    ep.get('service')=='server' and ep.get('profile_id')==ident for j in unified.jobs.values() for ep in unified.job_endpoints(j)):
+                    raise core.SyncError('该连接关联了同步任务；根层模式会改变相对路径，请先调整任务或另建根层连接组')
             items[ident]=c
         elif action=='delete':
             if obj.get('confirm') is not True:raise core.SyncError('请确认删除连接')
@@ -401,6 +418,8 @@ class Remote:
         except Exception as exc:
             self.__exit__()
             if isinstance(exc,core.SyncError):raise
+            if c['protocol']=='smb' and (type(exc).__name__=='BadNetworkName' or getattr(exc,'ntstatus',None)==0xc00000cc):
+                raise core.SyncError('SMB 共享名称不存在，请核对实际名称或留空浏览全部共享') from None
             raise core.SyncError('服务器连接失败：'+type(exc).__name__) from None
     def open_files(self):
         import paramiko
@@ -449,6 +468,21 @@ class Remote:
         p=browse.directory(p)
         if any(ord(ch)<32 or ord(ch)==127 for ch in p):raise core.SyncError('文件路径无效')
         return posixpath.join(self.cfg['root'],p) if p else self.cfg['root']
+    def physical_path(self,p):
+        a=self.absolute(p)
+        if self.smb:
+            return ((('/'+self.cfg['share']) if self.cfg.get('share') else '')+a).rstrip('/').casefold() or '/'
+        return a
+
+    def immutable_share(self,p):
+        return self.smb and not self.cfg.get('share') and '/' not in browse.directory(p)
+
+    def protect_namespace(self,p):
+        if self.immutable_share(p):raise core.SyncError('禁止修改或删除 SMB 共享入口，请进入共享目录后操作')
+
+    def same_share(self,p,target):
+        return not self.smb or bool(self.cfg.get('share')) or p.split('/')[0].casefold()==target.split('/')[0].casefold()
+
     def _list(self,p,raw=None):
         a=self.absolute(p);rows=[]
         if self.sftp:
@@ -467,7 +501,9 @@ class Remote:
         for name,directory,size,modified,permissions in rows:
             if name in ('.','..') or '/' in name or '\\' in name or any(ord(ch)<32 or ord(ch)==127 for ch in name):continue
             q=(p+'/' if p else '')+name
-            out.append(browse.entry(q,directory)|{'size':None if directory else size,'modified':modified,'permissions':permissions})
+            entry=browse.entry(q,directory)|{'size':None if directory else size,'modified':modified,'permissions':permissions}
+            if self.smb and not self.cfg.get('share') and not p:entry['share_root']=True
+            out.append(entry)
         if len(out)>10000:raise core.SyncError('目录条目超过10000项，请缩小范围')
         return out
     def sftp_attributes(self,p,missing=False,directory=False):
@@ -605,6 +641,7 @@ class Remote:
 
     def rename_entry(self,p,target,directory=False):
         p=browse.directory(p);target=browse.directory(target)
+        self.protect_namespace(p);self.protect_namespace(target)
         if not p or not target or target==p or target.startswith(p+'/'):raise core.SyncError('不能移动根目录、移动到自身或子目录')
         self.verify(p,directory=directory)
         self.verify(target.rpartition('/')[0],directory=True)
@@ -630,6 +667,7 @@ class Remote:
         else:self.conn.retrbinary('RETR '+self.absolute(p),write,blocksize=1024*1024)
 
     def stream_create(self,p,stream):
+        self.protect_namespace(p)
         self.verify(p.rpartition('/')[0],directory=True)
         if self.occupied(p):raise core.SyncError('目标已存在，不允许覆盖')
         a=self.absolute(p)
@@ -640,6 +678,7 @@ class Remote:
         else:self.conn.storbinary('STOR '+a,stream,blocksize=1024*1024)
 
     def remove_entry(self,p,directory=False,*,verified_entry=False):
+        self.protect_namespace(p)
         if not browse.directory(p):raise core.SyncError('禁止删除根目录')
         # Manual workspace manifest deletion has just rechecked this exact
         # path and file type. SFTP RMDIR itself atomically rejects nonempty
@@ -674,11 +713,13 @@ class Remote:
         else:self.conn.retrbinary('RETR '+self.absolute(p),add,blocksize=256*1024)
         return bytes(raw),core.digest(raw)
     def mkdir(self,p,*,namespace_checked=False):
+        self.protect_namespace(p)
         if not (self.sftp and namespace_checked):
             self.verify(p.rpartition('/')[0],directory=True)
             if self.occupied(p):raise core.SyncError('目标已存在')
         (self.conn.mkdir if self.sftp else self.conn.mkd)(self.absolute(p))
     def create_empty(self,p,*,namespace_checked=False):
+        self.protect_namespace(p)
         # The caller has already checked sibling portability conflicts and
         # parent containment when namespace_checked is true. Exclusive SFTP
         # creation rejects races with an existing file or symbolic link.
@@ -691,6 +732,7 @@ class Remote:
         v=self.conn.lstat(a)
         if not stat.S_ISREG(v.st_mode) or v.st_size!=0:raise core.SyncError('新建结果校验失败，请刷新核对')
     def apply(self,p,raw,version,limit,delete=False,create=False):
+        self.protect_namespace(p)
         old,ver=self.read(p,limit,missing=create)
         if create and old is not None or not create and ver!=version:raise core.SyncError('文件已变化或目标已存在')
         a=self.absolute(p)
