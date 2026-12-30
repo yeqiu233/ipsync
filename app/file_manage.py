@@ -5,6 +5,7 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 import zipfile
+import time
 
 import main as core
 import file_browser as browse
@@ -113,9 +114,7 @@ def workbook_bytes(wb):
 
 def new_file(path,obj):
     ext=file_suffix(path)
-    if ext in TEXT:
-        raw=encode_text(obj,'utf-8')
-        return b'\n' if not raw and obj.get('blank_compat') is True else raw
+    if ext in TEXT:return encode_text(obj,'utf-8')
     if ext=='.xlsx':
         wb=Workbook()
         try: return workbook_bytes(wb)
@@ -124,13 +123,14 @@ def new_file(path,obj):
 
 
 def create_payload(path,obj):
+    # File-manager New File creates a real empty file regardless of suffix.
+    # Legacy document-template pickers can still explicitly create a workbook.
+    if obj.get('empty') is True:
+        if obj.get('text') not in (None,''):raise core.SyncError('零字节文件不能包含初始内容')
+        return b''
     ext=file_suffix(path)
     if ext in EXT:return new_file(path,obj)
-    # An explicitly entered initial value can make an extensionless file
-    # usable on remote stores which reject zero-byte objects.
-    if not ext and 'text' in obj:
-        raw=encode_text(obj,'utf-8')
-        return b'\n' if not raw and obj.get('blank_compat') is True else raw
+    if not ext and 'text' in obj:return encode_text(obj,'utf-8')
     return b''
 
 
@@ -237,17 +237,26 @@ class Storage:
             if not create and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)): raise core.SyncError('WebDAV 未提供强 ETag，无法安全修改或删除；请使用服务端文件管理器')
             if create and self.dav_file_metadata(path) is not None:raise core.SyncError('目标已存在，不允许覆盖')
             headers={'If-None-Match':'*'} if create else {'If-Match':version}
-            if not delete: headers['Content-Type']='application/octet-stream'
+            if not delete:
+                headers['Content-Type']='application/octet-stream'
+                # Explicit framing for a genuine empty PUT, never add a BOM or newline.
+                if create and raw==b'':headers['Content-Length']='0'
             method='DELETE' if delete else 'PUT'
             with self.client.session.request(method,core.source_url(self.cfg['url'],path),headers=headers,data=None if delete else raw,timeout=self.cfg['timeout'],verify=self.cfg['verify_ssl'],allow_redirects=False) as r:
                 if r.status_code not in (200,201,204):
-                    if create and not raw:raise core.SyncError(f'WebDAV 新建零字节文件失败 HTTP {r.status_code}；存储可能禁止空文件，请填写初始内容后重试')
+                    if create and raw==b'':raise core.SyncError(f'WebDAV PUT 创建 0 字节文件被服务端拒绝 HTTP {r.status_code}；请检查上传权限或底层存储是否支持空文件，未写入替代内容')
                     raise core.SyncError(f'WebDAV 文件操作失败 HTTP {r.status_code}，请检查 PUT 写入权限、锁定或文件变化后重试')
             # Verify truly empty files by origin metadata: cloud-backed DAV
             # often cannot return a download link for an empty object.
-            if create and not raw:
-                row=self.dav_file_metadata(path)
-                if row and not row['directory'] and row.get('size')==0:return
+            if create and raw==b'':
+                for attempt in range(4):
+                    row=self.dav_file_metadata(path)
+                    if row is not None:
+                        if row['directory'] or row.get('size') not in (None,0):raise core.SyncError('WebDAV 创建结果不是 0 字节普通文件，请刷新核对')
+                        if row.get('size')==0:return
+                        break # unknown size: verify by guarded GET below
+                    if attempt<3:time.sleep(.25*(attempt+1))
+                if row is None:raise core.SyncError('WebDAV 已接收创建请求，但目录尚未确认文件存在，请刷新核对')
         actual,_=self.read(path,True)
         if actual!=(None if delete else raw): raise core.SyncError('文件操作结果校验失败，请重新读取确认')
 

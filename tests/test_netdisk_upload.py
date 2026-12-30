@@ -72,7 +72,7 @@ class UploadTests(unittest.TestCase):
 
     def test_baidu_empty_rapid_cancel_duplicate_and_size_mismatch(self):
         client=FixtureClient('baidu',True)
-        with self.assertRaisesRegex(nd.core.SyncError,'空文件'):
+        with self.assertRaisesRegex(nd.core.SyncError,'0 字节文件'):
             upload.upload(client,self.path,io.BytesIO(),0)
         with self.assertRaisesRegex(nd.core.SyncError,'大小不匹配'):
             upload.upload(client,self.path,io.BytesIO(self.data),5)
@@ -88,6 +88,16 @@ class UploadTests(unittest.TestCase):
         with patch.object(upload,'_transport') as tx:
             self.assertEqual(upload.upload(client,self.path,io.BytesIO(self.data),4),{'submitted':True})
             tx.assert_not_called()
+
+    def test_baidu_cookie_empty_upload_negotiation(self):
+        client=FixtureClient('baidu',False)
+        digest=hashlib.md5(b'').hexdigest()
+        client.baidu.side_effect=[{'return_type':1,'uploadid':'session','block_list':[0]},{}]
+        with patch.object(upload,'_transport',return_value={'md5':digest}) as tx:
+            upload.upload(client,self.path,io.BytesIO(),0)
+        self.assertEqual(tx.call_args.kwargs['files']['file'][1],b'')
+        self.assertEqual(client.baidu.call_args.kwargs['data']['size'],0)
+        self.assertEqual(json.loads(client.baidu.call_args.kwargs['data']['block_list']),[digest])
 
     def test_tianyi_signatures_actual_multipart_data(self):
         from cryptography.hazmat.primitives import serialization,padding
@@ -186,6 +196,16 @@ class UploadTests(unittest.TestCase):
             self.assertEqual(tx.call_count,3)
             self.assertEqual([c.kwargs['data'] for c in tx.call_args_list[:2]],[b'',b''])
             self.assertEqual([c.kwargs['headers']['Authorization'] for c in tx.call_args_list[:2]],['old','fresh'])
+    def test_aliyun_empty_object_without_upload_session(self):
+        client=FixtureClient('aliyun')
+        client.aliyun_drive=Mock(return_value='drive')
+        client.aliyun=Mock(return_value={'file_id':'id','size':0})
+        with patch.object(upload,'_transport') as tx:
+            upload.upload(client,self.path,io.BytesIO(),0)
+        tx.assert_not_called()
+        self.assertEqual(client.aliyun.call_count,1)
+        self.assertEqual(client.aliyun.call_args.kwargs['size'],0)
+
     def test_signed_part_does_not_retry_other_errors(self):
         send=Mock(side_effect=upload.UploadHTTPError(500))
         with self.assertRaises(upload.UploadHTTPError):upload._signed_part(send,lambda:False)

@@ -19,11 +19,12 @@ def storage():
 
 def test_zero_byte_create_checks_metadata_not_download():
     s=storage()
-    s.dav_file_metadata=Mock(side_effect=[None,{'path':'empty.txt','directory':False,'size':0}])
+    s.dav_file_metadata=Mock(side_effect=[None,None,{'path':'empty.txt','directory':False,'size':0}])
     s.client.session.request.return_value=response(201)
     sm.operate(s,{'action':'create','path':'empty.txt','confirm':True})
     assert s.client.session.request.call_args.kwargs['data']==b''
     assert s.client.session.request.call_args.kwargs['headers']['If-None-Match']=='*'
+    assert s.client.session.request.call_args.kwargs['headers']['Content-Length']=='0'
     s.client.session.get.assert_not_called()
 
 def test_nonempty_create_verifies_safe_redirect_and_no_overwrite():
@@ -41,13 +42,10 @@ def test_nonempty_create_verifies_safe_redirect_and_no_overwrite():
         sm.operate(s,{'action':'create','path':'notes.txt','text':'overwrite','confirm':True})
     assert s.client.session.request.call_count==1
 
-def test_blank_compat_and_zero_byte_rejection():
+def test_zero_byte_rejection_no_substitute():
     s=storage();s.dav_file_metadata=Mock(return_value=None)
     s.client.session.request.return_value=response(403)
-    with pytest.raises(core.SyncError,match='零字节文件失败 HTTP 403'):
+    with pytest.raises(core.SyncError,match='0 字节文件被服务端拒绝 HTTP 403'):
         sm.operate(s,{'action':'create','path':'notes.txt','confirm':True})
     assert s.client.session.request.call_count==1
-    s.client.session.request.return_value=response(201)
-    s.client.session.get.return_value=response(200,b'\n')
-    sm.operate(s,{'action':'create','path':'notes.txt','text':'','blank_compat':True,'confirm':True})
-    assert s.client.session.request.call_args.kwargs['data']==b'\n'
+    assert s.client.session.request.call_args.kwargs['data']==b''

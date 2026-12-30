@@ -72,10 +72,10 @@ def _string(obj,label,limit=4096):
 
 
 class UploadHTTPError(nd.core.SyncError):
-    def __init__(self,status,code=''):
+    def __init__(self,status,code='',stage=''):
         self.status=status
         self.code=code
-        super().__init__('网盘分片请求失败 HTTP '+str(status)+(f' ({code})' if code else ''))
+        super().__init__((stage+'：' if stage else '')+'网盘分片请求失败 HTTP '+str(status)+(f' ({code})' if code else ''))
 
 
 def _error_code(response):
@@ -111,6 +111,8 @@ def _transport(method,url,*,domains,headers=None,params=None,data=None,files=Non
     _check(stop)
     url=nd.check_url(url,domains)
     if urlsplit(url).fragment:_fail('网盘上传地址无效')
+    headers=dict(headers or {})
+    if method=='PUT' and data==b'' and files is None:headers['Content-Length']='0'
     try:
         with requests.Session() as session:
             # Do not obtain an ambient netrc account for provider storage URLs.
@@ -118,7 +120,11 @@ def _transport(method,url,*,domains,headers=None,params=None,data=None,files=Non
             with session.request(method,url,headers=headers or {},params=params,data=data,files=files,
                                  timeout=(10,120),allow_redirects=False,stream=True) as response:
                 if not 200<=response.status_code<300:
-                    raise UploadHTTPError(response.status_code,_error_code(response))
+                    path=urlsplit(url).path
+                    stage={'/v2/getUserBriefInfo.action':'获取上传会话','/api/security/generateRsaKey.action':'获取上传密钥',
+                           '/person/initMultiUpload':'初始化上传','/person/getMultiUploadUrls':'获取分片授权',
+                           '/person/commitMultiUploadFile':'提交文件'}.get(path,'发送分片' if method=='PUT' or files else '提交上传')
+                    raise UploadHTTPError(response.status_code,_error_code(response),stage)
                 if not want_json:return dict(response.headers)
                 raw=bytearray()
                 for chunk in response.iter_content(65536):
@@ -138,7 +144,7 @@ def _fresh_target(client,path,expected):
 
 
 def _baidu(client,path,file,size,target,stop,progress):
-    if not size:_fail('百度网盘不支持上传空文件，请填写内容后再保存')
+    if not size and client.online:_fail('百度网盘开放 API 不支持 0 字节文件；不会写入替代内容')
     parent,name,remote=target
     part=4*MIB
     if size>2048*part and client.online:
@@ -147,6 +153,7 @@ def _baidu(client,path,file,size,target,stop,progress):
         part={1:16*MIB,2:32*MIB}.get(vip,part)
     if size>2048*part:_fail('当前百度上传方式最多支持 2048 个分片，请拆分大文件')
     md5,_,first,blocks=_hashes(file,size,part,stop)
+    if not size:blocks=[md5]
     form={'path':client.absolute(path),'size':size,'isdir':0,'rtype':0,
           'block_list':json.dumps(blocks,separators=(',',':'))}
     if not client.online:form['target_path']=remote.rstrip('/')+'/'
@@ -325,7 +332,7 @@ def _quark(client,path,file,size,target,stop,progress):
     result=_dict(client.quark('POST','file/update/hash',json_data={'md5':md5,'sha1':sha1,'task_id':task_id}).get('data'),'网盘文件哈希')
     if result.get('finish') is True:
         progress(size);return
-    part=nd.number(_dict(reply.get('metadata'),'网盘上传参数').get('part_size'))
+    part=1 if not size else nd.number(_dict(reply.get('metadata'),'网盘上传参数').get('part_size'))
     if part is None or part<1 or part>MAX_PART or (size+part-1)//part>10000:_fail('网盘返回无效分片大小')
     # Recalculate each bounded provider chunk, and compare before sending.
     md5_check,sha1_check,_,blocks=_hashes(file,size,part,stop)
@@ -391,6 +398,10 @@ def _aliyun(client,path,file,size,target,stop,progress):
     if created.get('rapid_upload') is True:
         if size:_fail('阿里云盘返回未请求的秒传结果，请核对目标文件')
         progress(size);return
+    # Some zero-byte objects are created immediately without an upload
+    # session. The caller still verifies the visible file and exact size.
+    if size==0 and not created.get('upload_id') and not created.get('part_info_list'):
+        progress(0);return
     upload_id=_string(created.get('upload_id'),'阿里云盘上传 ID')
     def urls(result):
         out={}
@@ -514,7 +525,7 @@ def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
     if not action:_fail('当前网盘不支持上传')
     try:action(client,path,file,size,target,stop,progress)
     except UploadHTTPError as exc:
-        hint='；当前存储可能不支持零字节文件，请填写初始内容' if not size else '；请检查网盘授权、上传权限和服务器时间' if exc.status in (401,403) else '；请刷新确认后重试'
+        hint='；网盘拒绝 0 字节文件请求，未写入替代内容' if not size else '；请检查网盘授权、上传权限和服务器时间' if exc.status in (401,403) else '；请刷新确认后重试'
         _fail(nd.PROVIDERS[client.provider]+'：'+str(exc)+hint)
     finally:client.cache.clear()
     progress(size)

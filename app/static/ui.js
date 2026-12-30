@@ -164,7 +164,7 @@ function uiDecision(message,options={},inputSpec=null){
     function finish(v){if(!d.open)return;value=v;d.close();}
     function abort(){finish(inputSpec?null:false);}
     x.addEventListener('click',abort);d.addEventListener('cancel',e=>{e.preventDefault();abort();});
-    shell.addEventListener('submit',e=>{e.preventDefault();if(input){const name=options.preserveWhitespace?input.value:input.value.trim();if(!name&&!options.allowEmpty){validation.textContent='请输入有效内容。';validation.hidden=false;input.setAttribute('aria-invalid','true');input.focus();return;}finish(name);}else finish(true);});
+    shell.addEventListener('submit',e=>{e.preventDefault();if(input){const name=input.value.trim();if(!name){validation.textContent='请输入有效内容。';validation.hidden=false;input.setAttribute('aria-invalid','true');input.focus();return;}finish(name);}else finish(true);});
     d.addEventListener('close',()=>{if(settled)return;settled=true;activeDecision=null;d.remove();if(trigger?.isConnected&&!trigger.disabled)trigger.focus({preventScroll:true});resolve(value);},{once:true});
     activeDecision=d;document.body.append(d);try{d.showModal();if(input){input.focus();input.select();}else x.focus();}catch(e){activeDecision=null;d.remove();reject(e);}
   });
@@ -5104,7 +5104,15 @@ async function fmSearchRequest(query){
 }
 async function fmRunSearch(){const s=fmState,term=$('fmSearch').value.trim().toLowerCase(),mode=$('fmSearchScope').value;if(s.busy||!s.ready)return;if(!term){fmClearSearch();fmRenderRows();return;}if(mode==='current'){s.searchResults=null;s.searchWarning='';s.readNotice='';s.selected.clear();fmRenderRows();return;}await fmSearchRequest({path:mode==='storage'?'':s.folder,term,mode:'name'});}
 function fmNamePath(name){const n=name.trim();if(!n||n==='.'||n==='..'||/[\\/\x00-\x1f]/.test(n))throw new Error('请输入有效名称，不包含路径分隔符');return (fmState.folder?fmState.folder+'/':'')+n;}
-async function fmNew(action){if(!fmState.ready||fmState.busy)return;const name=await uiPrompt(action==='mkdir'?'文件夹名称':'文件名称','',{title:action==='mkdir'?'新建文件夹':'新建文件',confirmText:'创建',tone:'info'});if(name===null)return;const path=fmNamePath(name);let text;const remoteText=action==='create'&&['netdisk','webdav'].includes(fmState.scope?.service)&&(extText(path)||!path.split('/').pop().slice(1).includes('.'));if(remoteText){text=await uiPrompt('初始文本内容（留空时写入一个换行，兼容不支持零字节文件的存储）','',{title:'文件初始内容',confirmText:'创建',allowEmpty:true,preserveWhitespace:true,maxLength:32768});if(text===null)return;}await fmWorking(async()=>{await fmCall(action,fmState.scope,{path,confirm:true,...(text===undefined?{}:{text,blank_compat:remoteText})});await fmLoad(fmState.folder);notice('创建成功');});fmRenderRows();}
+async function fmNew(action){
+ if(!fmState.ready||fmState.busy)return;
+ const scope={...fmState.scope},folder=fmState.folder;
+ const name=await uiPrompt(action==='mkdir'?'文件夹名称':'文件名称','',{title:action==='mkdir'?'新建文件夹':'新建文件',confirmText:'创建',tone:'info'});
+ if(name===null)return;
+ if(!fmState.ready||fmState.busy||!fmSameScope(scope,fmState.scope)||fmState.folder!==folder){notice('存储或目录已切换，请重新创建',true);return;}
+ const path=fmNamePath(name);
+ await fmWorking(async()=>{fmMessage(action==='create'?'正在创建 0 字节文件…':'正在创建文件夹…');await fmCall(action,scope,{path,confirm:true,...(action==='create'?{empty:true}:{})});await fmLoad(folder);notice('创建成功');});
+}
 async function fmLaunch(item,scope,kind,fallbackKind=null){
  if(kind==='wps'){try{return await fmOpenNativeWps(item,scope);}catch(e){notice(e.message,true);if(fallbackKind==='preview')return fmLaunch(item,scope,'preview');if(fallbackKind==='chooser')return fmOpenWith(item);return;}}
  // Ordinary text/CSV/code use the actual native document model. The optional
