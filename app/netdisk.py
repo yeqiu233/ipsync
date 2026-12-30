@@ -108,12 +108,13 @@ def same_capacity_account(prev,cfg):
 
 def public(ident,cfg):
     legacy=legacy_baidu(cfg);online=openlist_baidu(cfg)
+    needs_reauth=legacy or not bool(cfg.get('refresh_token') if online else cfg.get('credential'))
     return {'id':ident,'provider':cfg['provider'],'label':cfg['label'],'root':cfg['root'],
             'authorization':'openlist' if online else 'cookie','has_credential':(bool(cfg.get('refresh_token')) if online else bool(cfg.get('credential'))) and not legacy,
-            'has_cookie':not legacy and bool(cfg.get('web_cookie') if online else cfg.get('credential')),'needs_reauth':legacy,'has_user_agent':bool(cfg.get('user_agent')),
+            'has_cookie':not legacy and bool(cfg.get('web_cookie') if online else cfg.get('credential')),'needs_reauth':needs_reauth,'has_user_agent':bool(cfg.get('user_agent')),
             'has_refresh':online and bool(cfg.get('refresh_token')),
             'openlist_region':cfg.get('openlist_region','global') if online else 'global',
-            'quota':cached_quota(cfg) if not legacy else None}
+            'quota':cached_quota(cfg) if not needs_reauth else None}
 
 def connections(console):
     with console.lock:return [public(k,v) for k,v in records(console).items()]
@@ -127,10 +128,10 @@ def opaque_token(value,label):
     if not re.fullmatch(r'[A-Za-z0-9._~+/-]{8,4096}={0,2}',value):fail(label+' 格式无效，请复制完整令牌')
     return value
 
-def validate(obj,prev):
+def validate(obj,prev,*,allow_missing=False):
     if not isinstance(obj,dict):fail('网盘配置无效')
     provider=obj.get('provider',prev.get('provider'))
-    if provider not in PROVIDERS:fail('请选择网盘类型')
+    if not isinstance(provider,str) or provider not in PROVIDERS:fail('请选择网盘类型')
     if prev and prev['provider']!=provider:fail('请新建连接以切换网盘类型')
     label=obj.get('label',prev.get('label') or PROVIDERS[provider])
     if not isinstance(label,str) or not label.strip() or len(label)>80 or any(ord(c)<32 for c in label):fail('连接名称无效')
@@ -146,10 +147,11 @@ def validate(obj,prev):
     if mode not in ('cookie','openlist') or mode=='openlist' and provider!='baidu':fail('网盘授权方式无效')
     if mode=='openlist':
         region=obj.get('openlist_region',prev.get('openlist_region','global'))
-        if region not in OPENLIST_ENDPOINTS:fail('请选择 OpenList 授权区')
+        if not isinstance(region,str) or region not in OPENLIST_ENDPOINTS:fail('请选择 OpenList 授权区')
         entered=secret(obj.get('refresh_token',''),'Refresh Token',4096)
         same=openlist_baidu(prev) and prev.get('openlist_region')==region
-        refresh=opaque_token(entered or (prev.get('refresh_token','') if same else ''),'Refresh Token')
+        refresh=entered or (prev.get('refresh_token','') if same else '')
+        if refresh or not allow_missing:refresh=opaque_token(refresh,'Refresh Token')
         keep=same and not entered
         result={'provider':provider,'label':label.strip(),'root':root,'auth_mode':'openlist','openlist_region':region,
                 'credential':prev.get('credential','') if keep else '', 'refresh_token':refresh,
@@ -158,15 +160,75 @@ def validate(obj,prev):
         return result
     entered=secret(obj.get('credential',''),'网页 Cookie',32768)
     credential=entered or ('' if legacy_baidu(prev) or openlist_baidu(prev) else prev.get('credential',''))
-    if not credential:fail('请先登录网盘，或手动填写网页 Cookie')
-    if not re.search(r'[^;=\s]+=[^;]*',credential):fail('请输入网页 Cookie 的完整值')
-    if provider=='baidu' and not re.search(r'(?:^|;\s*)(?:BDUSS(?:_BFESS)?|STOKEN(?:_BFESS)?)=[^;]+',credential):
+    if not credential and not allow_missing:fail('请先登录网盘，或手动填写网页 Cookie')
+    if credential and not re.search(r'[^;=\s]+=[^;]*',credential):fail('请输入网页 Cookie 的完整值')
+    if credential and provider=='baidu' and not re.search(r'(?:^|;\s*)(?:BDUSS(?:_BFESS)?|STOKEN(?:_BFESS)?)=[^;]+',credential):
         fail('百度网盘需要网页登录 Cookie，而不是开放平台 Access Token')
     user_agent=secret(obj.get('user_agent',''),'浏览器标识',512) or prev.get('user_agent','')
     # A replacement deliberately drops the obsolete OAuth app ID, refresh
     # token and secret from this connection. Other connections are untouched.
     return {'provider':provider,'label':label.strip(),'root':root,'credential':credential,
             'auth_mode':'cookie','user_agent':user_agent}
+
+# Backups contain only connection configuration, never quota snapshots,
+# temporary QR sessions, browser caches or deprecated private-app credentials.
+_MIGRATION_PUBLIC={'provider','label','root','auth_mode','openlist_region','user_agent','workspace_revision'}
+_MIGRATION_SECRET={'credential','refresh_token','expires_at','web_cookie'}
+
+def migration_export(console,sensitive):
+    from netdisk_storage import revision
+    out={}
+    for ident,cfg in records(console).items():
+        row={k:cfg[k] for k in _MIGRATION_PUBLIC if k in cfg}
+        row['auth_mode']='openlist' if openlist_baidu(cfg) else 'cookie'
+        row['workspace_revision']=revision(cfg)
+        if sensitive and not legacy_baidu(cfg):
+            fields=_MIGRATION_SECRET if openlist_baidu(cfg) else {'credential'}
+            row.update({k:cfg[k] for k in fields if k in cfg})
+        out[ident]=row
+    return {'entries':out}
+
+def migration_prepare(console,bundle,sensitive):
+    from netdisk_storage import revision
+    if not isinstance(bundle,dict) or set(bundle)!={'entries'} or not isinstance(bundle['entries'],dict) or len(bundle['entries'])>50:
+        fail('网盘迁移格式无效')
+    merged=records(console);missing=0
+    for ident,row in bundle['entries'].items():
+        if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident) or not isinstance(row,dict) or set(row)-(_MIGRATION_PUBLIC|_MIGRATION_SECRET) or not {'provider','label','root','auth_mode','workspace_revision'}<=set(row):
+            fail('网盘连接配置无效')
+        bound=row['workspace_revision']
+        if not isinstance(bound,str) or not re.fullmatch(r'[a-f0-9]{32}|[a-f0-9]{64}',bound):fail('网盘连接绑定无效')
+        if row['auth_mode'] not in ('cookie','openlist'):fail('网盘授权方式无效')
+        prev=merged.get(ident,{})
+        if prev and (revision(prev)!=bound or prev.get('provider')!=row['provider'] or prev.get('root')!=row['root'] or ('openlist' if openlist_baidu(prev) else 'cookie')!=row['auth_mode'] or openlist_baidu(prev) and prev.get('openlist_region','global')!=row.get('openlist_region','global')):
+            fail('网盘连接 ID 冲突或授权绑定不同，请核对后迁移')
+        draft={k:v for k,v in row.items() if k in _MIGRATION_PUBLIC}
+        online=row['auth_mode']=='openlist'
+        if sensitive:
+            for k in ('refresh_token',) if online else ('credential',):
+                if k in row:draft[k]=row[k]
+        cfg=validate(draft,prev,allow_missing=True)
+        if online and sensitive:
+            if 'credential' in row:
+                access=secret(row['credential'],'Access Token',4096)
+                cfg['credential']=opaque_token(access,'Access Token') if access else ''
+                expires=row.get('expires_at',0)
+                if type(expires) not in (int,float) or not 0<=expires<=253402300799:fail('网盘令牌期限无效')
+                cfg['expires_at']=expires if access else 0
+            if 'web_cookie' in row:
+                value=secret(row['web_cookie'],'网页 Cookie',32768)
+                if value:
+                    if not re.search(r'(?:^|;\s*)(?:BDUSS(?:_BFESS)?|STOKEN(?:_BFESS)?)=[^;]+',value):
+                        fail('百度网盘网页登录 Cookie 格式无效')
+                    cfg['web_cookie']=value
+                else:cfg.pop('web_cookie',None)
+        if online and not cfg.get('refresh_token'):
+            cfg['credential']='';cfg['expires_at']=0;cfg.pop('web_cookie',None)
+        cfg['workspace_revision']=bound
+        if not public(ident,cfg)['has_credential']:missing+=1
+        merged[ident]=cfg
+    if len(merged)>50:fail('最多50个网盘连接')
+    return merged,missing
 
 def code_text(value):
     v=str(value)
@@ -257,6 +319,7 @@ def url_secrets(cfg,url,*,block_generic=False):
 class Client:
     def __init__(self,cfg,*,browsing=False):
         if legacy_baidu(cfg):fail('旧版百度应用令牌需要重新授权，请选择 OpenList 公共授权或网页登录 Cookie')
+        if not (cfg.get('refresh_token') if openlist_baidu(cfg) else cfg.get('credential')):fail('网盘连接尚未授权，请在高级设置中重新授权')
         self.cfg=dict(cfg);self.provider=cfg['provider'];self.session=requests.Session();self._downloads=None;self._cancel_list=lambda:False;self.cache={};self._bdstoken=None;self.online=openlist_baidu(cfg)
         self.session.headers.update({'User-Agent':cfg.get('user_agent') or 'Mozilla/5.0','Accept':'application/json'})
         self._browsing=browsing
