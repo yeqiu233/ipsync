@@ -1,6 +1,7 @@
 """Exercise the actual image viewer with deterministic photo responses."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from media_browser_preferences import media_preferences_fixture
 import base64
 
 source=(Path(__file__).resolve().parents[1]/'app/static/ui.js').read_text(encoding='utf-8')
@@ -20,9 +21,10 @@ window.fetch=async (url,opt)=>{const obj=JSON.parse(opt.body);requests.push(obj)
 with sync_playwright() as p:
     browser=p.chromium.launch()
     page=browser.new_page(viewport={'width':1200,'height':800})
-    page.set_content('<html><body></body></html>')
+    page.route('https://fixture.example/**',lambda route:route.fulfill(status=200,content_type='text/html',body='<html><body></body></html>'))
+    page.goto('https://fixture.example/')
     page.add_style_tag(path=str(Path(__file__).resolve().parents[1]/'app/static/ui.css'))
-    page.add_script_tag(content=helpers+source[start:end])
+    page.add_script_tag(content=media_preferences_fixture(source)+helpers+source[start:end])
     page.evaluate('fmImagePreview(photos[0],scope,photos)')
     dialog=page.locator('.fmImageDialog')
     page.wait_for_function("document.querySelector('.fmImageStatus, .fmMediaStatus').textContent.includes('像素')")
@@ -73,6 +75,8 @@ with sync_playwright() as p:
     dialog.get_by_role('combobox',name='查看线路').select_option('openlist')
     page.wait_for_function("document.querySelector('.fmImageDialog[open] .fmMediaStatus').textContent.includes('OpenList 中转')")
     assert page.evaluate('requests.map(x=>x.mode)')==['openlist']
+    assert page.evaluate("uiPreference('imagePlaybackMode')")=='openlist'
+    assert page.evaluate('preferenceWrites.at(-1)')=={'imagePlaybackMode':'openlist'}
     page.evaluate('requests=[]')
     dialog.get_by_role('combobox',name='查看线路').select_option('direct')
     page.wait_for_function("document.querySelector('.fmImageDialog[open] .fmMediaStatus').classList.contains('errorText')")

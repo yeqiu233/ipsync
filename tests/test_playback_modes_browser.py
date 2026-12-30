@@ -1,6 +1,7 @@
 """Verify actual route selection, strict manual mode, and sequential fallback."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from media_browser_preferences import media_preferences_fixture
 source=(Path(__file__).resolve().parents[1]/'app/static/ui.js').read_text(encoding='utf-8')
 start=source.index('const fmPlaybackLabels=')
 end=source.index('const fmImageSupported=',start)
@@ -16,7 +17,7 @@ with sync_playwright() as p:
     page=browser.new_page()
     page.route('https://fixture.example/**',lambda route:route.fulfill(status=200,content_type='text/html',body='<html><body></body></html>'))
     page.goto('https://fixture.example/')
-    page.add_script_tag(content=helpers+source[start:end])
+    page.add_script_tag(content=media_preferences_fixture(source)+helpers+source[start:end])
     assert page.evaluate("resolve('auto')")=={'key':'openlist','url':'https://dav.example/p/video.mp4?sign=x'}
     assert page.evaluate('calls')==['direct','openlist']
     assert page.evaluate("calls=[];resolve('direct')") is None
@@ -41,6 +42,9 @@ with sync_playwright() as p:
     page.evaluate("fmPlaybackSetService(document.querySelector('select'),'netdisk')")
     assert page.locator('select').input_value()=='auto'
     page.evaluate("localStorage.removeItem('ipsync.mediaPlaybackMode')")
+    page.locator('select').select_option('relay')
+    assert page.evaluate("uiPreference('mediaPlaybackMode')")=='relay'
+    assert page.evaluate('preferenceWrites.at(-1)')=={'mediaPlaybackMode':'relay'}
     assert page.evaluate("calls=[];links.direct='https://disk.example/file?sign=x';fmResolvePlayback({service:'netdisk'},'v.mp4','/relay','auto')")=={'key':'direct','url':'https://disk.example/file?sign=x'}
     assert page.evaluate('calls')==['direct']
     assert page.evaluate("calls=[];links.direct=null;fmResolvePlayback({service:'netdisk'},'v.mp4','/relay','auto')")=={'key':'relay','url':'/relay'}

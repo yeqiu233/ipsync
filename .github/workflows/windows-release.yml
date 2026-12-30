@@ -12,12 +12,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           architecture: 'x64'
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
       - name: Validate release version consistency
@@ -26,6 +26,7 @@ jobs:
       - name: Media preview regression
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install playwright
           python -m playwright install chromium
           node --check app/static/ui.js
@@ -35,7 +36,7 @@ jobs:
       - name: Build and smoke test
         shell: pwsh
         run: ./windows/build.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: IPSync-Windows-x64
           path: dist/*.zip*
