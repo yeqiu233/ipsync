@@ -4009,6 +4009,13 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .netdiskLoginHelp,.netdiskDialogV2 .netdiskPasswordPanel p,.netdiskDialogV2 .netdiskManualAuth small{font-size:11px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
 .netdiskDialogV2 .netdiskPasswordPanel{margin:0;padding:0;gap:10px;align-items:start}
 .netdiskDialogV2 .netdiskPasswordPanel>button{grid-column:1/-1;width:100%;min-height:38px}
+.netdiskDialogV2 .netdiskPasswordInput{display:flex;align-items:stretch;min-width:0;gap:6px}
+.netdiskDialogV2 .netdiskPasswordInput input{min-width:0;flex:1}
+.netdiskDialogV2 .netdiskPasswordInput button{flex:0 0 auto;min-width:48px;padding:0 8px}
+.netdiskDialogV2 .netdiskRememberLogin{grid-column:1/-1;display:flex;align-items:center;gap:6px;font-size:12px}
+.netdiskDialogV2 .netdiskRememberLogin input{width:16px;height:16px;flex:none}
+.netdiskDialogV2 .netdiskPasswordActions{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+.netdiskDialogV2 .netdiskPasswordActions button{flex:1;min-width:130px;min-height:38px}
 .netdiskDialogV2 .netdiskQrPanel .netdiskAuthActions{justify-content:center;gap:8px;margin:0}
 .netdiskDialogV2 .netdiskQrPanel .netdiskAuthActions[hidden]{display:none}
 .netdiskDialogV2 .netdiskQrPanel .netdiskAuthActions button{min-width:130px}

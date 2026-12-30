@@ -108,6 +108,41 @@ class ManagerTests(unittest.TestCase):
             start.assert_not_called();request.assert_not_called()
         self.assertEqual(self.login.flows,{})
 
+    def test_tianyi_remember_after_verified_save_and_migrate(self):
+        def start(f):f.state='password'
+        def submit(f,request):
+            self.assertNotIn('login_credentials',request)
+            f.state='ready';f.credential='SSON=verified-session'
+        pair={'login_username':'test-account','login_password':' sample password '}
+        with patch.object(auth.Flow,'start_password',start),patch.object(auth.Flow,'submit_password',submit):
+            info=self.login.handle('owner1',{'action':'auth_password_start','provider':'tianyi'})
+            sid=info['auth_id'];save={'action':'save','auth_id':sid,'config':{'provider':'tianyi','label':'天翼','root':'-11'},'login_credentials':pair}
+            with self.assertRaises(nd.core.SyncError):self.login.handle('owner1',save)
+            self.login.handle('owner1',{'action':'auth_password','auth_id':sid,'username_cipher':'ab'*128,'password_cipher':'cd'*128})
+            self.assertEqual(nd.records(self.console),{})
+            with self.assertRaises(nd.core.SyncError):self.login.handle('owner2',save)
+            result=self.login.handle('owner1',save)
+            ident=result['entry']['id']
+            self.assertTrue(result['entry']['has_login'])
+            self.assertNotIn(pair['login_password'],str(result))
+            self.assertNotIn(pair['login_username'],str(nd.connections(self.console)))
+            self.assertEqual(nd.manage(self.console,{'action':'reveal_credentials','id':ident,'kind':'account','confirm':True})['fields'],pair)
+            with self.assertRaises(nd.core.SyncError):nd.manage(self.console,{'action':'reveal_credentials','id':ident,'kind':'account'})
+            full=nd.migration_export(self.console,True);redacted=nd.migration_export(self.console,False)
+            self.assertEqual(full['entries'][ident]['login_password'],pair['login_password'])
+            self.assertNotIn('login_password',redacted['entries'][ident]);self.assertNotIn('login_username',redacted['entries'][ident])
+            with tempfile.TemporaryDirectory() as d:
+                target=SimpleNamespace(data=Path(d),lock=threading.RLock(),file_write_lock=threading.RLock())
+                restored,missing=nd.migration_prepare(target,full,True)
+                self.assertEqual(missing,0);self.assertEqual(restored[ident]['login_username'],pair['login_username'])
+                self.assertEqual(restored[ident]['login_password'],pair['login_password'])
+                stripped,_=nd.migration_prepare(target,full,False);self.assertNotIn('login_password',stripped[ident])
+                nd.persist(target,restored)
+                nd.manage(target,{'action':'save','id':ident,'config':{'label':'renamed'}})
+                self.assertEqual(nd.saved(target,ident)['login_password'],pair['login_password'])
+                nd.manage(target,{'action':'save','id':ident,'config':{'credential':'SSON=other-account',**pair}})
+                self.assertNotIn('login_password',nd.saved(target,ident))
+
     def test_ownership_expiration_cancellation_and_consumption(self):
         with patch.object(auth.Flow,'start',fake_start),patch.object(auth.Flow,'poll',fake_poll):
             started=self.login.handle('owner1',{'action':'auth_start','provider':'quark'})
