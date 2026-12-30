@@ -1303,7 +1303,7 @@ body:has(#logsView:not([hidden])) main{display:flex;flex-direction:column;flex:1
 .terminalQuickChoice code{color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(11px * var(--system-font-scale,1))}
 .terminalQuickList>p{padding:10px}
 @media (max-width:680px){
- body:has(dialog[open]){overscroll-behavior:none;overflow:hidden}
+ body:has(dialog:modal){overscroll-behavior:none;overflow:hidden}
  dialog.windowedDialog[open]{position:fixed!important;inset:auto!important;left:50%!important;top:calc(var(--dialog-vtop,0px) + var(--dialog-vh,100dvh)/2)!important;transform:translate(-50%,-50%)!important;margin:0!important;width:calc(100vw - 16px)!important;max-width:calc(100vw - 16px)!important;min-width:0!important;min-height:0!important;max-height:calc(var(--dialog-vh,100dvh) - 16px)!important;border-radius:10px!important;overflow:hidden!important;box-sizing:border-box;--dialog-default-width:calc(100vw - 16px)!important;--dialog-default-max-width:calc(100vw - 16px)!important;--dialog-default-max-height:calc(var(--dialog-vh,100dvh) - 16px)!important}
  dialog.windowedDialog[open]:is(.fileWorkspace,.ipGroupDialog,.taskSettingsDialog,.recordGroupDialog){height:calc(var(--dialog-vh,100dvh) - 16px)!important;--dialog-default-height:calc(var(--dialog-vh,100dvh) - 16px)!important}
  dialog.windowedDialog[open]>.dialogWindowBar,dialog.windowedDialog[open]>.dialogWindowResize{display:none!important}
@@ -4538,4 +4538,64 @@ dialog.fmDecisionDialog .decisionMessage{padding:7px 9px}
 @media(max-width:900px){
  dialog.externalEditorDialog[open]:not(:is(.fmMediaDialog,.fmImageDialog,.resourceMonitorDialog,.overviewInspectDialog,.fmTransferCenterDialog))>.externalEditorFoot{padding-bottom:max(8px,env(safe-area-inset-bottom))}
  dialog:is(.modernTaskDialog,.modernUnifiedDialog) :is(.taskSettingTile,.taskConfigCard.taskRunProtectionCard .taskRunSelectTile,.taskConfigCard.taskRunProtectionCard .taskRunSwitch){min-height:44px}
+}
+
+
+/* Shared, modeless multi-document workbench. Existing modal/media windows stay independent. */
+dialog.windowedDialog.fileTabWorkspace[open]{display:flex;flex-direction:column;position:fixed;z-index:1200;min-width:0;min-height:0;overflow:hidden;padding:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 18px 70px #0004}
+dialog.windowedDialog.fileTabWorkspace[open]:not(.dialogSized){
+ width:min(960px,calc(100vw - 36px))!important;height:min(680px,calc(var(--dialog-vh,100dvh) - 36px))!important;max-width:none;max-height:none;
+}
+dialog.fileTabWorkspace[hidden],.fileTabPane[hidden],.fileTabDock[hidden]{display:none!important}
+.fileTabWindowHeader{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:5px 10px;flex:none;min-width:0;border-bottom:1px solid var(--line)}
+.fileTabWindowHeader h2{font-size:calc(13px * var(--system-font-scale,1));margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fileTabWindowHeader button{min-height:28px;padding:3px 9px;font-size:12px;flex:none}
+.fileTabStrip{display:flex;align-items:stretch;gap:3px;padding:4px 5px 0;min-width:0;overflow-x:auto;flex:none;background:var(--surface2);border-bottom:1px solid var(--line);scrollbar-width:thin}
+.fileTab{display:flex;align-items:center;flex:0 0 auto;max-width:245px;min-width:80px;border:1px solid var(--line);border-bottom:2px solid transparent;border-radius:7px 7px 0 0;background:var(--surface2);overflow:hidden}
+.fileTab.active{background:var(--surface);border-bottom-color:var(--accent);color:var(--accent)}
+.fileTabSelect{display:flex;align-items:center;gap:5px;min-height:33px;padding:3px 5px 3px 8px;min-width:0;border:0;background:transparent;box-shadow:none;text-align:left;border-radius:0;color:inherit;font-size:12px}
+.fileTabSelect svg{width:15px;height:15px;flex:none}
+.fileTabSelect span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.fileTabClose{flex:none;padding:0;width:25px;min-height:25px;background:transparent;border:0;border-radius:5px;box-shadow:none;color:var(--muted);font-size:18px;line-height:1}
+.fileTabClose:hover{background:var(--badBg);color:var(--bad)}
+.fileTabArea{position:relative;flex:1 1 0;min-width:0;min-height:0;display:flex;overflow:hidden}
+.fileTabPane{width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.fileTabFrame{width:100%;height:100%;min-width:0;min-height:0;flex:1 1 0;border:0;background:var(--surface)}
+.fileTabPlaceholder{margin:auto;padding:15px;text-align:center;overflow-wrap:anywhere;color:var(--muted)}
+.fileTabDock{position:fixed;right:14px;bottom:max(14px,env(safe-area-inset-bottom));z-index:1199;border-color:var(--accent);background:var(--surface);color:var(--accent);box-shadow:var(--shadow);border-radius:9px;min-height:36px}
+dialog.recordDialog.fileWorkspace.fileTabNativeEditor[open]{display:flex;position:relative!important;inset:auto!important;margin:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;flex:1 1 0;border:0;border-radius:0;padding:0;box-shadow:none;overflow:hidden}
+.fileTabNativeEditor .fileWorkspaceShell{flex:1 1 0;min-height:0}
+.fileTabOfficePreview{flex:1 1 auto;overflow:auto;padding:8px 10px;display:grid;align-content:start;gap:6px;min-height:0}
+.fileTabOfficePreview>p{margin:0}.fileTabOfficePreview pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.fileTabOfficeFooter{flex:none;display:flex;justify-content:flex-end;gap:5px;padding:6px 10px;border-top:1px solid var(--line)}
+/* File application chooser: real full-width selectable options and primary action. */
+dialog.windowedDialog.fmOpenWithV2[open]:not(.dialogSized){width:min(510px,calc(100vw - 24px))!important;height:auto!important;max-height:calc(var(--dialog-vh,100dvh) - 24px)!important}
+dialog.fmOpenWithV2>.externalEditorBody{display:flex;flex-direction:column;align-items:stretch;min-width:0;width:100%;gap:8px;padding:12px!important;overflow:auto}
+.fmOpenWithHero{display:flex;align-items:center;gap:10px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface2)}
+.fmOpenWithFileIcon{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:9px;background:var(--soft);color:var(--accent)}
+.fmOpenWithFileIcon svg{width:23px;height:23px}
+.fmOpenWithHero>div{display:grid;gap:4px;min-width:0;flex:1}
+.fmOpenWithHero strong{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fmOpenWithHero small{font-size:11px}
+.fmOpenWithSectionTitle{font-size:12px;font-weight:650;color:var(--muted);padding:1px 2px}
+.fmOpenWithChoices{display:grid;gap:6px;min-width:0;width:100%}
+.fmOpenWithChoice{display:flex;align-items:center;text-align:left;gap:10px;width:100%;min-width:0;min-height:54px;padding:7px 9px;background:var(--surface);border:1px solid var(--line);border-radius:9px;box-shadow:none;color:var(--text)}
+.fmOpenWithChoice.active{border-color:var(--accent);background:var(--soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.fmOpenWithChoiceIcon{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:8px;background:var(--surface2);border:1px solid var(--line);font-size:11px;font-weight:700;color:var(--accent)}
+.fmOpenWithChoiceText{display:grid;gap:3px;flex:1;min-width:0}
+.fmOpenWithChoiceTitle{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.fmOpenWithChoiceTitle strong{font-size:13px;line-height:1.35}
+.fmOpenWithChoiceText>small{font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+.fmOpenWithBadge,.fmOpenWithDisabled{font-size:10px;padding:1px 5px;border-radius:5px;background:var(--soft);color:var(--accent);font-weight:650}
+.fmOpenWithDisabled{color:var(--muted);background:var(--surface2)}
+.fmOpenWithRadio{width:16px;height:16px;flex:none;border:1px solid var(--muted);border-radius:50%;position:relative}
+.fmOpenWithChoice.active .fmOpenWithRadio{border-color:var(--accent)}
+.fmOpenWithChoice.active .fmOpenWithRadio::after{content:'';position:absolute;inset:3px;background:var(--accent);border-radius:50%}
+dialog.fmOpenWithV2>.externalEditorFoot{padding:8px 12px!important}
+dialog.fmOpenWithV2>.externalEditorFoot>button{min-width:76px;min-height:34px}
+@media(max-width:900px){
+ dialog.windowedDialog.fileTabWorkspace[open]:not(.dialogSized){width:calc(100vw - 12px)!important;height:calc(var(--dialog-vh,100dvh) - 12px)!important}
+ .fileTab{max-width:162px}.fileTabSelect{min-height:37px}.fileTabClose{width:30px;min-height:32px}
+ .fileTabWindowHeader button{min-height:34px}.fileTabDock{min-height:40px}
+ .fmOpenWithChoice{min-height:56px}
 }

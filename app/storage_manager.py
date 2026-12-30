@@ -1176,7 +1176,7 @@ def _handle(console,obj,stream_download=False,stop=None):
         p=ws.guarded_path(storage,ws.path(obj.get('path',''),root=action=='list'))
         if action=='list':return {'path':p,'entries':[{**e,'modified':__import__('datetime').datetime.fromtimestamp(e['modified']/1e9,__import__('datetime').timezone.utc).isoformat()} for e in storage.list(p) if not ws.internal_name(e['name'])],'truncated':False,'max_bytes':None}
         if action in ('download','preview_download') and stream_download:return download_payload(storage,p,obj.get('directory') is True),p.rsplit('/',1)[-1]+('.zip' if obj.get('directory') is True else '')
-        if action not in ('properties','stat','read','save','mkdir','ensure_dir','create'):raise core.SyncError('本地存储请使用传输中心或回收站操作')
+        if action not in ('properties','stat','read','save','mkdir','ensure_dir','create','office_preview'):raise core.SyncError('本地存储请使用传输中心或回收站操作')
         with ws.scope_lock(console,ep):
             if action in ('mkdir','create','ensure_dir'):ws.verify_namespace(storage,p)
             return operate(storage,obj)

@@ -9,6 +9,8 @@ import re
 import secrets
 import threading
 import time
+import io
+import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -22,7 +24,13 @@ import file_manage as fm
 import yaml
 import markdown_preview
 
-OFFICE = {'.docx':'word', '.xlsx':'cell', '.pptx':'slide'}
+# ONLYOFFICE can view legacy, macro and template formats, but exporting to a
+# different format must never overwrite the source file.
+OFFICE_EDITABLE = {'.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp'}
+OFFICE = {**dict.fromkeys('.doc .docx .docm .dot .dotx .dotm .odt .ott .rtf .fodt .sxw .stw .wps .wpt'.split(),'word'),
+          **dict.fromkeys('.xls .xlsx .xlsm .xlsb .xlt .xltx .xltm .ods .ots .fods .sxc .csv .tsv .et .ett'.split(),'cell'),
+          **dict.fromkeys('.ppt .pptx .pptm .pot .potx .potm .pps .ppsx .ppsm .odp .otp .fodp .sxi .dps .dpt'.split(),'slide')}
+ODF_MIME = {'.odt':b'application/vnd.oasis.opendocument.text','.ods':b'application/vnd.oasis.opendocument.spreadsheet','.odp':b'application/vnd.oasis.opendocument.presentation'}
 TEXT = set('.txt .md .csv .json .jsom .yaml .yml .sh .js .ts .jsx .tsx .py .html .htm .css .sql .xml .ini .toml .conf .log .java .cs .cpp .c .h .go .rs .kt .ps1 .bat .env .dockerfile .txt .log .properties .cfg .hxx .hpp .vue .svelte'.split())
 LOCAL = TEXT | set('.doc .docx .xls .xlsx .xlsm .ppt .pptx .odt .ods .odp .rtf'.split())
 TTL = 12*3600
@@ -94,12 +102,18 @@ class Bridge:
         return s
     def storage(self,s):
         # A changed connection must not silently redirect an existing edit session.
-        cfg=sm.saved(self.console,s['scope'],s['scope']['service'])
+        import file_workspace as ws
+        cfg=ws.configuration(self.console,s['scope'])
         if s['scope']['service']=='netdisk':
             from netdisk_storage import revision
             changed=revision(cfg)!=revision(s['cfg'])
         else:changed=cfg!=s['cfg']
         if changed:raise core.SyncError('存储连接配置已变化，请重新打开文件')
+        if s['scope']['service']=='local':
+            storage=ws.adapter(self.console,s['scope'])
+            storage._workspace_data=self.console.data
+            ws.guarded_path(storage,s['path'])
+            return storage
         return sm.manual_storage(self.console,s['scope']['service'],cfg,max_bytes=s['cap']) if s['scope']['service']=='netdisk' else sm.ManagedStorage(s['scope']['service'],cfg,self.console.data,max_bytes=s['cap'])
     def start(self,obj):
         import file_workspace as ws
@@ -109,10 +123,9 @@ class Bridge:
         if kind=='monaco' and (ext not in TEXT or not pub['monaco_ready']): raise core.SyncError('Monaco 资源未安装或文件类型不支持')
         if kind in ('code','text') and ext not in TEXT and Path(p).name.lower() not in ('.env','dockerfile','makefile','.gitignore','.dockerignore'): raise core.SyncError('不支持的文本格式')
         if kind not in ('office','monaco','code','text'): raise core.SyncError('未知编辑器')
-        scope={k:obj[k] for k in ('service','profile_id','owner','repo','branch') if k in obj}
-        if scope.get('service') not in ('github','webdav','server','netdisk'): raise core.SyncError('存储连接无效')
-        cfg=sm.saved(self.console,scope,scope['service']);cap=float('inf')
-        with self.lock,storage_locks.acquire(self.console,(scope['service'],cfg)),(sm.manual_storage(self.console,scope['service'],cfg,max_bytes=cap) if scope['service']=='netdisk' else sm.ManagedStorage(scope['service'],cfg,self.console.data,max_bytes=cap)) as storage:
+        scope=ws.scope(obj)
+        cfg=ws.configuration(self.console,scope);cap=float('inf')
+        with self.lock,storage_locks.acquire(self.console,(scope['service'],cfg)),self.storage({'scope':scope,'cfg':cfg,'path':p,'cap':cap}) as storage:
             for k,v in list(self.sessions.items()):
                 if v['expires']<time.monotonic(): self.sessions.pop(k,None)
             if len(self.sessions)>=32:
@@ -120,7 +133,7 @@ class Bridge:
                     if v.get('finished_at'): self.sessions.pop(k,None)
             if len(self.sessions)>=32: raise core.SyncError('编辑会话过多，请关闭不再使用的会话')
             raw,version=fm.selected_read(storage,p,obj)
-            if scope['service']=='webdav' and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)): raise core.SyncError('WebDAV 未提供强 ETag，无法安全回传')
+            if scope['service']=='webdav' and (kind!='office' or ext in OFFICE_EDITABLE) and (not isinstance(version,str) or not re.fullmatch(r'"[^"\r\n]*"',version)): raise core.SyncError('WebDAV 未提供强 ETag，无法安全回传')
             if kind!='office': self.decode(raw)
             token=secrets.token_urlsafe(32)
             s={'kind':kind,'path':p,'scope':scope,'cfg':cfg,'cap':cap,'digest':core.digest(raw),'version':version,'expires':time.monotonic()+TTL,'status':'已打开，等待保存','key':secrets.token_hex(24),'office':settings}
@@ -167,7 +180,8 @@ class Bridge:
         return result
     def office_config(self,s,token):
         settings=s['office']; name=s['path'].rsplit('/',1)[-1];ext=Path(name).suffix.lower();base=settings['sync_url']
-        obj={'width':'100%','height':'100%','document':{'fileType':ext[1:],'key':s['key'],'title':name,'url':base+'/api/editor-office/file/'+token,'permissions':{'edit':True,'download':True}},'documentType':OFFICE[ext],'editorConfig':{'mode':'edit','lang':'zh-CN','callbackUrl':base+'/api/editor-office/callback/'+token,'user':{'id':'ipsync','name':'IP Sync'},'customization':{'forcesave':True}}}
+        editable=ext in OFFICE_EDITABLE
+        obj={'width':'100%','height':'100%','document':{'fileType':ext[1:],'key':s['key'],'title':name,'url':base+'/api/editor-office/file/'+token,'permissions':{'edit':editable,'download':True}},'documentType':OFFICE[ext],'editorConfig':{'mode':'edit' if editable else 'view','lang':'zh-CN','callbackUrl':base+'/api/editor-office/callback/'+token,'user':{'id':'ipsync','name':'IP Sync'},'customization':{'forcesave':editable}}}
         obj['token']=sign(obj,settings['secret']);return {'config':obj,'office_url':settings['office_url']}
     def handle(self,obj):
         action=obj.get('action')
@@ -254,6 +268,11 @@ class Bridge:
                 d['callback_result']='签名通过，状态 %s'%status
                 if s.get('finished_at'): return {'error':0} if status in (2,4) else {'error':1}
                 if status in (2,6):
+                    ext=Path(s['path']).suffix.lower()
+                    if ext not in OFFICE_EDITABLE:raise core.SyncError('当前格式只允许查看，不允许覆盖原文件')
+                    returned=obj.get('filetype')
+                    if returned is not None and (payload.get('filetype')!=returned or not isinstance(returned,str) or returned.lower().lstrip('.')!=ext[1:]):raise core.SyncError('文档服务器返回格式与原文件不一致，拒绝覆盖')
+                    if ext in ODF_MIME and returned is None:raise core.SyncError('文档服务器未确认原始 ODF 格式，拒绝覆盖')
                     url=obj.get('url')
                     if not isinstance(url,str) or payload.get('url')!=url: raise core.SyncError('回调下载地址未签名')
                     u=urlsplit(url)
@@ -264,6 +283,12 @@ class Bridge:
                         for chunk in r.iter_content(65536):
                             raw.extend(chunk)
                             if len(raw)>s['cap']: raise core.SyncError('文档超过存储大小限制')
+                    if ext in ODF_MIME:
+                        try:
+                            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                                info=archive.getinfo('mimetype')
+                                if info.file_size>128 or archive.read(info)!=ODF_MIME[ext]:raise ValueError('format')
+                        except (ValueError,KeyError,zipfile.BadZipFile):raise core.SyncError('返回文档不是原始 ODF 格式，拒绝覆盖') from None
                     self.save(s,bytes(raw))
                     if status==2: s['finished_at']=time.monotonic()
                 elif status==4: s['status']='文档已关闭，无待保存修改';s['finished_at']=time.monotonic()

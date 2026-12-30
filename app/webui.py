@@ -1539,9 +1539,9 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.85'
+        server_version = 'SyncConsole/1.14.86'
         def log_message(self, *args): pass
-        def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
+        def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None, same_origin_frame=False):
             if isinstance(content,storage_manager.DownloadPayload):
                 try:self.send_download(status,content,kind,attachment,cookie,csp)
                 finally:content.close()
@@ -1553,7 +1553,7 @@ def make_handler(console, username, password):
             if attachment is not None: self.send_header('Content-Disposition', "attachment; filename*=UTF-8''"+quote(attachment,safe=''))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('X-Frame-Options', 'DENY')
+            self.send_header('X-Frame-Options', 'SAMEORIGIN' if same_origin_frame else 'DENY')
             self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('Content-Security-Policy', csp or "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             if cookie is not None: self.send_header('Set-Cookie', cookie)
@@ -1918,8 +1918,10 @@ def make_handler(console, username, password):
                     office=path.endswith('/office'); url=bridge.public()['office_url'] if office else ''
                     if office and not url: raise core.SyncError('请先配置文档服务器')
                     if office: url=editor_bridge.origin(url)
-                    csp=("default-src 'none'; script-src 'self' "+(url if office else "'unsafe-eval'")+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: "+url+"; frame-src "+(url if office else "'none'")+"; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-                    self.send(200,(ROOT/'static'/'external-editor.html').read_bytes(),'text/html; charset=utf-8',csp=csp);return
+                    # Embedded text/PDF workspaces are same-origin only. Office remains a separate top-level page.
+                    embedded=not office and urlsplit(self.path).query=='embedded=1'
+                    csp=("default-src 'none'; script-src 'self' "+(url if office else "'unsafe-eval'")+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: "+url+"; frame-src "+(url if office else "'none'")+"; worker-src 'self' blob:; frame-ancestors "+("'self'" if embedded else "'none'")+"; base-uri 'none'; form-action 'none'")
+                    self.send(200,(ROOT/'static'/'external-editor.html').read_bytes(),'text/html; charset=utf-8',csp=csp,same_origin_frame=embedded);return
                 if path.startswith('/monaco/vs/'):
                     root=bridge.monaco_root().resolve(); rel=path[len('/monaco/vs/'):]
                     if not re.fullmatch(r'[A-Za-z0-9_./-]+',rel) or any(x in ('','.','..') for x in rel.split('/')): raise core.SyncError('资源路径无效')

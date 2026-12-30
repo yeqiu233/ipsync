@@ -122,3 +122,8 @@ body.immersive #workbar,body.immersive #mdToolbar{display:none!important}body.im
  #workbar{padding:3px 6px}
  #mdToolbar{max-height:72px}
 }
+
+/* Embedded editor is sized by its parent document tab; the tab strip is the window chrome. */
+body.embeddedEditor #workbar{padding:5px 9px;gap:6px}
+body.embeddedEditor #workbar h1{font-size:13px}
+body.embeddedEditor #fullscreen{display:none}
