@@ -204,10 +204,10 @@ class Storage:
         # are NOT valid origin write validators.
         if status in webdav_read.REDIRECTS:
             with webdav_read.open_read(self.client.session,url,**opts) as r:return consume(r,None)
-        if status in (403,405):
-            row=self.dav_file_metadata(path)
-            if row is None and missing:return None,None
-            if row and not row['directory'] and row.get('size')==0:return b'',row.get('etag')
+        if status in (403,405) and missing:
+            # A denied GET is not an empty file: virtual root placeholders
+            # can advertise size zero without allowing content access.
+            if self.dav_file_metadata(path) is None:return None,None
         raise core.SyncError(f'WebDAV 文件读取失败 HTTP {status}')
     def dav_file_metadata(self,path):
         parent=path.rpartition('/')[0]
@@ -251,8 +251,8 @@ class Storage:
                         # AList may return 405 when its storage driver reports
                         # an error after publishing. Check before any fallback.
                         row=self.dav_file_metadata(path)
-                        if row and not row['directory'] and row.get('size')==0:return
-                        if row is not None:raise core.SyncError('WebDAV 目标出现同名项目，禁止覆盖')
+                        if row is not None:
+                            raise core.SyncError('WebDAV PUT HTTP 405 后目录出现同名项目，可能是残留占位；创建结果未确认，请刷新核对，禁止覆盖或重复创建')
                         def recheck():
                             if self.dav_file_metadata(path) is not None:raise core.SyncError('WebDAV 目标已存在，请刷新核对，禁止覆盖')
                         # LOCK on an unmapped DAV URL can create a virtual
@@ -266,7 +266,8 @@ class Storage:
                             native=webdav_read.alist_create_empty(self.cfg,path,recheck)
                         except core.SyncError as exc:
                             row=self.dav_file_metadata(path)
-                            if row and not row['directory'] and row.get('size')==0:return
+                            if row is not None:
+                                raise core.SyncError('WebDAV PUT HTTP 405；原生上传返回异常后目录出现同名项目，创建结果未确认，请刷新核对，禁止重复创建') from None
                             raise core.SyncError('WebDAV PUT HTTP 405；'+str(exc)) from None
                         if not native:raise core.SyncError('WebDAV PUT 创建 0 字节文件被服务端拒绝 HTTP 405；'+getattr(native,'reason','服务端未提供兼容上传接口')+'；未发起 LOCK 或写入替代内容')
                     else:raise core.SyncError(f'WebDAV PUT 创建 0 字节文件被服务端拒绝 HTTP {status}；请检查上传权限或底层存储是否支持空文件，未写入替代内容')

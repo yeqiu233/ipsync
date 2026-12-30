@@ -91,3 +91,18 @@ def test_405_but_already_removed_is_success_no_retry():
         assert sm.dav_delete_file(s,'x.txt',{'confirm':True,'version':snap['version']})=={'ok':True}
     lock.assert_not_called()
     assert s.client.session.request.call_count==1
+
+
+def test_unknown_size_cannot_be_treated_as_empty_for_unlock():
+    s=Mock(kind='webdav',cfg={'url':'https://nas.example','timeout':5,'verify_ssl':True})
+    snap={'version':'dav-manual:v','size':None,'etag':None,'last_modified':None}
+    resp=Mock(status_code=405);resp.__enter__=Mock(return_value=resp);resp.__exit__=Mock(return_value=False)
+    s.client.session.request.return_value=resp
+    with patch.object(sm,'dav_manual_snapshot',return_value=snap),patch.object(sm,'dav_delete_entry',return_value={'directory':False}),patch.object(rd,'dav_delete_lock_info') as lock,patch.object(rd,'dav_delete_methods',return_value='服务端未声明允许 DELETE'):
+        with pytest.raises(core.SyncError,match='未确认可单独解除'):
+            sm.dav_delete_file(s,'unknown.txt',{'confirm':True,'version':snap['version']})
+        with pytest.raises(core.SyncError,match='仅允许确认后解除'):
+            sm.dav_delete_file(s,'unknown.txt',{'confirm':True,'version':snap['version'],'allow_unlock_delete':True})
+        with pytest.raises(core.SyncError,match='仅允许单独确认空文件'):
+            sm.operate(s,{'action':'stat','path':'unknown.txt','manual_dav':True,'delete_check':True,'unlock_delete_check':True})
+    lock.assert_not_called()

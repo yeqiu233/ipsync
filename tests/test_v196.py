@@ -85,7 +85,9 @@ def test_recursive_lock_check(stores):
     calls=[]
     def call(s,method,p,**kw):
         calls.append(method)
-        if method=='LOCK': return lock
+        if method=='LOCK':
+            assert kw['headers']['If-Match']=='*'
+            return lock
         if method=='DELETE':
             assert kw['headers']['If']=='('+token+')';a.files.clear();a.dirs.clear()
         return delete
@@ -98,3 +100,37 @@ def test_nonrecursive_lock_rejected(stores):
         with pytest.raises(core.SyncError,match='递归独占锁'):sm.remove_dav_tree(a,'folder',sm.tree(a,'folder'))
         assert [c.args[1] for c in fn.call_args_list]==['LOCK','UNLOCK']
     assert len(a.files)==2
+
+
+def test_missing_directory_never_locked(stores):
+    a,b=stores
+    snapshot=sm.tree(a,'folder')
+    a.files.clear();a.dirs.clear()
+    with patch.object(sm,'dav_request') as req:
+        with pytest.raises(core.SyncError,match='未申请写锁'):
+            sm.remove_dav_tree(a,'folder',snapshot)
+    req.assert_not_called()
+
+
+@pytest.mark.parametrize('status',[404,412])
+def test_directory_lock_existence_race_rejected(stores,status):
+    a,b=stores
+    res=MagicMock();res.__enter__.return_value.status_code=status
+    with patch.object(sm,'dav_request',return_value=res) as req:
+        with pytest.raises(core.SyncError,match='未执行删除'):
+            sm.remove_dav_tree(a,'folder',sm.tree(a,'folder'))
+    assert [c.args[1] for c in req.call_args_list]==['LOCK']
+    assert req.call_args.kwargs['headers']['If-Match']=='*'
+    assert a.files
+
+
+def test_directory_lock_201_releases_owned_token_never_deletes(stores):
+    a,b=stores
+    res=MagicMock();r=res.__enter__.return_value
+    r.status_code=201;r.headers={'Lock-Token':'<opaquelocktoken:created>'}
+    with patch.object(sm,'dav_request',return_value=res) as req:
+        with pytest.raises(core.SyncError,match='HTTP 201.*未执行删除'):
+            sm.remove_dav_tree(a,'folder',sm.tree(a,'folder'))
+    assert [c.args[1] for c in req.call_args_list]==['LOCK','UNLOCK']
+    assert req.call_args.kwargs['headers']['Lock-Token']=='<opaquelocktoken:created>'
+    assert a.files

@@ -451,7 +451,7 @@ def dav_delete_file(storage,p,obj):
         if not absent():raise core.SyncError('WebDAV 文件删除结果未确认，文件仍存在，请刷新检查')
         return {'ok':True}
     if obj.get('allow_unlock_delete') is True:
-        if not manual or snapshot['size'] not in (0,None):
+        if not manual or snapshot['size']!=0:
             raise core.SyncError('仅允许确认后解除当前空文件的独占写锁')
         token,reason=webdav_read.dav_delete_lock_info(storage.client.session,c,p)
         supplied=obj.get('unlock_version')
@@ -470,7 +470,7 @@ def dav_delete_file(storage,p,obj):
         if absent():return {'ok':True}
         # A new LOCK can leave a lock-null placeholder (RFC2518 DELETE
         # responds 405). Offer a separately confirmed target-specific UNLOCK.
-        if manual and snapshot['size'] in (0,None) and obj.get('allow_unlock_delete') is not True:
+        if manual and snapshot['size']==0 and obj.get('allow_unlock_delete') is not True:
             token,reason=webdav_read.dav_delete_lock_info(storage.client.session,c,p)
             if token:raise core.SyncError(f'WebDAV HTTP {status}；空文件存在单独写锁，请确认解除该文件写锁后删除')
         else:reason='未确认可单独解除的空文件写锁'
@@ -508,24 +508,38 @@ def dav_delete_file(storage,p,obj):
     raise core.SyncError('WebDAV 文件删除失败 HTTP '+str(status)+'，请检查删除权限、锁定或文件变化后重试')
 
 def remove_dav_tree(storage,p,snapshot,allow_unlocked=False,*,verify_locked=None):
-    # Depth-infinity exclusive lock prevents newly added files from being lost.
+    # A LOCK on a missing URL can create a placeholder. Check the parent
+    # listing and require existence atomically on the server (RFC 4918).
+    entry=find_entry(storage,p)
+    if not entry or not entry['directory']:
+        raise core.SyncError('源文件夹已不存在或类型变化，未申请写锁')
     payload=b'<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>'
-    with dav_request(storage,'LOCK',p,headers={'Depth':'infinity','Timeout':'Second-600','Content-Type':'application/xml'},data=payload) as r:
-        token=r.headers.get('Lock-Token','')
-        if allow_unlocked and r.status_code in (405,501):
-            if manifest(tree(storage,p))!=manifest(snapshot):raise core.SyncError('源目录已变化，请刷新并重新确认')
-            with dav_request(storage,'DELETE',p) as deleted:
-                if deleted.status_code not in (200,204):raise core.SyncError('WebDAV 目录删除未完全确认 HTTP '+str(deleted.status_code)+'，请刷新检查')
-            if find_entry(storage,p):raise core.SyncError('源目录仍存在，请刷新检查')
-            return
-        if r.status_code!=200 or not re.fullmatch(r'<[^<>\s]+>',token):
-            raise core.SyncError('WebDAV 不支持安全目录锁，请手动核对并删除源目录')
-        lock_info=r.content
+    token=None
     try:
+        with dav_request(storage,'LOCK',p,headers={'Depth':'infinity','Timeout':'Second-600','Content-Type':'application/xml','If-Match':'*'},data=payload) as r:
+            status=r.status_code
+            if status in (200,201):
+                token=webdav_read._normal_lock_token(r.headers.get('Lock-Token',''))
+            if allow_unlocked and status in (405,501):
+                if manifest(tree(storage,p))!=manifest(snapshot):raise core.SyncError('源目录已变化，请刷新并重新确认')
+                with dav_request(storage,'DELETE',p) as deleted:
+                    if deleted.status_code not in (200,204):raise core.SyncError('WebDAV 目录删除未完全确认 HTTP '+str(deleted.status_code)+'，请刷新检查')
+                if find_entry(storage,p):raise core.SyncError('源目录仍存在，请刷新检查')
+                return
+            # A nonconforming server may ignore If-Match:* and return 201.
+            # Never DELETE a newly created lock-null resource; release only
+            # the token issued by this response in finally.
+            if status==201:
+                raise core.SyncError('WebDAV LOCK 返回 HTTP 201，目标可能已不存在并产生占位；未执行删除，请刷新核对')
+            if status in (404,412):
+                raise core.SyncError('WebDAV 源目录已不存在或存在条件不满足，未执行删除')
+            if status!=200 or not token:
+                raise core.SyncError('WebDAV 未返回有效安全目录锁，请手动核对并删除源目录')
+            lock_info=r.content
         try:
             if len(lock_info)>65536 or b'<!DOCTYPE' in lock_info.upper() or b'<!ENTITY' in lock_info.upper(): raise ValueError()
             locks=ET.fromstring(lock_info).findall('.//{DAV:}activelock')
-            if not any(x.findtext('{DAV:}depth','').lower()=='infinity' and x.find('{DAV:}lockscope/{DAV:}exclusive') is not None and x.findtext('{DAV:}locktoken/{DAV:}href')==token[1:-1] for x in locks): raise ValueError()
+            if not any(x.findtext('{DAV:}depth','').lower()=='infinity' and x.find('{DAV:}lockscope/{DAV:}exclusive') is not None and webdav_read._normal_lock_token(x.findtext('{DAV:}locktoken/{DAV:}href'))==token for x in locks): raise ValueError()
         except (ValueError,ET.ParseError): raise core.SyncError('WebDAV 未确认递归独占锁，保留源目录') from None
         if verify_locked is not None:verify_locked()
         elif manifest(tree(storage,p))!=manifest(snapshot): raise core.SyncError('源目录在传输期间发生变化')
@@ -533,9 +547,13 @@ def remove_dav_tree(storage,p,snapshot,allow_unlocked=False,*,verify_locked=None
             if r.status_code not in (200,204): raise core.SyncError('目录删除未确认 HTTP '+str(r.status_code))
         if find_entry(storage,p): raise core.SyncError('源目录仍存在')
     finally:
-        try:
-            with dav_request(storage,'UNLOCK',p,headers={'Lock-Token':token}): pass
-        except Exception: pass
+        if token:
+            try:
+                with dav_request(storage,'UNLOCK',p,headers={'Lock-Token':token}) as response:
+                    if response.status_code not in (200,204,404):
+                        core.LOG.warning('WebDAV 目录锁解除未确认 HTTP %s，请检查服务端锁状态',response.status_code)
+            except Exception:
+                core.LOG.warning('WebDAV 目录锁解除请求失败，请检查服务端锁状态')
 
 
 
@@ -1052,7 +1070,7 @@ def operate(storage, obj):
         snap=dav_manual_snapshot(storage,p,obj.get('directory') is True)
         result={'version':snap['version'],'size':snap['size'],'webdav_native_delete_candidate':webdav_read.alist_delete_candidate(storage.cfg)}
         if obj.get('unlock_delete_check') is True:
-            if obj.get('delete_check') is not True or obj.get('directory') is True or snap['size'] not in (0,None):
+            if obj.get('delete_check') is not True or obj.get('directory') is True or snap['size']!=0:
                 raise core.SyncError('仅允许单独确认空文件的写锁解除')
             token,reason=webdav_read.dav_delete_lock_info(storage.client.session,storage.cfg,p)
             if not token:raise core.SyncError('无法确认可解除的当前文件写锁：'+reason)

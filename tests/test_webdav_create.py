@@ -68,7 +68,8 @@ def test_dav_405_file_already_visible_never_repeat_mutation():
     s.dav_file_metadata=Mock(side_effect=[None,{'path':'empty.txt','directory':False,'size':0}])
     s.client.session.request.return_value=response(405)
     with patch.object(fm.webdav_read,'alist_create_empty') as native:
-        sm.operate(s,{'action':'create','path':'empty.txt','empty':True,'confirm':True})
+        with pytest.raises(core.SyncError,match='创建结果未确认'):
+            sm.operate(s,{'action':'create','path':'empty.txt','empty':True,'confirm':True})
     native.assert_not_called()
 
 
@@ -136,3 +137,24 @@ def test_nas_real_http_no_lock_placeholder_after_rejected_put():
         assert Nas.calls==[('PUT','/ceshi.txt',b'')]
     finally:
         server.shutdown();server.server_close();thread.join(timeout=3)
+
+
+@pytest.mark.parametrize('status',[403,405])
+def test_denied_get_with_zero_size_is_not_readable(status):
+    s=storage()
+    s.dav_file_metadata=Mock(return_value={'path':'ghost.txt','directory':False,'size':0})
+    s.client.session.get.return_value=response(status)
+    for missing in (False,True):
+        with pytest.raises(core.SyncError,match=f'文件读取失败 HTTP {status}'):
+            s.read('ghost.txt',missing)
+    s.client.session.request.assert_not_called()
+
+
+def test_native_error_that_leaves_zero_size_is_not_success():
+    s=storage()
+    s.dav_file_metadata=Mock(side_effect=[None,None,{'path':'empty.txt','directory':False,'size':0}])
+    s.client.session.request.return_value=response(405)
+    with patch.object(fm.webdav_read,'alist_create_empty',side_effect=core.SyncError('native rejected')):
+        with pytest.raises(core.SyncError,match='创建结果未确认'):
+            sm.operate(s,{'action':'create','path':'empty.txt','empty':True,'confirm':True})
+    assert [c.args[0] for c in s.client.session.request.call_args_list]==['PUT']
