@@ -49,3 +49,24 @@ def test_zero_byte_rejection_no_substitute():
         sm.operate(s,{'action':'create','path':'notes.txt','confirm':True})
     assert s.client.session.request.call_count==1
     assert s.client.session.request.call_args.kwargs['data']==b''
+
+
+def test_dav_405_native_form_fallback_only_if_target_absent():
+    s=storage()
+    s.dav_file_metadata=Mock(side_effect=[None,None,None,{'path':'empty.txt','directory':False,'size':0}])
+    s.client.session.request.return_value=response(405)
+    def create(cfg,path,recheck):
+        assert path=='empty.txt';recheck();return True
+    with patch.object(fm.webdav_read,'alist_create_empty',side_effect=create) as native:
+        sm.operate(s,{'action':'create','path':'empty.txt','empty':True,'confirm':True})
+    native.assert_called_once()
+    s.client.session.get.assert_not_called()
+    assert s.client.session.request.call_count==1
+
+def test_dav_405_file_already_visible_never_repeat_mutation():
+    s=storage()
+    s.dav_file_metadata=Mock(side_effect=[None,{'path':'empty.txt','directory':False,'size':0}])
+    s.client.session.request.return_value=response(405)
+    with patch.object(fm.webdav_read,'alist_create_empty') as native:
+        sm.operate(s,{'action':'create','path':'empty.txt','empty':True,'confirm':True})
+    native.assert_not_called()

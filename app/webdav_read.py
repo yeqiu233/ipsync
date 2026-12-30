@@ -287,7 +287,7 @@ def alist_lan_address(host,port):
 
 
 @contextmanager
-def alist_lan_response(pool,authority,endpoint,headers,payload):
+def alist_lan_response(pool,authority,endpoint,headers,payload,*,multipart=None):
     # Connect only to the verified address, but keep the configured Host and
     # API prefix. No proxy, re-resolution, redirects or automatic write retry.
     h={'Host':authority,'Accept':'application/json',**headers}
@@ -295,13 +295,26 @@ def alist_lan_response(pool,authority,endpoint,headers,payload):
     if payload is not None:
         h['Content-Type']='application/json'
         body=json.dumps(payload,ensure_ascii=False).encode('utf-8')
-    raw=pool.urlopen('GET' if payload is None else 'POST',requests.utils.requote_uri(endpoint),body=body,headers=h,redirect=False,retries=False,preload_content=False)
+    method='GET' if payload is None else 'POST'
+    if multipart is not None:
+        method='PUT';body,extra=multipart;h.update(extra)
+    raw=pool.urlopen(method,requests.utils.requote_uri(endpoint),body=body,headers=h,redirect=False,retries=False,preload_content=False)
     try:yield ExternalResponse(raw)
     finally:raw.close()
 
 
+def alist_create_empty(cfg,path,recheck):
+    """Use the verified same-account native multipart form upload for a
+    genuinely empty object when DAV PUT is not supported."""
+    return _alist_native_file(cfg,path,0,recheck,create=True)
+
+
 def alist_delete_file(cfg,path,size,recheck):
-    """Try same-account native deletion only for a verified AList/OpenList mount.
+    return _alist_native_file(cfg,path,size,recheck)
+
+
+def _alist_native_file(cfg,path,size,recheck,*,create=False):
+    """Try a same-account native operation only for a verified AList/OpenList mount.
 
     For HTTPS require certificate verification; for configured HTTP require a
     verified local address and pin the connection. Return a falsey reason if
@@ -343,17 +356,22 @@ def alist_delete_file(cfg,path,size,recheck):
         host=origin[1]
         authority=('['+host+']' if ':' in host else host)+(':'+str(origin[2]) if u.port is not None else '')
         headers={}
-        def api(endpoint,payload=None):
-            stage={'/api/public/settings':'识别服务','/api/auth/login':'账户登录','/api/me':'账户校验','/api/fs/get':'目标校验','/api/fs/remove':'执行删除'}[endpoint]
+        def api(endpoint,payload=None,*,multipart=None):
+            stage={'/api/public/settings':'识别服务','/api/auth/login':'账户登录','/api/me':'账户校验','/api/fs/get':'目标校验','/api/fs/remove':'执行删除','/api/fs/list':'目标目录校验','/api/fs/form':'创建空文件'}[endpoint]
             label='AList 原生接口('+stage+')'
             opts=dict(headers=headers,timeout=timeout,verify=True,allow_redirects=False,stream=True)
             try:
-                if pool is not None:request=alist_lan_response(pool,authority,prefix+endpoint,headers,payload)
+                if multipart is not None:
+                    body,extra=multipart
+                    if pool is not None:request=alist_lan_response(pool,authority,prefix+endpoint,headers,None,multipart=multipart)
+                    else:request=session.put(root+endpoint,data=body,**{**opts,'headers':{**headers,**extra}})
+                elif pool is not None:request=alist_lan_response(pool,authority,prefix+endpoint,headers,payload)
                 else:request=session.get(root+endpoint,**opts) if payload is None else session.post(root+endpoint,json=payload,**opts)
                 with request as r:
                     raw=bounded_body(r,1024*1024)
                     if r.status_code!=200:
                         detail='；'.join(x for x in (delete_error_hint(raw),delete_error_code(raw)) if x)
+                        if create:detail=detail.replace('拒绝删除权限','拒绝上传权限')
                         raise core.SyncError(label+' HTTP '+str(r.status_code)+(('：'+detail) if detail else ''))
                 data=json.loads(raw)
             except (requests.RequestException,urllib3.exceptions.HTTPError,OSError,ValueError,UnicodeError):
@@ -361,6 +379,7 @@ def alist_delete_file(cfg,path,size,recheck):
             if not isinstance(data,dict) or data.get('code')!=200:
                 code=data.get('code') if isinstance(data,dict) else None
                 hint='；'.join(x for x in (delete_error_hint(raw),delete_error_code(raw)) if x)
+                if create:hint=hint.replace('拒绝删除权限','拒绝上传权限')
                 raise core.SyncError(label+'返回错误'+(' '+str(code) if type(code) is int else '')+('：'+hint if hint else '，请检查 AList 存储驱动日志'))
             return data.get('data')
         try:settings=api('/api/public/settings')
@@ -384,7 +403,27 @@ def alist_delete_file(cfg,path,size,recheck):
         me=api('/api/me')
         base=me.get('base_path') if isinstance(me,dict) else None
         if not isinstance(me,dict) or me.get('username')!=username or not isinstance(base,str) or not base.startswith('/') or (base!='/' and not all(safe_component(x) for x in base.strip('/').split('/'))):
-            raise core.SyncError('AList 账户或根目录不匹配，未执行删除')
+            raise core.SyncError('AList 账户或根目录不匹配，未执行'+('创建' if create else '删除'))
+        if create:
+            from urllib.parse import quote
+            parent=requested.rpartition('/')[0] or '/'
+            listing=api('/api/fs/list',{'path':parent,'password':'','page':1,'per_page':0,'refresh':True})
+            if not isinstance(listing,dict) or listing.get('write') is not True:
+                raise core.SyncError('AList 当前目录未提供写入权限，未创建文件')
+            content=listing.get('content') or [];total=listing.get('total')
+            if not isinstance(content,list) or type(total) is not int or total!=len(content) or any(not isinstance(x,dict) or not isinstance(x.get('name'),str) for x in content):
+                raise core.SyncError('AList 未返回完整目录，不能安全创建')
+            if any(x['name'].casefold()==components[-1].casefold() for x in content):
+                raise core.SyncError('AList 目标已存在，不允许覆盖')
+            # Generate a *multipart form* with a literal zero-byte file.
+            # Content-Length includes the MIME envelope, not file content.
+            prepared=requests.Request('PUT',root+'/api/fs/form',files={'file':(components[-1],b'','application/octet-stream')}).prepare()
+            extra={'Content-Type':prepared.headers['Content-Type'],'Content-Length':prepared.headers['Content-Length'],
+                   'File-Path':quote(requested,safe='/'),'Overwrite':'false','As-Task':'false',
+                   'X-File-Md5':hashlib.md5(b'').hexdigest()}
+            recheck()
+            api('/api/fs/form',multipart=(prepared.body,extra))
+            return True
         info=api('/api/fs/get',{'path':requested,'password':''})
         if not isinstance(info,dict) or info.get('name')!=components[-1] or info.get('is_dir') is not False or type(info.get('size')) is not int or info['size']!=size:
             raise core.SyncError('AList 文件与 WebDAV 文件不匹配，未执行删除')

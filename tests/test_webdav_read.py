@@ -513,6 +513,32 @@ class AListNativeDeleteTests(unittest.TestCase):
             self.assertTrue(c.kwargs['verify']);self.assertFalse(c.kwargs['allow_redirects'])
         self.assertEqual(self.session.get.call_args_list[0].kwargs['headers'],{})
 
+    def test_native_empty_form_file_part_has_zero_bytes(self):
+        from email.parser import BytesParser
+        from email.policy import default
+        self.session.get.side_effect=[self.response(self.settings),self.response(self.me)]
+        self.session.post.side_effect=[self.response({'token':'test-token'}),self.response({'write':True,'content':[],'total':0})]
+        self.session.put.return_value=self.response(None)
+        self.assertTrue(rd.alist_create_empty(self.cfg,'folder/empty.txt',self.recheck))
+        self.recheck.assert_called_once()
+        call=self.session.put.call_args
+        self.assertEqual(call.args[0],'https://dav.test/alist/api/fs/form')
+        h=call.kwargs['headers'];self.assertEqual(h['Overwrite'],'false')
+        self.assertEqual(h['Authorization'],'test-token')
+        self.assertEqual(h['File-Path'],'/%E7%99%BE%E5%BA%A6/folder/empty.txt')
+        self.assertFalse(call.kwargs['allow_redirects'])
+        msg=BytesParser(policy=default).parsebytes(('Content-Type: '+h['Content-Type']+'\r\n\r\n').encode()+call.kwargs['data'])
+        part=list(msg.iter_parts())[0]
+        self.assertEqual(part.get_filename(),'empty.txt')
+        self.assertEqual(part.get_payload(decode=True),b'')
+    def test_native_empty_form_refuses_read_only_or_duplicate(self):
+        for listing in ({'write':False,'content':[],'total':0},{'write':True,'content':[{'name':'EMPTY.TXT'}],'total':1}):
+            self.session.get.side_effect=[self.response(self.settings),self.response(self.me)]
+            self.session.post.side_effect=[self.response({'token':'test-token'}),self.response(listing)]
+            with self.assertRaises(core.SyncError):
+                rd.alist_create_empty(self.cfg,'folder/empty.txt',self.recheck)
+        self.session.put.assert_not_called();self.recheck.assert_not_called()
+
     def test_unsafe_address_and_unknown_provider_never_login(self):
         for url in ('http://dav.test/dav','https://dav.test/no-dav','https://dav.test/dav/%2e%2e','https://dav.test/dav/folder%2Fother','https://dav.test/dav?unsafe=1'):
             with self.subTest(url=url):

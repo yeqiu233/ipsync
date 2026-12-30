@@ -150,6 +150,48 @@ class UploadTests(unittest.TestCase):
         for bad in ('Cookie=private','Host=evil.example','X-Cloud189-Date=valid%0d%0aevil'):
             with self.assertRaises(nd.core.SyncError):upload._tianyi_upload_headers(bad)
 
+    def test_tianyi_empty_fast_upload_and_601_fallback(self):
+        client=FixtureClient('tianyi')
+        client.directory=Mock(return_value='folder-ID')
+        client.list=Mock(return_value=[])
+        digest=hashlib.md5(b'').hexdigest()
+        actual_forms=[]
+        def sign(uri,form,*args):
+            actual_forms.append((uri,dict(form)))
+            return 'params',{'SessionKey':'session'}
+        def transport(method,url,**kw):
+            if url.endswith('getUserBriefInfo.action'):return {'sessionKey':'session'}
+            if url.endswith('generateRsaKey.action'):return {'pubKey':'pub','pkId':'pk'}
+            if url.endswith('initMultiUpload'):
+                return {'code':'SUCCESS','data':{'uploadFileId':'id','fileDataExists':0}}
+            if url.endswith('getMultiUploadUrls'):
+                return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://hb.upload.cloud.189.cn/object','requestHeader':'Content-MD5='+base64.b64encode(bytes.fromhex(digest)).decode()}}}
+            if method=='PUT':
+                self.assertEqual(kw['data'],b'');return {}
+            if url.endswith('commitMultiUploadFile'):raise upload.UploadHTTPError(601,stage='提交文件')
+            self.assertEqual(url,'https://hb02.upload.cloud.189.cn/v1/DCIWebUploadAction')
+            self.assertEqual(kw['files']['Filedata'][1],b'')
+            self.assertEqual(kw['data']['opertype'],'1')
+            self.assertEqual(kw['data']['sessionKey'],'session')
+            return {'MD5':digest.upper()}
+        with patch.object(upload,'_tianyi_sign',side_effect=sign),patch.object(upload,'_transport',side_effect=transport) as tx:
+            upload.upload(client,self.path,io.BytesIO(),0)
+        self.assertEqual(actual_forms[0][1]['fileSize'],0)
+        self.assertNotIn('lazyCheck',actual_forms[0][1])
+        self.assertEqual(actual_forms[1][1]['partInfo'],'1-'+base64.b64encode(bytes.fromhex(digest)).decode())
+        self.assertEqual(actual_forms[2][1]['fileMd5'],digest)
+        self.assertEqual(actual_forms[2][1]['isLog'],0)
+        self.assertEqual(tx.call_args.args[0],'POST')
+        client.list.assert_called_once_with('folder')
+
+    def test_tianyi_commit_601_already_visible_does_not_repeat(self):
+        client=FixtureClient('tianyi')
+        client.directory=Mock(return_value='folder-ID')
+        client.list=Mock(return_value=[{'name':'example.txt','directory':False,'size':0}])
+        with patch.object(upload,'_tianyi_portal',return_value={'sessionKey':'session'}),patch.object(upload,'_tianyi_multipart',side_effect=upload.UploadHTTPError(601)),patch.object(upload,'_tianyi_empty_direct') as direct:
+            upload.upload(client,self.path,io.BytesIO(),0)
+        direct.assert_not_called()
+
     def test_quark_signatures_two_parts_and_finish(self):
         client=FixtureClient('quark')
         pre={'task_id':'task','obj_key':'folder/key','upload_url':'http://oss-cn-test.aliyuncs.com',

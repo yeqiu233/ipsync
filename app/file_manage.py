@@ -243,9 +243,26 @@ class Storage:
                 if create and raw==b'':headers['Content-Length']='0'
             method='DELETE' if delete else 'PUT'
             with self.client.session.request(method,core.source_url(self.cfg['url'],path),headers=headers,data=None if delete else raw,timeout=self.cfg['timeout'],verify=self.cfg['verify_ssl'],allow_redirects=False) as r:
-                if r.status_code not in (200,201,204):
-                    if create and raw==b'':raise core.SyncError(f'WebDAV PUT 创建 0 字节文件被服务端拒绝 HTTP {r.status_code}；请检查上传权限或底层存储是否支持空文件，未写入替代内容')
-                    raise core.SyncError(f'WebDAV 文件操作失败 HTTP {r.status_code}，请检查 PUT 写入权限、锁定或文件变化后重试')
+                status=r.status_code
+            if status not in (200,201,204):
+                if create and raw==b'':
+                    if status==405:
+                        # AList may return 405 when its storage driver reports
+                        # an error after publishing. Check before any fallback.
+                        row=self.dav_file_metadata(path)
+                        if row and not row['directory'] and row.get('size')==0:return
+                        if row is not None:raise core.SyncError('WebDAV 目标出现同名项目，禁止覆盖')
+                        def recheck():
+                            if self.dav_file_metadata(path) is not None:raise core.SyncError('WebDAV 目标已存在，请刷新核对，禁止覆盖')
+                        try:
+                            native=webdav_read.alist_create_empty(self.cfg,path,recheck)
+                        except core.SyncError as exc:
+                            row=self.dav_file_metadata(path)
+                            if row and not row['directory'] and row.get('size')==0:return
+                            raise core.SyncError('WebDAV PUT HTTP 405；'+str(exc)) from None
+                        if not native:raise core.SyncError('WebDAV PUT 创建 0 字节文件 HTTP 405；'+getattr(native,'reason','服务端未提供兼容上传接口'))
+                    else:raise core.SyncError(f'WebDAV PUT 创建 0 字节文件被服务端拒绝 HTTP {status}；请检查上传权限或底层存储是否支持空文件，未写入替代内容')
+                else:raise core.SyncError(f'WebDAV 文件操作失败 HTTP {status}，请检查 PUT 写入权限、锁定或文件变化后重试')
             # Verify truly empty files by origin metadata: cloud-backed DAV
             # often cannot return a download link for an empty object.
             if create and raw==b'':

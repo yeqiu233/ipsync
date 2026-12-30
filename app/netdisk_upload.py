@@ -123,7 +123,7 @@ def _transport(method,url,*,domains,headers=None,params=None,data=None,files=Non
                     path=urlsplit(url).path
                     stage={'/v2/getUserBriefInfo.action':'获取上传会话','/api/security/generateRsaKey.action':'获取上传密钥',
                            '/person/initMultiUpload':'初始化上传','/person/getMultiUploadUrls':'获取分片授权',
-                           '/person/commitMultiUploadFile':'提交文件'}.get(path,'发送分片' if method=='PUT' or files else '提交上传')
+                           '/person/commitMultiUploadFile':'提交文件','/v1/DCIWebUploadAction':'单文件上传'}.get(path,'发送分片' if method=='PUT' or files else '提交上传')
                     raise UploadHTTPError(response.status_code,_error_code(response),stage)
                 if not want_json:return dict(response.headers)
                 raw=bytearray()
@@ -256,13 +256,58 @@ def _tianyi_upload_headers(raw):
     return out
 
 
+def _tianyi_empty_direct(client,path,target,session_key,stop):
+    """Send an actual zero-byte file using the provider's legacy web
+    multipart upload interface (not a zero-part multipart-OSS session).
+    HTTP multipart framing is nonempty, but Filedata itself is empty.
+    """
+    parent,name,remote=target
+    _check(stop);_fresh_target(client,path,target)
+    result=_transport('POST','https://hb02.upload.cloud.189.cn/v1/DCIWebUploadAction',
+        domains=('hb02.upload.cloud.189.cn',),
+        headers={'Cookie':client.cfg['credential'],'Referer':'https://cloud.189.cn/',
+                 'Origin':'https://cloud.189.cn','User-Agent':client.cfg.get('user_agent') or 'Mozilla/5.0'},
+        data={'parentId':remote,'sessionKey':session_key,'opertype':'1','fname':name},
+        files={'Filedata':(name,b'',mimetypes.guess_type(name)[0] or 'application/octet-stream')},
+        want_json=True,stop=stop)
+    digest=result.get('MD5') or result.get('md5')
+    if not isinstance(digest,str) or digest.lower()!=hashlib.md5(b'').hexdigest():
+        _fail('天翼单文件上传未返回空文件校验值，请刷新确认')
+
+
+def _tianyi_empty_visible(client,path,target,stop):
+    # A provider can return an error after publishing the object. Verify
+    # the same parent identity and actual size before considering another method.
+    _check(stop);client.cache.clear()
+    parent,name,remote=target
+    if client.directory(parent)!=remote:_fail('上传目标目录已改变，请刷新')
+    row=next((e for e in client.list(parent) if e['name'].casefold()==name.casefold()),None)
+    if not row:return False
+    if row['name']==name and not row['directory'] and row.get('size')==0:return True
+    _fail('天翼目标出现同名项目，禁止覆盖')
+
+
 def _tianyi(client,path,file,size,target,stop,progress):
+    session_key=_string(_tianyi_portal(client,'https://cloud.189.cn/v2/getUserBriefInfo.action',stop).get('sessionKey'),'天翼上传会话')
+    try:
+        return _tianyi_multipart(client,path,file,size,target,session_key,stop,progress)
+    except UploadHTTPError as exc:
+        if size:raise
+        if _tianyi_empty_visible(client,path,target,stop):progress(0);return
+        if exc.status not in (400,404,405,410,501,601):raise
+        # Try the provider's independent web single-file upload only when
+        # the original API explicitly rejected the zero-byte request and
+        # the target is still absent. Both methods prohibit overwriting.
+        _tianyi_empty_direct(client,path,target,session_key,stop)
+        progress(0)
+
+
+def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
     parent,name,remote=target
     part=10*MIB
     if size>part*10000:_fail('天翼网盘文件分片数量过大')
     md5,_,_,blocks=_hashes(file,size,part,stop)
     slice_md5=hashlib.md5('\n'.join(x.upper() for x in blocks).encode()).hexdigest() if size>part else md5
-    session_key=_string(_tianyi_portal(client,'https://cloud.189.cn/v2/getUserBriefInfo.action',stop).get('sessionKey'),'天翼上传会话')
     key=_tianyi_portal(client,'https://cloud.189.cn/api/security/generateRsaKey.action',stop)
     pub_key=_string(key.get('pubKey'),'天翼上传公钥',16384)
     pk_id=_string(key.get('pkId'),'天翼上传公钥标识')
@@ -275,11 +320,14 @@ def _tianyi(client,path,file,size,target,stop,progress):
         if result.get('code')!='SUCCESS':_fail('天翼网盘上传接口失败（'+nd.code_text(result.get('code','unknown'))+'）')
         return result
     _fresh_target(client,path,target)
-    pre=_dict(api('initMultiUpload',{'parentFolderId':remote,'fileName':quote_plus(name),'fileSize':size,'sliceSize':part,
-                                    'fileMd5':md5,'sliceMd5':slice_md5,'lazyCheck':1}).get('data'),'天翼预上传')
+    init={'parentFolderId':remote,'fileName':quote_plus(name),'fileSize':size,'sliceSize':part,
+          'fileMd5':md5,'sliceMd5':slice_md5}
+    if size:init['lazyCheck']=1
+    pre=_dict(api('initMultiUpload',init).get('data'),'天翼预上传')
     upload_id=_string(pre.get('uploadFileId'),'天翼上传标识')
     exists=nd.number(pre.get('fileDataExists'),0)
     if exists!=1:
+        if size==0:blocks=[md5]
         for i,digest in enumerate(blocks,1):
             _check(stop)
             payload=_read(file,min(part,size-(i-1)*part))
@@ -295,7 +343,10 @@ def _tianyi(client,path,file,size,target,stop,progress):
             progress(min(i*part,size))
     _check(stop)
     _fresh_target(client,path,target)
-    api('commitMultiUploadFile',{'uploadFileId':upload_id,'fileMd5':md5,'sliceMd5':slice_md5,'lazyCheck':1,'opertype':1})
+    commit={'uploadFileId':upload_id,'fileMd5':md5,'sliceMd5':slice_md5,'opertype':1}
+    if size:commit['lazyCheck']=1
+    else:commit['isLog']=0
+    api('commitMultiUploadFile',commit)
     progress(size)
 
 
