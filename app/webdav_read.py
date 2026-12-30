@@ -303,21 +303,112 @@ def alist_lan_response(pool,authority,endpoint,headers,payload,*,multipart=None)
     finally:raw.close()
 
 
-def _empty_lock_token(response):
-    """Accept only an absolute, bounded lock-token URI issued to this request."""
-    value=response.headers.get('Lock-Token')
-    if not value:
-        # RFC 4918 also carries the token in the lockdiscovery XML.
-        import xml.etree.ElementTree as ET
-        raw=bounded_body(response,64*1024)
-        if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():return None
-        try:
-            root=ET.fromstring(raw)
-            tokens=root.findall('.//{DAV:}activelock/{DAV:}locktoken/{DAV:}href')
-            if len(tokens)==1 and tokens[0].text:value='<'+tokens[0].text.strip()+'>'
-        except ET.ParseError:return None
+def _normal_lock_token(value):
+    """Normalize common nonconforming NAS headers without guessing a token.
+    Never echo control characters, whitespace or multiple tokens.
+    """
     if not isinstance(value,str) or len(value)>2048:return None
-    return value if re.fullmatch(r'<[A-Za-z][A-Za-z0-9+.-]*:[!#$%&*+,./0-9:;=?@A-Z\[\]_a-z~\-]+>',value) else None
+    value=value.strip()
+    if len(value)>=2 and value[0]==value[-1]=='"':value=value[1:-1].strip()
+    if value.startswith('<') and value.endswith('>'):value=value[1:-1].strip()
+    # An absolute coded URI is standard. A few NAS implementations issue a
+    # bare UUID instead; preserve the server-issued value exactly.
+    if not re.fullmatch(r"[A-Za-z0-9!#$%&*+,./:;=?@_~\-\[\]]{1,2046}",value):return None
+    if not (re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:',value) or re.fullmatch(r'[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}',value)):
+        return None
+    return '<'+value+'>'
+
+
+def _dav_xml(response):
+    import xml.etree.ElementTree as ET
+    raw=bounded_body(response,64*1024)
+    if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():return None
+    try:return ET.fromstring(raw)
+    except ET.ParseError:return None
+
+
+def _dav_nodes(node,name):
+    # Be compatible with products that omit the DAV namespace, but never
+    # interpret arbitrary extension namespaces as a lock-discovery response.
+    return [x for x in node if x.tag in (name,'{DAV:}'+name)]
+
+
+def _dav_desc(node,name):
+    return [x for x in node.iter() if x.tag in (name,'{DAV:}'+name)]
+
+
+def _dav_text(node):
+    return ''.join(node.itertext()).strip()
+
+
+def _same_lock_url(base,href):
+    from urllib.parse import unquote
+    if not href:return False
+    try:
+        u,origin=parsed(base);v,where=parsed(urljoin(base,href))
+        return origin==where and not v.query and not v.fragment and unquote(u.path).rstrip('/')==unquote(v.path).rstrip('/')
+    except (ValueError,core.SyncError):return False
+
+
+def _active_lock_token(lock,owner,url,*,require_owner):
+    if require_owner and not any(_dav_text(x)==owner for x in _dav_nodes(lock,'owner')):return None
+    roots=[_dav_text(h) for r in _dav_nodes(lock,'lockroot') for h in _dav_nodes(r,'href')]
+    if roots and (len(roots)!=1 or not _same_lock_url(url,roots[0])):return None
+    depths=_dav_nodes(lock,'depth')
+    if depths and any(_dav_text(d)!='0' for d in depths):return None
+    tokens=[_normal_lock_token(_dav_text(h)) for t in _dav_nodes(lock,'locktoken') for h in _dav_nodes(t,'href')]
+    return tokens[0] if len(tokens)==1 and tokens[0] else None
+
+
+def _empty_lock_token(response,owner,url):
+    # Check the header even if a proxy altered its capitalization or
+    # stripped angle brackets. If it is malformed, also inspect the XML.
+    values=[v for k,v in response.headers.items() if k.lower()=='lock-token']
+    token=_normal_lock_token(values[0]) if len(values)==1 else None
+    if token:return token
+    root=_dav_xml(response)
+    if root is None:return None
+    locks=_dav_desc(root,'activelock')
+    owned=[t for lock in locks if (t:=_active_lock_token(lock,owner,url,require_owner=True))]
+    if len(owned)==1:return owned[0]
+    # A direct exclusive LOCK response with a single active lock describes
+    # the just-issued lock even if this NAS omits the owner element.
+    if len(locks)==1 and not any(_dav_text(x) for x in _dav_nodes(locks[0],'owner')):
+        return _active_lock_token(locks[0],owner,url,require_owner=False)
+    if not locks:
+        tokens=[_normal_lock_token(_dav_text(h)) for t in _dav_desc(root,'locktoken') for h in _dav_nodes(t,'href')]
+        if len(tokens)==1:return tokens[0]
+    return None
+
+
+def _discover_own_lock(session,url,owner,opts):
+    """Read the exact resource's lockdiscovery property. Recover only a lock
+    with this request's unique owner marker, never an unrelated user's lock.
+    Return token, explicit no-active-lock flag, and a credential-free stage.
+    """
+    body=b'''<D:propfind xmlns:D="DAV:"><D:prop><D:lockdiscovery/><D:resourcetype/><D:getcontentlength/></D:prop></D:propfind>'''
+    try:
+        with session.request('PROPFIND',url,data=body,headers={'Depth':'0','Content-Type':'application/xml; charset=utf-8',
+                     'Cache-Control':'no-cache'},stream=True,**opts) as response:
+            status=response.status_code
+            if status!=207:return None,False,f'PROPFIND HTTP {status}'
+            root=_dav_xml(response)
+    except requests.RequestException:return None,False,'PROPFIND 连接失败'
+    if root is None:return None,False,'PROPFIND 锁属性无法解析'
+    matches=[r for r in _dav_desc(root,'response') if any(_same_lock_url(url,_dav_text(h)) for h in _dav_nodes(r,'href'))]
+    if len(matches)!=1:return None,False,'PROPFIND 未返回目标文件属性'
+    properties=[]
+    for ps in _dav_nodes(matches[0],'propstat'):
+        if not any(re.search(r'\b200\b',_dav_text(st)) for st in _dav_nodes(ps,'status')):continue
+        for prop in _dav_nodes(ps,'prop'):properties.extend(_dav_nodes(prop,'lockdiscovery'))
+    if len(properties)!=1:return None,False,'PROPFIND 未返回有效 lockdiscovery'
+    locks=_dav_nodes(properties[0],'activelock')
+    if not locks:
+        if not len(properties[0]) and not _dav_text(properties[0]):return None,True,'PROPFIND 无活动锁'
+        return None,False,'PROPFIND 锁属性结构异常'
+    tokens=[t for lock in locks if (t:=_active_lock_token(lock,owner,url,require_owner=True))]
+    if len(tokens)==1:return tokens[0],False,'PROPFIND 找回本次锁'
+    return None,False,'PROPFIND 未找到本次锁令牌'
 
 
 def dav_create_empty_with_lock(session,cfg,path,metadata,recheck):
@@ -340,18 +431,28 @@ def dav_create_empty_with_lock(session,cfg,path,metadata,recheck):
     if not ({'LOCK','UNLOCK'}<=allow or '2' in classes):
         return NativeDeleteUnavailable('NAS 未声明支持 WebDAV LOCK/UNLOCK')
     recheck()
-    body=b'''<?xml version="1.0" encoding="UTF-8"?>
+    import uuid
+    owner='urn:uuid:'+str(uuid.uuid4())
+    body=f'''<?xml version="1.0" encoding="UTF-8"?>
 <D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>
-<D:locktype><D:write/></D:locktype><D:owner>IP Sync</D:owner></D:lockinfo>'''
+<D:locktype><D:write/></D:locktype><D:owner><D:href>{owner}</D:href></D:owner></D:lockinfo>'''.encode('utf-8')
     with session.request('LOCK',url,data=body,headers={'Content-Type':'application/xml; charset=utf-8',
               'Depth':'0','Timeout':'Second-60','If-None-Match':'*','Cache-Control':'no-cache, no-store'},stream=True,**opts) as response:
         status=response.status_code
-        token=_empty_lock_token(response) if status in (200,201) else None
+        token=_empty_lock_token(response,owner,url) if status in (200,201) else None
     if status not in (200,201):
         if status in (405,501):return NativeDeleteUnavailable(f'NAS 不支持 LOCK 新建空文件 HTTP {status}')
         raise core.SyncError(f'WebDAV LOCK 创建空文件失败 HTTP {status}，不会覆盖或强制解除其他锁')
     if not token:
-        raise core.SyncError('WebDAV LOCK 未返回有效锁令牌，请刷新核对，等待短时锁过期后再操作')
+        token,no_lock,stage=_discover_own_lock(session,url,owner,opts)
+        if not token:
+            row=metadata()
+            if no_lock and status==201 and row and not row['directory'] and row.get('size')==0:
+                # Confirm the resource is real, not a lock-null placeholder.
+                return True
+            if status==200:raise core.SyncError('LOCK 锁定了已存在的目标，禁止覆盖；'+stage)
+            visible='目录中已出现 0 字节文件' if row and not row['directory'] and row.get('size')==0 else '目录尚未确认 0 字节文件'
+            raise core.SyncError(f'WebDAV LOCK HTTP {status} 未返回可用锁令牌；{stage}；{visible}，请刷新核对（不会猜测或解除其他锁）')
     put_status=None
     try:
         # 200 means the lock belongs to a pre-existing resource. Never PUT
