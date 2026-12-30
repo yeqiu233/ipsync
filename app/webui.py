@@ -140,7 +140,7 @@ def now():
 
 # Selective configuration migration; never exports runtime sessions or histories.
 MIGRATION_KEYS={'sync','dns','webdav','netdisk','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','uiLayout','terminalPrefs','terminalFunctions','taskPlans','taskGroups','configFolds','unified','history'}
-HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links','category','share'}
+HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links','category','share','webdav_profile'}
 HOST_SECRETS={'password','private_key','passphrase'}
 
 def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=None,help_settings=None):
@@ -304,6 +304,14 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
                         edits[section]={k:dest[k] for k in fields if k in dest}
             cfg=with_credentials(cfg,stored,edits)
             writes[console.managed]=console.validate_config(cfg,server_items=items)
+        if 'hosts' in keys:
+            bindings=set()
+            for item in items.values():
+                profile=item.get('webdav_profile')
+                if not profile:continue
+                if profile in bindings:raise core.SyncError('WebDAV 连接组重复关联')
+                profiles.get(cfg,'webdav',profile)
+                bindings.add(profile)
         if 'unified' in keys:
             if netdisk_items is not None:
                 unified_prepared=console.unified.migration_prepare(data['unified'],cfg,items,netdisks=netdisk_items)
@@ -524,6 +532,13 @@ class Console:
             return self.config()
 
     def validate_config(self, cfg, server_items=None):
+        bindings=set()
+        for item in (server_items if server_items is not None else server_storage.profiles(self.data)).values():
+            profile=item.get('webdav_profile')
+            if not profile:continue
+            if profile in bindings:raise core.SyncError('WebDAV 连接组重复关联')
+            profiles.get(cfg,'webdav',profile)
+            bindings.add(profile)
         normalize_download_settings(cfg)
         try:cfg['history']=history_settings(cfg)
         except ValueError as exc:raise core.SyncError(str(exc)) from None
@@ -1539,7 +1554,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.101'
+        server_version = 'SyncConsole/1.14.102'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None, same_origin_frame=False):
             if isinstance(content,storage_manager.DownloadPayload):

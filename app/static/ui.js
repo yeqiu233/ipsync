@@ -2321,8 +2321,8 @@ function profileOptions(service){return [['default',profileSettings(service).lab
 const activeProfiles={webdav:'default',github:'default',cloudflare:'default'};try{const last=JSON.parse(sessionRead('activeProfiles')||'{}');for(const key of Object.keys(activeProfiles))if(typeof last?.[key]==='string')activeProfiles[key]=last[key];}catch(_){}
 const profileTitles={webdav:'WebDAV 配置',github:'GitHub 配置',cloudflare:'CloudFlare 配置'};
 function connectionGroupPanel(service){
-  const options=profileOptions(service), id=options.some(([v])=>v===activeProfiles[service])?activeProfiles[service]:'default';
-  activeProfiles[service]=id;
+  const preferred=activeProfiles[service],options=profileOptions(service), id=options.some(([v])=>v===preferred)?preferred:'default';
+  if(service!=='webdav'||!preferred?.startsWith('server:'))activeProfiles[service]=id;
   const settings=profileSettings(service,id), key=profileKey(service,id);let panel;
   if(service==='cloudflare')panel=cloudflarePanel(id);
   else if(service==='github')panel=githubPanel(id);
@@ -2383,12 +2383,12 @@ function connectionGroupPanel(service){
     const card=(title,items)=>{const section=el('section',undefined,'configCard'),body=el('div',undefined,'configCardFields');section.append(el('h3',title),body);body.append(...items);return section;};
     grid.classList.add('configCardGrid');
     if(service==='webdav'){
-      const auth=card('身份认证',fields.slice(1,3)),optionsCard=card('连接选项',fields.slice(3));auth.classList.add('webdavAuthCard');optionsCard.classList.add('webdavOptionsCard');grid.append(card('连接信息',[tools,fields[0]]),auth,optionsCard);
+      const auth=card('身份认证',fields.slice(1,3)),optionsCard=card('连接选项',fields.slice(3));auth.classList.add('webdavAuthCard');optionsCard.classList.add('webdavOptionsCard');grid.append(card('连接信息',[tools,webdavModeField('webdav',next=>webdavFromHttp(id,next,refreshProtocolGroups)),fields[0]]),auth,optionsCard);
     }else{
       grid.append(card('连接组',[tools]),card('身份认证',fields.slice(0,2)),card('仓库与分支',fields.slice(2,4)),card('代理与超时',fields.slice(4)));
     }
   }
-  if(service==='webdav'&&typeof webdavProtocolPanel==='function')refreshProtocolGroups=webdavProtocolPanel(panel);
+  if(service==='webdav'&&typeof webdavProtocolPanel==='function')refreshProtocolGroups=webdavProtocolPanel(panel,preferred,id,settings,switchTo);
   return settingsPanel(panel,id==='default'?service:service+'_'+id);
 }
 function recordDialog(settings,existing,submit){
@@ -4945,7 +4945,15 @@ function fmSyncNetdisks(entries){
  fmDrawConnections();
 }
 window.addEventListener('ipNetdiskConnectionsChanged',e=>fmSyncNetdisks(e.detail));
-window.addEventListener('ipServerConnectionsChanged',e=>{if(ssh||!root.isConnected||!fmState.connections||!Array.isArray(e.detail))return;fmState.connections.server=e.detail;if(fmState.scope?.service==='server'&&!e.detail.some(c=>c.id===fmState.scope.profile_id)&&!fmState.busy){fmState.scope=null;fmReset();$('fmSourceTitle').textContent='选择连接';$('fmSourceType').textContent='远程存储';}fmDrawConnections();});
+window.addEventListener('ipServerConnectionsChanged',async e=>{if(ssh||!root.isConnected||!fmState.connections||!Array.isArray(e.detail))return;
+ const scope=fmState.scope,old=(fmState.connections?.[scope?.service]||[]).find(c=>c.id===scope?.profile_id);
+ try{const current=await api('/api/storage/files',{action:'connections'});if(!root.isConnected)return;fmState.connections.webdav=current.webdav||[];fmState.connections.server=current.server||e.detail;}catch(_){fmState.connections.server=e.detail;}
+ if(scope===fmState.scope&&['webdav','server'].includes(scope?.service)&&!fmState.busy){
+  const next=(fmState.connections[scope.service]||[]).find(c=>c.id===scope.profile_id);
+  if(!next||(old?.protocol&&old.protocol!==next.protocol)){fmState.scope=null;fmReset();$('fmSourceTitle').textContent='选择连接';$('fmSourceType').textContent='远程存储';}
+ }
+ fmDrawConnections();
+});
 function fmDrawConnections(){
  const types=$('fmConnectionTypes'),controls=$('fmGithubControls');
  storagePanel.append(controls);controls.hidden=fmState.scope?.service!=='github';

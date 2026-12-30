@@ -121,13 +121,15 @@ def saved(console, obj, service):
 def connections(console):
     with console.lock:
         cfg = yaml.safe_load(console.path().read_bytes())
+        server_items=servers.profiles(console.data)
+    linked={c.get('webdav_profile') for c in server_items.values() if c.get('category')=='webdav' and c.get('webdav_profile')}
     out = {}
     for service in ('webdav','github'):
         out[service] = [dict(id=ident,label=s.get('label') or ('默认' if ident=='default' else ident),
                              **({'owner':s.get('owner',''),'repo':s.get('repo',''),'branch':s.get('branch','main')} if service=='github' else {}))
-                        for ident,s in [('default',cfg.get(service,{})),*cfg.get('profiles',{}).get(service,{}).items()]]
+                        for ident,s in [('default',cfg.get(service,{})),*cfg.get('profiles',{}).get(service,{}).items()] if service!='webdav' or ident not in linked]
     with console.lock:
-        out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol'],'root':c.get('root','/'),'category':c.get('category','server'),'share':c.get('share','')} for i,c in servers.profiles(console.data).items()]
+        out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol'],'root':c.get('root','/'),'category':c.get('category','server'),'share':c.get('share','')} for i,c in server_items.items()]
     import file_workspace as ws
     out['local']=[{'id':k,'label':{'local-tables':'本地表格','unified-files':'本地同步文件','custom':'自定义授权目录'}[k],'root':str(v)} for k,v in ws.local_ids(console.data).items()]
     import netdisk

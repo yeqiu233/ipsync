@@ -46,8 +46,8 @@ def main():
                 assert menu.locator('.fmConnectionPick').filter(has_text='NAS FTP').count()==0
                 page.locator('[data-fm-id="fmConnectionTypes"] .fmConnectionType').filter(has_text='WebDAV').first.click()
                 page.locator('[data-fm-id="fmManageConnections"]').first.click()
-                page.locator('.webdavProtocolConnections').get_by_text('NAS SMB',exact=True).wait_for()
-                page.locator('.webdavProtocolConnections').get_by_text('NAS FTP',exact=True).wait_for()
+                page.locator('.profileTabList').get_by_text('NAS SMB',exact=True).wait_for()
+                page.locator('.profileTabList').get_by_text('NAS FTP',exact=True).wait_for()
                 page.get_by_role('button',name='＋ 添加连接组',exact=True).first.click()
                 chooser=page.locator('.webdavProtocolChooser')
                 chooser.get_by_text('SMB',exact=True).click()
@@ -59,7 +59,7 @@ def main():
                 for field,value in [('label','NAS UI SMB'),('host','127.0.0.1'),('port',str(smb_port)),('username','fixture'),('password','fixture-password'),('share','DATA')]:
                     form.locator('[name='+field+']').fill(value)
                 form.get_by_role('button',name='保存',exact=True).click()
-                page.locator('.webdavProtocolConnections').get_by_text('NAS UI SMB',exact=True).wait_for()
+                page.locator('.profileTabList').get_by_text('NAS UI SMB',exact=True).wait_for()
                 assert not errors,errors
                 browser.close()
     finally:case.doCleanups()

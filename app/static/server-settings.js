@@ -25,34 +25,35 @@ function serverSecret(field,placeholder){
 }
 async function serverEdit(existing,refresh,opts={}){
   const category=existing?.category||opts.category||'server',webdavGroup=category==='webdav';
-  const initialProtocol=existing?.protocol||opts.protocol||(webdavGroup?'smb':'sftp');
-  const credentials=existing?await serverApi('credentials',{id:existing.id}):{};
-  const {d,body,footer}=editorModal(existing?(webdavGroup?'编辑 WebDAV 连接组':'编辑服务器'):(webdavGroup?'添加 WebDAV 连接组':'添加服务器'),'',false,'serverEditDialog');
+  const initial=existing||opts.seed||{},initialProtocol=opts.protocol||existing?.protocol||(webdavGroup?'smb':'sftp');
+  const credentials=existing?await serverApi('credentials',{id:existing.id}):(opts.credentials||{});
+  const switching=!!existing&&initialProtocol!==existing.protocol;
+  const {d,body,footer}=editorModal((existing||opts.webdavProfile)?(webdavGroup?'编辑 WebDAV 连接组':'编辑服务器'):(webdavGroup?'添加 WebDAV 连接组':'添加服务器'),'',false,'serverEditDialog');
   function section(title){const card=el('section',undefined,'externalEditorCard serverFormCard'),grid=el('div',undefined,'serverFields');card.append(el('h3',title),grid);body.append(card);return grid;}
   const form=section('连接信息');
-  const name=serverField(form,'连接名称','label','text',existing?.label);name.placeholder='例如：家庭服务器';
-  const group=serverField(form,'分组','group','select',existing?.group||'',[['','默认'],...serverGroups.map(g=>[g,g])]);const description=serverField(form,'描述','description','text',existing?.description||'');const protocol=serverField(form,'连接协议','protocol','select',initialProtocol,webdavGroup?webdavServerProtocols:serverProtocols);
-  const host=serverField(form,'主机地址','host','text',existing?.host);host.placeholder='IP 地址或域名';
-  const port=serverField(form,'端口','port','number',existing?.port||(initialProtocol==='smb'?445:initialProtocol==='sftp'?22:21));port.min='1';port.max='65535';
+  const name=serverField(form,'连接名称','label','text',initial.label);name.placeholder='例如：家庭服务器';
+  const group=serverField(form,'分组','group','select',initial.group||'',[['','默认'],...[...new Set([...serverGroups,...(initial.group?[initial.group]:[])])].map(g=>[g,g])]);const description=serverField(form,'描述','description','text',initial.description||'');const protocol=serverField(form,'连接协议','protocol','select',initialProtocol,webdavGroup?(existing?webdavModes:webdavServerProtocols):serverProtocols);
+  const host=serverField(form,'主机地址','host','text',initial.host);host.placeholder='IP 地址或域名';
+  const port=serverField(form,'端口','port','number',(!switching&&initial.port)||(initialProtocol==='smb'?445:initialProtocol==='sftp'?22:21));port.min='1';port.max='65535';
   const auth=section('身份认证');
-  const user=serverField(auth,'用户名','username','text',existing?.username);
-  const mode=serverField(auth,'登录方式','auth_mode','select',existing?.auth_mode||'password',[['password','账号密码'],['key','SSH 私钥']]);
+  const user=serverField(auth,'用户名','username','text',initial.username);
+  const mode=serverField(auth,'登录方式','auth_mode','select',initial.auth_mode||'password',[['password','账号密码'],['key','SSH 私钥']]);
   const pwd=serverField(auth,'密码','password','password',credentials.password||'');serverSecret(pwd,existing?.has_password?'已保存 · 留空保留':'请输入密码');
   const key=serverField(auth,'SSH 私钥','private_key','textarea',credentials.private_key||'');key.placeholder=existing?.has_key?'已保存 · 留空保留':'粘贴 SSH 私钥内容';
   const pass=serverField(auth,'私钥口令（可选）','passphrase','password',credentials.passphrase||'');serverSecret(pass,existing?.has_passphrase?'已保存 · 留空保留':'未设置可留空');
   const keyWrap=el('div',undefined,'secretControl');key.parentElement.append(keyWrap);keyWrap.append(key);key.classList.add('secretMasked');const keyEye=button('',()=>{const visible=!key.classList.toggle('secretMasked');keyEye.setAttribute('aria-pressed',String(visible));keyEye.title=visible?'隐藏私钥':'显示私钥';keyEye.setAttribute('aria-label',keyEye.title);},'secondary eyeButton');keyEye.innerHTML='<svg viewBox="0 0 24 24" fill="none"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';keyEye.title='显示私钥';keyEye.setAttribute('aria-label','显示私钥');keyEye.setAttribute('aria-pressed','false');keyWrap.append(keyEye);
   const options=section('访问范围');
-  const share=serverField(options,'SMB 共享名称','share','text',existing?.share||'');share.placeholder='例如 我的文件、Media';
-  const rootDir=serverField(options,'根目录','root','text',existing?.root||'/');
-  const timeout=serverField(options,'连接超时（秒）','timeout','number',existing?.timeout||30);timeout.min='3';timeout.max='120';
-  const publicLink=el('label',undefined,'check serverWide'),publicCheck=el('input');publicCheck.type='checkbox';publicCheck.checked=!!existing?.public_links;publicLink.append(publicCheck,el('span','允许外链分享与外部播放'));options.append(publicLink);
+  const share=serverField(options,'SMB 共享名称','share','text',initial.share||'');share.placeholder='例如 我的文件、Media';
+  const rootDir=serverField(options,'根目录','root','text',(!switching&&initial.root)||'/');
+  const timeout=serverField(options,'连接超时（秒）','timeout','number',initial.timeout||30);timeout.min='3';timeout.max='120';
+  const publicLink=el('label',undefined,'check serverWide'),publicCheck=el('input');publicCheck.type='checkbox';publicCheck.checked=!!initial.public_links;publicLink.append(publicCheck,el('span','允许外链分享与外部播放'));options.append(publicLink);
   const hint=el('p','','muted serverFormHint');body.append(hint);const error=el('p','','errorText');error.setAttribute('role','alert');error.hidden=true;body.append(error);
   function sync(reset=false){if(reset)port.value=protocol.value==='sftp'?22:protocol.value==='smb'?445:21;const ssh=protocol.value==='sftp',smb=protocol.value==='smb';share.closest('.field').hidden=!smb;rootDir.placeholder=smb?'共享内目录，/ 表示整个共享':'服务器绝对根目录';mode.parentElement.hidden=!ssh;if(!ssh)mode.value='password';const useKey=ssh&&mode.value==='key';pwd.closest('.field').hidden=useKey;key.closest('.field').hidden=!useKey;pass.closest('.field').hidden=!useKey;hint.textContent=(protocol.value==='ftp'?'FTP 为明文协议，仅用于可信网络。':ssh?'首次检测连接时确认信任服务器。' :smb?'SMB 2/3，需要 NAS 账号和共享名称，不支持 SMB1 或 DFS。':'FTPS 自动验证 TLS 证书。')+(publicCheck.checked?' 分享仅限根目录已隔离的账号。':'');}
-  protocol.addEventListener('change',()=>sync(true));mode.addEventListener('change',()=>sync());publicCheck.addEventListener('change',()=>sync());sync();
+  protocol.addEventListener('change',()=>{if(protocol.value==='webdav'&&existing){d.close();webdavHttpEdit(existing,refresh).catch(fail);return;}rootDir.value='/';sync(true);});mode.addEventListener('change',()=>sync());publicCheck.addEventListener('change',()=>sync());sync();
   const testArea=el('div',undefined,'serverTestArea'),testStatus=el('span','可在保存前检测连接','serverTestStatus muted');testStatus.setAttribute('role','status');testStatus.setAttribute('aria-live','polite');
   const fields=[name,group,description,protocol,host,port,user,mode,pwd,key,pass,rootDir,share,timeout,publicCheck];let busy=false,verified=null;
   function readConfig(testing=false){
-    const config={group:group.value.trim(),description:description.value.trim(),label:name.value.trim()||(testing?host.value.trim():''),protocol:protocol.value,host:host.value.trim(),port:Number(port.value),username:user.value,root:rootDir.value.trim(),timeout:Number(timeout.value),auth_mode:mode.value,public_links:publicCheck.checked,category,share:protocol.value==='smb'?share.value.trim():''};
+    const config={group:group.value.trim(),description:description.value.trim(),label:name.value.trim()||(testing?host.value.trim():''),protocol:protocol.value,host:host.value.trim(),port:Number(port.value),username:user.value,root:rootDir.value.trim(),timeout:Number(timeout.value),auth_mode:mode.value,public_links:publicCheck.checked,category,share:protocol.value==='smb'?share.value.trim():'',...(opts.webdavProfile||existing?.webdav_profile?{webdav_profile:opts.webdavProfile||existing.webdav_profile}:{})};
     if(!config.label||!config.host||!config.username)throw Error('请填写连接名称、主机地址和用户名');if(config.protocol==='smb'&&!config.share)throw Error('请填写 SMB 共享名称');
     if(mode.value==='password'){if(pwd.value||!existing)config.password=pwd.value;}
     else {if(key.value||!existing)config.private_key=key.value;if(pass.value||!existing||key.value)config.passphrase=pass.value;}
@@ -119,21 +120,78 @@ async function pickServerSource(choose,current=''){
  host.onchange=()=>picker.reset().catch(fail);
 }
 
+const webdavModes=[['webdav','WebDAV'],...webdavServerProtocols];
+function webdavModeField(current,change){
+ const wrap=el('label',undefined,'field webdavModeField'),select=el('select');
+ wrap.append(el('span','连接方式'),select);select.setAttribute('aria-label','连接方式');
+ for(const [v,title] of webdavModes){const o=el('option',title);o.value=v;select.append(o);}
+ select.value=current;select.onchange=async()=>{const next=select.value;select.value=current;if(next===current)return;try{await change(next);}catch(e){fail(e);}};
+ return wrap;
+}
 function webdavProtocolChooser(addHttp,refresh){
  const {d,body,footer}=editorModal('添加连接组','选择存储连接协议',false,'serverEditDialog'),list=el('div',undefined,'webdavProtocolChooser');
  const modes=[['webdav','WebDAV','HTTP / HTTPS'],['smb','SMB','NAS / Windows 共享'],['ftp','FTP','FTP 文件服务'],['ftps','FTPS','TLS 加密的 FTP']];
  for(const [protocol,label,detail] of modes){const b=button('',async()=>{d.close();if(protocol==='webdav')return addHttp();await serverEdit(null,refresh,{category:'webdav',protocol});},'secondary');b.append(el('strong',label),el('small',detail,'muted'));list.append(b);}
  body.append(list);footer.append(button('关闭',()=>d.close()));
 }
-function webdavProtocolPanel(panel){
- const section=el('section',undefined,'configCard webdavProtocolConnections'),head=el('div',undefined,'heading'),list=el('div',undefined,'configCardFields');
- head.append(el('h3','SMB / FTP 连接组'));section.append(head,list);
- const refresh=async()=>{if(!section.isConnected)return;list.replaceChildren(el('small','正在读取…','muted'));try{
-  const r=await serverApi('list'),entries=r.entries||[];if(!section.isConnected)return;
-  list.replaceChildren();const aliases=entries.filter(c=>c.category==='webdav');
-  window.dispatchEvent(new CustomEvent('ipServerConnectionsChanged',{detail:entries}));
-  if(!aliases.length){list.append(el('small','暂无 SMB / FTP 连接，可从上方“添加连接组”新建。','muted'));return;}
-  for(const c of aliases){const row=el('div',undefined,'actions'),label=el('strong',c.label),tag=el('span',String(c.protocol).toUpperCase(),'tag'),meta=el('small',c.host+':'+c.port+(c.share?' / '+c.share:'')+' · '+c.root,'muted');row.append(label,tag,meta,button('检测',async()=>{const result=await serverCheck('test',{id:c.id},c.host);if(result)notice('连接成功 · '+result.count+' 项');}),button('编辑',()=>serverEdit(c,refresh)),button('删除',async()=>{if(await uiConfirm('删除连接组「'+c.label+'」？不会删除 NAS 文件。',{title:'删除连接组',confirmText:'删除',tone:'danger'})){await serverApi('delete',{id:c.id,confirm:true});await refresh();}},'danger'));list.append(row);}
- }catch(e){if(section.isConnected)list.replaceChildren(el('small',e.message,'errorText'));}};
- panel.append(section);requestAnimationFrame(refresh);return refresh;
+async function webdavFromHttp(id,protocol,refresh){
+ await ensureSaved();
+ const settings=profileSettings('webdav',id),key=profileKey('webdav',id),credentials=credentialValues[key]||{};
+ let host='';try{host=new URL(settings.url||'').hostname;}catch(_){}
+ await serverEdit(null,refresh,{category:'webdav',protocol,webdavProfile:id,seed:{label:settings.label||(id==='default'?'默认':id),host,username:credentials.username||'',timeout:Math.min(120,Number(settings.timeout)||30),root:'/'},credentials:{password:credentials.password||''}});
+}
+async function webdavHttpEdit(existing,refresh){
+ await ensureSaved();
+ const linked=existing.webdav_profile,settings=linked?profileSettings('webdav',linked):{},credentials=linked?credentialValues[profileKey('webdav',linked)]||{}:await serverApi('credentials',{id:existing.id});
+ const {d,body,footer}=editorModal('编辑 WebDAV 连接组','切换为 WebDAV',false,'serverEditDialog');
+ const form=el('div',undefined,'serverFields'),card=el('section',undefined,'externalEditorCard serverFormCard');card.append(el('h3','连接信息'),form);body.append(card);
+ const label=serverField(form,'组名称','label','text',existing.label),url=serverField(form,'WebDAV 根地址','url','text',settings.url||'http://'+existing.host),user=serverField(form,'WebDAV 账号','username','text',credentials.username??existing.username),pwd=serverField(form,'WebDAV 密码','password','password',credentials.password||''),timeout=serverField(form,'请求超时（秒）','timeout','number',settings.timeout||existing.timeout||30),limit=serverField(form,'最大下载 GB','max_download_gb','number',settings.max_download_gb??5),verify=serverField(form,'验证 TLS 证书','verify_ssl','select',String(settings.verify_ssl!==false),[['true','启用'],['false','关闭']]);
+ serverSecret(pwd,'请输入密码');timeout.min='1';timeout.max='300';limit.min='0';url.placeholder='http://NAS:端口/（按实际 WebDAV 地址填写）';
+ const status=el('p','','muted');body.append(status);
+ function config(){return {label:label.value.trim(),url:url.value.trim(),username:user.value,password:pwd.value,timeout:Number(timeout.value),verify_ssl:verify.value==='true',max_download_gb:Number(limit.value)};}
+ let busy=false;const fields=[label,url,user,pwd,timeout,limit,verify];
+ function working(value){busy=value;fields.forEach(x=>x.disabled=value);save.disabled=test.disabled=value;}
+ const test=button('检测连接',async()=>{if(busy)return;working(true);status.textContent='检测中…';try{const c=config(),r=await api('/api/test-connection',{service:'webdav',profile_id:linked||'default',config:{webdav:c,tasks:[]},credentials:{webdav:{username:c.username,password:c.password}}});status.textContent=r.ok?'连接成功':(r.checks||[]).map(x=>x.detail).join('；');}catch(e){status.textContent=e.message;}finally{working(false);}});
+ const save=button('保存',async()=>{if(busy)return;working(true);try{await ensureSaved();const r=await serverApi('to_webdav',{id:existing.id,revision,config:config()});d.close();activeProfiles.webdav=r.profile_id;sessionWrite('activeProfiles',JSON.stringify(activeProfiles));await load(true);notice('连接方式已切换为 WebDAV');}catch(e){status.textContent=e.message;}finally{working(false);}},'primary');
+ d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});footer.append(test,save);
+}
+function webdavProtocolPanel(panel,preferred,id,settings,switchTo){
+ const tabs=panel.querySelector('.profileTabList'),grid=panel.querySelector('.formgrid');
+ const section=el('section',undefined,'configCard webdavProtocolConnections'),list=el('div',undefined,'configCardFields');section.append(list);section.hidden=true;panel.append(section);
+ const reload=async(next)=>{
+  if(next){const fresh=await serverApi('list');const entry=(fresh.entries||[]).find(c=>c.id===next);activeProfiles.webdav=entry?.webdav_profile||'server:'+next;sessionWrite('activeProfiles',JSON.stringify(activeProfiles));}
+  if(panel.isConnected)panel.replaceWith(connectionGroupPanel('webdav'));
+  else {const current=document.querySelector('[data-profile-service="webdav"]');if(current)current.replaceWith(connectionGroupPanel('webdav'));}
+ };
+ const refresh=async(next)=>{
+  if(next)return reload(next);
+  if(!section.isConnected)return;
+  try{
+   const r=await serverApi('list'),entries=r.entries||[];if(!section.isConnected)return;
+   const aliases=entries.filter(c=>c.category==='webdav');
+   window.dispatchEvent(new CustomEvent('ipServerConnectionsChanged',{detail:entries}));
+   for(const old of tabs.querySelectorAll('[data-webdav-alias]'))old.remove();
+   for(const tab of tabs.querySelectorAll('[data-profile-tab]'))tab.hidden=false;
+   let selected=aliases.find(c=>'server:'+c.id===preferred)||aliases.find(c=>c.webdav_profile===id&&(id===preferred||preferred?.startsWith('server:')));
+   for(const c of aliases){
+    const linked=c.webdav_profile,original=linked?[...tabs.children].find(t=>t.dataset.profileTab===linked):null;
+    if(original)original.hidden=true;
+    const tab=button(c.label,()=>switchTo(linked||'server:'+c.id),'profileTab'+(selected?.id===c.id?' active':''));tab.dataset.webdavAlias=c.id;tab.setAttribute('aria-pressed',String(selected?.id===c.id));tab.title=c.label+' · '+c.protocol.toUpperCase();if(original)original.after(tab);else tabs.append(tab);
+   }
+   if(!selected){section.hidden=true;return;}
+   activeProfiles.webdav=selected.webdav_profile||'server:'+selected.id;sessionWrite('activeProfiles',JSON.stringify(activeProfiles));
+   for(const tab of tabs.querySelectorAll('[data-profile-tab]')){tab.classList.remove('active');tab.setAttribute('aria-pressed','false');}
+   const title=el('h3','连接信息'),form=el('div',undefined,'serverFields'),c=selected;
+   const data=(label,value)=>{const wrap=el('div',undefined,'field');wrap.append(el('span',label),el('strong',value));return wrap;};
+   form.append(data('组名称',c.label),webdavModeField(c.protocol,next=>next==='webdav'?webdavHttpEdit(c,reload):serverEdit(c,reload,{protocol:next})),data('主机地址',c.host),data('端口',String(c.port)),...(c.protocol==='smb'?[data('共享名称',c.share)]:[]),data('根目录',c.root),data('账号',c.username));
+   const actions=el('div',undefined,'actions');actions.append(button('检测连接',async()=>{const result=await serverCheck('test',{id:c.id},c.host);if(result)notice('连接成功 · '+result.count+' 项');}),button('编辑',()=>serverEdit(c,reload),'primary'),button(c.webdav_profile?'恢复原 WebDAV':'删除此组',async()=>{
+    if(c.webdav_profile)return webdavHttpEdit(c,reload);
+    if(await uiConfirm('删除连接组「'+c.label+'」？不会删除 NAS 文件。',{title:'删除连接组',confirmText:'删除',tone:'danger'})){await serverApi('delete',{id:c.id,confirm:true});switchTo('default');}
+   },'danger'));
+   list.replaceChildren(title,form,actions);section.hidden=false;
+   if(c.webdav_profile===id){grid.querySelector('.webdavModeField')?.remove();const removal=grid.querySelector('.profileTools .danger');if(removal)removal.hidden=true;const details=el('details',undefined,'configCard webdavLegacySettings');details.append(el('summary','原 WebDAV 表格任务配置（保留）'),grid);section.after(details);}
+   else grid.hidden=true;
+  }catch(e){if(section.isConnected){section.hidden=false;list.replaceChildren(el('small',e.message,'errorText'));}}
+ };
+ requestAnimationFrame(()=>refresh());return refresh;
 }

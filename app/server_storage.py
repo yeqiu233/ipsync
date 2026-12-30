@@ -80,7 +80,7 @@ def profiles(data):
 
 
 def public(ident,c):
-    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout','group','description','share')} | {'category':c.get('category','server')} | {'id':ident,'auth_mode':c.get('auth_mode','key' if c.get('private_key') else 'password'),'host_trusted':bool(c.get('fingerprint')),'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
+    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout','group','description','share','webdav_profile')} | {'category':c.get('category','server')} | {'id':ident,'auth_mode':c.get('auth_mode','key' if c.get('private_key') else 'password'),'host_trusted':bool(c.get('fingerprint')),'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
 
 
 def saved(data, ident):
@@ -90,15 +90,16 @@ def saved(data, ident):
 
 
 def validate(obj, previous):
-    allowed={'group','description','label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links','auth_mode','category','share'}
+    allowed={'group','description','label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links','auth_mode','category','share','webdav_profile'}
     if not isinstance(obj,dict) or set(obj)-allowed:raise core.SyncError('服务器配置字段无效')
     c=dict(previous);c.update(obj)
     c.setdefault('auth_mode','key' if c.get('private_key') else 'password')
     c.setdefault('category','server')
     if c['category'] not in ('server','webdav') or c['category']=='webdav' and c.get('protocol')=='sftp' or c.get('protocol')=='smb' and c['category']!='webdav':raise core.SyncError('连接协议与存储分类不匹配')
-    for k in ('group','description','label','protocol','host','username','root','fingerprint','password','private_key','passphrase','share'):
+    for k in ('group','description','label','protocol','host','username','root','fingerprint','password','private_key','passphrase','share','webdav_profile'):
         v=c.setdefault(k,'')
         if not isinstance(v,str) or len(v)>(32768 if k=='private_key' else 4096) or '\x00' in v or (k!='private_key' and any(ch in v for ch in '\r\n')):raise core.SyncError('服务器配置格式无效')
+    if c['webdav_profile'] and (c['category']!='webdav' or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',c['webdav_profile'])):raise core.SyncError('WebDAV 连接组标识无效')
     if c['protocol'] not in PROTOCOLS or not c['label'].strip() or not re.fullmatch(r'[A-Za-z0-9_.:\-]+',c['host']) or not c['username']:raise core.SyncError('请填写服务器名称、主机、协议和用户名')
     if not c['root'].startswith('/') or any(x in ('.','..') for x in c['root'].split('/')) or '\\' in c['root']:raise core.SyncError('根目录必须是绝对路径，不能包含 ..')
     c['root']=posixpath.normpath(c['root']); c['root']='/' + c['root'].lstrip('/')
@@ -106,6 +107,7 @@ def validate(obj, previous):
         from smb_storage import component
         if ':' in c['host'] or not component(c['share']) or c['share'].upper() in ('IPC$','ADMIN$') or any(not component(x) for x in c['root'].strip('/').split('/') if x):raise core.SyncError('请填写 SMB 主机、共享名称及共享内根目录，不能使用特殊名称')
     else:c['share']=''
+    if previous and c['protocol']!=previous.get('protocol') and 'port' not in obj:c.pop('port',None)
     c.setdefault('port',22 if c['protocol']=='sftp' else 445 if c['protocol']=='smb' else 21);c.setdefault('timeout',30)
     if type(c['port']) is not int or not 1<=c['port']<=65535 or type(c['timeout']) is not int or not 3<=c['timeout']<=120:raise core.SyncError('端口或超时时间无效')
     if previous and any(c.get(k)!=previous.get(k) for k in ('protocol','host','port')):c['fingerprint']=''
@@ -193,12 +195,73 @@ def test_connection(c,data,accepted=None):
     with Remote(c,data) as remote:count=len(remote.list(''))
     return {'ok':True,'count':count,'fingerprint':c.get('fingerprint','')}
 
+def webdav_binding(console, items, ident, c):
+    profile=c.get('webdav_profile','')
+    if not profile:return
+    import yaml
+    import profiles as named
+    stored=yaml.safe_load(console.path().read_bytes())
+    named.get(stored,'webdav',profile)
+    if any(i!=ident and x.get('webdav_profile')==profile for i,x in items.items()):
+        raise core.SyncError('该 WebDAV 连接组已有其他连接方式')
+
+
+def convert_to_webdav(console, obj):
+    """Switch a NAS group to HTTP DAV without changing the paths of existing jobs."""
+    import yaml
+    import profiles as named
+    ident=obj.get('id')
+    if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('服务器标识无效')
+    draft=obj.get('config')
+    if not isinstance(draft,dict) or set(draft)!={'label','url','username','password','timeout','verify_ssl','max_download_gb'}:raise core.SyncError('WebDAV 配置格式无效')
+    for key in ('label','url','username','password'):
+        if not isinstance(draft[key],str) or len(draft[key])>(80 if key=='label' else 8192) or any(ch in draft[key] for ch in '\r\n\x00'):raise core.SyncError('WebDAV 配置格式无效')
+    if not draft['label'].strip() or not draft['url'].strip():raise core.SyncError('请填写连接组名称和 WebDAV 根地址')
+    if type(draft['timeout']) is not int or not 1<=draft['timeout']<=300 or type(draft['verify_ssl']) is not bool or type(draft['max_download_gb']) is not int or draft['max_download_gb']<0:raise core.SyncError('WebDAV 连接选项无效')
+    core.source_url(draft['url'],'probe')
+    # Match the lock ordering used by configuration migration.
+    with console.unified.lock,console.lock:
+        items=profiles(console.data);old=items.get(ident)
+        if not old or old.get('category')!='webdav':raise core.SyncError('WebDAV 连接组不存在')
+        if obj.get('revision')!=console.config()['revision']:raise core.SyncError('配置已变化，请重新加载后修改')
+        cfg=yaml.safe_load(console.path().read_bytes())
+        def reference(t):
+            return isinstance(t.get('source'),str) and t['source'].startswith('server://'+ident+'/')
+        if any(reference(t) for t in cfg.get('tasks',[])+cfg.get('dns_tasks',[])) or any(
+            ep.get('service')=='server' and ep.get('profile_id')==ident
+            for j in console.unified.jobs.values() for ep in console.unified.job_endpoints(j)):
+            raise core.SyncError('此连接组仍有关联任务，请先调整任务的来源或目标，再切换为 WebDAV')
+        profile=old.get('webdav_profile') or 'p'+ident
+        previous=named.get(cfg,'webdav',profile) if old.get('webdav_profile') else {}
+        groups=cfg.setdefault('profiles',{}).setdefault('webdav',{})
+        if not old.get('webdav_profile') and profile in groups:raise core.SyncError('连接组标识冲突')
+        if profile!='default' and profile not in groups and len(groups)>=50:raise core.SyncError('连接组数量已达上限')
+        new={**previous,**draft}
+        # Explicit credentials replace any previous environment fallback.
+        new.pop('username_env',None);new.pop('password_env',None)
+        if profile=='default':cfg['webdav']=new
+        else:groups[profile]=new
+        items.pop(ident)
+        raw=console.validate_config(cfg,server_items=items)
+        path=Path(console.data)/'server-connections.json'
+        old_raw=path.read_bytes()
+        core.atomic_write(path,json.dumps(items,ensure_ascii=False).encode())
+        try:
+            os.chmod(path,0o600);core.atomic_write(console.managed,raw)
+        except BaseException:
+            core.atomic_write(path,old_raw);os.chmod(path,0o600);raise
+        console.wake.set()
+    clear_manual_pool(console)
+    return {'ok':True,'profile_id':profile}
+
+
 def manage(console,obj):
     action=obj.get('action');data=console.data
     if action=='list':
         with console.lock: items=profiles(data);groups=group_names(data,items)
         return {'groups':groups,'entries':[public(i,c) for i,c in items.items()],'sftp':dependency(data,any(c['protocol']=='sftp' for c in items.values()))}
     if action=='groups':return change_group(console,obj)
+    if action=='to_webdav':return convert_to_webdav(console,obj)
     if action=='prepare':return {'sftp':dependency(data,True)}
     ident=obj.get('id')
     if action=='credentials':
@@ -226,17 +289,23 @@ def manage(console,obj):
         result=test_connection(checked_config,data,accepted)
         if not result.get('ok') or result.get('fingerprint')!=accepted:raise core.SyncError('SSH 主机密钥已变化，请重新检测')
         checked_config['fingerprint']=accepted
-    if action=='save' and ident is None:ident=secrets.token_hex(10)
+    new_connection=action=='save' and ident is None
+    if new_connection:
+        profile=(obj.get('config') or {}).get('webdav_profile','') if isinstance(obj.get('config'),dict) else ''
+        ident=profile[1:] if isinstance(profile,str) and re.fullmatch(r'p[a-f0-9]{20}',profile) and profile[1:] not in profiles(data) else secrets.token_hex(10)
     if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident):raise core.SyncError('服务器标识无效')
     with console.lock:
         items=profiles(data)
         if action=='test':c=saved(data,ident)
         elif action=='save':
+            if new_connection and ident in items:raise core.SyncError('连接组配置已变化，请重新打开编辑')
             if len(items)>=50 and ident not in items:raise core.SyncError('最多50个服务器连接')
             if checked_config is not None:
                 if items.get(ident,{})!=checked_previous:raise core.SyncError('连接配置已变化，请重新检测')
                 c=checked_config
             else:c=validate(obj.get('config'),items.get(ident,{}))
+            if items.get(ident,{}).get('webdav_profile') and c.get('webdav_profile')!=items[ident]['webdav_profile']:raise core.SyncError('连接组关联不可直接修改')
+            webdav_binding(console,items,ident,c)
             items[ident]=c
         elif action=='delete':
             if obj.get('confirm') is not True:raise core.SyncError('请确认删除连接')
