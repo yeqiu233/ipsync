@@ -1,8 +1,8 @@
 """Temporary, user-confirmed Quark QR and Tianyi password login.
 
-No stored passwords or automatic CAPTCHA solving. Tianyi passwords are
-encrypted in the browser with the official login public key. HTTP cookies remain
-on this IP Sync server and are persisted only on an explicit connection save.
+No automatic CAPTCHA solving. Tianyi passwords are
+encrypted in the browser with the official login public key. HTTP cookies and optionally remembered account credentials remain on this IP Sync
+server and are persisted only on an explicit, verified connection save.
 """
 import json
 import re
@@ -192,8 +192,8 @@ class Flow:
     def submit_password(self,request):
         if self.provider!='tianyi' or self.state!='password' or not self.password_key:nd.fail('请重新获取天翼账号登录配置')
         # Browser encrypts PKCS#1 v1.5 with the provider's public key.
-        # The IP Sync backend receives only the ciphertext required by the
-        # provider, does not collect/store passwords, and never retries login.
+        # The provider login step receives only the ciphertext and never retries.
+        # Remembering a password is a separate explicit save after verification.
         def cipher(key):
             value=request.get(key)
             if not isinstance(value,str) or len(value)%2 or not re.fullmatch(r'[0-9a-fA-F]{128,2048}',value):
@@ -341,7 +341,15 @@ class Logins:
                 if config.get('auth_mode','cookie')!='cookie' or f.provider!=config.get('provider') or f.profile!=request.get('id'):nd.fail('登录会话与当前网盘配置不匹配')
                 with self.lock:
                     self.find(owner,f.ident)
-                    result=nd.manage(self.console,{**request,'config':{**config,'auth_mode':'cookie','credential':f.credential,'user_agent':UA}})
+                    login=request.get('login_credentials')
+                    if login is not None:
+                        if f.provider!='tianyi':nd.fail('当前网盘不支持保存账号密码')
+                        login=nd.login_fields(login)
+                    # Do not forward account passwords to provider requests, config
+                    # listings, or the generic connection-save route.
+                    result=nd.manage(self.console,{'action':'save','id':f.profile,
+                        'config':{**config,'auth_mode':'cookie','credential':f.credential,'user_agent':UA}},
+                        login_credentials=login or {})
                     self.remove(f)
                     return result
             nd.fail('网盘登录操作无效')

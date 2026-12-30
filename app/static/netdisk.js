@@ -2,6 +2,7 @@
 const netdiskNames={baidu:'百度网盘',tianyi:'天翼云盘',quark:'夸克网盘'};
 const netdiskRoots={baidu:'/',tianyi:'-11',quark:'0'};
 const netdiskCall=(action,extra={})=>api('/api/netdisk',{action,...extra});
+function netdiskRequireSecureCredentials(){if(location.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(location.hostname))throw Error('远程设置或查看凭据请先启用 HTTPS');}
 let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0;
 // Pagination is account-based (4 × 3 on desktop), not viewport-based.
 const netdiskPageSize=12;
@@ -19,7 +20,7 @@ function netdiskSize(bytes){
  const units=['B','KB','MB','GB','TB','PB'];let n=bytes,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++;}
  return (i===0?String(n):n.toLocaleString('zh-CN',{maximumFractionDigits:2}))+' '+units[i];
 }
-function netdiskAuthLabel(x){return x.needs_reauth?'待重新授权':x.authorization==='openlist'?'OpenList 公共授权':x.has_credential?'网页登录':'未授权';}
+function netdiskAuthLabel(x){return x.needs_reauth?'待重新授权':x.authorization==='openlist'?'OpenList 公共授权':x.has_credential?(x.has_login?'账号密码登录':'网页登录'):'未授权';}
 function netdiskViewCredentials(x,kind=x.authorization==='openlist'?'token':'cookie'){
  const online=x.authorization==='openlist',token=kind==='token',optional=online&&x.provider==='baidu'&&!token;
  let hasCookie=!!(x.has_cookie||(!online&&x.has_credential));
@@ -29,7 +30,7 @@ function netdiskViewCredentials(x,kind=x.authorization==='openlist'?'token':'coo
  const warning=el('p','登录凭据等同于账号访问权限，请仅在自己的可信设备上查看或复制，不要分享给他人。','netdiskCredentialWarning');
  const list=el('div',undefined,'netdiskCredentialFields'),status=el('p','','muted');status.setAttribute('role','status');
  let current=null,loading=false,generation=0;
- const secure=()=>{if(location.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(location.hostname))throw Error('远程设置或查看凭据请先启用 HTTPS');};
+ const secure=netdiskRequireSecureCredentials;
  const hiddenMessage=()=>!token&&!hasCookie?'尚未保存网页 Cookie。请在官方页面登录同一账号，再粘贴 Cookie。':'凭据已隐藏，点击下方按钮按需读取。';
  const clear=()=>{generation++;current=null;for(const input of list.querySelectorAll('textarea,input'))input.value='';list.replaceChildren();status.textContent=hiddenMessage();reveal.textContent='显示凭据';};
  const reveal=button('显示凭据',async()=>{
@@ -147,6 +148,7 @@ function renderNetdiskPage(force=false){
   actions.append(open,edit,view);
   const more=el('details',undefined,'netdiskCardMore'),moreMenu=el('div',undefined,'netdiskCardMoreMenu');
   more.append(el('summary','更多操作 ▾'),moreMenu);
+  if(x.provider==='tianyi'&&x.has_login)moreMenu.append(button('查看账号密码',()=>{more.open=false;netdiskEdit(x);}));
   if(!x.needs_reauth){
    if(x.provider==='baidu')moreMenu.append(button('查看 Cookie',()=>{more.open=false;netdiskViewCredentials(x,'cookie');}));
    moreMenu.append(button('测试连接',async()=>{more.open=false;const r=await netdiskCall('test',{id:x.id});notice('连接成功 · 根目录 '+r.count+' 项');setConnection('ok','连接正常');}));
@@ -239,16 +241,36 @@ function netdiskEdit(existing=null){
  const auth=el('section',undefined,'netdiskQrPanel'),authHead=el('div',undefined,'netdiskAuthHead'),authTitle=el('strong'),authSubtitle=el('small',undefined,'muted'),qrBox=el('div',undefined,'netdiskQrImage'),status=el('p',existing?.has_credential?'已授权，可更新登录态。':'请选择登录方式。','muted');
  status.setAttribute('role','status');status.classList.add('netdiskLoginStatus');authHead.append(authTitle,authSubtitle);
  const tip=el('p','用对应的网盘手机 App 扫码，并在手机上确认登录。','muted');
- let authId='',ready=false,generation=0,timer=null,busy=false,saving=false,pendingCancel=Promise.resolve();
+ let authId='',ready=false,generation=0,timer=null,busy=false,saving=false,pendingCancel=Promise.resolve(),pendingLogin=null,readingSaved=false;
  const start=button('扫码登录',()=>begin(),'primary'),cancel=button('取消登录',()=>reset());
  const actions=el('div',undefined,'netdiskAuthActions');actions.append(start,cancel);
  const passwordPanel=el('div',undefined,'netdiskPasswordPanel');passwordPanel.hidden=true;
  const username=el('input');username.type='text';username.autocomplete='off';username.placeholder='天翼账号 / 手机号';
  const password=el('input');password.type='password';password.autocomplete='new-password';password.placeholder='天翼网盘密码';
  const usernameLabel=el('label',undefined,'field'),passwordLabel=el('label',undefined,'field');
- usernameLabel.append(el('span','天翼账号'),username);passwordLabel.append(el('span','天翼密码'),password);
- const loginPassword=button('登录并获取登录态',()=>beginPassword(),'primary');
- passwordPanel.append(usernameLabel,passwordLabel,loginPassword,el('p','密码仅用于天翼官方登录，加密传输、不保存；遇到验证码请在官网完成验证。','muted'));
+ usernameLabel.append(el('span','天翼账号'),username);
+ const passwordRow=el('div',undefined,'netdiskPasswordInput'),togglePassword=button('显示',()=>setPasswordVisible(password.type==='password'));
+ function setPasswordVisible(show){password.type=show?'text':'password';togglePassword.textContent=show?'隐藏':'显示';togglePassword.setAttribute('aria-label',show?'隐藏密码':'显示密码');togglePassword.setAttribute('aria-pressed',String(show));}
+ passwordRow.append(password,togglePassword);passwordLabel.append(el('span','天翼密码'),passwordRow);setPasswordVisible(false);
+ const rememberLabel=el('label',undefined,'check netdiskRememberLogin'),remember=el('input');remember.type='checkbox';remember.checked=true;rememberLabel.append(remember,el('span','保存本次登录账号密码（用于迁移与重新登录）'));
+ const loginPassword=button('登录并获取登录态',()=>beginPassword(),'primary'),loadSavedBtn=button('读取已保存账号密码',()=>loadSavedLogin());
+ loadSavedBtn.hidden=!existing?.has_login;
+ const passwordActions=el('div',undefined,'netdiskPasswordActions');passwordActions.append(loginPassword,loadSavedBtn);
+ passwordPanel.append(usernameLabel,passwordLabel,rememberLabel,passwordActions,el('p','登录验证成功并保存连接后保留账号密码，可随配置认证信息明文备份。遇到验证码请在官网完成验证。','muted'));
+ async function loadSavedLogin(){
+  if(!existing?.has_login||readingSaved||busy||saving||ready||provider.input.value!=='tianyi')return;
+  const g=generation,oldUser=username.value,oldPassword=password.value;
+  readingSaved=true;update();
+  try{
+   netdiskRequireSecureCredentials();
+   const r=await netdiskCall('reveal_credentials',{id:existing.id,kind:'account',confirm:true});
+   if(!d.open||g!==generation||busy||saving||username.value!==oldUser||password.value!==oldPassword)return;
+   if(r.provider!=='tianyi'||r.authorization!=='cookie'||typeof r.fields?.login_username!=='string'||typeof r.fields?.login_password!=='string')throw Error('尚未保存账号密码');
+   username.value=r.fields.login_username;password.value=r.fields.login_password;setPasswordVisible(false);
+   status.textContent='已读取保存的账号密码，可直接重新登录。';
+  }catch(e){if(d.open&&g===generation)status.textContent=e.message;}
+  finally{readingSaved=false;update();}
+ }
  const fallback=el('details',undefined,'netdiskManualAuth'),summary=el('summary','备用：手动填写网页 Cookie');
  const cookie=el('input');cookie.type='password';cookie.autocomplete='new-password';cookie.placeholder=existing?.has_credential?'留空保留现有登录态':'从网盘官网复制完整 Cookie';
  const cookieLabel=el('label',undefined,'field');cookieLabel.append(el('span','网页 Cookie'),cookie);
@@ -266,8 +288,9 @@ function netdiskEdit(existing=null){
    const config={provider:provider.input.value,label:label.input.value||netdiskNames[provider.input.value],root:root.input.value,auth_mode:isOnline()?'openlist':'cookie'};
    if(isOnline()){config.refresh_token=refresh.value.trim();config.openlist_region=region.value;}
    else config.credential=cookie.value;
-   const result=await netdiskCall('save',{id:existing?.id,auth_id:(!isOnline()&&ready)?authId:undefined,config});
-   authId='';ready=false;refresh.value='';cookie.value='';d.close();await loadNetdisks(false,result.entry?.id);notice('网盘连接已保存');
+   if(pendingLogin)netdiskRequireSecureCredentials();
+   const result=await netdiskCall('save',{id:existing?.id,auth_id:(!isOnline()&&ready)?authId:undefined,config,...(!isOnline()&&ready&&pendingLogin?{login_credentials:pendingLogin}:{})});
+   pendingLogin=null;authId='';ready=false;refresh.value='';cookie.value='';d.close();await loadNetdisks(false,result.entry?.id);notice('网盘连接已保存');
   }finally{saving=false;update();}
  },'primary');
  function isOnline(){return provider.input.value==='baidu'&&mode.input.value==='openlist';}
@@ -295,18 +318,18 @@ function netdiskEdit(existing=null){
   start.disabled=busy||saving;start.textContent=authId||ready?'重新扫码':'扫码登录';
   cancel.disabled=(!authId&&!busy)||saving;
   provider.input.disabled=!!existing||saving;mode.input.disabled=saving;region.disabled=saving;refresh.disabled=saving;
-  cookie.disabled=busy||ready||saving;username.disabled=busy||saving;password.disabled=busy||saving;loginPassword.disabled=busy||saving;
+  cookie.disabled=busy||ready||saving;username.disabled=busy||saving;password.disabled=busy||saving;loginPassword.disabled=busy||saving;togglePassword.disabled=busy||saving;remember.disabled=busy||saving;loadSavedBtn.disabled=busy||saving||readingSaved||ready;
   ok.disabled=saving||busy||(ol?(!refresh.value.trim()&&!hasCurrent()):(!ready&&(!!authId||(!cookie.value&&!hasCurrent()))));
  }
  async function discard(id){if(id)try{await netdiskCall('auth_cancel',{auth_id:id});}catch(_){}}
  async function reset(message='已取消登录。'){
-  generation++;clearTimeout(timer);timer=null;const id=authId;authId='';ready=false;busy=false;username.value='';password.value='';qrBox.replaceChildren();
+  generation++;clearTimeout(timer);timer=null;const id=authId;authId='';ready=false;busy=false;pendingLogin=null;username.value='';password.value='';setPasswordVisible(false);qrBox.replaceChildren();
   status.textContent=message;update();
   pendingCancel=Promise.all([pendingCancel,discard(id)]).then(()=>{});
   await pendingCancel;
  }
  function verified(){
-  ready=true;busy=false;qrBox.replaceChildren();status.textContent='登录已确认，网盘连接验证成功。请保存连接。';username.value='';password.value='';passwordPanel.hidden=true;update();
+  ready=true;busy=false;qrBox.replaceChildren();status.textContent='登录已确认，网盘连接验证成功。请保存连接。';username.value='';password.value='';setPasswordVisible(false);passwordPanel.hidden=true;update();
  }
  async function poll(g){
   if(!d.open||g!==generation||!authId)return;
@@ -342,7 +365,8 @@ function netdiskEdit(existing=null){
  }
  async function beginPassword(){
   if(provider.input.value!=='tianyi'||busy||saving)return;
-  if(location.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(location.hostname))throw Error('远程账号密码登录请先启用 HTTPS');
+  netdiskRequireSecureCredentials();
+  const rememberLogin=remember.checked;
   let account=username.value.trim(),pass=password.value;
   if(!account||!pass)throw Error('请输入天翼账号和密码');
   username.value='';password.value='';
@@ -354,11 +378,11 @@ function netdiskEdit(existing=null){
    authId=r.auth_id;
    if(r.status!=='password'||typeof r.public_key!=='string')throw Error('天翼网盘未返回有效登录公钥');
    const username_cipher=encryptTianyi(r.public_key,account),password_cipher=encryptTianyi(r.public_key,pass);
-   account='';pass='';
    username.value='';password.value='';status.textContent='正在登录天翼云盘…';
    const result=await netdiskCall('auth_password',{auth_id:authId,username_cipher,password_cipher});
    if(!d.open||g!==generation)return;
    if(result.status!=='ready')throw Error('天翼登录尚未确认');
+   pendingLogin=rememberLogin?{login_username:account,login_password:pass}:null;
    verified();
   }catch(e){username.value='';password.value='';if(d.open&&g===generation)await reset(e.message);}
   finally{account='';pass='';}
@@ -369,7 +393,7 @@ function netdiskEdit(existing=null){
  label.input.addEventListener('input',update);
  refresh.addEventListener('input',update);
  cookie.addEventListener('input',()=>{if(cookie.value&&(authId||busy))reset('已切换至手动 Cookie 登录。');update();});
- d.addEventListener('close',()=>{username.value='';password.value='';refresh.value='';cookie.value='';reset();});footer.append(button('取消',()=>d.close()),ok);fallback.open=provider.input.value==='baidu'&&!isOnline();update();
+ d.addEventListener('close',()=>{username.value='';password.value='';refresh.value='';cookie.value='';reset();});footer.append(button('取消',()=>d.close()),ok);fallback.open=provider.input.value==='baidu'&&!isOnline();update();if(existing?.has_login&&provider.input.value==='tianyi')void loadSavedLogin();
 }
 async function openNetdiskFiles(preferred=null){return fmOpenNetdiskWorkspace(preferred);}
 $('netdiskAdd').addEventListener('click',()=>netdiskEdit());

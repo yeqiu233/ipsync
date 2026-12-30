@@ -113,6 +113,7 @@ def public(ident,cfg):
             'authorization':'openlist' if online else 'cookie','has_credential':(bool(cfg.get('refresh_token')) if online else bool(cfg.get('credential'))) and not legacy,
             'has_cookie':not legacy and bool(cfg.get('web_cookie') if online else cfg.get('credential')),'needs_reauth':needs_reauth,'has_user_agent':bool(cfg.get('user_agent')),
             'has_refresh':online and bool(cfg.get('refresh_token')),
+            'has_login':cfg.get('provider')=='tianyi' and not online and bool(cfg.get('login_username') and cfg.get('login_password')),
             'openlist_region':cfg.get('openlist_region','global') if online else 'global',
             'quota':cached_quota(cfg) if not needs_reauth else None}
 
@@ -128,7 +129,18 @@ def opaque_token(value,label):
     if not re.fullmatch(r'[A-Za-z0-9._~+/-]{8,4096}={0,2}',value):fail(label+' 格式无效，请复制完整令牌')
     return value
 
-def validate(obj,prev,*,allow_missing=False):
+def login_fields(value):
+    """Opt-in account/password storage, only after a confirmed password login
+    or explicit sensitive configuration restore. Preserve password whitespace."""
+    if not isinstance(value,dict) or set(value)!={'login_username','login_password'}:
+        fail('网盘账号密码格式无效')
+    username=secret(value['login_username'],'网盘账号',256)
+    password=value['login_password']
+    if not username or not isinstance(password,str) or not password or len(password)>512 or any(ord(c)<32 or ord(c)==127 for c in password):
+        fail('网盘账号密码格式无效')
+    return {'login_username':username,'login_password':password}
+
+def validate(obj,prev,*,allow_missing=False,login_credentials=None):
     if not isinstance(obj,dict):fail('网盘配置无效')
     provider=obj.get('provider',prev.get('provider'))
     if not isinstance(provider,str) or provider not in PROVIDERS:fail('请选择网盘类型')
@@ -145,6 +157,7 @@ def validate(obj,prev,*,allow_missing=False):
     # switching modes. Website credentials must never be sent to OpenList.
     mode=obj.get('auth_mode','openlist' if openlist_baidu(prev) else 'cookie')
     if mode not in ('cookie','openlist') or mode=='openlist' and provider!='baidu':fail('网盘授权方式无效')
+    if login_credentials and (provider!='tianyi' or mode!='cookie'):fail('仅天翼账号密码登录支持保存账号密码')
     if mode=='openlist':
         region=obj.get('openlist_region',prev.get('openlist_region','global'))
         if not isinstance(region,str) or region not in OPENLIST_ENDPOINTS:fail('请选择 OpenList 授权区')
@@ -167,13 +180,19 @@ def validate(obj,prev,*,allow_missing=False):
     user_agent=secret(obj.get('user_agent',''),'浏览器标识',512) or prev.get('user_agent','')
     # A replacement deliberately drops the obsolete OAuth app ID, refresh
     # token and secret from this connection. Other connections are untouched.
-    return {'provider':provider,'label':label.strip(),'root':root,'credential':credential,
+    result={'provider':provider,'label':label.strip(),'root':root,'credential':credential,
             'auth_mode':'cookie','user_agent':user_agent}
+    if provider=='tianyi':
+        if login_credentials is not None:
+            if login_credentials:result.update(login_fields(login_credentials))
+        elif credential==prev.get('credential') and prev.get('login_username') and prev.get('login_password'):
+            result.update(login_fields({k:prev[k] for k in ('login_username','login_password')}))
+    return result
 
 # Backups contain only connection configuration, never quota snapshots,
 # temporary QR sessions, browser caches or deprecated private-app credentials.
 _MIGRATION_PUBLIC={'provider','label','root','auth_mode','openlist_region','user_agent','workspace_revision'}
-_MIGRATION_SECRET={'credential','refresh_token','expires_at','web_cookie'}
+_MIGRATION_SECRET={'credential','refresh_token','expires_at','web_cookie','login_username','login_password'}
 
 def migration_export(console,sensitive):
     from netdisk_storage import revision
@@ -183,7 +202,7 @@ def migration_export(console,sensitive):
         row['auth_mode']='openlist' if openlist_baidu(cfg) else 'cookie'
         row['workspace_revision']=revision(cfg)
         if sensitive and not legacy_baidu(cfg):
-            fields=_MIGRATION_SECRET if openlist_baidu(cfg) else {'credential'}
+            fields={'credential','refresh_token','expires_at','web_cookie'} if openlist_baidu(cfg) else {'credential','login_username','login_password'} if cfg.get('provider')=='tianyi' else {'credential'}
             row.update({k:cfg[k] for k in fields if k in cfg})
         out[ident]=row
     return {'entries':out}
@@ -207,7 +226,11 @@ def migration_prepare(console,bundle,sensitive):
         if sensitive:
             for k in ('refresh_token',) if online else ('credential',):
                 if k in row:draft[k]=row[k]
-        cfg=validate(draft,prev,allow_missing=True)
+        login=None
+        if sensitive and ('login_username' in row or 'login_password' in row):
+            if row['provider']!='tianyi' or online:fail('网盘账号密码与授权类型不匹配')
+            login=login_fields({k:row[k] for k in ('login_username','login_password') if k in row})
+        cfg=validate(draft,prev,allow_missing=True,login_credentials=login)
         if online and sensitive:
             if 'credential' in row:
                 access=secret(row['credential'],'Access Token',4096)
@@ -895,7 +918,7 @@ def browse_page(console,ident,cfg,obj,stop):
                             c.cfg['workspace_revision']=revision(cfg)
                             all_cfg[ident]=c.cfg;persist(console,all_cfg)
 
-def manage(console,obj,stop=None):
+def manage(console,obj,stop=None,*,login_credentials=None):
     action=obj.get('action')
     if action=='connections':return {'entries':connections(console)}
     if action=='save':
@@ -912,7 +935,7 @@ def manage(console,obj,stop=None):
                 if ident is not None and ident not in all_cfg:fail('网盘连接不存在')
                 if ident is None and len(all_cfg)>=50:fail('最多50个网盘连接')
                 ident=ident or secrets.token_hex(10);prev=all_cfg.get(ident,{})
-                cfg=validate(obj.get('config'),prev);cfg['workspace_revision']=secrets.token_hex(16)
+                cfg=validate(obj.get('config'),prev,login_credentials=login_credentials);cfg['workspace_revision']=secrets.token_hex(16)
                 if same_capacity_account(prev,cfg) and cached_quota(prev):cfg['quota_snapshot']=cached_quota(prev)
             if openlist_baidu(cfg) and not cfg['credential']:
                 with Client(cfg) as c:cfg=c.refresh_openlist()
@@ -951,14 +974,17 @@ def manage(console,obj,stop=None):
             cfg=saved(console,ident)
             if legacy_baidu(cfg):fail('旧版百度应用令牌需重新授权')
             # Only the selected connection's currently saved credentials.
-            # Passwords are never stored; OAuth tokens are not Cookies.
+            # Account passwords are opt-in and only exposed through this authenticated endpoint.
             online=openlist_baidu(cfg)
             kind=obj.get('kind','token' if online else 'cookie')
-            if kind not in ('token','cookie'):fail('凭据类型无效')
+            if kind not in ('token','cookie','account'):fail('凭据类型无效')
             fields={}
             if kind=='token' and online:
                 if cfg.get('credential'):fields['access_token']=cfg['credential']
                 if cfg.get('refresh_token'):fields['refresh_token']=cfg['refresh_token']
+            elif kind=='account' and cfg.get('provider')=='tianyi' and not online:
+                if cfg.get('login_username') and cfg.get('login_password'):
+                    fields=login_fields({k:cfg[k] for k in ('login_username','login_password')})
             elif kind=='cookie':
                 cookie=cfg.get('web_cookie') if online else cfg.get('credential')
                 if cookie:fields['cookie']=cookie
