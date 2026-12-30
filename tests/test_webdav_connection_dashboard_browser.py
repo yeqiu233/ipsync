@@ -43,6 +43,8 @@ def main():
             expect(section.locator('.webdavConnectionDetail')).to_have_count(3)
             assert section.locator('select option').all_text_contents()==['WebDAV','SMB','FTP','FTPS']
             expect(section.locator('.webdavConnectionName h3')).to_have_text('NAS SMB')
+            expect(section.locator('.webdavConnectionAddress')).to_have_text('192.0.2.1:445')
+            expect(section.locator('.webdavConnectionStatus')).to_have_text('未检测')
             assert not panel.locator('.webdavLegacySettings').count()
             assert not panel.locator('.configCardGrid').count()
             assert case.get('/api/config').json()['config']['webdav']['url']
@@ -55,6 +57,18 @@ def main():
             expect(section.get_by_text('共享名称',exact=True)).to_have_count(0)
             panel.locator('[data-webdav-alias]').filter(has=page.get_by_text('NAS FTPS',exact=True)).click()
             expect(section.locator('select')).to_have_value('ftps')
+            mobile=browser.new_page(viewport={'width':430,'height':900},is_mobile=True,has_touch=True)
+            mobile.set_default_timeout(8000);mobile.route('http://ipsync.test/**',route)
+            mobile.goto('http://ipsync.test/',wait_until='domcontentloaded')
+            mobile.evaluate("view('settings','webdav')")
+            mp=mobile.locator('[data-profile-service="webdav"]')
+            mp.locator('[data-webdav-alias]').filter(has_text='NAS SMB').click()
+            ms=mp.locator('.webdavProtocolConnections')
+            expect(ms.locator('.webdavConnectionName h3')).to_have_text('NAS SMB')
+            assert ms.evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
+            assert ms.locator('.webdavConnectionHero').bounding_box()['y']<ms.locator('.webdavConnectionMain').bounding_box()['y']
+            add=mp.locator('.profileAdd').bounding_box();assert add['x']+add['width']<=430,add
+            mobile.screenshot(path='/tmp/ipsync-webdav-dashboard-mobile.png')
             browser.close()
     finally:case.doCleanups()
     print('Browser: NAS cards, all four picker badges, compact reset and preserved HTTP configuration passed')

@@ -182,30 +182,47 @@ function webdavProtocolPanel(panel,preferred,id,settings,switchTo){
    if(!selected){section.hidden=true;if(!grid.isConnected)section.before(grid);grid.hidden=false;return;}
    activeProfiles.webdav=selected.webdav_profile||'server:'+selected.id;sessionWrite('activeProfiles',JSON.stringify(activeProfiles));
    for(const tab of tabs.querySelectorAll('[data-profile-tab]')){tab.classList.remove('active');tab.setAttribute('aria-pressed','false');}
-   const c=selected,head=el('div',undefined,'webdavConnectionHeader'),identity=el('div',undefined,'webdavConnectionIdentity'),heading=el('div',undefined,'webdavConnectionName'),icon=el('span',undefined,'webdavConnectionIcon');
-   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS(svg.namespaceURI,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');path.setAttribute('d','M3 7V5h7l2 2h9v13H3Z M8 12h8m-8 4h5');svg.append(path);icon.append(svg);
-   const title=el('h3',c.label);title.title=c.label;heading.append(el('small','连接组','muted'),title);identity.append(icon,heading);
+   const c=selected,overview=el('div',undefined,'webdavConnectionOverview');
+   function glyph(name,cls=''){
+    const paths={server:'M4 4h16v6H4z M4 14h16v6H4z M7 7h.01M7 17h.01M11 7h6M11 17h6',shield:'M12 3l8 3v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z M9 12l2 2 4-4',folder:'M3 6h7l2 2h9v11H3z',monitor:'M4 5h16v11H4z M8 20h8 M12 16v4'};
+    const wrap=el('span',undefined,cls),svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),path=document.createElementNS(svg.namespaceURI,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');path.setAttribute('d',paths[name]);svg.append(path);wrap.append(svg);return wrap;
+   }
+   const hero=el('article',undefined,'webdavConnectionDetail webdavConnectionHero'),identity=el('div',undefined,'webdavConnectionIdentity'),heading=el('div',undefined,'webdavConnectionName'),title=el('h3',c.label);
+   title.title=c.label;heading.append(el('small','连接组','muted'),title);identity.append(glyph('server','webdavConnectionIcon'),heading);
+   const endpoint=el('div',undefined,'webdavConnectionEndpoint'),address=el('div',undefined,'webdavConnectionAddress');
+   const host=el('strong',c.host);host.title=c.host;const port=el('span',':'+c.port,'webdavConnectionPort');port.title='端口 '+c.port;
+   address.append(host,port);endpoint.append(el('span','连接地址','webdavConnectionEyebrow'),address);
+   const timeout=el('div',undefined,'webdavConnectionTimeout');timeout.append(el('span','连接超时'),el('strong',(c.timeout||30)+' 秒'));
+   hero.append(identity,endpoint,timeout);
+   const main=el('div',undefined,'webdavConnectionMain'),head=el('div',undefined,'webdavConnectionHeader'),status=el('span','未检测','webdavConnectionStatus');
+   status.dataset.state='idle';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
    const mode=webdavModeField(c.protocol,next=>next==='webdav'?webdavHttpEdit(c,reload):serverEdit(c,reload,{protocol:next}));
-   const actions=el('div',undefined,'actions webdavConnectionActions'),check=button('检测连接',async()=>{check.disabled=true;try{const result=await serverCheck('test',{id:c.id},c.host);if(result)notice(serverTestLabel(result));}finally{check.disabled=false;}});
-   actions.append(check,button('编辑',()=>serverEdit(c,reload),'primary'));
-   // Linked groups can return to WebDAV directly through the protocol selector.
+   const actions=el('div',undefined,'actions webdavConnectionActions');
+   function setStatus(state,label){status.dataset.state=state;status.textContent=label;}
+   const check=button('检测连接',async()=>{
+    check.disabled=true;setStatus('pending','检测中');
+    try{const result=await serverCheck('test',{id:c.id},c.host);if(result){setStatus('good','连接正常');notice(serverTestLabel(result));}else setStatus('idle','未检测');}
+    catch(e){setStatus('bad','检测失败');throw e;}
+    finally{check.disabled=false;}
+   });
+   actions.append(check,button('编辑连接',()=>serverEdit(c,reload),'primary'));
    if(!c.webdav_profile)actions.append(button('删除此组',async()=>{
     if(await uiConfirm('删除连接组「'+c.label+'」？不会删除 NAS 文件。',{title:'删除连接组',confirmText:'删除',tone:'danger'})){await serverApi('delete',{id:c.id,confirm:true});switchTo('default');}
    },'danger'));
-   head.append(identity,mode,actions);
+   head.append(status,mode,actions);
    const details=el('div',undefined,'webdavConnectionDetails');
-   function card(title,items){
-    const article=el('article',undefined,'webdavConnectionDetail'),dl=el('dl');
-    article.append(el('h3',title),dl);
-    for(const [label,value] of items){const row=el('div',undefined,'webdavConnectionDetailRow'),v=el('dd',String(value??'—'));v.title=v.textContent;row.append(el('dt',label),v);dl.append(row);}
+   function statePill(value,enabled){const badge=el('span',value,'webdavConnectionValuePill');badge.dataset.active=String(enabled);return badge;}
+   function card(title,icon,items){
+    const article=el('article',undefined,'webdavConnectionDetail webdavConnectionInfo'),top=el('div',undefined,'webdavConnectionDetailHead'),dl=el('dl');
+    top.append(glyph(icon,'webdavConnectionDetailIcon'),el('h3',title));article.append(top,dl);
+    for(const [label,value,style] of items){const row=el('div',undefined,'webdavConnectionDetailRow'),v=el('dd');if(value instanceof Node)v.append(value);else v.textContent=String(value??'—');if(style)v.classList.add(style);v.title=v.textContent;row.append(el('dt',label),v);dl.append(row);}
     return article;
    }
    details.append(
-    card('连接信息',[['主机地址',c.host],['端口',c.port],['连接超时',(c.timeout||30)+' 秒']]),
-    card('身份认证',[['账号',c.username],['密码',c.has_password?'已保存':'未设置']]),
-    card('访问范围',[...(c.protocol==='smb'?[['共享名称',c.share||'全部可访问共享']]:[]),['根目录',c.root],['外链分享',c.public_links?'已启用':'未启用']])
+    card('身份认证','shield',[['账号',c.username],['密码',statePill(c.has_password?'已保存':'未设置',c.has_password)]]),
+    card('访问范围','folder',[...(c.protocol==='smb'?[['共享名称',c.share||'全部可访问共享']]:[]),['根目录',c.root||'/','webdavConnectionPath'],['外链分享',statePill(c.public_links?'已启用':'未启用',c.public_links)]])
    );
-   list.replaceChildren(head,details);section.hidden=false;
+   main.append(head,details);overview.append(hero,main);list.replaceChildren(overview);section.hidden=false;
    // Keep the original HTTP settings and credentials stored for switching back
    // or existing table tasks; do not show duplicate settings underneath NAS.
    grid.remove();
