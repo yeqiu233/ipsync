@@ -303,6 +303,89 @@ def alist_lan_response(pool,authority,endpoint,headers,payload,*,multipart=None)
     finally:raw.close()
 
 
+def _empty_lock_token(response):
+    """Accept only an absolute, bounded lock-token URI issued to this request."""
+    value=response.headers.get('Lock-Token')
+    if not value:
+        # RFC 4918 also carries the token in the lockdiscovery XML.
+        import xml.etree.ElementTree as ET
+        raw=bounded_body(response,64*1024)
+        if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():return None
+        try:
+            root=ET.fromstring(raw)
+            tokens=root.findall('.//{DAV:}activelock/{DAV:}locktoken/{DAV:}href')
+            if len(tokens)==1 and tokens[0].text:value='<'+tokens[0].text.strip()+'>'
+        except ET.ParseError:return None
+    if not isinstance(value,str) or len(value)>2048:return None
+    return value if re.fullmatch(r'<[A-Za-z][A-Za-z0-9+.-]*:[!#$%&*+,./0-9:;=?@A-Z\[\]_a-z~\-]+>',value) else None
+
+
+def dav_create_empty_with_lock(session,cfg,path,metadata,recheck):
+    """RFC 4918 sections 7.3 / 9.10.4: LOCK on an unmapped URL creates
+    an empty, non-collection resource. Only use it when the configured DAV
+    endpoint advertises write locks, and release exactly our issued token.
+    A legacy lock-null server may require a zero-byte conditional PUT while
+    holding that lock to persist the resource after UNLOCK.
+    """
+    parent=path.rpartition('/')[0]
+    url=core.source_url(cfg['url'],path)
+    parent_url=(core.source_url(cfg['url'],parent) if parent else cfg['url']).rstrip('/')+'/'
+    opts=dict(timeout=cfg['timeout'],verify=cfg['verify_ssl'],allow_redirects=False)
+    with session.request('OPTIONS',parent_url,headers={'Cache-Control':'no-cache'},**opts) as response:
+        status=response.status_code
+        if status in (401,403):raise core.SyncError(f'WebDAV OPTIONS HTTP {status}，无法确认该目录的写入能力')
+        if status not in (200,204):return NativeDeleteUnavailable(f'标准 WebDAV OPTIONS HTTP {status}，未确认支持写锁')
+        allow={x.strip().upper() for x in str(response.headers.get('Allow','')).split(',') if x.strip()}
+        classes={x.strip().strip('"') for x in str(response.headers.get('DAV','')).split(',') if x.strip()}
+    if not ({'LOCK','UNLOCK'}<=allow or '2' in classes):
+        return NativeDeleteUnavailable('NAS 未声明支持 WebDAV LOCK/UNLOCK')
+    recheck()
+    body=b'''<?xml version="1.0" encoding="UTF-8"?>
+<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>
+<D:locktype><D:write/></D:locktype><D:owner>IP Sync</D:owner></D:lockinfo>'''
+    with session.request('LOCK',url,data=body,headers={'Content-Type':'application/xml; charset=utf-8',
+              'Depth':'0','Timeout':'Second-60','If-None-Match':'*','Cache-Control':'no-cache, no-store'},stream=True,**opts) as response:
+        status=response.status_code
+        token=_empty_lock_token(response) if status in (200,201) else None
+    if status not in (200,201):
+        if status in (405,501):return NativeDeleteUnavailable(f'NAS 不支持 LOCK 新建空文件 HTTP {status}')
+        raise core.SyncError(f'WebDAV LOCK 创建空文件失败 HTTP {status}，不会覆盖或强制解除其他锁')
+    if not token:
+        raise core.SyncError('WebDAV LOCK 未返回有效锁令牌，请刷新核对，等待短时锁过期后再操作')
+    put_status=None
+    try:
+        # 200 means the lock belongs to a pre-existing resource. Never PUT
+        # to it, even if its size is zero. Release our lock in finally.
+        if status!=201:raise core.SyncError('LOCK 时发现目标已存在，禁止覆盖')
+        row=metadata()
+        if row is not None and (row['directory'] or row.get('size') not in (None,0)):
+            raise core.SyncError('LOCK 后目标并非新建空文件，禁止覆盖')
+        # Compatible with RFC 2518 lock-null resources: explicitly persist
+        # a zero-byte body using only the newly acquired token.
+        with session.request('PUT',url,data=b'',headers={'If':f'({token})',
+                'Content-Type':'application/octet-stream','Content-Length':'0','Cache-Control':'no-cache'},**opts) as response:
+            put_status=response.status_code
+    finally:
+        try:
+            with session.request('UNLOCK',url,headers={'Lock-Token':token},**opts) as response:
+                released=response.status_code in (200,204)
+        except requests.RequestException:released=False
+        if not released:raise core.SyncError('WebDAV 新建操作的写锁未能释放，请等待短时锁过期后刷新核对')
+    # Some servers correctly persist an empty resource on LOCK alone, even
+    # when PUT returns 405. Others remove lock-null placeholders on UNLOCK.
+    # Never claim success on a lock marker; the caller must verify the file
+    # exists after UNLOCK in the origin's directory listing.
+    row=metadata()
+    for delay in (.15,.35):
+        if row is not None:break
+        time.sleep(delay);row=metadata()
+    if row is None:
+        raise core.SyncError(f'WebDAV LOCK 后空文件未持久保存（持锁 PUT HTTP {put_status}），NAS 未接受空文件创建')
+    if row['directory'] or row.get('size') not in (None,0):
+        raise core.SyncError('WebDAV 创建结果不是 0 字节普通文件，请刷新核对')
+    return True
+
+
 def alist_create_empty(cfg,path,recheck):
     """Use the verified same-account native multipart form upload for a
     genuinely empty object when DAV PUT is not supported."""

@@ -198,6 +198,7 @@ class Storage:
             status=r.status_code
             if missing and status==404:return None,None
             if status==200:return consume(r,r.headers.get('ETag'))
+            if status==204:return b'',r.headers.get('ETag')
         # AList and other cloud-backed DAV servers redirect file reads to
         # signed CDN URLs. Use only the guarded read transport; CDN ETags
         # are NOT valid origin write validators.
@@ -254,13 +255,25 @@ class Storage:
                         if row is not None:raise core.SyncError('WebDAV 目标出现同名项目，禁止覆盖')
                         def recheck():
                             if self.dav_file_metadata(path) is not None:raise core.SyncError('WebDAV 目标已存在，请刷新核对，禁止覆盖')
+                        # NAS-native DAV has no /dav convention. First use
+                        # standard RFC 4918 locking, independent of URL prefix.
                         try:
-                            native=webdav_read.alist_create_empty(self.cfg,path,recheck)
+                            locked=webdav_read.dav_create_empty_with_lock(self.client.session,self.cfg,path,lambda:self.dav_file_metadata(path),recheck)
                         except core.SyncError as exc:
-                            row=self.dav_file_metadata(path)
-                            if row and not row['directory'] and row.get('size')==0:return
                             raise core.SyncError('WebDAV PUT HTTP 405；'+str(exc)) from None
-                        if not native:raise core.SyncError('WebDAV PUT 创建 0 字节文件 HTTP 405；'+getattr(native,'reason','服务端未提供兼容上传接口'))
+                        if not locked:
+                            # Only inspect AList/OpenList native API when the
+                            # configured URL is a syntactic candidate. A plain
+                            # NAS endpoint never needs an invented /dav path.
+                            if not webdav_read.alist_delete_candidate(self.cfg):
+                                raise core.SyncError('WebDAV PUT 创建 0 字节文件 HTTP 405；'+locked.reason)
+                            try:
+                                native=webdav_read.alist_create_empty(self.cfg,path,recheck)
+                            except core.SyncError as exc:
+                                row=self.dav_file_metadata(path)
+                                if row and not row['directory'] and row.get('size')==0:return
+                                raise core.SyncError('WebDAV PUT HTTP 405；'+str(exc)) from None
+                            if not native:raise core.SyncError('WebDAV PUT 创建 0 字节文件 HTTP 405；'+locked.reason+'；'+getattr(native,'reason','服务端未提供兼容上传接口'))
                     else:raise core.SyncError(f'WebDAV PUT 创建 0 字节文件被服务端拒绝 HTTP {status}；请检查上传权限或底层存储是否支持空文件，未写入替代内容')
                 else:raise core.SyncError(f'WebDAV 文件操作失败 HTTP {status}，请检查 PUT 写入权限、锁定或文件变化后重试')
             # Verify truly empty files by origin metadata: cloud-backed DAV
