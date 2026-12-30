@@ -2554,8 +2554,8 @@ function fileFindDialog(adapter,initial='find',seed=''){
  for(const input of [query,replacement]){input.rows=1;input.spellcheck=false;input.autocomplete='off';}
  query.value=seed;query.setAttribute('aria-label','查找内容');replacement.setAttribute('aria-label','替换为');
  findRow.append(el('span','查找内容'),query);replaceRow.append(el('span','替换为'),replacement);
- const extras=el('div',undefined,'fileSearchExtras'),special=el('select'),opts=el('details',undefined,'fileSearchOptions'),optBody=el('div',undefined,'fileSearchOptionBody'),caseSensitive=el('input'),whole=el('input');
- special.setAttribute('aria-label','特殊内容');for(const [value,label] of [['','特殊内容'],['newline','换行符'],['tab','制表符']]){const o=el('option',label);o.value=value;special.append(o);}
+ const extras=el('div',undefined,'fileSearchExtras'),special=el('details',undefined,'fileSearchSpecial'),specialBody=el('div',undefined,'fileSearchSpecialBody'),opts=el('details',undefined,'fileSearchOptions'),optBody=el('div',undefined,'fileSearchOptionBody'),caseSensitive=el('input'),whole=el('input');
+ special.append(el('summary','特殊内容'),specialBody);for(const [value,label] of [['newline','换行符'],['tab','制表符']])specialBody.append(button(label,()=>insertSpecial(value),'fileSearchSpecialChoice'));
  caseSensitive.type=whole.type='checkbox';const caseLabel=el('label',undefined,'check'),wholeLabel=el('label',undefined,'check');caseLabel.append(caseSensitive,el('span','区分大小写'));wholeLabel.append(whole,el('span',adapter.cells?'匹配整个单元格':'整词匹配'));optBody.append(caseLabel,wholeLabel);opts.append(el('summary','选项'),optBody);extras.append(special,opts,el('small',adapter.cells?'当前工作表显示区域':'当前文件全文','muted fileSearchScope'));
  fields.append(findRow,replaceRow,extras);
  const locate=el('div',undefined,'fileSearchFields fileSearchLocate'),line=el('input'),column=el('input'),lineLabel=el('label',undefined,'fileSearchRow'),colLabel=el('label',undefined,'fileSearchRow');
@@ -2574,10 +2574,14 @@ function fileFindDialog(adapter,initial='find',seed=''){
  const replaceAll=button('全部替换',()=>replaceMany(true)),replaceOne=button('替换',()=>replaceMany(false)),findAll=button('查找全部',showAll),prev=button('上一个',()=>navigate(-1)),next=button('下一个',()=>navigate(1),'primary'),goBtn=button('定位',go,'primary'),close=button('关闭',()=>d.close());
  footer.append(replaceAll,replaceOne,findAll,prev,next,goBtn,close);
  const modeButtons=new Map();for(const [k,label] of [['find','查找'],['replace','替换'],['locate','定位']]){const b=button(label,()=>setMode(k),'fileSearchTab');b.setAttribute('role','tab');modeButtons.set(k,b);modes.append(b);}
- function setMode(value){mode=value;for(const [k,b] of modeButtons){b.classList.toggle('active',k===mode);b.setAttribute('aria-selected',String(k===mode));}fields.hidden=mode==='locate';locate.hidden=mode!=='locate';replaceRow.hidden=mode!=='replace';replaceAll.hidden=replaceOne.hidden=mode!=='replace';replaceAll.disabled=replaceOne.disabled=!adapter.editable();for(const b of [findAll,prev,next])b.hidden=mode==='locate';goBtn.hidden=mode!=='locate';if(caption)caption.textContent=modeButtons.get(mode).textContent;reset();if(mode==='locate'){const pos=adapter.position();line.value=pos.row;column.value=pos.col;line.focus();line.select();}else{query.focus();query.select();}}
+ function setMode(value){mode=value;special.open=opts.open=false;for(const [k,b] of modeButtons){b.classList.toggle('active',k===mode);b.setAttribute('aria-selected',String(k===mode));}fields.hidden=mode==='locate';locate.hidden=mode!=='locate';replaceRow.hidden=mode!=='replace';replaceAll.hidden=replaceOne.hidden=mode!=='replace';replaceAll.disabled=replaceOne.disabled=!adapter.editable();for(const b of [findAll,prev,next])b.hidden=mode==='locate';goBtn.hidden=mode!=='locate';if(caption)caption.textContent=modeButtons.get(mode).textContent;reset();if(mode==='locate'){const pos=adapter.position();line.value=pos.row;column.value=pos.col;line.focus();line.select();}else{query.focus();query.select();}}
  for(const input of [query,replacement])input.addEventListener('focus',()=>focused=input);
  query.addEventListener('input',reset);caseSensitive.addEventListener('change',reset);whole.addEventListener('change',reset);
- special.addEventListener('change',()=>{const value=special.value;if(!value)return;const input=mode==='find'?query:focused;input.setRangeText(value==='tab'?'\t':'\n',input.selectionStart,input.selectionEnd,'end');if(input===query)reset();special.value='';input.focus();});
+ function insertSpecial(value){const input=mode==='find'?query:focused;input.setRangeText(value==='tab'?'\t':'\n',input.selectionStart,input.selectionEnd,'end');if(input===query)reset();special.open=false;input.focus();}
+ special.addEventListener('toggle',()=>{if(special.open)opts.open=false;});
+ opts.addEventListener('toggle',()=>{if(opts.open)special.open=false;});
+ d.addEventListener('pointerdown',e=>{if(!extras.contains(e.target)){special.open=false;opts.open=false;}});
+
  for(const input of [query,replacement,line,column])input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();mode==='locate'?go():navigate(e.shiftKey?-1:1);}});
  d.addEventListener('close',()=>adapter.focus?.(),{once:true});setMode(initial);return d;
 }
