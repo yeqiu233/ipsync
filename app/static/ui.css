@@ -4911,3 +4911,127 @@ dialog.serverEditDialog .webdavProtocolChooser>button{align-items:center;justify
  #settings [data-profile-service=webdav] .profileTabList{flex:1 1 0;width:0;min-width:0}
  #settings [data-profile-service=webdav] .profileTabs>.profileAdd{flex:0 0 auto;max-width:none}
 }
+
+/* Unified connection editor: a two-column form on desktop, stacked on narrow windows. */
+dialog.serverConnectionEditor[open]>.externalEditorBody{
+ container-type:inline-size;display:grid;grid-auto-rows:max-content;align-content:start;
+ gap:8px;padding:11px 13px;min-width:0
+}
+dialog.serverConnectionEditor .serverConnectionLayout{
+ display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0;align-items:stretch
+}
+dialog.serverConnectionEditor .serverConnectionCard{
+ container-type:normal;display:grid;grid-template-rows:max-content 1fr;align-content:start;
+ gap:10px;padding:11px 13px;border:1px solid var(--line);border-radius:10px;
+ background:color-mix(in srgb,var(--surface2) 25%,var(--surface));background-image:none;min-width:0
+}
+dialog.serverConnectionEditor .serverConnectionSectionHead{
+ display:flex;align-items:center;gap:8px;min-width:0;padding-bottom:8px;border-bottom:1px solid var(--line)
+}
+dialog.serverConnectionEditor .serverConnectionEditorIcon,
+dialog.serverEditDialog .webdavProtocolChooser .serverConnectionEditorIcon{
+ display:grid;place-items:center;width:29px;height:29px;border-radius:7px;flex:none;
+ background:var(--soft);color:var(--accent)
+}
+dialog.serverConnectionEditor .serverConnectionEditorIcon svg,
+dialog.serverEditDialog .webdavProtocolChooser .serverConnectionEditorIcon svg{
+ width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round
+}
+dialog.serverConnectionEditor .serverConnectionSectionHead h3{
+ margin:0!important;font-size:calc(14px * var(--system-font-scale,1));font-weight:650;line-height:1.35
+}
+dialog.serverConnectionEditor .serverConnectionCard .serverFields{
+ display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px 9px;align-items:start;align-content:start;min-width:0;margin:0
+}
+dialog.serverConnectionEditor .serverConnectionCard .serverFields>.field{
+ grid-column:span 6;gap:4px;min-width:0;margin:0
+}
+dialog.serverConnectionEditor .serverConnectionCard .serverFields>.field>span{
+ font-size:calc(12px * var(--system-font-scale,1));font-weight:550;line-height:1.4;color:var(--text);margin:0
+}
+dialog.serverConnectionEditor .serverConnectionCard .field:has([name=host]){grid-column:span 8}
+dialog.serverConnectionEditor .serverConnectionCard .field:has([name=port]){grid-column:span 4}
+dialog.serverConnectionEditor .serverConnectionCard .field:has([name=group]){grid-column:span 5}
+dialog.serverConnectionEditor .serverConnectionCard .field:has([name=description]){grid-column:span 7}
+dialog.serverConnectionEditor .serverConnectionCard .field:has([name=url]){grid-column:1/-1}
+dialog.serverConnectionEditor .serverConnectionCard--auth .serverFields>.field{grid-column:1/-1}
+dialog.serverConnectionEditor .serverConnectionCard--scope .field:has([name=share]),
+dialog.serverConnectionEditor .serverConnectionCard--scope .field:has([name=root]){grid-column:1/-1}
+dialog.serverConnectionEditor .serverConnectionCard--scope .field:has([name=timeout]),
+dialog.serverConnectionEditor .serverConnectionCard--scope .field:has([name=max_download_gb]){grid-column:span 6}
+dialog.serverConnectionEditor .serverConnectionCard--scope .serverOptionToggle{grid-column:1/-1}
+dialog.serverConnectionEditor .serverConnectionCard .field :is(input:not([type=checkbox]):not([type=radio]),select){
+ min-height:36px;height:36px;padding:6px 9px;border-radius:7px;background:var(--surface);font-size:calc(13px * var(--system-font-scale,1));width:100%;min-width:0
+}
+dialog.serverConnectionEditor .serverConnectionCard .field textarea{
+ min-height:86px;padding:7px 9px;border-radius:7px;background:var(--surface)
+}
+dialog.serverConnectionEditor .serverConnectionCard .secretControl{gap:5px;min-width:0}
+dialog.serverConnectionEditor .serverConnectionCard .eyeButton{
+ min-height:36px;height:36px;min-width:36px;width:36px;flex:none;padding:5px;border-radius:7px
+}
+dialog.serverConnectionEditor .serverConnectionCard .field [aria-invalid=true]{border-color:var(--bad)}
+dialog.serverConnectionEditor .serverConnectionCard .serverOptionToggle{
+ display:flex;justify-content:space-between;align-items:center;gap:8px;
+ min-width:0;min-height:36px;height:auto;align-self:end;padding:6px 9px;margin:0;
+ background:var(--surface);border:1px solid var(--line);border-radius:7px;font-size:calc(12px * var(--system-font-scale,1));font-weight:550
+}
+dialog.serverConnectionEditor .serverConnectionCard .serverOptionToggle>span{line-height:1.35}
+dialog.serverConnectionEditor .serverConnectionCard .serverOptionSwitch>input[type=checkbox]{
+ appearance:none;-webkit-appearance:none;width:32px;min-width:32px;height:18px;min-height:18px;max-height:18px;
+ flex:0 0 32px;position:relative;background:var(--line);border:0;border-radius:20px;padding:0;margin:0;cursor:pointer
+}
+dialog.serverConnectionEditor .serverConnectionCard .serverOptionSwitch>input[type=checkbox]::before{
+ content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002;transition:transform .15s
+}
+dialog.serverConnectionEditor .serverConnectionCard .serverOptionSwitch>input[type=checkbox]:checked{background:var(--accent)}
+dialog.serverConnectionEditor .serverConnectionCard .serverOptionSwitch>input[type=checkbox]:checked::before{transform:translateX(14px)}
+dialog.serverConnectionEditor .serverConnectionHint{
+ padding:5px 7px;margin:0;line-height:1.4;font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)
+}
+dialog.serverConnectionEditor .serverConnectionError{
+ margin:0;padding:7px 9px;background:var(--badBg);border:1px solid color-mix(in srgb,var(--bad) 20%,var(--line));border-radius:7px;line-height:1.4
+}
+dialog.serverConnectionEditor[open]>.serverConnectionEditorFoot{
+ display:flex;align-items:center;justify-content:space-between;gap:9px;padding:8px 13px;min-width:0
+}
+dialog.serverConnectionEditor .serverConnectionTestArea{display:flex;align-items:center;gap:7px;min-width:0;flex:1 1 auto;flex-wrap:wrap;margin:0}
+dialog.serverConnectionEditor .serverConnectionTestArea .serverTestStatus{font-size:calc(11px * var(--system-font-scale,1));line-height:1.3}
+dialog.serverConnectionEditor .serverConnectionTestArea .serverTestButton,
+dialog.serverConnectionEditor .serverConnectionEditorFoot>button{min-height:34px;height:auto;padding:5px 12px;border-radius:7px}
+dialog.serverConnectionEditor .serverConnectionEditorFoot>button{min-width:76px;flex:none;margin-left:auto}
+dialog.serverEditDialog .webdavProtocolChooser>button{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:9px;min-height:49px;padding:8px 10px}
+@container(min-width:590px){
+ dialog.serverConnectionEditor .serverConnectionLayout{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+ dialog.serverConnectionEditor .serverConnectionCard--scope{grid-column:1/-1}
+ dialog.serverConnectionEditor .serverConnectionCard--scope .field:has([name=root]){grid-column:span 5}
+ dialog.serverConnectionEditor .serverConnectionCard--scope .field:has([name=timeout]){grid-column:span 3}
+ dialog.serverConnectionEditor .serverConnectionCard--scope .field:has([name=max_download_gb]){grid-column:span 4}
+ dialog.serverConnectionEditor .serverConnectionCard--scope .serverOptionToggle{grid-column:span 4}
+ dialog.serverConnectionEditor .serverConnectionCard--scope .field:has([name=share]){grid-column:span 4}
+ dialog.serverConnectionEditor .serverConnectionCard--scope .serverFields:has(>.field:not([hidden]) [name=share])>.serverOptionToggle{grid-column:1/-1;width:max-content;max-width:100%;min-width:230px}
+ dialog.webdavHttpConnectionEditor .serverConnectionCard--scope .field:has([name=timeout]){grid-column:span 4}
+}
+@media(min-width:681px){
+ dialog.windowedDialog.serverConnectionEditor[open]:not(.dialogSized):not(.fileWorkspace){--dialog-default-width:820px;--dialog-default-height:530px}
+ dialog.windowedDialog.webdavHttpConnectionEditor[open]:not(.dialogSized):not(.fileWorkspace){--dialog-default-height:445px}
+ dialog.windowedDialog.serverConnectionSmbMode[open]:not(.dialogSized):not(.fileWorkspace){--dialog-default-height:565px}
+ dialog.windowedDialog.serverConnectionKeyMode[open]:not(.dialogSized):not(.fileWorkspace){--dialog-default-height:610px}
+ dialog.windowedDialog.serverEditDialog[open]:not(.dialogSized):has(.webdavProtocolChooser){--dialog-default-height:220px}
+}
+@media(max-width:680px){
+ dialog.serverConnectionEditor[open]>.externalEditorBody{padding:8px;gap:7px}
+ dialog.serverConnectionEditor .serverConnectionLayout{gap:7px}
+ dialog.serverConnectionEditor .serverConnectionCard{padding:9px 10px;gap:8px}
+ dialog.serverConnectionEditor .serverConnectionCard .field :is(input:not([type=checkbox]):not([type=radio]),select){height:38px;min-height:38px}
+ dialog.serverConnectionEditor .serverConnectionCard .eyeButton{height:38px;min-height:38px}
+ dialog.serverConnectionEditor[open]>.serverConnectionEditorFoot{padding:7px 9px}
+}
+
+/* Keep text inputs and the password eye at one consistent height. */
+dialog.windowedDialog.externalEditorDialog.serverConnectionEditor[open] .serverConnectionCard .field :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select){
+ height:36px;min-height:36px;padding:6px 9px
+}
+@media(max-width:680px){
+ dialog.windowedDialog.externalEditorDialog.serverConnectionEditor[open] .serverConnectionCard .field :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select){height:38px;min-height:38px}
+}

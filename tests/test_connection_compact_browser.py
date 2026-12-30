@@ -40,11 +40,11 @@ def main():
             assert css=={'height':16,'width':16,'shadow':'none'},css
             check.click();assert not check.is_checked()
             cards=d.locator('.serverFormCard')
-            total=sum(cards.nth(i).bounding_box()['height'] for i in range(cards.count()))
+            total=d.locator('.serverConnectionLayout').bounding_box()['height']
             assert total<470,total
             assert all(cards.nth(i).evaluate('(e)=>e.scrollWidth<=e.clientWidth+1') for i in range(cards.count()))
-            print('Desktop cards total height:',total,'checkbox:',css)
-            assert d.bounding_box()['height']<=540
+            print('Desktop editor layout height:',total,'checkbox:',css)
+            assert d.bounding_box()['height']<=570
             page.screenshot(path='/tmp/ipsync-compact-desktop.png')
             # Same actual form at mobile dimensions.
             mobile=browser.new_page(viewport={'width':430,'height':900},has_touch=True,is_mobile=True)
