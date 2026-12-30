@@ -3982,12 +3982,14 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 .netdiskDialogV2{width:min(740px,calc(100% - 24px));--dialog-default-width:min(740px,calc(100% - 24px));max-height:90dvh}
 .netdiskDialogV2 .externalEditorBody{padding:10px 14px 14px}
 .netdiskEditShell{display:grid;gap:8px;width:100%;max-width:760px;margin-inline:auto;container:netdisk-editor / inline-size}
-.netdiskEditHero{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border:1px solid color-mix(in srgb,var(--nd-accent,#1686e8) 24%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--nd-accent,#1686e8) 6%,var(--surface));}
-.netdiskHeroMark .netdiskMark{width:34px;height:34px;border-radius:9px}
-.netdiskHeroMark .netdiskMark[data-provider] img{width:25px;height:25px}
-.netdiskHeroInfo{display:grid;flex:1;min-width:0;gap:2px}
-.netdiskHeroInfo strong{font-size:calc(16px * var(--system-font-scale,1));font-weight:750;line-height:1.3;overflow-wrap:anywhere}
-.netdiskHeroInfo small{font-size:11px}
+.netdiskEditHero{display:flex;align-items:center;gap:7px;min-width:0;padding:4px 8px;border:1px solid color-mix(in srgb,var(--nd-accent,#1686e8) 24%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--nd-accent,#1686e8) 6%,var(--surface));}
+.netdiskHeroMark .netdiskMark{width:26px;height:26px;border-radius:7px;box-shadow:none}
+.netdiskHeroMark .netdiskMark[data-provider] img{width:19px;height:19px}
+.netdiskHeroMark .netdiskTextMark{font-size:11px}
+.netdiskHeroInfo{display:flex;align-items:baseline;flex-wrap:wrap;flex:1;min-width:0;gap:1px 8px}
+.netdiskHeroInfo strong{font-size:calc(14px * var(--system-font-scale,1));font-weight:750;line-height:1.3;overflow-wrap:anywhere}
+.netdiskHeroInfo small{font-size:11px;line-height:1.3;overflow-wrap:anywhere}
+.netdiskEditHero .netdiskCardStatus{padding:2px 6px;font-size:10px}
 .netdiskEditSection{display:grid;gap:8px;border:1px solid var(--line);background:var(--surface);padding:10px;border-radius:10px;min-width:0}
 .netdiskSectionTitle{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .netdiskSectionTitle strong{font-size:14px;font-weight:700}
@@ -4064,7 +4066,7 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
  .netdiskProviderOptionText strong{font-size:11px}
  .netdiskDialogV2 .field input,.netdiskDialogV2 .field select,.netdiskAuthLinkRow .netdiskAuthLink{min-height:38px}
  .netdiskAuthLinkRow{grid-template-columns:minmax(0,1fr)}
- .netdiskEditHero{padding:7px 9px}
+ .netdiskEditHero{padding:4px 7px}
  .netdiskCardHead{gap:8px}
  .netdiskCardIdentity strong{font-size:14px}
 }
@@ -4125,8 +4127,8 @@ button.fmFavoriteOpen{display:flex;align-items:center;justify-content:flex-start
 
 /* File workspace — compact history and consistent operation dialogs. */
 dialog.fmTransferCenterDialog{--dialog-default-width:960px;--dialog-default-height:650px}
-dialog.windowedDialog.fmTransferCenterDialog[open]>.externalEditorBody{padding:12px 16px!important;gap:9px!important;align-items:stretch}
-.fmTransferCenterDialog .fmTransferFilters{padding:9px 10px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;gap:7px}
+dialog.windowedDialog.fmTransferCenterDialog[open]>.externalEditorBody{padding:8px 10px!important;gap:6px!important;align-items:stretch}
+ .fmTransferCenterDialog .fmTransferFilters{padding:6px 8px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;gap:7px}
 .fmTransferCenterDialog .fmTransferFilterRow>input,.fmTransferCenterDialog .fmTransferFilterRow>select,.fmTransferCenterDialog .fmTransferDateField>input{height:34px;min-height:34px;padding:5px 9px;border-radius:7px;font-size:calc(12px * var(--system-font-scale,1))}
 .fmTransferCenterDialog .fmTransferSummary{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .fmTransferStateChip,.fmTransferTaskStatus{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;width:max-content;max-width:100%;padding:3px 8px;border-radius:999px;background:var(--surface2);color:var(--muted);font-size:calc(11px * var(--system-font-scale,1));font-weight:600;line-height:1.45;white-space:nowrap}
@@ -4135,7 +4137,7 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.externalEditorBody{padding:1
 :is(.fmTransferStateChip,.fmTransferTaskStatus):is([data-task-state=error],[data-task-state=interrupted]){color:var(--bad);background:var(--badBg)}
 :is(.fmTransferStateChip,.fmTransferTaskStatus):is([data-task-state=paused],[data-task-state=pausing],[data-task-state=cancelling]){color:var(--warn);background:var(--warnBg)}
 .fmTransferCenterDialog .fmTransferResults{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;align-items:start;gap:7px;padding:1px 2px 2px 1px}
-.fmTransferCenterDialog .fmTransferResults>.fmShareRow{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;align-items:start;justify-items:stretch;gap:6px;width:100%;height:auto!important;min-height:0!important;max-height:none!important;padding:9px 12px;margin:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.fmTransferCenterDialog .fmTransferResults>.fmShareRow{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;align-content:start;align-items:start;justify-items:stretch;gap:5px;width:100%;height:auto!important;min-height:0!important;max-height:none!important;padding:6px 8px;margin:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
 .fmTransferCenterDialog .fmTransferResults>.fmShareRow>:is(div,p){min-width:0;max-width:100%;margin:0}
 .fmTransferTaskHead{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0}
 .fmTransferTaskTitle{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}
@@ -4154,7 +4156,7 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.externalEditorBody{padding:1
 .fmTransferCenterDialog .fmTransferTaskActions button,.fmTransferCenterDialog .fmTransferPager button,.fmTransferCenterDialog .fmTransferFooterTools button{min-height:29px;height:auto;max-width:100%;padding:4px 10px;font-size:calc(11px * var(--system-font-scale,1));line-height:1.35;border-radius:7px}
 .fmTransferEmpty{display:grid;place-items:center;gap:5px;padding:24px 12px;margin:2px;border:1px dashed var(--line);border-radius:10px;text-align:center;color:var(--muted)}
 .fmTransferEmpty strong{color:var(--text);font-size:calc(13px * var(--system-font-scale,1))}
-.fmTransferCenterDialog>.externalEditorFoot{display:flex!important;justify-content:space-between!important;align-items:center;gap:8px!important;padding:9px 16px!important;background:var(--surface2);border-top:1px solid var(--line)}
+.fmTransferCenterDialog>.externalEditorFoot{display:flex!important;justify-content:space-between!important;align-items:center;gap:5px!important;padding:6px 10px!important;background:var(--surface2);border-top:1px solid var(--line)}
 .fmTransferPager,.fmTransferFooterTools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .fmTransferPager>span{font-size:calc(11px * var(--system-font-scale,1));white-space:nowrap}
 .fmTransferFooterTools{justify-content:flex-end}
@@ -4178,11 +4180,11 @@ dialog.fmDecisionDialog[data-tone=warning] .decisionMessage{background:var(--war
 dialog.fmDecisionDialog .decisionBody input{height:38px;border-radius:8px}
 dialog.fmDecisionDialog .decisionActions{padding:9px 16px;gap:8px}
 dialog.fmDecisionDialog .decisionActions>button{min-height:34px;padding:5px 16px}
-dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmTransferCenterDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorHead{padding:12px 16px!important;gap:8px;align-items:center;border-bottom:1px solid var(--line)}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmTransferCenterDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorHead{padding:7px 10px!important;gap:5px;align-items:center;border-bottom:1px solid var(--line)}
 dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmTransferCenterDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorHead h2{font-size:calc(16px * var(--system-font-scale,1));line-height:1.35;margin:0}
 dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmTransferCenterDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorHead p{font-size:calc(11px * var(--system-font-scale,1));margin:3px 0 0;line-height:1.45;overflow-wrap:anywhere}
-dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorBody{padding:12px 16px!important;gap:9px;align-content:start;justify-content:flex-start;min-width:0;min-height:0;overflow:auto}
-dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorFoot{padding:9px 16px!important;justify-content:flex-end;gap:6px;background:var(--surface2);border-top:1px solid var(--line)}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorBody{padding:7px 10px!important;gap:6px;align-content:start;justify-content:flex-start;min-width:0;min-height:0;overflow:auto}
+dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmShareManagerDialog,.fmArchiveProgressDialog,.fmHashDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmOfficePreviewDialog,.fmOpenWithDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorFoot{padding:6px 10px!important;justify-content:flex-end;gap:5px;background:var(--surface2);border-top:1px solid var(--line)}
 dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDialog,.fmShareDialog,.fmArchiveProgressDialog,.fmArchiveCatalogDialog,.fmPropertyDialog,.fmAdvancedSearchDialog,.fmRecycleCenterDialog)>.externalEditorFoot>button{min-height:34px;padding:5px 12px;font-size:calc(12px * var(--system-font-scale,1));border-radius:8px}
 .fmDeleteDialog{--dialog-default-width:600px;--dialog-default-height:395px}
 .fmDeleteSelection{display:grid;gap:6px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);min-width:0;flex:none}
@@ -4204,9 +4206,9 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
 .fmArchiveCatalogDialog .externalEditorBody>label.check{padding:7px 9px;border:1px solid var(--line);border-radius:7px;overflow-wrap:anywhere;min-width:0}
 .fmLocalMoveDialog .fmExchangeList{height:clamp(150px,32dvh,300px);min-height:100px}
 :is(.fmExchangeDialog,.fmLocalMoveDialog) .fmExchangePane{padding:9px;gap:6px;border-radius:9px}
-.fmUploadDialog .fmTransferHead,.fmUploadDialog .fmTransferFoot{padding:10px 16px!important;gap:7px}
+.fmUploadDialog .fmTransferHead,.fmUploadDialog .fmTransferFoot{padding:7px 10px!important;gap:5px}
 .fmUploadDialog .fmTransferHead h2{font-size:calc(16px * var(--system-font-scale,1))}
-.fmUploadDialog .fmTransferBody{padding:12px 16px!important;gap:9px;min-width:0;min-height:0}
+.fmUploadDialog .fmTransferBody{padding:7px 10px!important;gap:6px;min-width:0;min-height:0}
 .fmUploadDialog .fmUploadZone{padding:14px 10px;gap:7px;border:1px dashed var(--accent);background:var(--soft);border-radius:10px}
 .fmUploadDialog .fmUploadGlyph{font-size:30px;line-height:1.2;color:var(--accent)}
 .fmUploadDialog .fmUploadZone>strong{font-size:calc(14px * var(--system-font-scale,1))}
@@ -4430,4 +4432,111 @@ dialog:is(.fmDeleteDialog,.fmLocalMoveDialog,.fmRemoteUploadDialog,.fmExchangeDi
  dialog.windowedDialog.fmAudioQueueDialog[open]:not(.dialogSized){--system-window-width:var(--system-dialog-audio-width-custom,var(--dialog-default-width,760px));--system-window-height:var(--system-dialog-audio-height-custom,var(--dialog-default-height,620px))}
  dialog.windowedDialog:is(.fmTransferCenterDialog,.fmRecycleCenterDialog,.fmShareManagerDialog)[open]:not(.dialogSized){--system-window-width:var(--system-dialog-transfer-width-custom,var(--dialog-default-width,960px));--system-window-height:var(--system-dialog-transfer-height-custom,var(--dialog-default-height,650px))}
  dialog.windowedDialog:is(.resourceMonitorDialog,.overviewInspectDialog)[open]:not(.dialogSized){--system-window-width:var(--system-dialog-diagnostic-width-custom,var(--dialog-default-width,1100px));--system-window-height:var(--system-dialog-diagnostic-height-custom,var(--dialog-default-height,740px))}
+}
+
+
+/* V1.14.84 – dense configuration dialogs. Preserve resizable geometry,
+   scrolling containers, media stages and page-level layout preferences. */
+dialog.externalEditorDialog[open]:not(:is(.fmMediaDialog,.fmImageDialog,.resourceMonitorDialog,.overviewInspectDialog,.fmTransferCenterDialog))>.externalEditorHead,
+dialog.windowedDialog[open]:is(.taskSettingsDialog,.qualityDialog,.dnsAuditDialog,.linkConfigDialog) :is(.taskSettingsHeader,.qualityDialogHead,.dnsAuditHeader,.linkModalHeader){
+ padding:7px 10px;gap:5px;
+}
+dialog.externalEditorDialog[open]:not(:is(.fmMediaDialog,.fmImageDialog,.resourceMonitorDialog,.overviewInspectDialog,.fmTransferCenterDialog))>.externalEditorBody,
+dialog.windowedDialog[open]:is(.qualityDialog,.dnsAuditDialog,.linkConfigDialog) :is(.qualityDialogBody,.dnsAuditBody,.linkModalScroll){
+ padding:7px 10px;gap:6px;
+}
+dialog.externalEditorDialog[open]:not(:is(.fmMediaDialog,.fmImageDialog,.resourceMonitorDialog,.overviewInspectDialog,.fmTransferCenterDialog))>.externalEditorFoot,
+dialog.windowedDialog[open]:is(.taskSettingsDialog,.qualityDialog,.dnsAuditDialog,.linkConfigDialog) :is(.taskSettingsFooter,.qualityDialogFoot,.dnsAuditFooter,.linkModalFooter){
+ padding:6px 10px max(6px,env(safe-area-inset-bottom));gap:5px;
+}
+dialog.windowedDialog.recordDialog[open]:not(.fileWorkspace)>.recordForm{
+ padding:8px 10px;gap:6px;align-content:start;
+}
+dialog.windowedDialog.recordDialog[open]:not(.fileWorkspace)>.recordForm>:is(h2,.recordGroupHeader){
+ padding-top:0;padding-bottom:6px;margin:0;
+}
+dialog.windowedDialog.recordDialog[open]:not(.fileWorkspace)>.recordForm>.actions:last-child{
+ padding:5px 0 0;gap:5px;
+}
+/* Shared task/DNS/万物同源 cards: content determines height; no oversized tiles. */
+dialog.modernTaskDialog .taskSettingsContent>.taskBody{padding:7px 9px;gap:6px}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog,.archiveHistoryDialog) .taskConfigCard,
+dialog.modernTaskDialog :is(.syncEditorGrid,.dnsEditorGrid)>.taskConfigCard{
+ padding:6px 8px;margin:0;
+}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog,.archiveHistoryDialog) .taskConfigCard>h3{
+ margin:0 0 5px;padding-bottom:4px;
+}
+dialog.archiveHistoryDialog .taskConfigCard>p{margin:3px 0;line-height:1.45}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) :is(.syncEditorGrid,.dnsEditorGrid,.taskSettingTiles,.taskRunProtectionContent,.unifiedEndpointGrid,.unifiedFormGrid,.unifiedBasicsGrid,.unifiedPolicyGrid,.unifiedBehaviorGrid,.archiveSettingsTiles){
+ gap:5px;
+}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) :is(.taskConfigCard>.formgrid,.syncEditorGrid .formgrid,.dnsEditorGrid .formgrid,.unifiedEndpointForm>.unifiedFormGrid){
+ gap:5px 7px;
+}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog,.taskOptionDialog) .field{gap:3px}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog,.taskOptionDialog) .field>span{margin:0}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog,.taskOptionDialog) .taskOptionCard,
+dialog.modernUnifiedDialog :is(.unifiedEndpointForm,.unifiedPolicyCard){
+ padding:6px 8px;gap:5px;
+}
+dialog.taskOptionDialog :is(.taskOptionGrid,.outputFieldConfig){gap:6px}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) :is(.taskSettingTile,.archiveSettingsTiles .taskSettingTile),
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) .taskConfigCard.taskRunProtectionCard :is(.taskSettingTile,.taskRunSelectTile,.taskRunSwitch){
+ min-height:42px;height:auto;padding:5px 7px;gap:6px;
+}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) .taskSettingIcon,
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) .taskConfigCard.taskRunProtectionCard .taskSettingIcon{
+ width:26px;height:26px;flex-basis:26px;border-radius:7px;
+}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) :is(.taskSettingInfo,.taskRunSelectInfo,.taskRunSwitchInfo){
+ gap:2px;
+}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) .taskConfigCard.taskRunProtectionCard :is(.taskRunProtectionContent,.taskRunUnifiedGrid,.taskRunSwitchGrid,.taskRunGroup>.taskSettingTiles){
+ gap:5px;
+}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) .taskConfigCard.taskRunProtectionCard .taskRunActions{padding-top:5px;gap:5px}
+dialog.modernUnifiedDialog .unifiedBehaviorGrid .check{min-height:36px;padding:5px 7px}
+dialog:is(.modernTaskDialog,.modernUnifiedDialog) .taskSettingInfo small{line-height:1.35}
+/* DNS record/group editing, audit history and data mapping. */
+dialog.dnsReadGroupDialog :is(.dnsReadGroupEditor,.dnsReadGroupSidebar),
+dialog.linkConfigDialog :is(.linkEditorSection,.linkModalAside){
+ padding:7px 9px;gap:6px;
+}
+dialog:is(.recordGroupDialog,.dnsAuditDialog,.linkConfigDialog) :is(.recordGroupGrid,.recordGroupRow,.recordGroupBar,.dnsAuditGrid,.linkModalLayout,.linkMappingRows,.linkRuleRows,.linkNamingFields){
+ gap:5px 7px;
+}
+dialog.recordGroupDialog .recordGroupBar{padding-top:6px}
+dialog.dnsAuditDialog .dnsAuditMessage{padding:6px 8px;margin:0 0 6px}
+dialog.dnsAuditDialog .dnsAuditGrid{margin-top:6px}
+dialog.dnsAuditDialog .dnsAuditCardHead{padding:6px 8px}
+dialog.dnsAuditDialog .dnsAuditValues{padding:3px 8px}
+dialog.dnsAuditDialog .dnsAuditIp{padding:4px 0;gap:5px}
+/* File operations and history: tighten card padding without shortening lists,
+   deleting warning text, or changing actual transfer/selection behavior. */
+dialog:is(.fmShareDialog,.fmShareManagerDialog,.fmRecycleCenterDialog,.archiveHistoryDialog,.fmTransferCenterDialog) .fmShareRow{
+ padding:6px 8px;gap:5px;
+}
+dialog:is(.fmExchangeDialog,.fmLocalMoveDialog) .fmExchangePane{padding:6px 8px;gap:5px}
+dialog.fmDeleteDialog :is(.fmDeleteSelection,.fmDeleteChoice,.fmDeleteHint){padding:6px 8px;gap:5px}
+dialog.fmDeleteDialog .fmDeleteChoices{gap:5px}
+dialog.fmUploadDialog .fmUploadZone{padding:8px;gap:5px}
+dialog.fmUploadDialog .fmUploadGlyph{font-size:24px}
+dialog.fmArchiveCatalogDialog .externalEditorBody>label.check{padding:5px 7px}
+dialog.windowedDialog.fmDecisionDialog[open] :is(.decisionHead,.decisionBody,.decisionActions){padding:7px 10px;gap:5px}
+dialog.fmDecisionDialog .decisionMessage{padding:7px 9px}
+@media(min-width:901px) and (pointer:fine){
+ /* Desktop fields/buttons can be shorter; touch targets retain the mobile sizes. */
+ dialog.externalEditorDialog[open]:not(:is(.fmMediaDialog,.fmImageDialog,.resourceMonitorDialog,.overviewInspectDialog)) .field :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select),
+ dialog.recordDialog[open]:not(.fileWorkspace) .field :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select){
+  min-height:30px;padding-block:4px;
+ }
+ dialog:is(.modernTaskDialog,.modernUnifiedDialog,.taskOptionDialog) .taskRunSelectInfo select{min-height:30px;padding-block:4px}
+ dialog.windowedDialog[open]:is(.modernTaskDialog,.modernUnifiedDialog,.taskOptionDialog,.recordDialog:not(.fileWorkspace),.archiveHistoryDialog) :is(.externalEditorFoot,.taskSettingsFooter,.qualityDialogFoot,.linkModalFooter,.dnsAuditFooter)>button{
+  min-height:30px;padding-block:4px;
+ }
+}
+@media(max-width:900px){
+ dialog.externalEditorDialog[open]:not(:is(.fmMediaDialog,.fmImageDialog,.resourceMonitorDialog,.overviewInspectDialog,.fmTransferCenterDialog))>.externalEditorFoot{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+ dialog:is(.modernTaskDialog,.modernUnifiedDialog) :is(.taskSettingTile,.taskConfigCard.taskRunProtectionCard .taskRunSelectTile,.taskConfigCard.taskRunProtectionCard .taskRunSwitch){min-height:44px}
 }

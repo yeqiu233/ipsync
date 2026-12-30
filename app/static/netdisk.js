@@ -311,7 +311,7 @@ function netdiskEdit(existing=null){
   const selected=provider.input.value;hero.dataset.provider=selected;
   if(heroMark.dataset.provider!==selected){heroMark.replaceChildren(netdiskMark(selected));heroMark.dataset.provider=selected;}
   heroName.textContent=label.input.value.trim()||netdiskNames[selected];
-  heroDesc.textContent=netdiskBrand[selected].subtitle;
+  heroDesc.textContent=heroName.textContent===netdiskNames[selected]?netdiskBrand[selected].subtitle.split(' · ').at(-1):netdiskBrand[selected].subtitle;
   heroState.textContent=ready?'登录已确认':hasCurrent()?'已保存授权':'待登录';heroState.dataset.state=ready?'ok':hasCurrent()?'saved':'warning';
   for(const b of choices.querySelectorAll('button')){b.setAttribute('aria-pressed',String(b.dataset.provider===selected));b.disabled=busy||saving;}
   authTitle.textContent=tianyi?'账号密码登录':'手机扫码登录';
