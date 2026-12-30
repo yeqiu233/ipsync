@@ -122,7 +122,7 @@ def guarded_path(storage,p):
         if data and (loc.is_relative_to(Path(data).resolve()/protected) or loc.is_relative_to(Path(data).resolve()/'workspace-private')):fail('禁止操作系统保护目录')
     return p
 
-def native(storage):return storage.kind=='local' or storage.kind=='server' and storage.remote.sftp
+def native(storage):return storage.kind=='local' or storage.kind=='server' and (storage.remote.sftp or getattr(storage.remote,'smb',False))
 def rename(storage,p,q,directory):
     import archive_restore as restore
     if storage.kind=='local':restore.LocalRestore(storage).rename_entry(p,q,directory)
@@ -442,7 +442,7 @@ def netdisk_transfer(console,obj):
         if directory and action=='move' and (source.kind=='github' or source.kind=='server' and not native(source)):
             fail('当前源存储不支持安全的跨存储目录移动，请先复制核对')
         if directory and dest.kind=='github':fail('GitHub 不支持完整网盘目录传输，请选择本地、WebDAV、SFTP或网盘')
-        if directory and dest.kind=='server' and not native(dest):fail('跨盘目录传输需要SFTP')
+        if directory and dest.kind=='server' and not native(dest):fail('跨盘目录传输需要 SFTP 或 SMB')
         snapshot=rows(source,p,directory,stop)
         sync_safety.validate_names([(set(e['path'] for e in snapshot if not e['directory']),set(e['path'] for e in snapshot if e['directory']))])
         stage=u.join(q.rpartition('/')[0],PREFIX+'copy-'+secrets.token_hex(16)) if directory else q
@@ -790,7 +790,7 @@ class Workspace:
                             live=self.get(ident,db);live['digest']=h;self.save(live,db)
                         stream.put(src,sp,dest,p,h,None,options,stop)
                     else:
-                        if not native(dest) and dest.kind!='netdisk':fail('目录后台复制目标暂支持本地、SFTP及网盘')
+                        if not native(dest) and dest.kind!='netdisk':fail('目录后台复制目标暂支持本地、SFTP、SMB及网盘')
                         snapshot=rows(src,sp,True,stop)
                         if job.get('directory_snapshot') and job['directory_snapshot']!=fingerprint(snapshot):fail('源目录已变化，禁止续传原任务')
                         import sync_safety

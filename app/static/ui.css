@@ -4704,3 +4704,14 @@ dialog.windowedDialog>.dialogWindowResize::after,.fmWindow .fmResizeGrip::after{
  opacity:.58;
 }
 dialog.windowedDialog>.dialogWindowResize:hover::after,.fmWindow .fmResizeGrip:hover::after{opacity:1}
+
+/* WebDAV category: NAS protocols use the same compact connection groups. */
+.webdavProtocolConnections{margin-top:8px}
+.webdavProtocolConnections .configCardFields{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.webdavProtocolConnections .configCardFields>.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border);border-radius:7px}
+.webdavProtocolConnections .configCardFields>.actions>strong{min-width:0;max-width:32%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.webdavProtocolConnections .configCardFields>.actions>small.muted{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:680px){.webdavProtocolConnections .configCardFields>.actions>small.muted{flex-basis:100%}.webdavProtocolConnections .configCardFields>.actions>strong{max-width:70%}}
+.webdavProtocolChooser{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.webdavProtocolChooser>button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:10px}
+.webdavProtocolChooser>button>small{font-weight:400}

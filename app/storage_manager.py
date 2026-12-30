@@ -127,7 +127,7 @@ def connections(console):
                              **({'owner':s.get('owner',''),'repo':s.get('repo',''),'branch':s.get('branch','main')} if service=='github' else {}))
                         for ident,s in [('default',cfg.get(service,{})),*cfg.get('profiles',{}).get(service,{}).items()]]
     with console.lock:
-        out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol'],'root':c.get('root','/')} for i,c in servers.profiles(console.data).items()]
+        out['server']=[{'id':i,'label':c['label'],'protocol':c['protocol'],'root':c.get('root','/'),'category':c.get('category','server'),'share':c.get('share','')} for i,c in servers.profiles(console.data).items()]
     import file_workspace as ws
     out['local']=[{'id':k,'label':{'local-tables':'本地表格','unified-files':'本地同步文件','custom':'自定义授权目录'}[k],'root':str(v)} for k,v in ws.local_ids(console.data).items()]
     import netdisk
@@ -148,7 +148,7 @@ def existing(storage, p, obj):
 
 def create(storage, p, raw):
     if storage.kind!='local':storage.bounded(raw)
-    if storage.kind=='server' and storage.remote.sftp and raw==b'':
+    if storage.kind=='server' and (storage.remote.sftp or getattr(storage.remote,'smb',False)) and raw==b'':
         storage.remote.create_empty(p,namespace_checked=getattr(storage,'_new_namespace_checked',None)==p);return
     # DAV create validates the parent namespace and conditional PUT in apply;
     # do not attempt to download a missing cloud object before creation.
@@ -253,7 +253,7 @@ def same_scope(a,b):
     if a is b: return True
     if a.kind!=b.kind: return False
     if a.kind=='netdisk':return a.cfg['_profile_id']==b.cfg['_profile_id']
-    if a.kind=='server': return all(a.cfg.get(k)==b.cfg.get(k) for k in ('protocol','host','port','username','root'))
+    if a.kind=='server': return all(a.cfg.get(k)==b.cfg.get(k) for k in ('protocol','host','port','username','root','share'))
     if a.kind=='github': return all(str(a.cfg.get(k,'')).lower()==str(b.cfg.get(k,'')).lower() for k in ('owner','repo')) and a.cfg.get('branch')==b.cfg.get('branch')
     return a.cfg.get('url','').rstrip('/')==b.cfg.get('url','').rstrip('/') and dav_account(a)==dav_account(b) and core.configured_secret(a.cfg,'password','WEBDAV_PASSWORD',required=False)==core.configured_secret(b.cfg,'password','WEBDAV_PASSWORD',required=False)
 
@@ -754,7 +754,7 @@ def direct_file_download(console,obj,expected_seal):
         yield None;return
     cfg=ws.configuration(console,ep)
     if ws.fingerprint(cfg)!=expected_seal:raise core.SyncError('存储配置已变化，请重新发起下载')
-    if ep['service']=='server' and cfg.get('protocol')!='sftp':
+    if ep['service']=='server' and cfg.get('protocol') not in ('sftp','smb'):
         yield None;return
     p=ws.path(obj.get('path',''))
     with (ws.adapter(console,ep) if ep['service']=='local' else ManagedStorage('server',cfg,console.data,max_bytes=float('inf'))) as storage:
@@ -766,7 +766,7 @@ def direct_file_download(console,obj,expected_seal):
         else:
             remote=storage.remote;remote.verify(p);file=remote.conn.open(remote.absolute(p),'rb')
         with file:
-            info=os.fstat(file.fileno()) if ep['service']=='local' else file.stat()
+            info=os.fstat(file.fileno()) if ep['service']=='local' else remote.conn.lstat(remote.absolute(p)) if getattr(remote,'smb',False) else file.stat()
             if not stat.S_ISREG(info.st_mode) or info.st_size<0:raise core.SyncError('下载目标不是普通文件')
             from types import SimpleNamespace
             identity=None
@@ -928,6 +928,7 @@ def properties(storage,p,calculate=False):
     e=find_entry(storage,p)
     if not e:raise core.SyncError('文件或目录不存在')
     result={**e,'service':storage.kind}
+    if storage.kind=='server' and storage.cfg.get('category')=='webdav':result.update(category='webdav',protocol=storage.cfg['protocol'])
     if storage.kind=='github':
         result.update(repository=storage.cfg['owner']+'/'+storage.cfg['repo'],branch=storage.cfg['branch'])
     if e['directory'] and calculate:
@@ -1138,7 +1139,7 @@ def manual_storage(console,service,cfg,max_bytes=float('inf'),*,reading=False):
     if service=='netdisk':
         from netdisk_storage import NetdiskStorage
         return NetdiskStorage(console,cfg,max_bytes)
-    pool=servers.manual_pool(console) if service=='server' and (cfg['protocol']=='sftp' or reading and cfg['protocol'] in ('ftp','ftps')) else None
+    pool=servers.manual_pool(console) if service=='server' and (cfg['protocol']=='sftp' or reading and cfg['protocol'] in ('ftp','ftps','smb')) else None
     return ManagedStorage(service,cfg,console.data,max_bytes=max_bytes,remote_pool=pool)
 
 

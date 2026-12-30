@@ -453,6 +453,7 @@ def put(source,p,target,q,h,previous,job,stop):
                     expected(target,q,previous,stop)
                     if previous is None:remote.rename_entry(tmp,q)
                     elif remote.sftp:remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(q))
+                    elif getattr(remote,'smb',False):remote.conn.replace(remote.absolute(tmp),remote.absolute(q))
                     else:remote.conn.rename(remote.absolute(tmp),remote.absolute(q))
                 finally:
                     if not resume:
@@ -611,7 +612,7 @@ def retry_copy(source,p,target,q,h,previous,job,stop):
             if attempt+1==attempts or stop():raise
 
 def move_supported(storage):
-    return storage.kind=='local' or (storage.kind=='server' and storage.remote.sftp)
+    return storage.kind=='local' or (storage.kind=='server' and (storage.remote.sftp or getattr(storage.remote,'smb',False)))
 
 def move_pairs(j,af,bf,old,deferred):
     """Only unique, unchanged-content moves with a common baseline and an absent destination."""

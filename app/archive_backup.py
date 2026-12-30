@@ -436,7 +436,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
             with contextlib.suppress(FileNotFoundError):os.unlink(tmp)
     elif storage.kind=='server':
         remote=storage.remote
-        if found and not remote.sftp:fail('FTP/FTPS 不支持安全覆盖，请使用时间戳或跳过')
+        if found and not (remote.sftp or getattr(remote,'smb',False)):fail('FTP/FTPS 不支持安全覆盖，请使用时间戳或跳过')
         stable=bool(resume_key and remote.sftp)
         token=hashlib.sha256(json.dumps([resume_key,p,digest]).encode()).hexdigest()[:40] if stable else secrets.token_hex(16)
         tmp=u.join(p.rpartition('/')[0],'.ipsync-archive-'+token+('.part' if stable else ''))
@@ -451,7 +451,8 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
             guard()
             if found:
                 if target_digest(storage,p)!=actual:fail('目标在上传期间变化')
-                remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(p))
+                if getattr(remote,'smb',False):remote.conn.replace(remote.absolute(tmp),remote.absolute(p))
+                else:remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(p))
             else:remote.rename_entry(tmp,p)
         finally:
             if not stable:

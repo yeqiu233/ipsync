@@ -16,7 +16,7 @@
  let tab=unifiedViewRoutes[activeView]||'archive',jobs=[],loading=null,connections=null,groupCatalog={};
  const groupFilters={};
  try{const saved=sessionRead('unifiedTab');if(!unifiedViewRoutes[activeView]&&Object.hasOwn(labels,saved))tab=saved;}catch(_){}
- function endpointText(e){const c=connections?.[e.service]?.find(x=>x.id===e.profile_id);return kinds[e.service]+' · '+(c?.label||e.profile_id)+(e.service==='github'?' · '+e.owner+'/'+e.repo+' @ '+e.branch:'')+' / '+e.path;}
+ function endpointText(e){const c=connections?.[e.service]?.find(x=>x.id===e.profile_id);return (c?.category==='webdav'?'WebDAV · '+String(c.protocol).toUpperCase():kinds[e.service])+' · '+(c?.label||e.profile_id)+(e.service==='github'?' · '+e.owner+'/'+e.repo+' @ '+e.branch:'')+' / '+e.path;}
  function taskPanel(expanded,remember=false){
   setModuleExpanded('unifiedTaskManage','unifiedActionsBar',expanded);
   if(remember)uiRemember('panel.tasks.unified.'+tab,expanded);

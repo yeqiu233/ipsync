@@ -246,9 +246,9 @@ class Previews:
                 if not row or row['directory'] or type(row.get('size')) is not int:raise core.SyncError('网盘媒体文件不存在或大小无效')
                 if scope.get('item_id') is not None and row.get('id')!=scope['item_id']:raise core.SyncError('网盘文件已变化，请刷新文件列表')
                 return row
-        if scope['service']=='server' and cfg.get('protocol')=='sftp':
+        if scope['service']=='server' and cfg.get('protocol') in ('sftp','smb'):
             with sm.manual_storage(self.console,'server',cfg,max_bytes=float('inf'),reading=True) as storage:
-                attr=storage.remote.sftp_attributes(path,directory=False)
+                attr=storage.remote.conn.lstat(storage.remote.absolute(path)) if getattr(storage.remote,'smb',False) else storage.remote.sftp_attributes(path,directory=False)
                 if attr.st_size is None or attr.st_size<0:raise core.SyncError('服务器媒体文件大小无效')
                 return {'size':attr.st_size,'modified':attr.st_mtime}
         if scope['service']=='webdav':

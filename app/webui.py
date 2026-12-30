@@ -140,7 +140,7 @@ def now():
 
 # Selective configuration migration; never exports runtime sessions or histories.
 MIGRATION_KEYS={'sync','dns','webdav','netdisk','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','uiLayout','terminalPrefs','terminalFunctions','taskPlans','taskGroups','configFolds','unified','history'}
-HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links'}
+HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links','category','share'}
 HOST_SECRETS={'password','private_key','passphrase'}
 
 def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=None,help_settings=None):
@@ -235,7 +235,7 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
             for i,h in b['entries'].items():
                 if not re.fullmatch(r'[a-f0-9]{20}',i) or not isinstance(h,dict) or set(h)-(HOST_FIELDS|HOST_SECRETS):raise core.SyncError('主机配置无效')
                 prev=items.get(i,{})
-                if prev and any(h.get(k)!=prev.get(k) for k in ('protocol','host','port','username','root')):raise core.SyncError('主机 ID 冲突且连接身份不同')
+                if prev and any(h.get(k)!=prev.get(k) for k in ('protocol','host','port','username','root','share') if k!='share' or h.get('protocol')=='smb'):raise core.SyncError('主机 ID 冲突且连接身份不同')
                 draft={k:v for k,v in h.items() if k in HOST_FIELDS or sensitive and k in HOST_SECRETS}
                 missing=draft.get('auth_mode',prev.get('auth_mode'))=='key' and not draft.get('private_key',prev.get('private_key',''))
                 if missing:draft['private_key']='migration-placeholder'
@@ -1539,7 +1539,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.100'
+        server_version = 'SyncConsole/1.14.101'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None, same_origin_frame=False):
             if isinstance(content,storage_manager.DownloadPayload):

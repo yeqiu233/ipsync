@@ -24,7 +24,7 @@ from pathlib import Path
 import main as core
 import file_browser as browse
 
-PROTOCOLS = ('ftp', 'ftps', 'sftp')
+PROTOCOLS = ('ftp', 'ftps', 'sftp', 'smb')
 MAX_BYTES = float('inf')  # compatibility alias; server determines file limits
 PACKAGE = 'paramiko==5.1.0'
 _dep_lock = threading.Lock()
@@ -80,7 +80,7 @@ def profiles(data):
 
 
 def public(ident,c):
-    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout','group','description')} | {'id':ident,'auth_mode':c.get('auth_mode','key' if c.get('private_key') else 'password'),'host_trusted':bool(c.get('fingerprint')),'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
+    return {k:c.get(k,'') for k in ('label','protocol','host','port','username','root','timeout','group','description','share')} | {'category':c.get('category','server')} | {'id':ident,'auth_mode':c.get('auth_mode','key' if c.get('private_key') else 'password'),'host_trusted':bool(c.get('fingerprint')),'has_password':bool(c.get('password')),'has_key':bool(c.get('private_key')),'has_passphrase':bool(c.get('passphrase')),'public_links':c.get('public_links',False)}
 
 
 def saved(data, ident):
@@ -90,17 +90,23 @@ def saved(data, ident):
 
 
 def validate(obj, previous):
-    allowed={'group','description','label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links','auth_mode'}
+    allowed={'group','description','label','protocol','host','port','username','root','timeout','fingerprint','password','private_key','passphrase','public_links','auth_mode','category','share'}
     if not isinstance(obj,dict) or set(obj)-allowed:raise core.SyncError('服务器配置字段无效')
     c=dict(previous);c.update(obj)
     c.setdefault('auth_mode','key' if c.get('private_key') else 'password')
-    for k in ('group','description','label','protocol','host','username','root','fingerprint','password','private_key','passphrase'):
+    c.setdefault('category','server')
+    if c['category'] not in ('server','webdav') or c['category']=='webdav' and c.get('protocol')=='sftp' or c.get('protocol')=='smb' and c['category']!='webdav':raise core.SyncError('连接协议与存储分类不匹配')
+    for k in ('group','description','label','protocol','host','username','root','fingerprint','password','private_key','passphrase','share'):
         v=c.setdefault(k,'')
         if not isinstance(v,str) or len(v)>(32768 if k=='private_key' else 4096) or '\x00' in v or (k!='private_key' and any(ch in v for ch in '\r\n')):raise core.SyncError('服务器配置格式无效')
     if c['protocol'] not in PROTOCOLS or not c['label'].strip() or not re.fullmatch(r'[A-Za-z0-9_.:\-]+',c['host']) or not c['username']:raise core.SyncError('请填写服务器名称、主机、协议和用户名')
     if not c['root'].startswith('/') or any(x in ('.','..') for x in c['root'].split('/')) or '\\' in c['root']:raise core.SyncError('根目录必须是绝对路径，不能包含 ..')
     c['root']=posixpath.normpath(c['root']); c['root']='/' + c['root'].lstrip('/')
-    c.setdefault('port',22 if c['protocol']=='sftp' else 21);c.setdefault('timeout',30)
+    if c['protocol']=='smb':
+        from smb_storage import component
+        if ':' in c['host'] or not component(c['share']) or c['share'].upper() in ('IPC$','ADMIN$') or any(not component(x) for x in c['root'].strip('/').split('/') if x):raise core.SyncError('请填写 SMB 主机、共享名称及共享内根目录，不能使用特殊名称')
+    else:c['share']=''
+    c.setdefault('port',22 if c['protocol']=='sftp' else 445 if c['protocol']=='smb' else 21);c.setdefault('timeout',30)
     if type(c['port']) is not int or not 1<=c['port']<=65535 or type(c['timeout']) is not int or not 3<=c['timeout']<=120:raise core.SyncError('端口或超时时间无效')
     if previous and any(c.get(k)!=previous.get(k) for k in ('protocol','host','port')):c['fingerprint']=''
     if c['fingerprint'] and not re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}',c['fingerprint']):raise core.SyncError('SSH 主机密钥记录无效')
@@ -252,6 +258,40 @@ def manage(console,obj):
     return {'ok':True,'id':ident}
 
 
+def load_smb(data):
+    """Existing servers can prepare the new optional module without a container rebuild."""
+    try:
+        import smbclient
+        return
+    except ImportError:pass
+    root=Path(data)/'python-packages'/('smbprotocol-1.18.0-'+sys.implementation.cache_tag+'-'+platform.machine())
+    key=str(root)
+    with _dep_lock:
+        if (root/'.ready').is_file():
+            if str(root) not in sys.path:sys.path.append(str(root))
+            return
+        current=_dep_state.get(key,('missing',0))
+        if current[0]!='installing' and (current[0]=='missing' or time.monotonic()-current[1]>60):
+            _dep_state[key]=('installing',time.monotonic())
+            def worker():
+                status='error'
+                try:
+                    root.parent.mkdir(parents=True,exist_ok=True)
+                    with tempfile.TemporaryDirectory(dir=root.parent,prefix='smb-wheel-') as tmp:
+                        target=Path(tmp)/'packages'
+                        env={k:v for k,v in os.environ.items() if not k.startswith(('PIP_','PYTHONPATH'))};env['PIP_CONFIG_FILE']=os.devnull
+                        subprocess.run([sys.executable,'-m','pip','--isolated','install','--disable-pip-version-check','--no-input','--no-cache-dir','--only-binary=:all:','--index-url','https://pypi.org/simple','--target',str(target),'smbprotocol==1.18.0'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=240,check=True)
+                        subprocess.run([sys.executable,'-I','-c','import sys;sys.path.insert(0,sys.argv[1]);import smbclient',str(target)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=True)
+                        (target/'.ready').write_text('smbprotocol==1.18.0')
+                        if root.exists():shutil.rmtree(root)
+                        os.replace(target,root);status='ready'
+                except Exception:pass
+                finally:
+                    with _dep_lock:_dep_state[key]=(status,time.monotonic())
+            threading.Thread(target=worker,daemon=True,name='smb-dependency').start()
+    raise core.SyncError('SMB 组件未就绪，已请求安装，请稍后检测；若持续失败请升级完整服务镜像')
+
+
 class Remote:
     def __init__(self,cfg,data,shell_only=False):self.cfg=cfg;self.data=data;self.conn=None;self.ssh=None;self.shell_only=shell_only
     def __enter__(self):
@@ -277,6 +317,10 @@ class Remote:
                 self.ssh.connect(c['host'],port=c['port'],username=c['username'],password=(c.get('password') or None) if mode=='password' else None,pkey=pkey,allow_agent=False,look_for_keys=False,timeout=c['timeout'],banner_timeout=c['timeout'],auth_timeout=c['timeout'])
                 if self.shell_only:return self
                 self.open_files()
+            elif c['protocol']=='smb':
+                load_smb(self.data)
+                from smb_storage import SMBTransport
+                self.conn=SMBTransport(c)
             else:
                 self.conn=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=c['timeout']) if c['protocol']=='ftps' else ftplib.FTP(timeout=c['timeout'])
                 self.conn.connect(c['host'],c['port']);self.conn.login(c['username'],c.get('password',''))
@@ -317,6 +361,7 @@ class Remote:
         if self.conn.normalize(root)!=root or not stat.S_ISDIR(self.conn.lstat(root).st_mode):
             raise core.SyncError('根目录不存在或包含符号链接')
     def reusable(self):
+        if self.smb:return bool(self.conn and self.conn.connected)
         if not self.sftp:return getattr(self.conn,"sock",None) is not None
         if self.ssh is None or self.conn is None:return False
         transport=self.ssh.get_transport()
@@ -329,6 +374,8 @@ class Remote:
         if self.ssh:self.ssh.close()
     @property
     def sftp(self):return self.cfg['protocol']=='sftp'
+    @property
+    def smb(self):return self.cfg['protocol']=='smb'
     def absolute(self,p):
         p=browse.directory(p)
         if any(ord(ch)<32 or ord(ch)==127 for ch in p):raise core.SyncError('文件路径无效')
@@ -378,6 +425,7 @@ class Remote:
         p=browse.directory(p)
         if self.sftp:
             return not p or self.sftp_attributes(p,missing=missing,directory=directory) is not None
+        if self.smb:return self.conn.verify(self.absolute(p),missing=missing,directory=directory)
         parent='';parts=p.split('/') if p else []
         for i,name in enumerate(parts):
             q=(parent+'/' if parent else '')+name
@@ -414,6 +462,8 @@ class Remote:
             # first response can be shown before the directory is exhausted.
             for attr in self.conn.listdir_iter(absolute,read_aheads=16):
                 publish([attr])
+        elif self.smb:
+            for item in self.conn.mlsd(absolute):publish([item])
         else:
             # ftplib.mlsd() collects the entire response in memory first.
             # Consume its identical RFC 3659 facts one line at a time.
@@ -563,7 +613,7 @@ class Remote:
         # The caller has already checked sibling portability conflicts and
         # parent containment when namespace_checked is true. Exclusive SFTP
         # creation rejects races with an existing file or symbolic link.
-        if not self.sftp:raise core.SyncError('快速新建仅支持 SFTP')
+        if not (self.sftp or self.smb):raise core.SyncError('快速新建仅支持 SFTP/SMB')
         if not namespace_checked:
             self.verify(p.rpartition('/')[0],directory=True)
             if self.occupied(p):raise core.SyncError('目标已存在，不允许覆盖')
@@ -586,6 +636,7 @@ class Remote:
             if self.read(tmp,limit)[0]!=raw:raise core.SyncError('临时文件校验失败')
             if self.read(p,limit,missing=create)[1]!=ver:raise core.SyncError('目标已变化')
             if self.sftp and not create:self.conn.posix_rename(t,a)
+            elif self.smb and not create:self.conn.replace(t,a)
             else:self.conn.rename(t,a)
             if self.read(p,limit)[0]!=raw:raise core.SyncError('写入后校验失败，请刷新核对')
         finally:

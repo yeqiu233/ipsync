@@ -161,11 +161,16 @@ def open_media(console,obj,path,range_value,frozen_cfg=None,head=False,expected=
     if service=='netdisk' and internal_preview and media_transport is not None:storage_ctx.media_transport=media_transport
     with storage_ctx as storage:
         # SFTP supports actual random access: do not download the entire video on every seek or HEAD.
-        if service=='server' and storage.remote.sftp:
+        if service=='server' and (storage.remote.sftp or getattr(storage.remote,'smb',False)):
             remote=storage.remote;remote.verify(path)
             with remote.conn.open(remote.absolute(path),'rb') as f:
-                attr=f.stat();total=attr.st_size
-                if internal_preview and expected is not None and (total!=expected.get('size') or attr.st_mtime!=expected.get('modified')):raise core.SyncError('服务器媒体文件已变化，请重新打开')
+                attr=remote.conn.lstat(remote.absolute(path)) if getattr(remote,'smb',False) else f.stat();total=attr.st_size
+                if internal_preview and expected is not None:
+                    modified=attr.st_mtime
+                    if getattr(remote,'smb',False) and isinstance(expected.get('modified'),str):
+                        row=next((x for x in remote.list(path.rpartition('/')[0]) if x['path']==path),None)
+                        modified=row.get('modified') if row else None
+                    if total!=expected.get('size') or modified!=expected.get('modified'):raise core.SyncError('服务器媒体文件已变化，请重新打开')
                 yield file_response(f,total,r)
             return
         if service=='netdisk':
@@ -262,7 +267,7 @@ def read_ahead_budget(owner,ident,total):
 def buffered_media(console,obj,path,range_value,owner,ident):
     # No prefetch for already staged GitHub/FTP payloads or concurrent excess
     # sessions. This is an optimization, never a prerequisite for playback.
-    if obj['service']=='github' or obj['service']=='server' and sm.saved(console,obj,'server').get('protocol')!='sftp' or not _READ_AHEAD_SLOTS.acquire(blocking=False):
+    if obj['service']=='github' or obj['service']=='server' and sm.saved(console,obj,'server').get('protocol') not in ('sftp','smb') or not _READ_AHEAD_SLOTS.acquire(blocking=False):
         with open_media(console,obj,path,range_value) as result:yield result
         return
     condition=threading.Condition();stopped=threading.Event();queue=deque()
@@ -336,7 +341,7 @@ def detect_container(raw):
 
 def probe_container(console,scope,path):
     service=scope['service']
-    if service=='github' or service=='server' and sm.saved(console,scope,service).get('protocol')!='sftp':return ''
+    if service=='github' or service=='server' and sm.saved(console,scope,service).get('protocol') not in ('sftp','smb'):return ''
     deadline=time.monotonic()+10
     stop=lambda:console.stop.is_set() or time.monotonic()>deadline
     with open_media(console,scope,path,'bytes=0-4095',stop=stop) as (_,_,_,chunks,_):
