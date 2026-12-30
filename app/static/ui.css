@@ -504,7 +504,7 @@ body:has(#filesView:not([hidden])) main{width:100%;max-width:none;margin:0;align
 
 @media (max-width:680px){.pathControl{flex-wrap:wrap}.pathControl input{flex-basis:100%}}
 /* V1.9.22: consistent connection cards and modal-only system tools. */
-#serverPanel{margin-top:12px;margin-bottom:18px}.serverPanel .settingsIcon{background:var(--soft);color:var(--accent)}.serverPanel .profileTabs{display:flex;flex-wrap:wrap;min-width:0}.serverOverview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 16px;padding:14px;background:var(--surface2);border-radius:10px}.serverOverviewItem{display:grid;gap:4px;min-width:0}.serverOverviewItem span{font-size:calc(12px * var(--system-font-scale,1));color:var(--muted)}.serverOverviewItem strong{font-size:calc(13px * var(--system-font-scale,1));font-weight:600;overflow-wrap:anywhere}.serverControls{justify-content:flex-end;margin-top:12px}.serverEmpty{padding:14px 0;text-align:center}.serverDep{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px}.serverPanel .connectionStatus{white-space:normal;overflow-wrap:anywhere;max-width:100%;width:auto}.serverPanel .connectionFooter{gap:12px;flex-wrap:wrap}.serverEditDialog .externalEditorHead p:empty,.settingsToolDialog .externalEditorHead p:empty{display:none}.serverEditDialog .externalEditorHead h2,.settingsToolDialog .externalEditorHead h2{margin:0}.serverEditDialog .externalEditorBody{gap:12px}.serverFormCard{padding:15px;gap:12px}.serverFormCard h3{font-size:calc(14px * var(--system-font-scale,1))}.serverFormCard .serverFields{margin:0;gap:13px}.serverFields .serverWide,.serverFields label:has(textarea){grid-column:1/-1}.serverFields .secretControl{min-width:0}.serverFields input,.serverFields select{min-height:40px}.serverFormHint{font-size:calc(12px * var(--system-font-scale,1))}.settingsToolDialog .externalEditorBody{display:block}.settingsToolDialog #monitorTool>.panel,.settingsToolDialog #advancedPanel,.settingsToolDialog #systemUpdatePanel{margin:0;border:0;box-shadow:none;padding:0}.settingsToolDialog #monitorTool>.panel>.heading,.settingsToolDialog #advancedPanel>.heading>div:first-child{display:none}.settingsToolDialog #advancedPanel>.heading{margin-bottom:12px}.settingsToolDialog #advancedPanel textarea{min-height:220px}.settingsToolDialog .updateShell{margin:0}.settingsToolDialog .formgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.settingsToolDialog .externalEditorFoot{justify-content:flex-end}
+#serverPanel{margin-top:12px;margin-bottom:18px}.serverPanel .settingsIcon{background:var(--soft);color:var(--accent)}.serverPanel .profileTabs{display:flex;flex-wrap:wrap;min-width:0}.serverOverview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 16px;padding:14px;background:var(--surface2);border-radius:10px}.serverOverviewItem{display:grid;gap:4px;min-width:0}.serverOverviewItem span{font-size:calc(12px * var(--system-font-scale,1));color:var(--muted)}.serverOverviewItem strong{font-size:calc(13px * var(--system-font-scale,1));font-weight:600;overflow-wrap:anywhere}.serverControls{justify-content:flex-end;margin-top:12px}.serverEmpty{padding:14px 0;text-align:center}.serverDep{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px}.serverPanel .connectionStatus{white-space:normal;overflow-wrap:anywhere;max-width:100%;width:auto}.serverPanel .connectionFooter{gap:12px;flex-wrap:wrap}.serverEditDialog .externalEditorHead p:empty,.settingsToolDialog .externalEditorHead p:empty{display:none}.serverEditDialog .externalEditorHead h2,.settingsToolDialog .externalEditorHead h2{margin:0}.serverEditDialog .externalEditorBody{gap:12px}.serverFormCard{padding:15px;gap:12px}.serverFormCard h3{font-size:calc(14px * var(--system-font-scale,1))}.serverFormCard .serverFields{margin:0;gap:13px}.serverFields .serverWide,.serverFields label:has(textarea){grid-column:1/-1}.serverFields .secretControl{min-width:0}.serverFields input:not([type=checkbox]):not([type=radio]),.serverFields select{min-height:40px}.serverFormHint{font-size:calc(12px * var(--system-font-scale,1))}.settingsToolDialog .externalEditorBody{display:block}.settingsToolDialog #monitorTool>.panel,.settingsToolDialog #advancedPanel,.settingsToolDialog #systemUpdatePanel{margin:0;border:0;box-shadow:none;padding:0}.settingsToolDialog #monitorTool>.panel>.heading,.settingsToolDialog #advancedPanel>.heading>div:first-child{display:none}.settingsToolDialog #advancedPanel>.heading{margin-bottom:12px}.settingsToolDialog #advancedPanel textarea{min-height:220px}.settingsToolDialog .updateShell{margin:0}.settingsToolDialog .formgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.settingsToolDialog .externalEditorFoot{justify-content:flex-end}
 @media (max-width:680px){.serverOverview{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px;gap:12px}.serverEditDialog .externalEditorBody,.settingsToolDialog .externalEditorBody{padding:12px}.serverFormCard{padding:12px}.serverFormCard .serverFields{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.serverFormCard .field:has([name=host]),.serverFormCard .field:has([name=password]),.serverFormCard .field:has([name=passphrase]),.serverFormCard .field:has(textarea){grid-column:1/-1}.settingsToolDialog .formgrid{grid-template-columns:1fr}.serverControls>button{flex:1}.serverPanel .connectionFooter .actions{flex:1;justify-content:flex-end}}
 #settings>.pageHead>.actions:has(>button[hidden]:only-child){display:none}
 
@@ -4721,3 +4721,76 @@ dialog.windowedDialog>.dialogWindowResize:hover::after,.fmWindow .fmResizeGrip:h
 .webdavLegacySettings{margin-top:8px}.webdavLegacySettings>summary{cursor:pointer;font-weight:600;padding:4px 0}
 .webdavLegacySettings .configCardGrid{margin-top:8px}
 @media(max-width:680px){.webdavProtocolConnections .serverFields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Compact connection settings; checkbox controls must never inherit text-field height. */
+dialog.serverEditDialog[open]>.externalEditorBody{padding:6px 8px;gap:5px}
+dialog.serverEditDialog .serverFormCard{padding:7px 9px;gap:5px;min-width:0;container-type:inline-size}
+dialog.serverEditDialog .serverFormCard h3{margin:0;line-height:1.3;font-size:calc(13px * var(--system-font-scale,1))}
+dialog.serverEditDialog .serverFormCard .serverFields{gap:5px 8px;align-items:start;margin:0}
+dialog.serverEditDialog .serverFormCard .field{gap:3px;min-width:0}
+dialog.serverEditDialog .serverFormCard .field>span{line-height:1.3;margin:0}
+dialog.serverEditDialog .serverFormCard .serverTestArea{min-height:30px;gap:5px}
+dialog.serverEditDialog .serverFormCard .serverTestButton{height:auto;min-height:30px;padding:4px 9px}
+dialog.serverEditDialog .serverFormCard .check{min-height:26px;padding:0;gap:6px;margin:0;align-self:center}
+dialog.serverEditDialog .serverFormCard .check>input[type=checkbox]{
+ width:16px;height:16px;min-width:16px;min-height:16px;max-height:16px;
+ padding:0;margin:0;flex:0 0 16px;box-shadow:none;border-radius:3px;outline:none
+}
+dialog.serverEditDialog .serverFormCard .check>input[type=checkbox]:focus{box-shadow:none}
+dialog.serverEditDialog .serverFormCard .check>input[type=checkbox]:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+dialog.serverEditDialog .serverFormHint{margin:1px 0;line-height:1.4}
+dialog.serverEditDialog .webdavProtocolChooser{gap:5px}
+dialog.serverEditDialog .webdavProtocolChooser>button{padding:6px 8px;gap:2px}
+#settings [data-profile-service=webdav]>.heading{padding:8px 10px;margin-bottom:5px}
+#settings [data-profile-service=webdav] .settingsIntro>.profileTabs{margin-top:5px;padding-top:5px;gap:5px}
+#settings [data-profile-service=webdav]>.settingsBody{gap:5px}
+#settings [data-profile-service=webdav] .configCardGrid{gap:5px;align-items:start}
+#settings [data-profile-service=webdav] .configCard{padding:7px 9px}
+#settings [data-profile-service=webdav] .configCard h3{margin:0 0 5px;line-height:1.35}
+#settings [data-profile-service=webdav] .configCardFields{gap:5px 8px}
+#settings [data-profile-service=webdav] .configCardFields .field{gap:3px}
+#settings [data-profile-service=webdav] .webdavProtocolConnections{margin:0}
+#settings [data-profile-service=webdav] .webdavProtocolConnections>.configCardFields{grid-template-columns:minmax(0,1fr);gap:5px}
+#settings [data-profile-service=webdav] .webdavProtocolConnections .serverFields{margin:0;gap:5px 8px}
+#settings [data-profile-service=webdav] .webdavProtocolConnections .serverFields .field>strong{
+ padding:5px 7px;min-height:28px;line-height:1.35;border-color:var(--line)
+}
+#settings [data-profile-service=webdav] .webdavProtocolConnections .actions{padding:4px 0 0;border:0;border-radius:0;gap:5px}
+#settings [data-profile-service=webdav] .webdavLegacySettings{margin:0}
+#settings [data-profile-service=webdav] .webdavLegacySettings>summary{margin:0;padding:2px 0}
+#settings [data-profile-service=webdav] .webdavLegacySettings[open] .configCardGrid{margin-top:5px}
+@media(min-width:901px) and (pointer:fine){
+ dialog.serverEditDialog[open] .serverFormCard .field :is(input:not([type=checkbox]):not([type=radio]),select),
+ #settings [data-profile-service=webdav] .field :is(input:not([type=checkbox]):not([type=radio]),select){
+  min-height:30px;height:auto;padding:4px 7px
+ }
+ dialog.serverEditDialog .serverFormCard .eyeButton,
+ #settings [data-profile-service=webdav] .eyeButton{min-width:30px;width:30px;min-height:30px;padding:4px}
+ dialog.serverEditDialog .serverFormCard .eyeButton svg,
+ #settings [data-profile-service=webdav] .eyeButton svg{width:16px;height:16px}
+ #settings [data-profile-service=webdav] :is(.configCard,.profileTabs) button{min-height:28px;padding-block:4px}
+ #settings [data-profile-service=webdav] .webdavPasswordRow>.webdavConnectionTest{padding-inline:8px}
+ @container(min-width:550px){
+  dialog.serverEditDialog .serverFormCard .serverFields{grid-template-columns:repeat(3,minmax(0,1fr))}
+ }
+}
+@media(min-width:1200px) and (pointer:fine){
+ #settings [data-profile-service=webdav] .configCardGrid>.configCard:first-child .configCardFields{grid-template-columns:minmax(0,1fr) minmax(0,.8fr)}
+ #settings [data-profile-service=webdav] .configCardGrid>.configCard:first-child .configCardFields>.profileTools,
+ #settings [data-profile-service=webdav] .configCardGrid>.configCard:first-child .configCardFields>.webdavModeField{grid-column:auto}
+}
+@media(max-width:680px){
+ dialog.serverEditDialog .serverFormCard{padding:6px 8px}
+ dialog.serverEditDialog .serverFormCard .check{min-height:36px}
+ dialog.serverEditDialog .serverFormCard .serverTestButton{min-height:36px}
+ #settings [data-profile-service=webdav] .webdavProtocolConnections .serverFields{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:681px){
+ /* Compact defaults, without overriding the user's custom or manually resized window. */
+ dialog.windowedDialog.serverEditDialog[open]:not(.dialogSized){
+  --dialog-default-width:740px;--dialog-default-height:530px
+ }
+ dialog.windowedDialog.serverEditDialog[open]:not(.dialogSized):has(.webdavProtocolChooser){
+  --dialog-default-width:430px;--dialog-default-height:220px
+ }
+}
