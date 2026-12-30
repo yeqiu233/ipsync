@@ -223,7 +223,7 @@ function netdiskEdit(existing=null){
  choices.hidden=!!existing;
  for(const [v,t] of [['openlist','OpenList 公共授权（推荐）'],['cookie','网页登录 / Cookie']]){const o=el('option',t);o.value=v;mode.input.append(o);}
  provider.input.value=existing?.provider||'baidu';provider.input.disabled=!!existing;
- mode.input.value=existing&&!existing.needs_reauth?existing.authorization||'cookie':'openlist';
+ mode.input.value=existing?existing.authorization||'cookie':'openlist';
  const online=el('section',undefined,'netdiskOpenlistPanel'),region=el('select');
  for(const [v,t] of [['global','OpenList 全球站'],['china','OpenList 国内站']]){const o=el('option',t);o.value=v;region.append(o);}region.value=existing?.openlist_region||'global';
  const regionLabel=el('label',undefined,'field');regionLabel.append(el('span','授权服务'),region);

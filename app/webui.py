@@ -1,6 +1,7 @@
 """Authenticated local web console, using only existing runtime dependencies."""
 import base64
 import copy
+from contextlib import nullcontext
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
 from process_lock import lock_exclusive
@@ -29,6 +30,7 @@ import task_plan
 import server_storage
 import netdisk
 import netdisk_auth
+import storage_locks
 import terminal_service
 import terminal_wire
 import media_preview
@@ -137,7 +139,7 @@ def now():
 
 
 # Selective configuration migration; never exports runtime sessions or histories.
-MIGRATION_KEYS={'sync','dns','webdav','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','uiLayout','terminalPrefs','terminalFunctions','taskPlans','taskGroups','configFolds','unified','history'}
+MIGRATION_KEYS={'sync','dns','webdav','netdisk','github','cloudflare','dns_filters','link_rules','ip_groups','hosts','quality','monitor','office','uiPrefs','uiLayout','terminalPrefs','terminalFunctions','taskPlans','taskGroups','configFolds','unified','history'}
 HOST_FIELDS={'label','protocol','host','port','username','root','timeout','group','description','auth_mode','public_links'}
 HOST_SECRETS={'password','private_key','passphrase'}
 
@@ -148,7 +150,8 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
     keys=obj.get('sections')
     if not isinstance(keys,list) or not keys or any(not isinstance(k,str) or k not in MIGRATION_KEYS for k in keys) or len(set(keys))!=len(keys):raise core.SyncError('迁移模块无效')
     sensitive=obj.get('include_secrets') is True
-    with console.dns_write_lock,console.quality_lock,bridge.lock,console.unified.lock,console.lock,display_preferences.lock,window_layouts.lock,help_settings.lock:
+    netdisk_gate=storage_locks.acquire(console,('netdisk',{}),*(('netdisk',{'provider':p}) for p in netdisk.PROVIDERS)) if 'netdisk' in keys and obj.get('action')=='import' else nullcontext()
+    with netdisk_gate,console.dns_write_lock,console.quality_lock,bridge.lock,console.unified.lock,console.lock,display_preferences.lock,window_layouts.lock,help_settings.lock:
         raw=console.path().read_bytes();stored=yaml.safe_load(raw);cfg=copy.deepcopy(stored)
         items=server_storage.profiles(console.data)
         def cf_entries():return [('default',cfg.get('cloudflare',{})),*cfg.get('profiles',{}).get('cloudflare',{}).items()]
@@ -175,6 +178,7 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
                 elif k=='unified':out[k]=console.unified.migration_export()
                 elif k in ('dns_filters','link_rules'):
                     field='record_filter' if k=='dns_filters' else 'link_naming';out[k]={i:v[field] for i,v in cf_entries() if field in v}
+                elif k=='netdisk':out[k]=netdisk.migration_export(console,sensitive)
                 elif k=='hosts':
                     fields=HOST_FIELDS|(HOST_SECRETS if sensitive else set());out[k]={'entries':{i:{x:v for x,v in h.items() if x in fields} for i,h in items.items()},'groups':server_storage.group_names(console.data,items)}
                 elif k=='ip_groups':
@@ -196,7 +200,11 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
         data=obj.get('data')
         if obj.get('action')!='import' or obj.get('confirm') is not True or not isinstance(data,dict) or any(k not in data for k in keys):raise core.SyncError('请确认迁移操作')
         if obj.get('revision')!=core.digest(raw):raise core.SyncError('配置已变化，请重新加载')
-        writes={};messages=[];unified_prepared=None
+        writes={};messages=[];unified_prepared=None;netdisk_items=None
+        if 'netdisk' in keys:
+            netdisk_items,missing=netdisk.migration_prepare(console,data['netdisk'],sensitive)
+            writes[console.data/'netdisk-connections.json']=json.dumps(netdisk_items,ensure_ascii=False).encode()
+            if missing:messages.append(f'{missing} 个网盘连接缺少授权，需重新登录；相关同步任务请核对后启用')
         if set(keys)&{'uiPrefs','uiLayout','terminalPrefs','terminalFunctions'}:
             display=display_preferences.read()['settings'] or {}
             if 'uiPrefs' in keys:
@@ -297,7 +305,9 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
             cfg=with_credentials(cfg,stored,edits)
             writes[console.managed]=console.validate_config(cfg,server_items=items)
         if 'unified' in keys:
-            unified_prepared=console.unified.migration_prepare(data['unified'],cfg,items)
+            if netdisk_items is not None:
+                unified_prepared=console.unified.migration_prepare(data['unified'],cfg,items,netdisks=netdisk_items)
+            else:unified_prepared=console.unified.migration_prepare(data['unified'],cfg,items)
             jobs,groups,limit,affected=unified_prepared
             writes[console.unified.path]=json.dumps(jobs,ensure_ascii=False).encode()
             writes[console.unified.group_path]=json.dumps(groups,ensure_ascii=False).encode()
@@ -361,6 +371,8 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
                 if previous[p] is None:p.unlink(missing_ok=True)
                 else:core.atomic_write(p,previous[p]);os.chmod(p,0o600)
             raise
+        if netdisk_items is not None:
+            for ident in data['netdisk']['entries']:netdisk._browse_clear(console,ident)
         if unified_prepared is not None:console.unified.migration_apply(unified_prepared)
         if 'office' in keys:bridge.sessions.clear()
         if console.managed in writes:console.wake.set();console.unified.wake.set()
@@ -1527,7 +1539,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.78'
+        server_version = 'SyncConsole/1.14.79'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -1983,7 +1995,7 @@ def make_handler(console, username, password):
                 self.send(403, {'error':'请求来源校验失败'}); return
             try:
                 size = int(self.headers.get('Content-Length','0'))
-                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (4*1024*1024 if path=='/api/config/migrate' else 2*1024*1024 if path=='/api/ui-preferences' else 16*1024 if path in ('/api/login','/api/account') else MAX_BODY)): raise core.SyncError('请求大小无效')
+                if size <= 0 or (path not in ('/api/storage/files','/api/editors','/api/files/manage') and size > (16*1024*1024 if path=='/api/config/migrate' else 2*1024*1024 if path=='/api/ui-preferences' else 16*1024 if path in ('/api/login','/api/account') else MAX_BODY)): raise core.SyncError('请求大小无效')
                 if path in ('/api/storage/files','/api/editors','/api/files/manage'):
                     core.check_file_memory(size,multiplier=3)
                 obj = json.loads(self.rfile.read(size))

@@ -442,7 +442,7 @@ class Manager:
                         for i,j in self.jobs.items()},
                 'groups':copy.deepcopy(self.groups),'parallel_limit':self.parallel_limit}
 
-    def migration_prepare(self,bundle,cfg,hosts):
+    def migration_prepare(self,bundle,cfg,hosts,*,netdisks=None):
         """Validate against staged config/hosts without opening remote connections."""
         if not isinstance(bundle,dict) or set(bundle)!={'jobs','groups','parallel_limit'}:
             err('万物同源迁移格式无效')
@@ -464,8 +464,12 @@ class Manager:
                 return hosts[ident]
             if service=='netdisk':
                 from netdisk_storage import revision
-                try:settings=sm.saved(self.console,ep,service)
-                except core.SyncError:err('请先迁移万物同源引用的网盘连接')
+                if netdisks is not None:
+                    if ident not in netdisks:err('请先迁移万物同源引用的网盘连接')
+                    settings={**netdisks[ident],'_profile_id':ident}
+                else:
+                    try:settings=sm.saved(self.console,ep,service)
+                    except core.SyncError:err('请先迁移万物同源引用的网盘连接')
                 if not ep.get('netdisk_revision') or ep['netdisk_revision']!=revision(settings):
                     err('网盘连接未迁移或授权已变更，不能继承原同步路径；请先迁移对应网盘连接')
                 return settings
@@ -483,6 +487,7 @@ class Manager:
             return settings
         validator=copy.copy(self)
         validator.saved_endpoint=staged_saved
+        validator.migration_allow_missing_netdisk=netdisks is not None
         validator.read_plans=lambda:cfg
         jobs=dict(self.jobs);affected=[]
         for ident,raw in imported.items():
@@ -543,7 +548,7 @@ class Manager:
             elif service=='netdisk':
                 import netdisk
                 from netdisk_storage import revision
-                if netdisk.legacy_baidu(cfg) or not netdisk.public(ident,cfg)['has_credential']:err('网盘需要重新授权')
+                if (netdisk.legacy_baidu(cfg) or not netdisk.public(ident,cfg)['has_credential']) and not getattr(self,'migration_allow_missing_netdisk',False):err('网盘需要重新授权')
                 bound=revision(cfg)
                 if ep.get('netdisk_revision',bound)!=bound:err('网盘连接已变更，请重新核对并新建任务')
                 ep.update(netdisk_revision=bound,netdisk_provider=cfg['provider'])

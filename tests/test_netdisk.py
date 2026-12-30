@@ -28,6 +28,48 @@ class NetdiskTests(unittest.TestCase):
         return nd.manage(self.console,{'action':'save','config':cfg})['entry']['id']
     def call(self,ident,action,**kw):
         return nd.manage(self.console,dict(id=ident,action=action,**kw))
+    def test_migration_full_and_redacted_roundtrip(self):
+        from netdisk_storage import revision
+        configs={}
+        for provider in nd.PROVIDERS:
+            ident=self.save(provider)
+            configs[ident]=nd.saved(self.console,ident)
+        open_id='f'*20
+        configs[open_id]={
+            'provider':'baidu','label':'OpenList','root':'/','auth_mode':'openlist',
+            'openlist_region':'china','credential':'access-token-test','refresh_token':'refresh-token-test',
+            'expires_at':2000000000,'web_cookie':'BDUSS=example; STOKEN=example',
+            'workspace_revision':'a'*32,
+            'quota_snapshot':{'total_bytes':10,'used_bytes':1,'free_bytes':9,'checked_at':'2026-01-01T00:00:00+00:00'}}
+        nd.persist(self.console,configs)
+        with tempfile.TemporaryDirectory() as directory:
+            target=SimpleNamespace(data=Path(directory),lock=threading.RLock())
+            full=nd.migration_export(self.console,True)
+            redacted=nd.migration_export(self.console,False)
+            self.assertNotIn('refresh-token-test',json.dumps(redacted))
+            self.assertNotIn('access-token-test',json.dumps(redacted))
+            self.assertNotIn('quota_snapshot',json.dumps(full))
+            with patch.object(nd.Client,'__init__',side_effect=AssertionError('no network during restore')):
+                restored,missing=nd.migration_prepare(target,full,True)
+                self.assertEqual(missing,0)
+                self.assertEqual(set(restored),set(configs))
+                for ident,cfg in configs.items():
+                    self.assertEqual(revision(restored[ident]),revision(cfg))
+                    self.assertEqual(restored[ident]['credential'],cfg['credential'])
+                self.assertEqual(restored[open_id]['refresh_token'],configs[open_id]['refresh_token'])
+                self.assertEqual(restored[open_id]['web_cookie'],configs[open_id]['web_cookie'])
+                empty,missing=nd.migration_prepare(target,full,False)
+                self.assertEqual(missing,len(configs))
+                self.assertTrue(all(nd.public(i,c)['needs_reauth'] for i,c in empty.items()))
+                nd.persist(target,restored)
+                retained,missing=nd.migration_prepare(target,redacted,False)
+                self.assertEqual(missing,0)
+                self.assertEqual(retained[open_id]['web_cookie'],configs[open_id]['web_cookie'])
+                self.assertEqual(retained[open_id]['credential'],configs[open_id]['credential'])
+                full['entries'][open_id]['workspace_revision']='b'*32
+                with self.assertRaises(nd.core.SyncError):nd.migration_prepare(target,full,True)
+                self.assertEqual(nd.records(target),restored)
+
     def test_connection_secret_redaction_and_edit(self):
         ident=self.save('baidu',root='/apps/test',refresh_token='refresh-secret',client_secret='app-secret',client_id='key')
         public=nd.manage(self.console,{'action':'connections'})
