@@ -5721,45 +5721,83 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
  :is(#tasks,#dnsTasks) .taskCardFooter button{min-height:34px}
 }
 
-/* Unified history uses the same result-dialog/table pattern as DNS history. */
+/* Unified histories: stable column proportions, compact rows and local scrolling. */
+.unifiedHistoryResult .heading{padding:10px 14px;gap:8px}
 .unifiedHistoryResult .heading>div:first-child{min-width:0;flex:1 1 230px}
-.unifiedHistoryResult .heading h2{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.unifiedHistoryResult .heading h2{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:calc(16px * var(--system-font-scale,1))}
 .unifiedHistoryResult .heading h2 .pill{font-size:calc(11px * var(--system-font-scale,1));font-weight:500}
-.unifiedHistoryResult .heading p{margin:3px 0 0;overflow-wrap:anywhere}
+.unifiedHistoryResult .heading p{margin:3px 0 0;overflow-wrap:anywhere;color:var(--muted);font-size:calc(12px * var(--system-font-scale,1))}
 .unifiedHistoryResult .heading>.actions{flex:0 0 auto;gap:4px}
-.unifiedHistoryResult .unifiedHistoryScroll{min-width:0;min-height:0;background:var(--surface);overscroll-behavior:contain}
-.unifiedHistoryTable{min-width:660px;table-layout:auto}
-.unifiedHistoryTable th,.unifiedHistoryTable td{padding:8px 10px;vertical-align:middle;line-height:1.45}
-.unifiedHistoryResult .unifiedHistoryTable th:not(.historyNumber){text-align:left}
+.unifiedHistoryResult .heading>.actions>button{min-height:30px;padding:5px 10px;white-space:nowrap}
+.unifiedHistoryResult .unifiedHistoryScroll{min-width:0;min-height:96px;margin:8px 14px 0;max-width:calc(100% - 28px);background:var(--surface);overscroll-behavior:contain;border-radius:8px}
+.unifiedHistoryResult .unifiedHistoryTable{width:100%;min-width:calc(660px * var(--system-font-scale,1));table-layout:fixed;border-collapse:separate;border-spacing:0}
+.unifiedHistoryResult .unifiedHistoryTable th,.unifiedHistoryResult .unifiedHistoryTable td{padding:7px 10px;vertical-align:middle;line-height:1.5;text-align:center}
+.unifiedHistoryResult .unifiedHistoryTable th:nth-child(n+4):nth-child(-n+7){text-align:center}
+.unifiedHistoryResult .unifiedHistoryTable th{font-weight:650;background:var(--surface2);border-bottom:1px solid var(--line);white-space:nowrap}
+.unifiedHistoryResult .unifiedHistoryTable td{border-top:0;border-bottom:1px solid var(--line)}
+.unifiedHistoryResult .unifiedHistoryTable tbody tr:last-child td{border-bottom:0}
 .unifiedHistoryTable tbody tr:hover{background:var(--surface2)}
-.unifiedHistoryTable .unifiedHistoryTime{white-space:nowrap;font-variant-numeric:tabular-nums}
-.unifiedHistoryTable .historyNumber{text-align:right}
+.unifiedHistoryResult .unifiedHistoryTable :is(.unifiedHistoryTime,.historyNumber){font-variant-numeric:tabular-nums;white-space:nowrap}
 .unifiedHistoryTable .tag{white-space:nowrap}
-.unifiedHistoryTable .unifiedHistoryDetail{min-width:150px;max-width:430px;white-space:pre-wrap;overflow-wrap:anywhere}
+.unifiedHistoryResult .unifiedHistoryTable :is(.unifiedHistoryDetail,.unifiedHistoryPath){min-width:0;max-width:none;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
+.unifiedHistoryTable .unifiedHistoryDetail>div{line-height:1.5;overflow-wrap:anywhere}
 .unifiedHistoryTable .unifiedHistoryDetail small{display:block;margin-top:3px;overflow-wrap:anywhere}
-.unifiedHistoryTable .unifiedHistoryPath{min-width:180px;max-width:340px;overflow-wrap:anywhere}
 .unifiedHistoryPath strong,.unifiedHistoryPath small{display:block;overflow-wrap:anywhere}
 .unifiedHistoryPath small{margin-top:2px}
-.unifiedHistoryTable .unifiedHistoryActionCell{white-space:nowrap;width:1%}
-.unifiedHistoryActions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-start}
-.unifiedHistoryActions button{min-height:28px;padding:4px 8px;font-size:calc(12px * var(--system-font-scale,1))}
-.unifiedArchiveTable{min-width:770px}
-.unifiedArchiveFiles{min-width:660px}
+.unifiedHistoryTable .unifiedHistoryActionCell{white-space:nowrap}
+.unifiedHistoryActions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center}
+.unifiedHistoryActions button{min-height:28px;padding:4px 9px;font-size:calc(12px * var(--system-font-scale,1))}
+.unifiedHistoryResult .unifiedExecutionTable{min-width:calc(740px * var(--system-font-scale,1))}
+.unifiedExecutionTable col:nth-child(1){width:calc(174px * var(--system-font-scale,1))}
+.unifiedExecutionTable col:nth-child(2){width:calc(86px * var(--system-font-scale,1))}
+.unifiedExecutionTable col:nth-child(3){width:calc(142px * var(--system-font-scale,1))}
+.unifiedExecutionTable col:nth-child(4){width:calc(88px * var(--system-font-scale,1))}
+.unifiedHistoryResult .unifiedExecutionTable :is(th,td):first-child,
+.unifiedHistoryResult .unifiedExecutionTable th:nth-child(5):last-child{text-align:left}
+.unifiedHistoryResult .unifiedArchiveTable{min-width:calc(850px * var(--system-font-scale,1))}
+.unifiedArchiveTable col:nth-child(1){width:21%}
+.unifiedArchiveTable col:nth-child(2){width:17%}
+.unifiedArchiveTable col:nth-child(3){width:10%}
+.unifiedArchiveTable col:nth-child(4),.unifiedArchiveTable col:nth-child(5),.unifiedArchiveTable col:nth-child(6){width:9%}
+.unifiedArchiveTable col:nth-child(7){width:12%}
+.unifiedArchiveTable col:nth-child(8){width:13%}
+.unifiedHistoryResult .unifiedArchiveTable :is(th,td):first-child{text-align:left}
+.unifiedHistoryResult .unifiedArchiveFiles{min-width:calc(740px * var(--system-font-scale,1))}
+.unifiedArchiveFiles col:nth-child(1){width:7%}
+.unifiedArchiveFiles col:nth-child(2){width:36%}
+.unifiedArchiveFiles col:nth-child(3){width:18%}
+.unifiedArchiveFiles col:nth-child(4){width:12%}
+.unifiedArchiveFiles col:nth-child(5){width:27%}
+.unifiedHistoryResult .unifiedArchiveFiles th:is(:nth-child(2),:nth-child(5):last-child),
+.unifiedHistoryResult .unifiedArchiveTargetTable th:is(:nth-child(2),:nth-child(4):last-child){text-align:left}
+.unifiedArchiveTargetTable col:nth-child(1){width:10%}
+.unifiedArchiveTargetTable col:nth-child(2){width:44%}
+.unifiedArchiveTargetTable col:nth-child(3){width:18%}
+.unifiedArchiveTargetTable col:nth-child(4){width:28%}
 .unifiedDetailInlineActions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:5px}
 .unifiedDetailInlineActions button{min-height:28px;padding:3px 8px;font-size:calc(12px * var(--system-font-scale,1))}
-.unifiedHistoryTargets{border-top:1px solid var(--line);min-width:660px}
+.unifiedHistoryTargets{border-top:1px solid var(--line);min-width:calc(660px * var(--system-font-scale,1))}
 .unifiedHistoryTargets summary{padding:9px 12px;color:var(--muted);cursor:pointer;background:var(--surface2)}
-.unifiedHistoryResult .historyPager{margin-top:4px;padding-top:8px;padding-bottom:8px;gap:6px}
-.unifiedHistoryResult .historyNote{line-height:1.45}
+.unifiedHistoryResult .historyPager{margin:0;padding:8px 14px;gap:6px}
+.unifiedHistoryResult .historyNote{line-height:1.45;padding:0 14px 10px;color:var(--muted)}
+@media(min-width:901px){
+ dialog.windowedDialog[open].resultDialog.unifiedHistoryResult:not(.dialogSized){
+  --dialog-default-width:min(1120px,calc(100vw - 24px));--dialog-default-height:min(680px,calc(100dvh - 24px));--dialog-default-max-height:calc(100dvh - 24px);
+  width:var(--dialog-fit-width)!important
+ }
+ :root:not([data-system-dialog-mode=fixed]) dialog.windowedDialog[open].unifiedHistoryResult:not(.dialogSized) .unifiedHistoryScroll{flex:0 1 auto;max-height:min(62dvh,580px)}
+ :root[data-system-dialog-mode=fixed] .unifiedHistoryResult .unifiedHistoryScroll,
+ .unifiedHistoryResult.dialogSized .unifiedHistoryScroll{flex:1 1 auto;min-height:0;max-height:none}
+ 
+}
 @media(max-width:680px){
- .unifiedHistoryResult .heading{gap:6px}
+ .unifiedHistoryResult .heading{gap:6px;padding:9px 10px}
  .unifiedHistoryResult .heading>div:first-child{flex-basis:100%}
  .unifiedHistoryResult .heading>.actions{width:100%;flex-wrap:wrap}
  .unifiedHistoryResult .heading>.actions>button{flex:1 1 auto;min-width:0;padding:5px 8px}
+ .unifiedHistoryResult .unifiedHistoryScroll{margin:6px 8px 0;max-width:calc(100% - 16px);min-height:0}
  .unifiedHistoryResult .historyPager{padding-inline:10px}
- .unifiedHistoryTable th,.unifiedHistoryTable td{padding:7px 8px}
+ .unifiedHistoryResult .historyNote{padding-inline:10px}
+ .unifiedHistoryResult .unifiedHistoryTable th,.unifiedHistoryResult .unifiedHistoryTable td{padding:7px 8px}
 }
-
-.unifiedExecutionTable th:nth-child(1){width:190px}.unifiedExecutionTable th:nth-child(2){width:100px}.unifiedExecutionTable th:nth-child(3){width:120px}.unifiedExecutionTable th:nth-child(4){width:90px}
-
 .unifiedBackupWarning{color:var(--warn);margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}

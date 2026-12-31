@@ -15,10 +15,11 @@ def fixture(case):
     slot_results={str(i):dict(slot=i,source=f'源文件 {i}',state='uploaded',path=f['path'],detail='上传完成') for i,f in enumerate(files,1)}
     slot_results['15']=dict(slot=15,source='失败文件',state='error',stage='上传',detail='HTTP 403',path='backups/failed.tar.gz')
     history=[dict(time=int(time.time())-i*60,stamp=f'20261231-2200{i:02}',files=files if i==0 else files[:1],slot_results=slot_results if i==0 else {},complete=i!=0,failed=1 if i==0 else 0,elapsed_seconds=4,direct_run=True) for i in reversed(range(12))]
+    history[-2]['warning_count']=1
     with manager.lock:
         manager.jobs[job['id']]['archive_history']=history
     for i in range(3):
-        case.console.unified_history.record(dict(name=job['id'],target=job['name'],sync_type='archive'),'error' if i==2 else 'success',dict(changed=14),forced=True,error='HTTP 403' if i==2 else '压缩上传完成')
+        case.console.unified_history.record(dict(name=job['id'],target=job['name'],sync_type='archive'),'error' if i==2 else 'success',dict(changed=14),forced=True,error='HTTP 403' if i==2 else ('压缩上传完成：已完成 11/11 项，本次上传 11 个，跳过 0 个；1 项源文件变化警告（本轮保留旧备份）' if i==1 else '压缩上传完成'))
     return job
 
 
@@ -58,7 +59,14 @@ def test_unified_history_tables_pagination_details_and_mobile():
             hist=page.locator('dialog.unifiedHistoryResult[aria-label="备份历史"][open]')
             expect(hist.locator('tbody tr')).to_have_count(10)
             expect(hist.locator('.historyPager')).to_contain_text('第 1 / 2 页')
-            if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-history155.png')
+            expect(hist.get_by_text('完成（有警告）',exact=True)).to_be_visible()
+            table=hist.locator('table')
+            assert table.evaluate("t=>getComputedStyle(t).tableLayout==='fixed'")
+            widths=table.locator('thead th').evaluate_all("xs=>xs.map(x=>x.getBoundingClientRect().width)")
+            assert max(widths[3:6])-min(widths[3:6])<2, widths
+            assert table.locator('thead th').nth(3).evaluate("e=>getComputedStyle(e).textAlign")=='center'
+            assert table.locator('tbody tr').first.locator('td').nth(1).evaluate("e=>getComputedStyle(e).textAlign")== 'center'
+            if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-history163.png')
             hist.get_by_role('button',name='下一页').click()
             expect(hist.locator('tbody tr')).to_have_count(2)
             hist.get_by_role('button',name='上一页').click()
@@ -81,6 +89,25 @@ def test_unified_history_tables_pagination_details_and_mobile():
             expect(execution.locator('tbody tr')).to_have_count(3)
             expect(execution.get_by_text('HTTP 403',exact=True)).to_be_visible()
             expect(execution.get_by_text('最近 30 天',exact=True)).to_be_visible()
+            warning=execution.get_by_text('完成（有警告）',exact=True)
+            expect(warning).to_be_visible()
+            note=execution.get_by_text('压缩上传完成：已完成 11/11 项，本次上传 11 个，跳过 0 个；1 项源文件变化警告（本轮保留旧备份）',exact=True)
+            expect(note).to_be_visible()
+            assert note.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            widths=execution.locator('thead th').evaluate_all("xs=>xs.map(x=>x.getBoundingClientRect().width)")
+            assert widths[-1]>sum(widths[1:4]),widths
+            assert execution.locator('tbody tr').first.locator('td').nth(4).evaluate("e=>getComputedStyle(e).textAlign")=='left'
+            assert execution.locator('.historyPager').is_visible()
+            assert execution.locator('thead th').nth(3).evaluate("e=>getComputedStyle(e).textAlign")=='center'
+            assert execution.locator('thead th').nth(4).evaluate("e=>getComputedStyle(e).textAlign")=='left'
+            box=execution.bounding_box(); assert box['height']<850,box
+            # In fixed-size mode the scrollable area consumes spare room and
+            # the pager stays close to the dialog bottom.
+            if page.locator('html').get_attribute('data-system-dialog-mode')=='fixed':
+                footer=execution.locator('.historyPager').bounding_box()
+                assert box['y']+box['height']-(footer['y']+footer['height'])<65, (box,footer)
+            else:
+                assert box['height']<530,box
             if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path=os.environ['IPSYNC_HISTORY_SHOT'])
             page.set_viewport_size({'width':390,'height':844})
             page.wait_for_timeout(300)

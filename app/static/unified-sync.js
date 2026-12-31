@@ -260,9 +260,9 @@
   return {d,scroll,count,nav,controls,close,badge,sub,hint,setBadge(value){badge.textContent=value;badge.hidden=!value;},addControl(btn){controls.insertBefore(btn,close);return btn;}};
  }
  function historyTable(headers,rows,extra=''){
-  const table=el('table',undefined,'historyTable unifiedHistoryTable '+extra),head=el('thead'),tr=el('tr'),body=el('tbody');
-  for(const [text,cls] of headers.map(x=>Array.isArray(x)?x:[x,''])){const th=el('th',text,cls);th.scope='col';tr.append(th);}
-  head.append(tr);table.append(head,body);for(const row of rows)body.append(row);return table;
+  const table=el('table',undefined,'historyTable unifiedHistoryTable '+extra),cols=el('colgroup'),head=el('thead'),tr=el('tr'),body=el('tbody');
+  for(const [text,cls] of headers.map(x=>Array.isArray(x)?x:[x,''])){cols.append(el('col'));const th=el('th',text,cls);th.scope='col';tr.append(th);}
+  head.append(tr);table.append(cols,head,body);for(const row of rows)body.append(row);return table;
  }
  function historyCell(value,cls=''){
   const td=el('td',undefined,cls);td.append(value instanceof Node?value:document.createTextNode(String(value??'—')));return td;
