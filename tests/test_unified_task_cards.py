@@ -88,10 +88,23 @@ def test_compact_cards_eight_per_page_drag_and_copy():
             expect(cards).to_have_count(8)
             expect(cards.first.get_by_text('准备压缩 1/11')).to_be_visible()
             expect(page.locator('#unifiedContent progress')).to_have_count(0)
-            metrics=cards.evaluate_all("els=>els.map(e=>({height:e.getBoundingClientRect().height,bottom:e.getBoundingClientRect().bottom,overflow:e.scrollWidth>e.clientWidth+2}))")
-            print('desktop card metrics',metrics)
+            def adaptive_metrics():
+                page.wait_for_function("()=>{const r=document.querySelector('#unifiedContent'),p=r.nextElementSibling,c=[...r.querySelectorAll('.unifiedCard:not([hidden])')];return c.length===8&&parseFloat(r.style.getPropertyValue('--task-page-row-height'))>72&&Math.abs(p.getBoundingClientRect().top-c[7].getBoundingClientRect().bottom)<11}")
+                return cards.evaluate_all("els=>els.map(e=>({height:e.getBoundingClientRect().height,bottom:e.getBoundingClientRect().bottom,overflow:e.scrollWidth>e.clientWidth+2}))")
+            metrics=adaptive_metrics()
+            assert max(x['height'] for x in metrics)-min(x['height'] for x in metrics)<1 and metrics[-1]['bottom']<=900 and not any(x['overflow'] for x in metrics),metrics
+            expect(cards.first.locator('.unifiedCardHead').get_by_role('button',name='复制',exact=True)).to_be_visible()
+            expect(cards.first.locator('.unifiedCardHead').get_by_role('button',name='删除',exact=True)).to_be_visible()
+            expect(cards.first.locator('.unifiedActions button')).to_have_count(4)
+            page.set_viewport_size({'width':1440,'height':1080})
+            page.wait_for_function("(h)=>document.querySelector('#unifiedContent .unifiedCard').getBoundingClientRect().height>h+15",arg=metrics[0]['height'])
+            tall=adaptive_metrics()
+            assert tall[0]['height']>metrics[0]['height'] and tall[-1]['bottom']<=1080,tall
+            print('adaptive desktop card heights',metrics[0]['height'],tall[0]['height'])
             if os.environ.get('IPSYNC_CARD_SHOT'):page.screenshot(path=os.environ['IPSYNC_CARD_SHOT'])
-            assert max(x['height'] for x in metrics)<=86 and metrics[-1]['bottom']<=900 and not any(x['overflow'] for x in metrics),metrics
+            page.set_viewport_size({'width':1440,'height':900})
+            page.wait_for_function("(h)=>Math.abs(document.querySelector('#unifiedContent .unifiedCard').getBoundingClientRect().height-h)<2",arg=metrics[0]['height'])
+            adaptive_metrics()
             # Drag row 2 below row 4. The actual backend must persist that order.
             handle=cards.nth(1).get_by_role('button',name='排序：任务 2')
             start=handle.bounding_box();target=cards.nth(3).bounding_box()
@@ -110,7 +123,9 @@ def test_compact_cards_eight_per_page_drag_and_copy():
             page.keyboard.press('Escape')
             page.set_viewport_size({'width':390,'height':820})
             expect(cards.first).to_be_visible()
+            page.wait_for_function("""()=>{const e=document.querySelector('#unifiedContent>.unifiedCard:not([hidden])');return e&&getComputedStyle(e).gridTemplateColumns.split(' ').length===1&&e.scrollWidth<=e.clientWidth+2}""")
             assert cards.first.evaluate('e=>e.scrollWidth<=e.clientWidth+2')
+            expect(cards.first.locator('.unifiedCardHead').get_by_role('button',name='复制',exact=True)).to_be_visible()
             assert not errors,errors
             browser.close()
     finally:case.console.stop.set();case.doCleanups()

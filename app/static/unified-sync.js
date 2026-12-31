@@ -82,9 +82,10 @@
    card.dataset.taskId=j.id;title.title=j.name;
    const badgeClass='tag taskStatusBadge '+(pending?'warn':({success:'good',error:'bad',conflict:'warn',blocked:'warn',running:'busy'}[j.state]||'')),badge=presentation.failed&&!pending?button(presentation.label,()=>openTaskError(j),badgeClass+' taskErrorBadge'):el('span',pending?'待配置':j.stopping?'停止中':presentation.label,badgeClass);
    if(presentation.failed&&!pending){badge.title='查看最近错误详情';badge.setAttribute('aria-label',presentation.label+'，查看最近错误详情');}
-   const identity=el('div',undefined,'taskIdentity unifiedIdentity'),caption=el('div',undefined,'unifiedIdentityText'),icon=el('span',tab==='archive'?'⇧':tab==='oneway'?'→':'⇄','taskIcon');
-   caption.append(title,badge);identity.append(unifiedDragHandle(mount,card,j,rows),icon,caption);head.append(identity);
-   const switchRow=el('div',undefined,'actions taskCardHeadActions unifiedSwitchRow'),toggle=el('label',undefined,'check unifiedTaskSwitch'),enabled=el('input');enabled.type='checkbox';enabled.setAttribute('role','switch');enabled.setAttribute('aria-label',j.name+' 启用任务');enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping||pending;toggle.append(enabled,el('span',j.stopping?'停止中':j.enabled?'已启用':running?'临时执行':'已停用'));switchRow.append(toggle);head.append(switchRow);
+   const headContent=el('div',undefined,'unifiedCardHeadContent'),identity=el('div',undefined,'taskIdentity unifiedIdentity'),caption=el('div',undefined,'unifiedIdentityText'),icon=el('span',tab==='archive'?'⇧':tab==='oneway'?'→':'⇄','taskIcon');
+   caption.append(title,badge);identity.append(icon,caption);headContent.append(identity);head.append(unifiedDragHandle(mount,card,j,rows),headContent);
+   const switchRow=el('div',undefined,'actions taskCardHeadActions unifiedSwitchRow'),toggle=el('label',undefined,'check unifiedTaskSwitch'),enabled=el('input');
+   switchRow.setAttribute('data-no-help','');enabled.type='checkbox';enabled.setAttribute('role','switch');enabled.setAttribute('aria-label',j.name+' 启用任务');enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping||pending;toggle.append(enabled,el('span',j.stopping?'停止中':j.enabled?'已启用':running?'临时执行':'已停用'));switchRow.append(toggle);headContent.append(switchRow);
    enabled.onchange=async()=>{enabled.disabled=true;try{await call('toggle',{id:j.id,enabled:enabled.checked});if(loading)await loading;await refresh();}catch(e){enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping||pending;fail(e);}};
    const route=el('div',undefined,'unifiedRoute'),a=el('div',undefined,'unifiedEndpoint'),b=el('div',undefined,'unifiedEndpoint');
    function endpoint(box,label,value,full=value){const caption=el('small',label,'muted'),text=el('span',value);text.title=full;box.append(caption,text);}
@@ -106,11 +107,11 @@
    const meta=el('p',summary.join(' · '),'muted unifiedMeta');meta.title=[j.message, j.conflicts?.length?'冲突：'+j.conflicts.join('、'):'',j.watch_status?Object.entries(j.watch_status).map(([k,v])=>k.toUpperCase()+' 端：'+v).join(' · '):''].filter(Boolean).join('\n')||meta.textContent;
    const core=el('div',undefined,'unifiedCardCore'),status=el('div',undefined,'unifiedCardStatus');status.append(timing,meta);core.append(route,status);
    const actions=el('div',undefined,'actions unifiedActions'),run=running?button(j.stopping?'停止中':'停止',async()=>{await call('toggle',{id:j.id,enabled:false});if(loading)await loading;await refresh();},'danger'):button(j.transfer_paused&&!j.delete_guard?'继续本轮同步':'立即执行',async()=>{await call(j.transfer_paused&&!j.delete_guard?'continue_transfer':'run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),copy=button('复制',()=>copyUnifiedTask(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
-   actions.setAttribute('data-no-help','');run.disabled=pending||!!j.stopping;edit.disabled=del.disabled=running;actions.append(run,edit,copy);
+   actions.setAttribute('data-no-help','');run.disabled=pending||!!j.stopping;edit.disabled=del.disabled=running;switchRow.append(copy,del);actions.append(run,edit);
    if(tab==='archive')actions.append(button('备份历史',()=>openHistory(j)),button('执行记录',()=>openExecutionHistory(j)));
    else{actions.append(j.delete_guard?button('删除计划',()=>openDeletePlan(j)):button('传输队列',()=>openSyncQueue(j)),button('同步管理',()=>openSyncManagement(j)));}
-   if(pending)for(const btn of [...actions.children].slice(3))btn.disabled=true;
-   actions.append(del);card.append(head,core,actions);mount.append(card);
+   if(pending)for(const btn of [...actions.children].slice(2))btn.disabled=true;
+   card.append(head,core,actions);mount.append(card);
   }
   paginateRendered(mount);
  }
