@@ -64,8 +64,8 @@ def test_unified_history_tables_pagination_details_and_mobile():
             assert table.evaluate("t=>getComputedStyle(t).tableLayout==='fixed'")
             widths=table.locator('thead th').evaluate_all("xs=>xs.map(x=>x.getBoundingClientRect().width)")
             assert max(widths[3:6])-min(widths[3:6])<2, widths
-            assert table.locator('thead th').nth(3).evaluate("e=>getComputedStyle(e).textAlign")=='center'
-            assert table.locator('th,td').evaluate_all("xs=>xs.every(x=>getComputedStyle(x).textAlign===(x.tagName==='TH'?'center':'left'))")
+            assert table.locator('thead th').nth(3).evaluate("e=>getComputedStyle(e).textAlign")=='left'
+            assert table.locator('th,td').evaluate_all("xs=>xs.every(x=>getComputedStyle(x).textAlign==='left')")
             assert table.locator('tbody tr').first.locator('td').nth(1).evaluate("e=>getComputedStyle(e).textAlign")== 'left'
             if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-history163.png')
             hist.get_by_role('button',name='下一页').click()
@@ -74,7 +74,7 @@ def test_unified_history_tables_pagination_details_and_mobile():
             hist.get_by_role('button',name='备份明细').first.click()
             detail=page.locator('dialog.unifiedHistoryResult[aria-label="备份明细"][open]')
             expect(detail.locator('tbody tr')).to_have_count(12)
-            assert detail.locator('table th,table td').evaluate_all("xs=>xs.every(x=>getComputedStyle(x).textAlign===(x.tagName==='TH'?'center':'left'))")
+            assert detail.locator('table th,table td').evaluate_all("xs=>xs.every(x=>getComputedStyle(x).textAlign==='left')")
             if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-detail155.png')
             expect(detail.get_by_role('columnheader',name='操作',exact=True)).to_have_count(0)
             expect(detail.get_by_text('未回下载校验',exact=False)).to_have_count(0)
@@ -89,7 +89,7 @@ def test_unified_history_tables_pagination_details_and_mobile():
             hist.locator('.heading').get_by_role('button',name='执行记录').click()
             execution=page.locator('dialog.unifiedHistoryResult[aria-label="任务历史记录"][open]')
             expect(execution.locator('tbody tr')).to_have_count(3)
-            assert execution.locator('table th,table td').evaluate_all("xs=>xs.every(x=>getComputedStyle(x).textAlign===(x.tagName==='TH'?'center':'left'))")
+            assert execution.locator('table th,table td').evaluate_all("xs=>xs.every(x=>getComputedStyle(x).textAlign==='left')")
             expect(execution.get_by_text('HTTP 403',exact=True)).to_be_visible()
             expect(execution.get_by_text('最近 30 天',exact=True)).to_be_visible()
             warning=execution.get_by_text('完成（有警告）',exact=True)
@@ -101,8 +101,8 @@ def test_unified_history_tables_pagination_details_and_mobile():
             assert widths[-1]>sum(widths[1:4]),widths
             assert execution.locator('tbody tr').first.locator('td').nth(4).evaluate("e=>getComputedStyle(e).textAlign")=='left'
             assert execution.locator('.historyPager').is_visible()
-            assert execution.locator('thead th').nth(3).evaluate("e=>getComputedStyle(e).textAlign")=='center'
-            assert execution.locator('thead th').nth(4).evaluate("e=>getComputedStyle(e).textAlign")=='center'
+            assert execution.locator('thead th').nth(3).evaluate("e=>getComputedStyle(e).textAlign")=='left'
+            assert execution.locator('thead th').nth(4).evaluate("e=>getComputedStyle(e).textAlign")=='left'
             box=execution.bounding_box(); assert box['height']<850,box
             # In fixed-size mode the scrollable area consumes spare room and
             # the pager stays close to the dialog bottom.
