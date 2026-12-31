@@ -35,7 +35,7 @@ class ArchiveNameConflict(core.SyncError):
 class VpsTarError(core.SyncError):
     """Remote tar failed. Only expose bounded, recognizable tar/compressor
     diagnostics, never stderr from general-purpose SSH hooks."""
-    def __init__(self,code,raw):
+    def __init__(self,code,raw,truncated=False):
         self.code=code;self.compressor_fallback=False
         decoded=raw.decode('utf-8','replace')
         decoded=re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',decoded)
@@ -49,6 +49,13 @@ class VpsTarError(core.SyncError):
                 line=re.sub(r'(?i)(password|passwd|token|secret|authorization|cookie|sessionkey)=([^\s]+)',r'\1=[隐藏]',line)
                 lines.append(line[:240])
         text='；'.join(lines[:3])[:340]
+        # Only the exact GNU tar live-change warning is admissible. No
+        # missing/shrunk/unreadable file, compressor error, mixed diagnostic,
+        # truncated stderr or unknown exit code qualifies.
+        diagnostics=[line.strip() for line in decoded.splitlines() if line.strip()]
+        self.live_change_only=code==1 and not truncated and bool(diagnostics) and all(
+            re.fullmatch(r'(?:[^ :]+/)?tar: .+: file changed as we read it',line) is not None for line in diagnostics)
+        self.warning_detail=text
         low=decoded.lower()
         changed=any(x in low for x in ('file changed as we read it','file shrank by','file removed before we read it'))
         compressor=any(x in low for x in ('pigz:','gzip:','child returned status','child died with signal'))
@@ -173,7 +180,7 @@ def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None,s
     """Drain both streams with inactivity timeout and bounded diagnostics."""
     if stop and stop():fail('任务已暂停或取消')
     channel=remote.ssh.get_transport().open_session(window_size=8*CHUNK,max_packet_size=256*1024,timeout=remote.cfg['timeout'])
-    last=time.monotonic(); started=last; errors=bytearray(); total=0
+    last=time.monotonic(); started=last; errors=bytearray(); truncated=False;total=0
     try:
         import ssh_deadline
         watch=ssh_deadline.Watch(channel,remote.cfg['timeout'],stop or (lambda:False))
@@ -190,13 +197,13 @@ def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None,s
                 chunk=channel.recv_stderr(65536)
                 if chunk:
                     errors.extend(chunk)
-                    if len(errors)>8192:errors[:]=errors[:4096]+errors[-4096:]
+                    if len(errors)>8192:truncated=True;errors[:]=errors[:4096]+errors[-4096:]
                     moved=True
             if moved:last=time.monotonic()
             if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
                 code=channel.recv_exit_status()
                 if code!=0:
-                    if stage=='VPS tar 压缩':raise VpsTarError(code,bytes(errors))
+                    if stage=='VPS tar 压缩':raise VpsTarError(code,bytes(errors),truncated)
                     fail(stage+' 执行失败（退出码 '+str(code)+'）')
                 return total
             if hard_timeout and time.monotonic()-started>hard_timeout:fail(stage+' 超过执行时限')
@@ -232,14 +239,24 @@ def native_tar(storage,items,out,report,options=None):
         absolute=remote.absolute(p)
         parent,_,base=absolute.rpartition('/')
         args.extend(['-C',parent or '/', './'+base])
-    total=0
+    total=0;prefix=bytearray()
     def add(chunk):
         nonlocal total
+        if len(prefix)<3:prefix.extend(chunk[:3-len(prefix)])
         out.write(chunk);total+=len(chunk);report('VPS 原地压缩并传输',total,None)
     try:
         # Use a known diagnostic language without a source tree pre-scan.
         ssh_command(remote,'LC_ALL=C '+' '.join(shlex.quote(x) for x in args),add,stage='VPS tar 压缩',stop=stop)
     except VpsTarError as exc:
+        notes=options.get('_archive_warnings')
+        # Explicitly ordinary backup only. Never accept a warning during
+        # source cleanup, restore, or unrelated file-manager compression.
+        if (options.get('allow_live_changes') is True and not options.get('cleanup_source')
+                and isinstance(notes,list) and exc.live_change_only
+                and total>18 and bytes(prefix)==b'\x1f\x8b\x08'):
+            warning='压缩期间部分源文件发生变化，备份不保证为同一时刻的完整快照；'+exc.warning_detail
+            notes.append(warning[:450]);report('源文件发生变化，继续上传（有警告）',total,total)
+            return
         if compressor.startswith('pigz') and exc.compressor_error:
             remote._archive_pigz=False;exc.compressor_fallback=True
         raise
@@ -862,7 +879,7 @@ def remove_spool(path):
 
 def config_key(job,options=None):
     if options is None:options=job.get('archive_options',{})
-    options={k:v for k,v in options.items() if k!='upload_workers'} # concurrency is not backup identity
+    options={k:v for k,v in options.items() if k not in ('upload_workers','allow_live_changes')} # operational controls do not change the destination or source identity
     return hashlib.sha256(json.dumps([job.get('archive_mode'),job.get('a'),job.get('b'),job.get('extra_targets',[]),job.get('selections'),job.get('directory'),options],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 
@@ -1054,15 +1071,15 @@ def execute(manager,j,a,b):
             check_space(reserve)
             with tempfile.TemporaryDirectory(prefix='ipsync-archive-') as folder:
                 with open(Path(folder)/'archive.part','w+b') as spool:
-                    compression_retry=False
+                    compression_retry=False;warnings=[]
                     for compression_attempt in range(2):
-                        spool.seek(0);spool.truncate()
+                        warnings.clear();spool.seek(0);spool.truncate()
                         checked=DirectSpool(spool,reserve,folder,cloud_target,tianyi_target)
                         try:
                             if direct:
                                 def write(chunk):check();checked.write(chunk)
                                 stream_source(a,sources[0]['path'],write)
-                            else:make_archive(a,sources,checked,report,options)
+                            else:make_archive(a,sources,checked,report,{**options,'allow_live_changes':options.get('allow_live_changes',True),'_archive_warnings':warnings})
                             break
                         except VpsTarError as exc:
                             check()
@@ -1081,11 +1098,22 @@ def execute(manager,j,a,b):
                     spool.archive_direct_upload=True
                     hook('after_compress_command',index)
                     receipt={}
+                    warning='；'.join(warnings)[:450]
+                    upload_policy='legacy' if retry else policy
+                    # Never replace an older good backup with a best-effort
+                    # live archive. Retain the original, and use a unique
+                    # warning suffix if overwrite was configured.
+                    if warning and upload_policy=='overwrite':
+                        routes=b.routes(target) if b.kind=='multi' else [(b,target)]
+                        if any(existing(dest,path) for dest,path in routes):
+                            stem=target[:-len(suffix)]
+                            target=stem+'-warning-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+suffix
+                        upload_policy='legacy'
                     for attempt in range(options.get('retries',2)+1):
                         try:
                             check();j.get('_archive_guard',lambda:None)()
                             spool.seek(0);report('准备上传',0,size,True)
-                            outcome=upload(b,target,spool,digest,'legacy' if retry else policy,report,options.get('upload_kib',0)*1024,
+                            outcome=upload(b,target,spool,digest,upload_policy,report,options.get('upload_kib',0)*1024,
                                 guard=j.get('_archive_guard',lambda:None),stop=stop,verification='direct',hashes=known,receipt=receipt,prepared=prepared_dirs)
                             break
                         except Exception as exc:
@@ -1101,8 +1129,12 @@ def execute(manager,j,a,b):
                     record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],
                         'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'direct':direct,
                         'verification':'submitted','elapsed_seconds':round(time.monotonic()-started,2)}
+                    if warning:record['warning']=warning
                     run['files'].append(record);uploaded+=1;slot_result('uploaded','重新压缩后上传完成' if compression_retry else '上传完成')
-                    if compression_retry:slots[str(index)]['compression_retry']=1;checkpoint()
+                    if compression_retry or warning:
+                        if compression_retry:slots[str(index)]['compression_retry']=1
+                        if warning:slots[str(index)].update(warning=warning,path=target)
+                        checkpoint()
             return
         completed=next((f for f in run['files'] if f.get('slot')==index),None)
         if completed:
@@ -1270,26 +1302,27 @@ def execute(manager,j,a,b):
             done=sum(v.get('state') in ('verified','uploaded') for v in slots.values())
             ignored=sum(v.get('state')=='skipped' for v in slots.values())
             errors=sum(v.get('state')=='error' for v in slots.values())
-            run.update(elapsed_seconds=round(original_elapsed+time.monotonic()-started,2),uploaded=done,skipped=ignored,failed=errors,
+            warning_count=sum(bool(v.get('warning')) for v in slots.values())
+            run.update(elapsed_seconds=round(original_elapsed+time.monotonic()-started,2),uploaded=done,skipped=ignored,failed=errors,warning_count=warning_count,
                 source_removed=run.get('source_removed',0)+removed,source_retained=run.get('source_retained',0)+retained,
                 complete=done+ignored==len(tasks) and not errors,config_key=config_signature)
             checkpoint()
-            return {},[],uploaded,'第 '+str(index)+' 项重试完成；本轮已完成 '+str(done)+'/'+str(len(tasks))+' 项，失败 '+str(errors)+' 项'
+            return {},[],uploaded,'第 '+str(index)+' 项重试完成；本轮已完成 '+str(done)+'/'+str(len(tasks))+' 项，失败 '+str(errors)+' 项'+('；'+str(warning_count)+' 项源文件变化警告' if warning_count else '')
         if failed:
             done=sum(v.get('state') in ('verified','uploaded') for v in slots.values())
             ignored=sum(v.get('state')=='skipped' for v in slots.values())
-            run.update(elapsed_seconds=round(time.monotonic()-started,2),uploaded=uploaded,skipped=ignored,failed=len(failed));checkpoint()
+            run.update(elapsed_seconds=round(time.monotonic()-started,2),uploaded=uploaded,skipped=ignored,failed=len(failed),warning_count=sum(bool(v.get('warning')) for v in slots.values()));checkpoint()
             examples='；'.join(str(i)+'/'+str(len(tasks))+' '+p+'：'+err for i,p,err in failed[:3])
             fail('本轮 '+str(len(tasks))+' 项，已上传 '+str(done)+'，跳过 '+str(ignored)+'，失败 '+str(len(failed))+'；'+examples+'；可在备份历史查看各项错误，下次重新执行')
         check()
         if pending_cleanup:fail('备份已校验，等待源端延迟清理时间')
         hook('after_command')
         run['elapsed_seconds']=round(time.monotonic()-started,2);run['uploaded']=uploaded;run['skipped']=skipped;run['source_removed']=removed;run['source_retained']=retained
-        run['complete']=True;run['failed']=0
+        run['complete']=True;run['failed']=0;run['warning_count']=sum(bool(v.get('warning')) for v in slots.values())
         if not run['files'] or (not uploaded and pending is None and not clean_source):history.remove(run)
         checkpoint()
         keep_count=options.get('keep_count',0);keep_days=options.get('keep_days',0)
-        if run in history and run['files'] and (keep_count or keep_days):
+        if run in history and run['files'] and not run.get('warning_count') and (keep_count or keep_days):
             protected={f['path'] for f in run['files']}
             complete=[x for x in history if x.get('complete') and x.get('scope')==scope]
             keep_ids={id(x) for x in complete[-keep_count:]} if keep_count else set()
@@ -1317,7 +1350,7 @@ def execute(manager,j,a,b):
                     history.remove(old)
             checkpoint()
         verified=sum(v.get('state') in ('verified','uploaded') for v in slots.values())
-        return {},[],uploaded,'压缩上传完成：已完成 '+str(verified)+'/'+str(len(tasks))+' 项，本次上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
+        return {},[],uploaded,'压缩上传完成：已完成 '+str(verified)+'/'+str(len(tasks))+' 项，本次上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；'+str(run['warning_count'])+' 项源文件变化警告（本轮保留旧备份）' if run.get('warning_count') else '')+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
     except Exception as exc:
         if retry:
             run['failed']=sum(v.get('state')=='error' for v in slots.values())

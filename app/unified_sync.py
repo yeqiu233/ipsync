@@ -720,6 +720,9 @@ class Manager:
             upload_workers=options.get('upload_workers',4)
             if type(upload_workers) is not int or upload_workers not in (1,2,4,8,16):err('网盘上传线程数无效')
             extra['upload_workers']=upload_workers
+            allow_live=options.get('allow_live_changes',True)
+            if type(allow_live) is not bool:err('源文件变化处理选项无效')
+            extra['allow_live_changes']=allow_live
             extra['verification_mode']='direct';extra['verify_archive']=archive_backup.full_verification(extra)
             extra['resume_upload']=False
             for key in ('before_command','after_compress_command','after_command','failure_command'):
