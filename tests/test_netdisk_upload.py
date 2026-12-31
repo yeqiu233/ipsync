@@ -259,7 +259,7 @@ class UploadTests(unittest.TestCase):
             if uri.endswith('getMultiUploadUrls'):
                 self.assertEqual(raw,{'partInfo':'1-'+base64.b64encode(bytes.fromhex(digest)).decode(),'uploadFileId':'upload-ID'})
                 return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://cloudcube.wuxi.cn/obj?Signature=part-signature','requestHeader':quote('Content-MD5=abcd==&Date=Mon, 01 Jan 2024 00:00:00 GMT')}}}
-            self.assertEqual(raw,{'uploadFileId':'upload-ID','fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1','opertype':'3'})
+            self.assertEqual(raw,{'uploadFileId':'upload-ID','fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1','opertype':'1','isLog':'0'})
             self.assertTrue(uri.endswith('commitMultiUploadFile'))
             return {'code':'SUCCESS'}
         with patch.object(upload,'_transport',side_effect=transport):
@@ -268,6 +268,91 @@ class UploadTests(unittest.TestCase):
         self.assertEqual([x[0] for x in calls],['GET','GET','GET','GET','PUT','GET'])
         for bad in ('Cookie=private','Host=evil.example','X-Cloud189-Date=valid%0d%0aevil'):
             with self.assertRaises(nd.core.SyncError):upload._tianyi_upload_headers(bad)
+
+    def test_tianyi_403_commit_renews_session_and_reuses_uploaded_parts(self):
+        client=FixtureClient('tianyi');client.directory=Mock(return_value='folder-ID');client.list=Mock(return_value=[])
+        calls=[];commits=[];keys=[];sessions=[]
+        def tx(method,url,**kw):
+            calls.append((method,url))
+            if url.endswith('getUserBriefInfo.action'):
+                sessions.append(1);return {'sessionKey':'session-'+str(len(sessions))}
+            if url.endswith('generateRsaKey.action'):
+                keys.append(1);return {'pubKey':'pub','pkId':'pk-'+str(len(keys))}
+            if method=='PUT':
+                self.assertNotIn('Cookie',kw['headers']);return {}
+            if url.endswith('initMultiUpload'):return {'code':'SUCCESS','data':{'uploadFileId':'upload-id','fileDataExists':0}}
+            if url.endswith('getMultiUploadUrls'):
+                return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://cloudcube.wuxi.cn/obj','requestHeader':'Content-MD5=abcd=='}}}
+            self.assertTrue(url.endswith('commitMultiUploadFile'))
+            form=kw['params']['params'];commits.append(form)
+            self.assertEqual(form['opertype'],1);self.assertEqual(form['isLog'],0);self.assertEqual(form['uploadFileId'],'upload-id')
+            if len(commits)==1:raise upload.UploadHTTPError(403,stage='提交文件')
+            if len(commits)==2:
+                self.assertEqual(kw['headers']['SessionKey'],'session-2')
+                self.assertEqual(kw['headers']['PkId'],'pk-2')
+                self.assertEqual(kw['headers']['Cookie'],'cookie=secret')
+                raise upload.UploadHTTPError(403,stage='提交文件')
+            self.assertEqual(set(form),{'uploadFileId','opertype','isLog'})
+            return {'code':'SUCCESS'}
+        def sign(uri,form,session,key,pk):return form,{'SessionKey':session,'PkId':pk}
+        with patch.object(upload,'_tianyi_sign',side_effect=sign),patch.object(upload,'_transport',side_effect=tx),patch.object(nd,'transfer_backoff'):
+            upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+        self.assertEqual(len(commits),3)
+        self.assertEqual(sum(m=='PUT' for m,_ in calls),1)
+        self.assertEqual(sum(url.endswith('initMultiUpload') for _,url in calls),1)
+
+    def test_tianyi_commit_403_small_file_uses_single_upload_and_next_file_bypasses_parts(self):
+        client=FixtureClient('tianyi');client.directory=Mock(return_value='folder-ID');client.list=Mock(return_value=[])
+        calls=[];digest=hashlib.md5(self.data).hexdigest()
+        def tx(method,url,**kw):
+            calls.append((method,url))
+            if url.endswith('getUserBriefInfo.action'):return {'sessionKey':'session'}
+            if url.endswith('generateRsaKey.action'):return {'pubKey':'pub','pkId':'pk'}
+            if url.endswith('initMultiUpload'):return {'code':'SUCCESS','data':{'uploadFileId':'upload-id','fileDataExists':0}}
+            if url.endswith('getMultiUploadUrls'):
+                return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://cloudcube.wuxi.cn/obj','requestHeader':'Content-MD5=abcd=='}}}
+            if method=='PUT':return {}
+            if url.endswith('commitMultiUploadFile'):raise upload.UploadHTTPError(403,stage='提交文件')
+            self.assertEqual(url,'https://hb02.upload.cloud.189.cn/v1/DCIWebUploadAction')
+            self.assertEqual(kw['files']['Filedata'][1],self.data)
+            self.assertEqual(kw['data']['opertype'],'1')
+            return {'MD5':digest}
+        with patch.object(upload,'_tianyi_sign',side_effect=lambda uri,form,*_: (form,{})),patch.object(upload,'_transport',side_effect=tx),patch.object(nd,'transfer_backoff'):
+            upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+            self.assertTrue(client._tianyi_small_direct)
+            calls.clear()
+            upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+            self.assertEqual([x[0] for x in calls],['GET','POST'])
+
+    def test_tianyi_rejected_commit_never_retries_visible_object(self):
+        for matches in (True,False):
+            client=FixtureClient('tianyi');client.directory=Mock(return_value='folder-ID')
+            client.list=Mock(return_value=[{'name':'example.txt','directory':False,'size':len(self.data),'md5':hashlib.md5(self.data if matches else b'other').hexdigest()}])
+            calls=[]
+            def tx(method,url,**kw):
+                calls.append(url)
+                if url.endswith('getUserBriefInfo.action'):return {'sessionKey':'session'}
+                if url.endswith('generateRsaKey.action'):return {'pubKey':'pub','pkId':'pk'}
+                if url.endswith('initMultiUpload'):return {'code':'SUCCESS','data':{'uploadFileId':'id','fileDataExists':1}}
+                raise upload.UploadHTTPError(403,stage='提交文件')
+            with patch.object(upload,'_tianyi_sign',return_value=('params',{})),patch.object(upload,'_transport',side_effect=tx):
+                if matches:upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+                else:
+                    with self.assertRaisesRegex(nd.core.SyncError,'同名项目'):upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+            self.assertEqual(sum(u.endswith('commitMultiUploadFile') for u in calls),1)
+
+    def test_tianyi_expired_rsa_renewed_before_signing_commit(self):
+        client=FixtureClient('tianyi');calls=[]
+        def tx(method,url,**kw):
+            if url.endswith('getUserBriefInfo.action'):return {'sessionKey':'session'}
+            if url.endswith('generateRsaKey.action'):
+                calls.append(1);return {'pubKey':'pub','pkId':str(len(calls)),'expire':1}
+            if url.endswith('initMultiUpload'):return {'code':'SUCCESS','data':{'uploadFileId':'id','fileDataExists':1}}
+            self.assertEqual(kw['headers']['PkId'],'2')
+            return {'code':'SUCCESS'}
+        with patch.object(upload,'_tianyi_sign',side_effect=lambda uri,form,session,key,pk:(form,{'PkId':pk})),patch.object(upload,'_transport',side_effect=tx):
+            upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+        self.assertEqual(len(calls),2)
 
     def test_tianyi_parallel_signed_parts_commit_after_all(self):
         import threading,time
