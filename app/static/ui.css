@@ -5734,18 +5734,18 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 .unifiedHistoryResult .unifiedHistoryTable th,.unifiedHistoryResult .unifiedHistoryTable td{padding:7px 8px;vertical-align:middle;line-height:1.5;text-align:center}
 .unifiedHistoryResult .unifiedHistoryTable th:nth-child(n+4):nth-child(-n+7){text-align:center}
 .unifiedHistoryResult .unifiedHistoryTable th{font-weight:650;background:var(--surface2);border-bottom:1px solid var(--line);white-space:nowrap}
-.unifiedHistoryResult .unifiedHistoryTable td{border-top:0;border-bottom:1px solid var(--line)}
+.unifiedHistoryResult .unifiedHistoryTable td{border-top:0;border-bottom:1px solid var(--line);text-align:left}
 .unifiedHistoryResult .unifiedHistoryTable tbody tr:last-child td{border-bottom:0}
 .unifiedHistoryTable tbody tr:hover{background:var(--surface2)}
 .unifiedHistoryResult .unifiedHistoryTable :is(.unifiedHistoryTime,.historyNumber){font-variant-numeric:tabular-nums;white-space:nowrap}
 .unifiedHistoryTable .tag{white-space:nowrap}
-.unifiedHistoryResult .unifiedHistoryTable :is(.unifiedHistoryDetail,.unifiedHistoryPath){min-width:0;max-width:none;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
+.unifiedHistoryResult .unifiedHistoryTable :is(.unifiedHistoryDetail,.unifiedHistoryPath){min-width:0;max-width:none;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
 .unifiedHistoryTable .unifiedHistoryDetail>div{line-height:1.5;overflow-wrap:anywhere}
 .unifiedHistoryTable .unifiedHistoryDetail small{display:block;margin-top:3px;overflow-wrap:anywhere}
 .unifiedHistoryPath strong,.unifiedHistoryPath small{display:block;overflow-wrap:anywhere}
 .unifiedHistoryPath small{margin-top:2px}
 .unifiedHistoryTable .unifiedHistoryActionCell{white-space:nowrap}
-.unifiedHistoryActions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:center}
+.unifiedHistoryActions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-start}
 .unifiedHistoryActions button{min-height:28px;padding:4px 9px;font-size:calc(12px * var(--system-font-scale,1))}
 .unifiedHistoryResult .unifiedExecutionTable{min-width:calc(740px * var(--system-font-scale,1))}
 .unifiedExecutionTable col:nth-child(1){width:calc(174px * var(--system-font-scale,1))}
@@ -5769,7 +5769,7 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 .unifiedArchiveTargetTable col:nth-child(2){width:44%}
 .unifiedArchiveTargetTable col:nth-child(3){width:18%}
 .unifiedArchiveTargetTable col:nth-child(4){width:28%}
-.unifiedDetailInlineActions{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap;margin-top:4px}
+.unifiedDetailInlineActions{display:flex;align-items:center;justify-content:flex-start;gap:4px;flex-wrap:wrap;margin-top:4px}
 .unifiedDetailInlineActions button{min-height:28px;padding:3px 8px;font-size:calc(12px * var(--system-font-scale,1))}
 .unifiedHistoryTargets{border-top:1px solid var(--line);min-width:calc(660px * var(--system-font-scale,1))}
 .unifiedHistoryTargets summary{padding:9px 12px;color:var(--muted);cursor:pointer;background:var(--surface2)}
