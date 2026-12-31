@@ -632,6 +632,16 @@ class Client:
     def p115(self,method,action,**kw):
         return self.request(method,PAN115_API+action,**kw)
 
+    @staticmethod
+    def _row_hashes(row,md5=None,sha1=None):
+        # Never accept hashes from the browser or a user-provided hash list.
+        # These optional hashes are from this authenticated listing itself.
+        if row['directory']:return row
+        for key,value,length in (('md5',md5,32),('sha1',sha1,40)):
+            if isinstance(value,str) and re.fullmatch('[0-9a-fA-F]{'+str(length)+'}',value):
+                row[key]=value.lower()
+        return row
+
     def _list_page(self,parent,remote,page,previous_count=0,*,browsing=False):
         if self._cancel_list():fail('任务已暂停或取消')
         if self.provider=='baidu':
@@ -644,14 +654,14 @@ class Client:
                 if number(x.get('isdir')) not in (0,1):fail('百度网盘返回无效文件类型')
                 name=x.get('server_filename')
                 if x.get('path')!=remote.rstrip('/')+'/'+str(name):fail('百度网盘返回越界路径')
-                rows.append(entry(parent,name,x.get('fs_id'),number(x.get('isdir'))==1,number(x.get('size')),timestamp(x.get('server_mtime'))))
+                rows.append(self._row_hashes(entry(parent,name,x.get('fs_id'),number(x.get('isdir'))==1,number(x.get('size')),timestamp(x.get('server_mtime'))),md5=x.get('md5')))
             end=len(batch)<size
         elif self.provider=='tianyi':
             x=self.tianyi('GET','file/listFiles',params={'pageNum':page,'pageSize':60,'folderId':remote,'mediaType':0,'iconOption':0,'orderBy':'lastOpTime','descending':'false'}).get('fileListAO')
             if not isinstance(x,dict):fail('天翼云盘未返回文件列表，凭据可能已失效')
             folders=obj_list(x.get('folderList') or []);files=obj_list(x.get('fileList') or [])
             rows=[entry(parent,y.get('name'),y.get('id'),True,None,timestamp(y.get('lastOpTime'))) for y in folders]
-            rows.extend(entry(parent,y.get('name'),y.get('id'),False,number(y.get('size')),timestamp(y.get('lastOpTime'))) for y in files)
+            rows.extend(self._row_hashes(entry(parent,y.get('name'),y.get('id'),False,number(y.get('size')),timestamp(y.get('lastOpTime'))),md5=y.get('md5')) for y in files)
             # Tianyi count may be page count or total depending on account.
             end=not rows or (len(rows)<60 and number(x.get('count'),len(rows))<=previous_count+len(rows))
         elif self.provider=='aliyun':
@@ -662,7 +672,7 @@ class Client:
             rows=[]
             for y in obj_list(x.get('items')):
                 if y.get('type') not in ('file','folder') or y.get('parent_file_id',remote)!=remote or str(y.get('drive_id',drive))!=drive:fail('阿里云盘返回越界文件')
-                rows.append(entry(parent,y.get('name'),y.get('file_id'),y['type']=='folder',number(y.get('size')),timestamp(y.get('updated_at'))))
+                rows.append(self._row_hashes(entry(parent,y.get('name'),y.get('file_id'),y['type']=='folder',number(y.get('size')),timestamp(y.get('updated_at'))),sha1=y.get('content_hash') if str(y.get('content_hash_name','')).lower()=='sha1' else None))
             next_marker=x.get('next_marker') or ''
             if not isinstance(next_marker,str) or len(next_marker)>4096 or any(ord(c)<32 for c in next_marker) or (next_marker and next_marker==marker):fail('阿里云盘分页标识异常')
             end=not next_marker
@@ -676,6 +686,7 @@ class Client:
                 folder=str(y['fc'])=='0'
                 row=entry(parent,y.get('fn'),y.get('fid'),folder,number(y.get('fs')),timestamp(y.get('upt')))
                 if not folder:
+                    self._row_hashes(row,sha1=y.get('sha1') or y.get('sha'))
                     pick=y.get('pc')
                     if isinstance(pick,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}',pick):row['pick_code']=pick
                 rows.append(row)
@@ -689,7 +700,7 @@ class Client:
             batch=obj_list(data.get('list'));rows=[]
             for y in batch:
                 if type(y.get('file')) is not bool:fail('夸克网盘返回无效文件类型')
-                rows.append(entry(parent,html.unescape(y['file_name']) if isinstance(y.get('file_name'),str) else None,y.get('fid'),not y['file'],number(y.get('size')),timestamp(y.get('updated_at'),True)))
+                rows.append(self._row_hashes(entry(parent,html.unescape(y['file_name']) if isinstance(y.get('file_name'),str) else None,y.get('fid'),not y['file'],number(y.get('size')),timestamp(y.get('updated_at'),True)),md5=y.get('md5'),sha1=y.get('sha1')))
             total=number(meta.get('_total'))
             if total is None or total<0:fail('夸克网盘文件分页信息异常')
             end=page*100>=total

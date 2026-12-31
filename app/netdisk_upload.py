@@ -60,6 +60,23 @@ def _hashes(file,size,part,stop):
     return md5.hexdigest(),sha1.hexdigest(),first.hexdigest(),blocks
 
 
+def _known(file,key,length):
+    value=getattr(file,'rapid_hashes',{}).get(key)
+    return value.lower() if isinstance(value,str) and re.fullmatch('[0-9a-fA-F]{'+str(length)+'}',value) else None
+
+def _proof(file,start,length):
+    if hasattr(file,'read_proof'):return file.read_proof(start,length)
+    pos=file.tell()
+    try:
+        file.seek(start);return _read(file,length)
+    finally:file.seek(pos)
+
+def _rapid(file,progress,size):
+    # This flag is not a user input and does not change the public upload API.
+    if hasattr(file,'rapid_hashes'):file.rapid_used=True
+    progress(size)
+
+
 def _dict(obj,label='网盘响应'):
     if not isinstance(obj,dict):_fail(label+'格式异常')
     return obj
@@ -157,7 +174,10 @@ def _baidu(client,path,file,size,target,stop,progress):
         vip=nd.number(info.get('vip_type'),0)
         part={1:16*MIB,2:32*MIB}.get(vip,part)
     if size>2048*part:_fail('当前百度上传方式最多支持 2048 个分片，请拆分大文件')
-    md5,_,first,blocks=_hashes(file,size,part,stop)
+    md5=_known(file,'md5',32) if 0<size<=part else None
+    if md5:
+        blocks=[md5];first=hashlib.md5(_proof(file,0,min(size,256*1024))).hexdigest() if client.online else None
+    else:md5,_,first,blocks=_hashes(file,size,part,stop)
     if not size:blocks=[md5]
     form={'path':client.absolute(path),'size':size,'isdir':0,'rtype':0,
           'block_list':json.dumps(blocks,separators=(',',':'))}
@@ -169,8 +189,7 @@ def _baidu(client,path,file,size,target,stop,progress):
     pre=client.baidu('POST','precreate',data=preform)
     kind=nd.number(pre.get('return_type'))
     if kind==2:
-        # Provider-side data deduplication only, after hashing actual bytes.
-        progress(size)
+        _rapid(file,progress,size)
         return
     if kind!=1:_fail('百度网盘预上传未准备完成')
     upload_id=_string(pre.get('uploadid'),'百度上传标识')
@@ -317,8 +336,11 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
     parent,name,remote=target
     part=10*MIB
     if size>part*10000:_fail('天翼网盘文件分片数量过大')
-    md5,_,_,blocks=_hashes(file,size,part,stop)
-    slice_md5=hashlib.md5('\n'.join(x.upper() for x in blocks).encode()).hexdigest() if size>part else md5
+    md5=_known(file,'md5',32) if 0<size<=part else None
+    if md5:blocks=None;slice_md5=md5
+    else:
+        md5,_,_,blocks=_hashes(file,size,part,stop)
+        slice_md5=hashlib.md5('\n'.join(x.upper() for x in blocks).encode()).hexdigest() if size>part else md5
     key=_tianyi_portal(client,'https://cloud.189.cn/api/security/generateRsaKey.action',stop)
     pub_key=_string(key.get('pubKey'),'天翼上传公钥',16384)
     pk_id=_string(key.get('pkId'),'天翼上传公钥标识')
@@ -338,6 +360,9 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
     upload_id=_string(pre.get('uploadFileId'),'天翼上传标识')
     exists=nd.number(pre.get('fileDataExists'),0)
     if exists!=1:
+        if blocks is None:
+            actual,_,_,blocks=_hashes(file,size,part,stop)
+            if actual!=md5:_fail('源文件与网盘哈希不一致')
         if size==0:blocks=[md5]
         for i,digest in enumerate(blocks,1):
             _check(stop)
@@ -361,7 +386,8 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
     if size:commit.update(lazyCheck=1,opertype=3)
     else:commit['isLog']=0
     api('commitMultiUploadFile',commit)
-    progress(size)
+    if exists==1:_rapid(file,progress,size)
+    else:progress(size)
 
 
 def _quark_oss(pre):
@@ -384,7 +410,8 @@ def _quark(client,path,file,size,target,stop,progress):
     parent,name,remote=target
     # Bound the number of hash-loop reads independently of provider chunks.
     if size>MAX_PART*10000:_fail('网盘文件分片数量过大')
-    md5,sha1,_,_=_hashes(file,size,4*MIB,stop)
+    md5,sha1=_known(file,'md5',32),_known(file,'sha1',40)
+    if not md5 or not sha1:md5,sha1,_,_=_hashes(file,size,4*MIB,stop)
     mime=mimetypes.guess_type(name)[0] or 'application/octet-stream'
     now=time.time_ns()//1_000_000
     _check(stop)
@@ -396,7 +423,7 @@ def _quark(client,path,file,size,target,stop,progress):
     _check(stop)
     result=_dict(client.quark('POST','file/update/hash',json_data={'md5':md5,'sha1':sha1,'task_id':task_id}).get('data'),'网盘文件哈希')
     if result.get('finish') is True:
-        progress(size);return
+        _rapid(file,progress,size);return
     part=1 if not size else nd.number(_dict(reply.get('metadata'),'网盘上传参数').get('part_size'))
     if part is None or part<1 or part>MAX_PART or (size+part-1)//part>10000:_fail('网盘返回无效分片大小')
     # Recalculate each bounded provider chunk, and compare before sending.
@@ -453,16 +480,26 @@ def _aliyun(client,path,file,size,target,stop,progress):
     if part>MAX_PART:_fail('阿里云盘文件分片数量过大')
     count=max(1,(size+part-1)//part)
     parts=[{'part_number':i} for i in range(1,count+1)]
-    _,_,_,blocks=_hashes(file,size,part,stop)
+    drive=client.aliyun_drive();proof={};blocks=None;sha1=None
+    if size and hasattr(file,'rapid_hashes'):
+        sha1=_known(file,'sha1',40)
+        if not sha1:_,sha1,_,blocks=_hashes(file,size,part,stop)
+        client.ensure_access()
+        offset=int(hashlib.md5(client.cfg['credential'].encode()).hexdigest()[:16],16)%size
+        proof={'content_hash':sha1,'content_hash_name':'sha1','proof_version':'v1',
+               'proof_code':base64.b64encode(_proof(file,offset,min(8,size-offset))).decode()}
+    else:_,_,_,blocks=_hashes(file,size,part,stop)
     _check(stop);_fresh_target(client,path,target)
-    drive=client.aliyun_drive()
     created=client.aliyun('openFile/create',drive_id=drive,parent_file_id=remote,name=name,type='file',
-                          check_name_mode='refuse',size=size,part_info_list=parts)
+                          check_name_mode='refuse',size=size,part_info_list=parts,**proof)
     if created.get('exist') is True:_fail('阿里云盘目标已存在，不允许覆盖')
     file_id=_string(created.get('file_id'),'阿里云盘文件 ID')
     if created.get('rapid_upload') is True:
-        if size:_fail('阿里云盘返回未请求的秒传结果，请核对目标文件')
-        progress(size);return
+        if size and not proof:_fail('阿里云盘返回未请求的秒传结果，请核对目标文件')
+        _rapid(file,progress,size);return
+    if blocks is None:
+        _,actual,_,blocks=_hashes(file,size,part,stop)
+        if actual!=sha1:_fail('源文件与网盘哈希不一致')
     # Some zero-byte objects are created immediately without an upload
     # session. The caller still verifies the visible file and exact size.
     if size==0 and not created.get('upload_id') and not created.get('part_info_list'):
@@ -504,8 +541,9 @@ def _pan115(client,path,file,size,target,stop,progress):
     parent,name,remote=target
     part=max(20*MIB,(size+9999)//10000)
     if part>MAX_PART:_fail('115 网盘文件分片数量过大')
-    _,sha1,_,blocks=_hashes(file,size,part,stop)
-    first=hashlib.sha1(_read(file,min(size,128*1024))).hexdigest().upper();file.seek(0)
+    sha1=_known(file,'sha1',40);blocks=None
+    if not sha1:_,sha1,_,blocks=_hashes(file,size,part,stop)
+    first=hashlib.sha1(_proof(file,0,min(size,128*1024))).hexdigest().upper();file.seek(0)
     form={'file_name':name,'file_size':size,'target':'U_1_'+remote,'fileid':sha1.upper(),'preid':first}
     _fresh_target(client,path,target);_check(stop)
     pre=_dict(client.p115('POST','upload/init',data=form).get('data'),'115 预上传')
@@ -515,11 +553,14 @@ def _pan115(client,path,file,size,target,stop,progress):
         if not m:_fail('115 文件校验范围无效')
         start,end=map(int,m.groups())
         if not 0<=start<=end<size or end-start+1>MAX_PART:_fail('115 文件校验范围无效')
-        file.seek(start);sign=hashlib.sha1(_read(file,end-start+1)).hexdigest().upper();file.seek(0)
+        sign=hashlib.sha1(_proof(file,start,end-start+1)).hexdigest().upper();file.seek(0)
         _check(stop);_fresh_target(client,path,target)
         pre=_dict(client.p115('POST','upload/init',data={**form,'sign_key':_string(pre.get('sign_key'),'115 校验标识'),'sign_val':sign}).get('data'),'115 预上传')
-    if nd.number(pre.get('status'))==2:progress(size);return
+    if nd.number(pre.get('status'))==2:_rapid(file,progress,size);return
     if nd.number(pre.get('status'))!=1:_fail('115 未完成预上传')
+    if blocks is None:
+        _,actual,_,blocks=_hashes(file,size,part,stop)
+        if actual!=sha1:_fail('源文件与网盘哈希不一致')
     _check(stop)
     tok=_dict(client.p115('GET','upload/get_token').get('data'),'115 上传授权')
     raw=_string(pre.get('endpoint') or tok.get('endpoint'),'115 上传地址');u=urlsplit(raw if '://' in raw else 'https://'+raw)

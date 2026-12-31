@@ -99,6 +99,54 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(client.baidu.call_args.kwargs['data']['size'],0)
         self.assertEqual(json.loads(client.baidu.call_args.kwargs['data']['block_list']),[digest])
 
+    def test_tianyi_metadata_rapid_before_read_and_fallback(self):
+        md5=hashlib.md5(self.data).hexdigest();client=FixtureClient('tianyi')
+        class Lazy(io.BytesIO):
+            rapid_hashes={'md5':md5}
+            rapid_used=False
+            reads=0
+            def read(self,n=-1):
+                self.reads+=1
+                return super().read(n)
+        for hit in (True,False):
+            body=Lazy(self.data);calls=[]
+            def tx(method,url,**kw):
+                calls.append((method,url))
+                if url.endswith('getUserBriefInfo.action'):return {'sessionKey':'session'}
+                if url.endswith('generateRsaKey.action'):return {'pubKey':'pub','pkId':'pk'}
+                if url.endswith('initMultiUpload'):
+                    self.assertEqual(body.reads,0)
+                    return {'code':'SUCCESS','data':{'uploadFileId':'id','fileDataExists':int(hit)}}
+                if url.endswith('getMultiUploadUrls'):
+                    return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://cloudcube.wuxi.cn/obj','requestHeader':'Content-MD5=abcd=='}}}
+                if method=='PUT':self.assertEqual(kw['data'],self.data);return {}
+                return {'code':'SUCCESS'}
+            with patch.object(upload,'_tianyi_sign',return_value=('params',{})),patch.object(upload,'_transport',side_effect=tx):
+                upload.upload(client,self.path,body,len(self.data))
+            self.assertEqual(body.rapid_used,hit)
+            self.assertEqual(any(m=='PUT' for m,_ in calls),not hit)
+            self.assertEqual(sum(url.endswith('initMultiUpload') for _,url in calls),1)
+            if hit:self.assertEqual(body.reads,0)
+            else:self.assertGreater(body.reads,0)
+
+    def test_aliyun_rapid_uses_actual_source_proof(self):
+        client=FixtureClient('aliyun')
+        client.cfg['credential']='fixture-token'
+        client.ensure_access=Mock();client.aliyun_drive=Mock(return_value='drive')
+        client.aliyun=Mock(return_value={'file_id':'new','rapid_upload':True})
+        class Lazy(io.BytesIO):
+            rapid_hashes={'sha1':hashlib.sha1(b'abcd').hexdigest()}
+            rapid_used=False
+            def read(self,n=-1):raise AssertionError('rapid hit must not read whole source')
+            def read_proof(self,start,length):return b'abcd'[start:start+length]
+        body=Lazy(self.data)
+        with patch.object(upload,'_transport',side_effect=AssertionError('rapid upload sent a part')):
+            upload.upload(client,self.path,body,len(self.data))
+        args=client.aliyun.call_args.kwargs;offset=int(hashlib.md5(b'fixture-token').hexdigest()[:16],16)%4
+        self.assertEqual(args['content_hash'],hashlib.sha1(self.data).hexdigest())
+        self.assertEqual(args['proof_code'],base64.b64encode(self.data[offset:]).decode())
+        self.assertTrue(body.rapid_used)
+
     def test_native_copy_request_shapes(self):
         for provider in ('tianyi','baidu','aliyun','115'):
             with self.subTest(provider=provider):

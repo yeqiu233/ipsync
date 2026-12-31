@@ -75,6 +75,36 @@ class WorkspaceNetdiskTests(unittest.TestCase):
                 self.assertEqual(state['state'],'success',state.get('message'));return state
             time.sleep(.04)
         self.fail('transfer timed out')
+    def test_cross_space_rapid_metadata_and_one_read_fallback(self):
+        import hashlib
+        class FakeCloud:
+            kind='netdisk'
+            def __init__(self,raw=None,hit=False):
+                self.raw=raw;self.hit=hit;self.reads=0;self.uploads=0
+            def entry(self,p,**kwargs):
+                if self.raw is None:return None
+                return {'path':p,'name':p.rsplit('/',1)[-1],'id':'id-'+p,'directory':False,'size':len(self.raw),'modified':'2026-12-28T00:00:00+00:00','md5':hashlib.md5(self.raw).hexdigest(),'sha1':hashlib.sha1(self.raw).hexdigest()}
+            def _matches_expected(self,a,b):return a==b
+            def stream_read(self,p,write,**kwargs):
+                self.reads+=1;write(self.raw)
+            def stream_create(self,p,body,size,**kwargs):
+                if self.hit:
+                    self.raw=b'abc';body.rapid_used=True
+                else:
+                    self.uploads+=1;self.raw=body.read()
+                return self.entry(p)
+        for hit,strict in ((True,False),(True,True),(False,False)):
+            src=FakeCloud(b'abc');dst=FakeCloud(hit=hit)
+            h=ws.cloud_copy_file(src,'from.txt',dst,'to.txt',require_digest=strict)
+            self.assertEqual(dst.raw,b'abc')
+            self.assertEqual(dst.uploads,0 if hit else 1)
+            self.assertEqual(src.reads,0 if hit and not strict else 1)
+            self.assertEqual(dst.reads,0 if hit and not strict else 1)
+            self.assertEqual(h,None if hit and not strict else hashlib.sha256(b'abc').hexdigest())
+        src=FakeCloud(b'abc');dst=FakeCloud();record=[]
+        with self.assertRaises(nd.core.SyncError):ws.cloud_copy_file(src,'from.txt',dst,'to.txt',expected_digest='0'*64,on_digest=record.append)
+        self.assertEqual(record,[]);self.assertIsNone(dst.raw)
+
     def test_tianyi_native_copy_move_no_upload(self):
         self.ident=nd.manage(self.console,{'action':'save','config':{'provider':'tianyi','root':'0','label':'Tianyi','credential':'session=fixture'}})['entry']['id']
         self.scope={'service':'netdisk','profile_id':self.ident}
@@ -83,7 +113,9 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         def queued(p,q,directory=False,replace=None):
             return self.wait(self.call('workspace_enqueue',q,kind='copy',source={**self.scope,'path':p,'item_id':self.entries[p]['id']},directory=directory,confirm=True,**({'replace':replace} if replace else {})))
         with patch.object(netdisk_upload,'upload',side_effect=AssertionError('same cloud must never upload')),patch.object(nd.Client,'stream_download',side_effect=AssertionError('native non-conflict copy must not download')):
+            self.mutation_calls.clear()
             queued('folder/a.txt','destination/a.txt')
+            self.assertEqual(self.mutation_calls,[('copy','folder/a.txt',original,'destination/a.txt')])
             queued('folder/a.txt','folder/a - 副本.txt')
             queued('folder','destination/copied',True)
             self.assertEqual(self.entries['destination/copied/a.txt']['raw'],b'abc')
@@ -357,7 +389,8 @@ class WorkspaceNetdiskTests(unittest.TestCase):
             self.assertEqual(self.entries['deck.pptx']['raw'],b'edited')
 
     def test_cross_storage_move_and_revision(self):
-        st=self.call('stat','folder/a.txt',netdisk_transfer=True,item_id=self.entries['folder/a.txt']['id'])
+        st=self.call('stat','folder/a.txt',netdisk_transfer=True,move_check=True,item_id=self.entries['folder/a.txt']['id'])
+        self.assertTrue(st['version'].startswith('native-workspace-meta:'))
         self.call('move','folder/a.txt',item_id=self.entries['folder/a.txt']['id'],target='to-local.txt',destination=self.local,version=st['version'],confirm=True)
         self.assertNotIn('folder/a.txt',self.entries)
         self.assertEqual((self.root/'unified-files'/'to-local.txt').read_bytes(),b'abc')
