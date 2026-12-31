@@ -248,25 +248,65 @@
   }
   footer.append(button('完成',()=>d.close(),'primary'));
  }
- async function openExecutionHistory(j){
-  const {d,body,footer}=editorModal('执行历史 · '+j.name,'仅保留执行结果，不影响实际备份及保护副本。',false,'archiveHistoryDialog');
+ // Same history shell as DNS: fixed header, scrollable data table, bottom pager.
+ function historyShell(kind,title,subtitle,note){
+  const d=el('dialog',undefined,'resultDialog historyResultDialog unifiedHistoryResult'),panel=el('section',undefined,'panel'),
+   heading=el('div',undefined,'heading'),identity=el('div'),h=el('h2',title),badge=el('span',undefined,'pill'),sub=el('p',subtitle),
+   controls=el('div',undefined,'actions'),close=button('关闭',()=>d.close()),scroll=el('div',undefined,'historyScroll unifiedHistoryScroll'),
+   footer=el('div',undefined,'historyPager'),count=el('span','','muted'),nav=el('div',undefined,'actions'),hint=el('p',note,'muted historyNote');
+  d.dataset.dialogKind='unified.history.'+kind;d.setAttribute('aria-label',title);scroll.setAttribute('aria-live','polite');
+  badge.hidden=true;h.append(document.createTextNode(' '),badge);identity.append(h,sub);controls.append(close);heading.append(identity,controls);
+  footer.append(count,nav);panel.append(heading,scroll,footer,hint);d.append(panel);
+  d.addEventListener('close',()=>d.remove(),{once:true});document.body.append(d);d.showModal();
+  return {d,scroll,count,nav,controls,close,badge,sub,hint,setBadge(value){badge.textContent=value;badge.hidden=!value;},addControl(btn){controls.insertBefore(btn,close);return btn;}};
+ }
+ function historyTable(headers,rows,extra=''){
+  const table=el('table',undefined,'historyTable unifiedHistoryTable '+extra),head=el('thead'),tr=el('tr'),body=el('tbody');
+  for(const [text,cls] of headers.map(x=>Array.isArray(x)?x:[x,''])){const th=el('th',text,cls);th.scope='col';tr.append(th);}
+  head.append(tr);table.append(head,body);for(const row of rows)body.append(row);return table;
+ }
+ function historyCell(value,cls=''){
+  const td=el('td',undefined,cls);td.append(value instanceof Node?value:document.createTextNode(String(value??'—')));return td;
+ }
+ function historyRow(...cells){const tr=el('tr');tr.append(...cells.map(x=>x instanceof HTMLTableCellElement?x:historyCell(x)));return tr;}
+ function historyState(state,label){
+  return el('span',label||({unchanged:'无变化',uploaded:'已上传',verified:'已完成',skipped:'已跳过',partial:'未完成'}[state]||states[state]||state||'—'),'tag '+(['success','unchanged','uploaded','verified'].includes(state)?'good':state==='error'?'bad':'warn'));
+ }
+ function historyNum(value){return historyCell(Number.isInteger(value)?value.toLocaleString('zh-CN'):'—','historyNumber');}
+ function historySize(n){if(!Number.isFinite(n)||n<0)return '—';return n>=1073741824?(n/1073741824).toFixed(2)+' GB':n>=1048576?(n/1048576).toFixed(2)+' MB':n>=1024?(n/1024).toFixed(1)+' KB':n+' B';}
+ function historyDate(n){return Number.isFinite(n)?fmt(n*1000):'—';}
+ function historyNoteCell(text,error=false){
+  const td=historyCell('', 'historyDetail unifiedHistoryDetail');td.append(el('div',text||'—',error?'errorText':'muted'));return td;
+ }
+ function historyActions(...buttons){const a=el('div',undefined,'actions unifiedHistoryActions');a.setAttribute('data-no-help','');a.append(...buttons);return historyCell(a,'unifiedHistoryActionCell');}
+ function historyPager(shell,draw){
   let page=1,pages=1;
-  const count=el('span','','muted dialogPagerInfo'),prev=button('上一页',()=>draw(page-1)),next=button('下一页',()=>draw(page+1)),reload=button('刷新',()=>draw(page)),navigation=el('div',undefined,'dialogPagerButtons');
+  const prev=button('上一页',()=>draw(page-1)),next=button('下一页',()=>draw(page+1));shell.nav.append(prev,next);
+  const update=(p=page,n=pages,total=0)=>{page=p;pages=n;shell.count.textContent='共 '+total+' 条 · 第 '+page+' / '+pages+' 页';prev.disabled=page<=1;next.disabled=page>=pages;};
+  return {update,disable(){prev.disabled=next.disabled=true;},get page(){return page;}};
+ }
+ async function openExecutionHistory(j){
+  const shell=historyShell('execution','任务历史记录',j.name+' · '+labels[j.mode]+' · 执行记录','仅记录执行结果，普通无变化轮询不计入；清空历史不会删除备份、保护副本或实际文件。');
+  const {d,scroll}=shell;let serial=0;
+  const pager=historyPager(shell,draw),reload=shell.addControl(button('刷新',()=>draw(pager.page)));
+  const clear=shell.addControl(button('清空历史',async()=>{
+   if(!await uiConfirm('确定清空「'+j.name+'」的全部执行记录？不会删除任何备份文件或保护副本。',{title:'清空历史记录',confirmText:'清空历史',tone:'danger'}))return;
+   clear.disabled=true;try{await call('execution_history_clear',{id:j.id,confirm:true});await draw(1);notice('执行历史已清空');}catch(e){if(d.open)clear.disabled=false;throw e;}
+  },'danger'));
+  if(j.mode==='archive')shell.addControl(button('备份历史',()=>{d.close();return openHistory(j);}));
   async function draw(p=1){
-   prev.disabled=next.disabled=reload.disabled=true;
+   const request=++serial;pager.disable();reload.disabled=clear.disabled=true;
+   if(!scroll.children.length)scroll.append(el('p','正在读取历史记录…','empty'));
    try{
-    const r=await call('execution_history',{id:j.id,page:p});if(!d.open)return;
-    page=r.page;pages=r.pages;body.replaceChildren(el('p','保留最近 '+r.retention_days+' 天 · 普通无变化检查不计入历史。','muted'));
-    if(!r.records.length)body.append(el('p','暂无执行历史，升级后开始记录。','empty'));
-    for(const row of r.records){
-     const panel=el('section',undefined,'taskConfigCard'),state=row.result==='unchanged'?'无变化':row.result==='error'?conciseTaskError(row.error):states[row.result]||row.result;
-     panel.append(el('strong',fmt(row.finished)+' · '+state),el('p',(row.trigger==='manual'?'手动':'自动')+' · '+(Number.isInteger(row.changed)?row.changed+' 项变更':'变更数 —'),'muted'));
-     if(row.error)panel.append(el('p',row.error,row.result==='error'?'errorText taskErrorDetail':'muted taskErrorDetail'));body.append(panel);
-    }
-    count.textContent='共 '+r.total+' 条 · '+page+' / '+pages+' 页';
-   }finally{prev.disabled=page<=1;next.disabled=page>=pages;reload.disabled=false;}
+    const r=await call('execution_history',{id:j.id,page:p});if(!d.open||request!==serial)return;
+    shell.setBadge('最近 '+r.retention_days+' 天');shell.sub.textContent=j.name+' · '+labels[j.mode]+' · 自动清理超过 '+r.retention_days+' 天的执行记录';
+    const rows=r.records.map(row=>historyRow(historyCell(fmt(row.finished),'unifiedHistoryTime'),row.trigger==='manual'?'手动':'自动',historyState(row.result),historyNum(row.changed),historyNoteCell(row.error||row.target,row.result==='error')));
+    scroll.replaceChildren(rows.length?historyTable(['完成时间','执行方式','结果',[j.mode==='archive'?'上传数':'变更数','historyNumber'],'备注 / 执行说明'],rows,'unifiedExecutionTable'):el('p','暂无历史记录，下一次实际执行后自动记录。','empty'));
+    pager.update(r.page,r.pages,r.total);clear.disabled=!r.total;
+   }catch(e){if(d.open&&request===serial)scroll.replaceChildren(el('p','历史记录读取失败：'+e.message,'errorText empty'));}
+   finally{if(d.open&&request===serial)reload.disabled=false;}
   }
-  navigation.append(prev,next);const pagerRow=el('div',undefined,'dialogPagerRow');pagerRow.append(count,navigation);footer.append(pagerRow,reload,button('完成',()=>d.close(),'primary'));await draw();
+  await draw();
  }
  async function openSyncHistory(j){
   const data=await call('sync_history',{id:j.id}),{d,body,footer}=editorModal('同步保护历史','历史版本、回收文件及冲突副本保存在 IP Sync 服务端。恢复前请暂停任务，只能恢复到不存在的文件。',false,'archiveHistoryDialog');
@@ -283,31 +323,69 @@
   }
   const clear=button('清空保护历史',async()=>{if(await uiConfirm('永久清空本任务的历史、回收及冲突副本？此操作不可撤销。',{title:'清空保护历史',confirmText:'永久清空',tone:'danger'})){await call('sync_history_clear',{id:j.id,confirm:true});d.close();notice('保护历史已清空');}},'danger');clear.disabled=j.enabled||j.state==='running';footer.append(button('执行历史',()=>{d.close();return openExecutionHistory(j);}),clear,button('完成',()=>d.close(),'primary'));
  }
+ function archiveRunCounts(item){
+  const slots=Object.values(item.slot_results||{}),files=item.files||[];
+  return {slots,files,ok:slots.length?slots.filter(x=>['verified','uploaded'].includes(x.state)).length:(item.uploaded??files.length),
+   skipped:slots.length?slots.filter(x=>x.state==='skipped').length:(item.skipped??0),failed:slots.length?slots.filter(x=>x.state==='error').length:(item.failed??0),
+   size:files.reduce((total,f)=>total+(Number(f.size)||0),0)};
+ }
  async function openHistory(j){
-  const data=await call('archive_history',{id:j.id}),{d,body,footer}=editorModal('备份历史 · '+j.name,'最近100次仍有记录的备份，已按保留规则清除的记录不再显示。',false,'archiveHistoryDialog');
-  const history=(data.history||[]).slice().reverse();
-  if(!history.length)body.append(el('p','暂无备份记录','muted'));
-  for(const item of history){
-   const panel=el('section',undefined,'taskConfigCard'),head=el('h3',new Date(item.time*1000).toLocaleString()+' · '+(item.complete?'已完成':item.direct_run?'未完成，下次重新执行':'未完成'));
-   panel.append(head,el('p','耗时 '+(item.elapsed_seconds??'—')+' 秒 · 清理源文件 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个','muted'));
-   const slots=Object.values(item.slot_results||{}).sort((a,b)=>a.slot-b.slot);
-   if(slots.length){
-    const ok=slots.filter(x=>['verified','uploaded'].includes(x.state)).length,skipped=slots.filter(x=>x.state==='skipped').length,failed=slots.filter(x=>x.state==='error').length;
-    panel.append(el('p','已完成 '+ok+' 项 · 跳过 '+skipped+' 项 · 失败 '+failed+' 项','muted'));
-    for(const x of slots.filter(x=>!['verified','uploaded'].includes(x.state))){const row=el('p','#'+x.slot+' · '+x.source+' · '+(x.state==='error'?'失败（'+x.stage+'）':'跳过')+' · '+x.detail,x.state==='error'?'errorText':'muted');row.title=x.path;panel.append(row);}
-   }
-
-   for(const x of Object.values(item.target_states||{})){panel.append(el('p','目标 '+(x.target+1)+' · '+x.path+' · '+(states[x.state]||x.state)+(x.error?' · '+x.error:'')+(x.retry_at?' · 下次重试 '+new Date(x.retry_at*1000).toLocaleString():''),'muted'));}
-   if(!item.complete)panel.append(button('重新执行任务',async()=>{await call('run',{id:j.id});d.close();await refresh();}));
-   for(const f of item.files||[]){
-    const row=el('div',undefined,'actions');
-    row.append(el('p',(f.targets||[f.path]).join('、')+' · '+(f.size/1048576).toFixed(2)+' MiB · '+(f.direct?'直接上传':'压缩')+' · '+({submitted:'已上传（未回下载校验）',size:'大小确认',provider_hash:'网盘哈希校验',sha256:'SHA-256校验'}[f.verification]||'SHA-256校验')+' · 归档SHA-256 '+f.digest.slice(0,16)+'…'));
-    if(f.cleanup_plan){const plan=f.cleanup_plan,approve=button('清理计划 · '+plan.count+' 项',async()=>{const {d:pd,body:pb,footer:pf}=editorModal('源端清理计划','暂停任务后批准精确路径和内容；重新执行前再次校验。',false,'archiveHistoryDialog');for(const x of plan.items)pb.append(syncRow(x.path,x.digest));const yes=button('批准本次清理',async()=>{if(!await uiConfirm('确认批准 '+plan.count+' 个已备份源文件的删除？',{title:'源文件清理',confirmText:'批准',tone:'danger'}))return;await call('archive_cleanup_approve',{id:j.id,stamp:item.stamp,slot:f.slot,token:plan.token,confirm:true});pd.close();},'danger');yes.disabled=j.enabled||j.state==='running';pf.append(yes,button('关闭',()=>pd.close()));});row.append(approve);}
-    const restore=button('一键恢复',()=>{d.close();return openRestore(j,item,f);},'primary');restore.disabled=j.state==='running';row.append(restore,button('查看内容',()=>openArchiveCatalog(j,item,f,history)),button('修复副本',()=>openArchiveRepair(j,item,f)));panel.append(row);
-   }
-   body.append(panel);
+  const shell=historyShell('archive','备份历史',j.name+' · 压缩上传','最近100次仍有记录的备份，已按保留规则清除的记录不再显示。点击备份明细查看各文件及恢复操作。');
+  const {d,scroll}=shell;let history=[],page=1,serial=0;const pageSize=10;
+  const pager=historyPager(shell,draw),reload=shell.addControl(button('刷新',()=>load(page)));
+  shell.addControl(button('执行记录',()=>{d.close();return openExecutionHistory(j);}));
+  shell.addControl(button('恢复记录',()=>{d.close();return showRestores();}));shell.setBadge('最近 100 次');
+  function draw(p=1){
+   const pages=Math.max(1,Math.ceil(history.length/pageSize));page=Math.max(1,Math.min(p,pages));
+   const rows=history.slice((page-1)*pageSize,page*pageSize).map(item=>{
+    const c=archiveRunCounts(item);
+    return historyRow(historyCell(historyDate(item.time),'unifiedHistoryTime'),historyState(item.complete?'success':c.failed?'error':'partial',item.complete?'已完成':c.failed?(c.ok?'部分失败':'执行失败'):'未完成'),
+      historyCell(Number.isFinite(item.elapsed_seconds)?item.elapsed_seconds+' 秒':'—','historyNumber'),historyNum(c.ok),historyNum(c.skipped),historyNum(c.failed),historyCell(historySize(c.size),'historyNumber'),
+      historyActions(button('备份明细',()=>openArchiveRunDetail(j,item,history,d))));
+   });
+   scroll.replaceChildren(rows.length?historyTable(['备份时间','结果',['耗时','historyNumber'],['完成','historyNumber'],['跳过','historyNumber'],['失败','historyNumber'],['大小','historyNumber'],'操作'],rows,'unifiedArchiveTable'):el('p','暂无备份记录','empty'));
+   pager.update(page,pages,history.length);
   }
-  footer.append(button('执行历史',()=>{d.close();return openExecutionHistory(j);}),button('恢复记录',()=>{d.close();return showRestores();}),button('关闭',()=>d.close()));
+  async function load(p=1){
+   const request=++serial;reload.disabled=true;pager.disable();
+   if(!scroll.children.length)scroll.append(el('p','正在读取备份历史…','empty'));
+   try{const data=await call('archive_history',{id:j.id});if(!d.open||request!==serial)return;history=(data.history||[]).slice().reverse();draw(p);}
+   catch(e){if(d.open&&request===serial)scroll.replaceChildren(el('p','备份历史读取失败：'+e.message,'errorText empty'));}
+   finally{if(d.open&&request===serial)reload.disabled=false;}
+  }
+  await load();
+ }
+ function openArchiveRunDetail(j,item,history,parent){
+  const c=archiveRunCounts(item),shell=historyShell('archive-detail','备份明细',j.name+' · '+historyDate(item.time),
+   '源文件清理 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个。恢复、查看内容与修复副本仍需校验备份。');
+  const {d,scroll}=shell;shell.setBadge(item.complete?'已完成':item.direct_run?'未完成 · 下次重新执行':'未完成');
+  if(!item.complete){const retry=shell.addControl(button('重新执行任务',async()=>{retry.disabled=true;try{await call('run',{id:j.id});d.close();parent.close();await refresh();}finally{if(d.open)retry.disabled=false;}},'primary'));retry.disabled=j.state==='running';}
+  const records=new Map(c.files.map(f=>[f.slot,f])),slots=new Map(c.slots.map(f=>[f.slot,f]));
+  const keys=[...new Set([...records.keys(),...slots.keys()])].sort((a,b)=>a-b);
+  const fileRows=keys.map(key=>{
+   const f=records.get(key),slot=slots.get(key),name=slot?.source||f?.path||'—',paths=f?.targets?.length?f.targets:[f?.path||slot?.path||'—'],pathCell=historyCell('', 'unifiedHistoryPath');
+   const src=el('strong',name);src.title=name;pathCell.append(src);
+   for(const path of paths){const line=el('small',path,'muted');line.title=path;pathCell.append(line);}
+   const info=historyCell('', 'historyDetail unifiedHistoryDetail'),verification=f?({submitted:'已上传（未回下载校验）',size:'大小确认',provider_hash:'网盘哈希校验',sha256:'SHA-256 校验'}[f.verification]||'SHA-256 校验'):'';
+   if(f){info.append(el('div',(f.direct?'直接上传':'压缩上传')+' · '+verification));if(f.digest){const digest=el('small','SHA-256 '+f.digest.slice(0,16)+'…','muted');digest.title=f.digest;info.append(digest);}}
+   if(slot?.detail&&(!f||!['verified','uploaded'].includes(slot.state)))info.append(el('div',(slot.state==='error'&&slot.stage?slot.stage+'：':'')+slot.detail,slot.state==='error'?'errorText':'muted'));
+   const actions=[];
+   if(f){
+    if(f.cleanup_plan){const plan=f.cleanup_plan,approve=button('清理计划 · '+plan.count+' 项',async()=>{const {d:pd,body:pb,footer:pf}=editorModal('源端清理计划','暂停任务后批准精确路径和内容；重新执行前再次校验。',false,'archiveHistoryDialog');for(const x of plan.items)pb.append(syncRow(x.path,x.digest));const yes=button('批准本次清理',async()=>{if(!await uiConfirm('确认批准 '+plan.count+' 个已备份源文件的删除？',{title:'源文件清理',confirmText:'批准',tone:'danger'}))return;await call('archive_cleanup_approve',{id:j.id,stamp:item.stamp,slot:f.slot,token:plan.token,confirm:true});pd.close();},'danger');yes.disabled=j.enabled||j.state==='running';pf.append(yes,button('关闭',()=>pd.close()));});actions.push(approve);}
+    const restore=button('一键恢复',()=>openRestore(j,item,f),'primary');restore.disabled=j.state==='running';
+    actions.push(button('查看内容',()=>openArchiveCatalog(j,item,f,history)),restore,button('修复副本',()=>openArchiveRepair(j,item,f)));
+   }
+   return historyRow(historyNum(key),pathCell,historyState(slot?.state||(f?'uploaded':'partial')),historyCell(historySize(f?.size),'historyNumber'),info,actions.length?historyActions(...actions):'—');
+  });
+  const targetRows=Object.values(item.target_states||{}).map(x=>historyRow(historyNum(x.target+1),historyCell(x.path,'unifiedHistoryPath'),historyState(x.state),historyNoteCell([x.error,x.retry_at?'下次重试 '+historyDate(x.retry_at):''].filter(Boolean).join(' · '),x.state==='error')));
+  let page=1;const pager=historyPager(shell,draw),pageSize=12;
+  function draw(p=1){
+   const pages=Math.max(1,Math.ceil(fileRows.length/pageSize));page=Math.max(1,Math.min(p,pages));
+   scroll.replaceChildren(fileRows.length?historyTable([['序号','historyNumber'],'源对象 / 备份路径','结果',['大小','historyNumber'],'执行说明','操作'],fileRows.slice((page-1)*pageSize,page*pageSize),'unifiedArchiveFiles'):el('p','暂无文件明细','empty'));
+   if(targetRows.length){const targets=el('details',undefined,'unifiedHistoryTargets');targets.append(el('summary','多目标传输明细 · '+targetRows.length+' 条'),historyTable([['目标','historyNumber'],'目标路径','结果','备注'],targetRows,'unifiedArchiveTargetTable'));scroll.append(targets);}
+   pager.update(page,pages,fileRows.length);
+  }
+  draw();
  }
  function archiveArgs(j,run,f){return {id:j.id,stamp:run.stamp,slot:f.slot,digest:f.digest};}
  async function openArchiveCatalog(j,run,f,history){
@@ -346,26 +424,31 @@
   },'primary');footer.append(submit);
  }
  async function showRestores(focus){
-  const {d,body,footer}=editorModal('备份恢复记录','恢复任务独占执行；关闭窗口不会中断恢复。',false,'unifiedDialog modernUnifiedDialog');
-  let closed=false,timer=null;
+  const shell=historyShell('restores','备份恢复记录','全部恢复任务 · 最新记录优先','恢复任务独占执行；关闭窗口不会中断恢复。正在运行的任务自动刷新。');
+  const {d,scroll}=shell;let closed=false,timer=null,serial=0,rows=[],page=1;const pageSize=10;
+  const pager=historyPager(shell,draw),reload=shell.addControl(button('刷新',()=>load()));
   d.addEventListener('close',()=>{closed=true;clearTimeout(timer);},{once:true});
-  async function load(){
-   const result=await call('restore_status');
-   if(closed)return;
-   body.replaceChildren();
-   const rows=result.restores||[];
-   if(!rows.length)body.append(el('p','暂无恢复记录','muted'));
-   for(const r of rows){
-    const card=el('section',undefined,'taskConfigCard');
-    card.append(el('h3',r.name+' · '+(states[r.state]||r.state)),el('p',r.path+' · '+new Date(r.time*1000).toLocaleString(),'muted'),el('p',r.message||''));
-    if(r.total>0&&r.state==='running'){const progress=el('progress');progress.max=r.total;progress.value=Math.min(r.bytes||0,r.total);progress.style.width='100%';card.append(progress,el('small',((r.bytes||0)/1048576).toFixed(2)+' / '+(r.total/1048576).toFixed(2)+' MiB','muted'));}
-    if(r.result)card.append(el('p','已校验 '+r.result.files+' 个文件、'+r.result.directories+' 个目录、'+r.result.links+' 个链接'));
-    if(r.state==='error'&&r.staging_path)card.append(el('p','请检查暂存目录：'+r.staging_path,'muted'));
-    body.append(card);
-   }
-   if(rows.some(r=>r.state==='waiting'||r.state==='running'))timer=setTimeout(()=>load().catch(fail),1500);
+  function draw(p=1){
+   const pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.max(1,Math.min(p,pages));
+   const display=rows.slice((page-1)*pageSize,page*pageSize).map(r=>{
+    const progress=historyCell('—','historyNumber');if(r.total>0){progress.replaceChildren(el('span',historySize(r.bytes||0)+' / '+historySize(r.total)));if(r.state==='running'){const bar=el('progress');bar.max=r.total;bar.value=Math.min(r.bytes||0,r.total);bar.className='unifiedRestoreProgress';progress.append(bar);}}
+    const info=historyNoteCell(r.message,r.state==='error');if(r.result)info.append(el('small','已校验 '+r.result.files+' 个文件、'+r.result.directories+' 个目录、'+r.result.links+' 个链接','muted'));
+    if(r.state==='error'&&r.staging_path)info.append(el('small','请检查暂存目录：'+r.staging_path,'muted'));
+    const dest=historyCell('', 'unifiedHistoryPath');dest.append(el('strong',r.name),el('small',r.path,'muted'));
+    return historyRow(historyCell(historyDate(r.time),'unifiedHistoryTime'),dest,historyState(r.state),progress,info);
+   });
+   scroll.replaceChildren(display.length?historyTable(['开始时间','任务 / 恢复目录','结果',['进度','historyNumber'],'说明'],display,'unifiedRestoreTable'):el('p','暂无恢复记录','empty'));pager.update(page,pages,rows.length);
   }
-  footer.append(button('刷新',()=>{clearTimeout(timer);return load();}),button('关闭',()=>d.close()));
+  async function load(){
+   clearTimeout(timer);const request=++serial;reload.disabled=true;
+   if(!scroll.children.length)scroll.append(el('p','正在读取恢复记录…','empty'));
+   try{const result=await call('restore_status');if(closed||!d.open||request!==serial)return;rows=result.restores||[];
+    if(focus){const index=rows.findIndex(x=>x.id===focus);if(index>=0)page=Math.floor(index/pageSize)+1;focus=null;}
+    draw(page);shell.setBadge('共 '+rows.length+' 条');
+    if(rows.some(r=>r.state==='waiting'||r.state==='running'))timer=setTimeout(()=>load(),1500);
+   }catch(e){if(!closed&&request===serial)scroll.replaceChildren(el('p','恢复记录读取失败：'+e.message,'errorText empty'));}
+   finally{if(!closed&&request===serial)reload.disabled=false;}
+  }
   await load();
  }
  function refresh(){

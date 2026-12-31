@@ -1075,6 +1075,12 @@ class Manager:
             with self.lock:
                 if ident not in self.jobs:err('找不到任务')
             return self.console.unified_history.page(ident,page)
+        if action=='execution_history_clear':
+            ident=obj.get('id')
+            if obj.get('confirm') is not True or not isinstance(ident,str):err('请确认清空执行历史')
+            with self.lock:
+                if ident not in self.jobs:err('找不到任务')
+                return {'cleared':self.console.unified_history.clear(ident)}
         if action=='sync_queue':return self.sync_queue(obj.get('id'))
         if action in ('fanout_conflict_list','fanout_conflict_detail','fanout_conflict_apply'):return sync_fanout.conflict_action(self,obj)
         if action=='oneway_stats':

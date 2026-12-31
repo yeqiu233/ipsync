@@ -1,0 +1,93 @@
+"""DNS-style unified history: live API, browser detail navigation and responsive shell."""
+import os
+import time
+from urllib.parse import urlsplit
+
+import pytest
+import test_webui
+from test_unified_task_cards import call, new
+
+
+def fixture(case):
+    job=new(case,'历史测试')
+    manager=case.console.unified
+    files=[dict(slot=i,path=f'backups/server-{i:02}.tar.gz',targets=[f'backups/server-{i:02}.tar.gz'],size=1024*i,digest='a'*64,direct=False,verification='submitted') for i in range(1,15)]
+    slot_results={str(i):dict(slot=i,source=f'源文件 {i}',state='uploaded',path=f['path'],detail='上传完成') for i,f in enumerate(files,1)}
+    slot_results['15']=dict(slot=15,source='失败文件',state='error',stage='上传',detail='HTTP 403',path='backups/failed.tar.gz')
+    history=[dict(time=int(time.time())-i*60,stamp=f'20261231-2200{i:02}',files=files if i==0 else files[:1],slot_results=slot_results if i==0 else {},complete=i!=0,failed=1 if i==0 else 0,elapsed_seconds=4,direct_run=True) for i in reversed(range(12))]
+    with manager.lock:
+        manager.jobs[job['id']]['archive_history']=history
+    for i in range(3):
+        case.console.unified_history.record(dict(name=job['id'],target=job['name'],sync_type='archive'),'error' if i==2 else 'success',dict(changed=14),forced=True,error='HTTP 403' if i==2 else '压缩上传完成')
+    return job
+
+
+def test_clear_execution_history_preserves_backup_catalog():
+    case=test_webui.WebTests();case.setUp()
+    try:
+        j=fixture(case)
+        assert call(case,'execution_history',id=j['id'])['total']==3
+        r=case.post('/api/unified-sync',dict(action='execution_history_clear',id=j['id']))
+        assert r.status_code!=200
+        assert call(case,'execution_history_clear',id=j['id'],confirm=True)['cleared']==3
+        assert call(case,'execution_history',id=j['id'])['total']==0
+        assert len(call(case,'archive_history',id=j['id'])['history'])==12
+    finally:case.console.stop.set();case.doCleanups()
+
+
+@pytest.mark.skipif(not os.environ.get('IPSYNC_CHROMIUM'),reason='Set IPSYNC_CHROMIUM')
+def test_unified_history_tables_pagination_details_and_mobile():
+    from playwright.sync_api import sync_playwright,expect
+    case=test_webui.WebTests();case.setUp()
+    try:
+        j=fixture(case)
+        def route(r):
+            u=urlsplit(r.request.url);path=u.path+('?' +u.query if u.query else '')
+            obj=r.request.post_data_json if r.request.method=='POST' else None
+            response=case.post(path,obj) if obj is not None else case.get(path)
+            r.fulfill(status=response.status_code,headers={k:v for k,v in response.headers.items() if k.lower() not in ('content-encoding','content-length','transfer-encoding','connection','server','date')},body=response.content)
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ['IPSYNC_CHROMIUM'],args=['--no-sandbox','--disable-dev-shm-usage'])
+            page=browser.new_page(viewport={'width':1440,'height':900});page.set_default_timeout(10000)
+            errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)))
+            page.route('http://ipsync.test/**',route);page.goto('http://ipsync.test/',wait_until='domcontentloaded')
+            page.wait_for_function("()=>typeof cfg!=='undefined'&&!!cfg")
+            page.locator('#unifiedSidebarNav').click();page.locator('[data-view="unifiedArchiveView"]').click()
+            card=page.locator('#unifiedContent>.unifiedCard')
+            card.get_by_role('button',name='备份历史').click()
+            hist=page.locator('dialog.unifiedHistoryResult[aria-label="备份历史"][open]')
+            expect(hist.locator('tbody tr')).to_have_count(10)
+            expect(hist.locator('.historyPager')).to_contain_text('第 1 / 2 页')
+            if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-history155.png')
+            hist.get_by_role('button',name='下一页').click()
+            expect(hist.locator('tbody tr')).to_have_count(2)
+            hist.get_by_role('button',name='上一页').click()
+            hist.get_by_role('button',name='备份明细').first.click()
+            detail=page.locator('dialog.unifiedHistoryResult[aria-label="备份明细"][open]')
+            expect(detail.locator('tbody tr')).to_have_count(12)
+            if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-detail155.png')
+            expect(detail.get_by_role('button',name='一键恢复').first).to_be_visible()
+            detail.get_by_role('button',name='下一页').click()
+            expect(detail.locator('tbody tr')).to_have_count(3)
+            expect(detail.get_by_text('上传：HTTP 403')).to_be_visible()
+            detail.locator('.heading').get_by_role('button',name='关闭',exact=True).click()
+            hist.locator('.heading').get_by_role('button',name='执行记录').click()
+            execution=page.locator('dialog.unifiedHistoryResult[aria-label="任务历史记录"][open]')
+            expect(execution.locator('tbody tr')).to_have_count(3)
+            expect(execution.get_by_text('HTTP 403',exact=True)).to_be_visible()
+            expect(execution.get_by_text('最近 30 天',exact=True)).to_be_visible()
+            if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path=os.environ['IPSYNC_HISTORY_SHOT'])
+            page.set_viewport_size({'width':390,'height':844})
+            page.wait_for_timeout(300)
+            box=execution.bounding_box();assert box['x']>=-1 and box['x']+box['width']<=391,box
+            expect(execution.locator('.historyPager')).to_be_visible()
+            assert execution.locator('.historyScroll').evaluate('e=>e.scrollWidth>e.clientWidth')
+            execution.locator('.heading').get_by_role('button',name='关闭',exact=True).click()
+            card.get_by_role('button',name='备份历史').click()
+            expect(hist.locator('tbody tr')).to_have_count(10)
+            hist.locator('.heading').get_by_role('button',name='恢复记录',exact=True).click()
+            restores=page.locator('dialog.unifiedHistoryResult[aria-label="备份恢复记录"][open]')
+            expect(restores.get_by_text('暂无恢复记录',exact=True)).to_be_visible()
+            assert not errors,errors
+            browser.close()
+    finally:case.console.stop.set();case.doCleanups()
