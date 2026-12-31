@@ -5594,6 +5594,8 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 /* Prevent touch double-tap zoom; file names still support native mouse/keyboard activation. */
 .fmFileName,.fmCard,[data-ssh-path]{touch-action:manipulation}
 
-/* The exchange dialog minimizes to the file-window dock, including phones. */
-#filesView #fmDock .fmExchangeDockIcon{color:var(--accent);font-size:18px;font-weight:700;line-height:1}
-@media(max-width:680px){dialog.fmExchangeDialog.windowedDialog[open]>.dialogWindowBar>.fmExchangeMinimize{display:grid!important}}
+/* Independent file tools minimize into the file-window dock on every layout. */
+#filesView #fmDock .fmDockToolIcon{color:var(--accent);font-size:16px;font-weight:700;line-height:1;flex:none}
+#filesView #fmDock .fmDockToolTab{max-width:240px}
+#filesView #fmDock .fmDockToolTab>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:680px){dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowMax.fmDockMinimize{display:grid!important}#filesView #fmDock .fmDockToolTab{max-width:150px}}
