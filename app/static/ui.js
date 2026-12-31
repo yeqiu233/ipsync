@@ -4395,17 +4395,25 @@ function fmUniqueCopyName(item,folder,entries,source,dest){
 }
 // Window transfers and 万物互传 use independent confirmation interfaces.
 function fmWindowConflictDialog({action,conflict,index,count}){
- const verb=action==='move'?'移动':'复制',item=conflict.item,{d,body,footer}=editorModal('同名文件处理','',false,'fmWindowTransferDialog fmDropConflictDialog');
- d.style.setProperty('--fwt-height',conflict.reason?'310px':'260px');
- const description=el('p','目标位置已存在同名'+(item.directory?'文件夹':'文件')+'，请选择如何处理。','fmWindowTransferDescription');
- const card=el('div',undefined,'fmWindowConflictFile'),info=el('div'),name=el('strong',item.name),detail=el('small','/'+conflict.target,'muted');name.title=item.name;detail.title=conflict.target;info.append(name,detail);card.append(fmColoredIcon(item),info,el('span',index+' / '+count,'muted'));
+ const verb=action==='move'?'移动':'复制',item=conflict.item,id='fm-conflict-'+(++decisionSerial);
+ // A compact decision, not a floating editor window. Close/Escape cancels
+ // the entire pending batch; no file is submitted before conflict decisions.
+ const d=el('dialog',undefined,'fmDropConflictDialog');
+ d.dataset.windowChrome='true';d.setAttribute('aria-labelledby',id);d.setAttribute('aria-describedby',id+'-message');
+ const head=el('header',undefined,'fmConflictHead'),title=el('h2','同名文件处理');title.id=id;
+ const close=button('×',()=>d.close(),'fmConflictClose');close.title='取消本次'+verb;close.setAttribute('aria-label','取消本次'+verb);head.append(title,close);
+ const body=el('div',undefined,'fmConflictBody'),message=el('p',undefined,'fmConflictMessage');message.id=id+'-message';
+ const name=el('strong',item.name);name.title=conflict.target;
+ message.append(document.createTextNode('目标位置已存在同名'+(item.directory?'文件夹':'文件')+'「'),name,document.createTextNode('」。请选择如何'+verb+'。'));
+ if(count>1)message.append(el('span','（'+index+'/'+count+'）','fmConflictProgress'));
  const label=el('label',undefined,'fmWindowConflictApply'),check=el('input');check.type='checkbox';label.append(check,el('span','对本次所有重复文件执行此操作'));
- body.append(description,card,label);
- if(conflict.reason)body.append(el('small',conflict.reason+'；不能安全覆盖时可跳过或保留两者。','muted fmWindowConflictReason'));
- let result={choice:'cancel',all:false};function finish(choice){result={choice,all:check.checked};d.close();}
- const cancel=button('取消',()=>finish('cancel')),skip=button('跳过'+verb,()=>finish('skip')),keep=button('保留两者',()=>finish('keep')),overwrite=button(verb+'并覆盖',()=>finish('overwrite'),'primary');
- keep.disabled=!conflict.keepTarget;overwrite.disabled=!conflict.replace;footer.append(cancel,skip,keep,overwrite);cancel.focus();
- return new Promise(resolve=>d.addEventListener('close',()=>resolve(result),{once:true}));
+ body.append(message,label);
+ if(conflict.reason)body.append(el('small',conflict.reason+'；可选择跳过或保留两者。','muted fmWindowConflictReason'));
+ const footer=el('footer',undefined,'fmConflictActions');let result={choice:'cancel',all:false};
+ function finish(choice){result={choice,all:check.checked};d.close();}
+ const skip=button('跳过'+verb,()=>finish('skip')),keep=button('保留两者',()=>finish('keep')),overwrite=button(verb+'并覆盖',()=>finish('overwrite'),'primary');
+ keep.disabled=!conflict.keepTarget;overwrite.disabled=!conflict.replace;footer.append(skip,keep,overwrite);d.append(head,body,footer);
+ return new Promise(resolve=>{d.addEventListener('close',()=>{d.remove();resolve(result);},{once:true});document.body.append(d);d.showModal();close.focus();});
 }
 function fmWindowCopyConfirm({action,plans,destLabel,folder,notes}){
  const verb=action==='move'?'移动':'复制',{d,body,footer}=editorModal('确认'+verb,'',false,'fmWindowTransferDialog');
@@ -4492,7 +4500,10 @@ async function fmRunTransfer(action,source,items,dest,folder,{duplicate=false,dr
     if(answer.all)apply=answer.choice;
     resolveConflict(conflict,answer.choice);
    }
-  }else if(!await fmWindowCopyConfirm({action,plans,...labels,folder,notes}))return cancelled();
+  // Dragging between file windows is itself a copy instruction. Only
+  // existing-name conflicts interrupt it. Manual paste/move retains its
+  // confirmation and 万物互传 continues to use the independent exchange dialog.
+  }else if(!drop&&!await fmWindowCopyConfirm({action,plans,...labels,folder,notes}))return cancelled();
  }
  let done=0;const errors=[],jobs=[];
  for(const {item,target,replace,renamed} of plans){progress('正在'+(action==='copy'?'复制':'移动')+' '+(done+errors.length+1)+'/'+plans.length+'：'+item.name);try{

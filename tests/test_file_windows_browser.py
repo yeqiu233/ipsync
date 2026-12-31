@@ -62,8 +62,16 @@ def main():
             # A cross-window duplicate prompts: skip leaves the old bytes intact.
             drag('sample.txt')
             conflict=page.locator('dialog.fmDropConflictDialog[open]')
-            expect(conflict.locator('.fmWindowConflictFile strong').get_by_text('sample.txt',exact=True)).to_be_visible()
-            expect(conflict.locator('.dialogWindowCaption')).to_have_text('同名文件处理')
+            expect(conflict.locator('.fmConflictMessage strong').get_by_text('sample.txt',exact=True)).to_be_visible()
+            expect(conflict.locator('.fmConflictHead h2')).to_have_text('同名文件处理')
+            expect(conflict.locator('.dialogWindowBar,.dialogWindowResize')).to_have_count(0)
+            expect(conflict.get_by_role('button')).to_have_count(4)
+            assert conflict.bounding_box()['height']<300
+            # Closing conflict via the top-right X cancels before any copy.
+            conflict.get_by_role('button',name='取消本次复制').click()
+            page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
+            assert not any(x.get('action')=='workspace_enqueue' for x in sent)
+            drag('sample.txt')
             conflict.get_by_role('button',name='跳过复制',exact=True).click()
             expect(conflict).to_have_count(0)
             page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
@@ -77,21 +85,13 @@ def main():
             assert (dst/'sample.txt').read_text()=='from source' and (local/'sample.txt').read_text()=='from source'
             assert any(x.get('action')=='workspace_enqueue' and x.get('replace') for x in sent)
             page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
+            # No-conflict cross-window drag copies directly, without the generic confirmation.
+            page.evaluate("""()=>{window.unexpectedCopyDialog=false;window.copyDialogObserver=new MutationObserver(()=>{if(document.querySelector('dialog.fmWindowTransferDialog[open],dialog.fmTransferConfirmDialog[open]'))window.unexpectedCopyDialog=true;});window.copyDialogObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open']});}""")
             drag('fresh.txt')
-            confirm=page.locator('dialog.fmWindowTransferDialog[open]:not(.fmDropConflictDialog)')
-            expect(confirm.locator('.dialogWindowCaption')).to_have_text('确认复制')
-            expect(confirm.locator('.fmWindowConflictFile')).to_have_count(1)
-            assert confirm.bounding_box()['height']<420
-            assert not (dst/'fresh.txt').exists()
-            confirm.get_by_role('button',name='取消',exact=True).click()
-            page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
-            assert not (dst/'fresh.txt').exists()
-            drag('fresh.txt')
-            expect(confirm).to_be_visible()
-            if os.environ.get('IPSYNC_TRANSFER_SHOT'):confirm.screenshot(path=os.environ['IPSYNC_TRANSFER_SHOT']+'.copy.png')
-            confirm.get_by_role('button',name='复制',exact=True).click()
             expect(w2.get_by_text('fresh.txt',exact=True)).to_be_visible(timeout=12000)
             assert (dst/'fresh.txt').read_text()=='fresh'
+            assert not page.evaluate('window.unexpectedCopyDialog')
+            page.evaluate('window.copyDialogObserver.disconnect()')
             drag('sample.txt')
             expect(conflict).to_be_visible()
             if os.environ.get('IPSYNC_TRANSFER_SHOT'):conflict.screenshot(path=os.environ['IPSYNC_TRANSFER_SHOT']+'.conflict.png')
@@ -111,7 +111,6 @@ def main():
             w2.locator('[data-ssh-path="inside"] .fmFileName').dblclick()
             expect(w2.locator('.fmAddress nav').get_by_text('inside',exact=True)).to_be_visible()
             drag('fresh.txt')
-            confirm.get_by_role('button',name='复制',exact=True).click()
             expect(w2.get_by_text('fresh.txt',exact=True)).to_be_visible(timeout=12000)
             assert (local/'inside'/'fresh.txt').read_text()=='fresh'
             page.locator('#fmExchange').click()
