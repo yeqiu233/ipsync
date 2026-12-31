@@ -29,29 +29,33 @@
   $('unifiedRestores').hidden=tab!=='archive';
   $('unifiedHint').textContent=tab==='archive'?'SFTP/SSH 源端原地 TAR.GZ 压缩；FTP 流式 TAR.GZ；其他源端流式 ZIP。支持上传策略、保留规则及重试。':tab==='oneway'?'智能监听与按需检查；开启增量同步时保留目标端已删除的源文件。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
   const allJobs=jobs.filter(j=>j.mode===tab),groupFilter=taskGroupFilter('unified',allJobs,render),rows=allJobs.filter(j=>taskGroupMatches(j,groupFilter)),mount=$('unifiedContent');
-  groupFilters[tab]=groupFilter;mount.dataset.pageKey='unifiedContent.'+tab;mount.replaceChildren();$('unifiedSummary').textContent=rows.length+' 项任务';
+  groupFilters[tab]=groupFilter;mount.dataset.pageKey='unifiedContent.'+tab;mount.replaceChildren();
   if(!rows.length){mount.append(el('p','暂无任务，展开「任务管理」后点击「添加'+labels[tab]+'任务」开始。','muted'));paginateRendered(mount);return;}
   for(const j of rows){
-   const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),presentation=unifiedTaskPresentation(j,states),badgeClass='tag taskStatusBadge '+({success:'good',error:'bad',conflict:'warn',blocked:'warn',running:'busy'}[j.state]||''),badge=presentation.failed?button(presentation.label,()=>openTaskError(j),badgeClass+' taskErrorBadge'):el('span',presentation.label,badgeClass);if(presentation.failed){badge.title='查看最近错误详情';badge.setAttribute('aria-label',presentation.label+'，查看最近错误详情');}head.append(title,badge);
+   const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),presentation=unifiedTaskPresentation(j,states),running=j.state==='running',badgeClass='tag taskStatusBadge '+({success:'good',error:'bad',conflict:'warn',blocked:'warn',running:'busy'}[j.state]||''),badge=presentation.failed?button(presentation.label,()=>openTaskError(j),badgeClass+' taskErrorBadge'):el('span',j.stopping?'停止中':presentation.label,badgeClass);if(presentation.failed){badge.title='查看最近错误详情';badge.setAttribute('aria-label',presentation.label+'，查看最近错误详情');}
+   const identity=el('div',undefined,'taskIdentity unifiedIdentity'),icon=el('span',tab==='archive'?'⇧':tab==='oneway'?'→':'⇄','taskIcon'),caption=el('div',undefined,'unifiedIdentityText');caption.append(title,badge);identity.append(icon,caption);head.append(identity);
+   const switchRow=el('div',undefined,'actions taskCardHeadActions unifiedSwitchRow'),toggle=el('label',undefined,'check unifiedTaskSwitch'),enabled=el('input');enabled.type='checkbox';enabled.setAttribute('role','switch');enabled.setAttribute('aria-label',j.name+' 启用任务');enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping;toggle.append(enabled,el('span',j.stopping?'停止中':j.enabled?'已启用':running?'临时执行':'已停用'));switchRow.append(toggle);head.append(switchRow);
+   enabled.onchange=async()=>{enabled.disabled=true;try{await call('toggle',{id:j.id,enabled:enabled.checked});if(loading)await loading;await refresh();}catch(e){enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping;fail(e);}};
    const route=el('div',undefined,'unifiedRoute'),a=el('div',undefined,'unifiedEndpoint'),b=el('div',undefined,'unifiedEndpoint');
    a.append(el('small',tab==='twoway'?'端 A':'源端','muted'),el('span',endpointText(j.a)+(j.selections?.length>1?' 等 '+j.selections.length+' 项':'')));b.append(el('small',tab==='twoway'?'端 B':'目标端','muted'),el('span',endpointText(j.b)));for(const e of j.extra_targets||[])b.append(el('span',endpointText(e)));for(const [i,e] of (j.extra_peers||[]).entries())b.append(el('span','端 '+String.fromCharCode(67+i)+' · '+endpointText(e)));route.append(a,el('strong',tab==='twoway'?'⇄':'→','unifiedArrow'),b);
-   const meta=el('p',(j.last?new Date(j.last*1000).toLocaleString()+' · ':'')+(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩')+(j.next_plan?' · 下次 '+new Date(j.next_plan*1000).toLocaleString():' · 手动执行'):(tab==='oneway'?(j.mirror?'同步删除':'增量同步')+' · ':'')+(j.monitor_mode||'智能增量')+' · 远程间隔 '+j.interval+' 秒')+(presentation.message?' · '+presentation.message:'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
-   if(tab==='archive'&&j.archive_progress){const p=j.archive_progress;if(p.stage.includes('正在上传')&&p.average_bps>0)meta.append(document.createTextNode(' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s'));if(p.total>0){const progress=el('progress');progress.max=p.total;progress.value=Math.min(p.bytes,p.total);progress.setAttribute('aria-label','当前压缩包上传进度');progress.style.width='100%';meta.append(progress);}}
+   const timing=el('div',undefined,'unifiedTiming'),last=el('span','最近 '+(j.last?new Date(j.last*1000).toLocaleString():'—')),next=el('span','下次 '+(j.next_plan?new Date(j.next_plan*1000).toLocaleString():'—'));timing.append(last,next);
+   const meta=el('p',(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩'):(tab==='oneway'?(j.mirror?'同步删除':'增量同步')+' · ':'')+(j.monitor_mode||'智能增量')+' · 远程间隔 '+j.interval+' 秒')+(presentation.message?' · '+presentation.message:'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
+   if(tab==='archive'&&j.archive_progress&&!j.stopping){const p=j.archive_progress,progress=el('progress');if(p.average_bps>0)meta.append(document.createTextNode(' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s'));if(p.total>0){progress.max=p.total;progress.value=Math.min(p.bytes,p.total);}progress.setAttribute('aria-label','当前归档处理进度');progress.className='unifiedProgress';meta.append(progress);}
    const actions=el('div',undefined,'actions unifiedActions'),run=button(j.transfer_paused&&!j.delete_guard?'继续本轮同步':'立即执行',async()=>{await call(j.transfer_paused&&!j.delete_guard?'continue_transfer':'run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
    for(const x of [run,edit,del])x.disabled=j.state==='running';actions.append(run,edit);
-   actions.append(button(j.enabled?'暂停':'启用',async()=>{await call('toggle',{id:j.id,enabled:!j.enabled});await refresh();}));
+   if(running){const stop=button(j.stopping?'停止中':'停止',async()=>{await call('toggle',{id:j.id,enabled:false});if(loading)await loading;await refresh();},'danger');stop.disabled=!!j.stopping;actions.append(stop);}
    if(j.mode==='oneway'&&j.extra_targets?.length&&j.target_stats){card.append(el('p',j.target_stats.map(x=>x.side.toUpperCase()+' 端 '+(states[x.state]||x.state)).join(' · '),'muted'));}
    if(j.conflicts?.length){
     const conflict=el('p','冲突：'+j.conflicts.slice(0,8).join('、')+(j.conflicts.length>8?' 等 '+j.conflicts.length+' 项':''),'errorText');card.append(head,route,meta,conflict);
    }else card.append(head,route,meta);
    if(tab==='archive')actions.append(button('备份历史',()=>openHistory(j)),button('存储哨兵',()=>openArchiveSentinels(j)));else{
     if(j.watch_status)card.append(el('p',Object.entries(j.watch_status).map(([k,v])=>k.toUpperCase()+' 端：'+v).join(' · '),'muted'));
-    if(j.sync_progress){const p=j.sync_progress;card.append(el('p',p.stage+(p.path?' · '+p.path:'')+(p.total>0?' · '+(100*p.done/p.total).toFixed(1)+'%':'')+(p.average_bps>0?' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s':''),'muted'));}
+    if(j.sync_progress&&!j.stopping){const p=j.sync_progress;card.append(el('p',p.stage+(p.path?' · '+p.path:'')+(p.total>0?' · '+(100*p.done/p.total).toFixed(1)+'%':'')+(p.average_bps>0?' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s':''),'muted'));}
     if(j.delete_guard){const g=j.delete_guard;card.append(el('p','删除保护：'+g.count+' 项 · '+Object.entries(g.sides||{a:g.a,b:g.b}).map(([side,count])=>side.toUpperCase()+' '+count).join(' / ')+' · '+(g.bytes/1048576).toFixed(2)+' MiB','errorText'));actions.append(button('删除计划',()=>openDeletePlan(j)));}
     actions.append(button('传输队列',()=>openSyncQueue(j)),button('同步管理',()=>openSyncManagement(j)),button('保护历史',()=>openSyncHistory(j)));if((j.mode==='oneway'?[j.a]:[j.a,j.b,...(j.extra_peers||[]),...(j.mode==='oneway'?j.extra_targets||[]:[])]).some(x=>x.service==='server'&&connections?.server?.find(c=>c.id===x.profile_id)?.protocol==='sftp'))actions.append(button('监听诊断',()=>openWatchTools(j)));
    }actions.append(del);
    const status=el('div',undefined,'unifiedCardStatus');for(const node of [...card.children])if(node!==head&&node!==route)status.append(node);
-   card.append(status,actions);mount.append(card);
+   const core=el('div',undefined,'unifiedCardCore');status.prepend(timing);core.append(route,status);card.append(head,core,actions);mount.append(card);
   }
   paginateRendered(mount);
  }
@@ -533,7 +537,7 @@
    if(!items.length){notice('暂无任务');return;}
    const run=action==='RunAll',enable=action==='EnableAll',label=run?'全部执行':enable?'全部启用':'全部停止',targets=run?items.filter(x=>x.enabled):items;
    if(!targets.length){notice('没有启用的任务');return;}
-   if(await uiConfirm(label+' '+targets.length+' 项任务？'+(!run&&!enable?'当前执行中的操作不会强制中断。':''),{title:label,confirmText:label,tone:'warning'}))await apply(run?'run':'enabled',targets.map(x=>({id:x.id,enabled:enable})));
+   if(await uiConfirm(label+' '+targets.length+' 项任务？'+(!run&&!enable?'正在运行的任务将关闭本任务连接并停止，已完成及可恢复的数据会保留。':''),{title:label,confirmText:label,tone:'warning'}))await apply(run?'run':'enabled',targets.map(x=>({id:x.id,enabled:enable})));
  }
  for(const action of ['Group','Selective','EnableAll','StopAll','RunAll'])on('unified'+action,()=>unifiedBatch(action));
  window.ipUnified={show:async(mode=tab)=>{if(!Object.hasOwn(labels,mode))return;if(tab!==mode){const filter=$('unifiedGroupFilter');if(filter)groupFilters[tab]=filter.value;tab=mode;if(filter){filter.replaceChildren(new Option('全部分组',''),new Option(groupFilters[tab]||'',groupFilters[tab]||''));filter.value=groupFilters[tab]||'';}}render();try{connections=await call('connections');await refresh();}catch(e){fail(e);}}};

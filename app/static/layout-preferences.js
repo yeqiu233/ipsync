@@ -772,16 +772,16 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   const empty=' .unifiedContent > p.muted',x=integrated('emptyPadX',empty,'padding-left'),y=integrated('emptyPadY',empty,'padding-top');rule(empty,'grid-column:1/-1;margin:0!important;padding:'+y+'px '+x+'px!important;line-height:1.5;overflow-wrap:anywhere');
   countRule(' .unifiedContent','taskPageCount');if(device==='desktop')countRule(' .unifiedContent','taskAutoMinHeight');
   const count=layoutValue('cardColumns')||1;
-  if(device==='desktop')rule(' .unifiedContent > .unifiedCard','height:var(--task-page-row-height,auto)!important;box-sizing:border-box!important;align-self:start!important;overflow:auto!important');
+  if(device==='desktop')rule(' .unifiedContent > .unifiedCard','height:auto!important;min-height:var(--task-page-row-height,0px)!important;box-sizing:border-box!important;align-self:start!important;overflow:hidden!important');
   if(device==='desktop'&&count===1){
    const card=' .unifiedContent > .unifiedCard';
-   rule(card+':not([hidden])','display:grid!important;grid-template-columns:minmax(150px,1fr) minmax(0,2.4fr) minmax(0,1.5fr) minmax(190px,1.25fr)!important;align-items:center!important;gap:8px;min-width:0');
-   rule(card+' .unifiedCardHead','flex-direction:column;align-items:flex-start;justify-content:center;margin:0;gap:4px;min-width:0;overflow-wrap:anywhere');
+   rule(card+':not([hidden])','display:grid!important;grid-template-columns:minmax(160px,.8fr) minmax(0,3.2fr) minmax(176px,1fr)!important;align-items:stretch!important;gap:0;min-width:0');
+   rule(card+' .unifiedCardHead','flex-direction:column;align-items:stretch;justify-content:space-between;margin:0;gap:5px;min-width:0;overflow-wrap:anywhere');
    rule(card+' .unifiedRoute','gap:4px;min-width:0');
    rule(card+' .unifiedEndpoint','padding:4px 6px;gap:2px;font-size:12px;line-height:1.35');
    rule(card+' .unifiedCardStatus','display:grid;gap:3px;min-width:0;overflow-wrap:anywhere');
    rule(card+' .unifiedCardStatus p','margin:0!important;line-height:1.35');
-   rule(card+' .unifiedActions','display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;align-content:center');
+   rule(card+' .unifiedActions','display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;align-content:center');
    rule(card+' .unifiedActions button','min-width:0;min-height:26px;padding:3px 5px;font-size:11px;white-space:normal');
   }
  }else if(scope.startsWith('setting')){

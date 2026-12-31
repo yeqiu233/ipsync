@@ -22,6 +22,7 @@ import profiles
 import archive_backup
 import archive_restore
 import unified_stream
+from unified_cancel import RunControl
 import sync_group
 import sync_fanout
 import sync_safety
@@ -373,9 +374,11 @@ class Manager:
                 else:self.cache_refs[ident]=(generation,tuple(j.get(key) for key in ('index_a','index_b','group_indexes')))
         for j in self.jobs.values():
             if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
+            stopping=j.pop('stopping',False)
             if j.get('state')=='running':
                 j['state']='waiting'
-                if j.get('mode')!='archive':j.update(enabled=False,message='上次执行中断，请核对后手动执行')
+                if j.get('mode')!='archive' or stopping:j.update(enabled=False,message='上次执行中断，请核对后手动执行')
+                else:j['message']='上次备份中断，等待恢复或手动执行'
             j.pop('archive_progress',None);j.pop('sync_progress',None)
         self.next={}
         self.plan_deadlines={}
@@ -874,7 +877,7 @@ class Manager:
     def sync_report(self,ident,stage,path,done,total):
         with self.lock:
             j=self.jobs.get(ident)
-            if j and ident in self.busy:
+            if j and ident in self.busy and not j.get('stopping'):
                 now=time.monotonic();key=(ident,stage,path);previous=self.sync_speeds.get(key)
                 start,base=previous if previous and done>=previous[1] else (now,done)
                 self.sync_speeds[key]=(start,base)
@@ -950,6 +953,26 @@ class Manager:
                 unified_stream.put(source,'content',target,dest,r['digest'],None,j,self.console.stop.is_set)
             return {'ok':True,'path':dest}
 
+    def set_enabled(self,ident,j,enabled):
+        if enabled and j.get('stopping'):err('任务正在停止，请等待连接释放')
+        j['enabled']=enabled;self.next[ident]=0;self.delete_approvals.pop(ident,None)
+        if not enabled:
+            self.queued.pop(ident,None)
+            self.drop_watch(ident)
+            control=self.cancel_sync.get(ident)
+            if ident in self.busy and control is not None:
+                j.update(stopping=True,message='正在停止，关闭本任务连接')
+                if j['mode']!='archive':j['transfer_paused']=True
+                control.set()
+        self.wake.set()
+
+    def run_stage(self,j,message):
+        control=j.get('_stop')
+        if control and control():err('任务已暂停或取消')
+        with self.lock:
+            live=self.jobs.get(j.get('id'))
+            if live and not live.get('stopping'):live['message']=message
+
     def handle(self,obj):
         action=obj.get('action')
         if action=='connections':return self.connections()
@@ -1010,8 +1033,8 @@ class Manager:
         if action=='stop_transfer':
             with self.lock:
                 ident=obj.get('id');j=self.jobs.get(ident)
-                if not j or j['mode']=='archive' or ident not in self.busy or ident not in self.cancel_sync:err('当前没有可停止的同步任务')
-                j['enabled']=False;j['transfer_paused']=True;self.queued.pop(ident,None);self.cancel_sync[ident].set();self.persist()
+                if not j or ident not in self.busy or ident not in self.cancel_sync:err('当前没有可停止的任务')
+                self.set_enabled(ident,j,False);self.persist()
                 return {'ok':True}
         if action=='continue_transfer':
             with self.lock:
@@ -1075,12 +1098,12 @@ class Manager:
                     seen.add(ident)
                     if op=='group' and (not isinstance(change.get('group'),str) or len(change['group'])>60 or any(ord(c)<32 for c in change['group'])):err('分组名称无效')
                     if op=='enabled' and type(change.get('enabled')) is not bool:err('启停参数无效')
+                    if op=='enabled' and change['enabled'] and j.get('stopping'):err('任务正在停止，请等待连接释放')
                 for change in changes:
                     ident=change['id'];j=self.jobs[ident]
                     if op=='group':j['group']=change['group'].strip()
                     elif op=='enabled':
-                        j['enabled']=change['enabled'];self.next[ident]=0;self.delete_approvals.pop(ident,None)
-                        if not j['enabled']:self.queued.pop(ident,None)
+                        self.set_enabled(ident,j,change['enabled'])
                     elif j.get('enabled',True) and ident not in self.busy:self.delete_approvals.pop(ident,None);self.queued[ident]=None
                 if groups is not None:
                     self.groups[mode]=list(dict.fromkeys(groups))
@@ -1176,9 +1199,7 @@ class Manager:
                 self.wake.set()
             elif action=='toggle':
                 if type(obj.get('enabled')) is not bool:err('任务开关无效')
-                j['enabled']=obj['enabled'];self.next[ident]=0;self.delete_approvals.pop(ident,None)
-                if not j['enabled']:self.queued.pop(ident,None)
-                self.persist();self.wake.set()
+                self.set_enabled(ident,j,obj['enabled']);self.persist()
             elif action=='delete':
                 if ident in self.busy:err('任务执行中，不能删除')
                 if obj.get('confirm') is not True:err('请确认删除任务')
@@ -1228,7 +1249,13 @@ class Manager:
     def execute(self,j,resolution):
         with (nullcontext() if j.get('_archive_parallel') else self.console.file_write_lock), ExitStack() as stack:
             cloud_stores={}
+            control=j.get('_stop')
+            def check():
+                if control and control():err('任务已暂停或取消')
+            check()
             def connect(ep):
+                check()
+                self.run_stage(j,'正在连接'+({'server':'服务器','netdisk':'网盘','local':'本地存储','github':'GitHub','webdav':'WebDAV'}.get(ep['service'],'存储'))+' · '+ep.get('path',''))
                 # Within one run, use one client per saved netdisk connection.
                 # In particular, Baidu refresh-token rotation must not race a
                 # second client still holding the old refresh token.
@@ -1239,13 +1266,21 @@ class Manager:
                 attempts=options.get('retries',2)+1 if archive and options.get('reconnect',True) else 1
                 for attempt in range(attempts):
                     try:
-                        storage=stack.enter_context(self.open(ep,archive))
+                        storage=self.open(ep,archive)
+                        if isinstance(control,RunControl):
+                            storage._unified_control=control
+                            if storage.kind in ('github','webdav'):control.bind_client(storage.client)
+                        storage=stack.enter_context(storage)
+                        check()
                         if ident is not None:cloud_stores[ident]=storage
                         return storage
                     except Exception:
+                        check()
                         if attempt+1==attempts:raise
-                        time.sleep(min(8,2**attempt))
+                        if isinstance(control,RunControl):control.wait(min(8,2**attempt));check()
+                        else:time.sleep(min(8,2**attempt))
             if j['mode']=='archive':
+                self.run_stage(j,'正在检查备份路径')
                 sources=[{**j['a'],'path':x['path']} for x in j.get('selections',[])] or [j['a']]
                 targets=[j['b'],*j.get('extra_targets',[])]
                 for i,target in enumerate(targets):
@@ -1278,6 +1313,7 @@ class Manager:
             def archive_target(ep):
                 try:return connect(ep)
                 except Exception:
+                    check()
                     dest=self.open(ep,True);dest._archive_offline=True
                     if getattr(dest,'client',None):stack.callback(dest.client.session.close)
                     return dest
@@ -1300,8 +1336,12 @@ class Manager:
                             if self.same(a,dest,{**j['a'],'path':item['path']},ep):err('源与附加目标重叠')
                         targets.append((dest,ep['path']))
                     b=archive_backup.MultiTarget(targets,j.get('archive_mode')=='separate','.tar.gz' if a.kind=='server' else '.zip')
-                j['_archive_guard']=lambda:archive_backup.guard_sentinels(j,a,b)
+                def archive_guard():
+                    check();archive_backup.guard_sentinels(j,a,b);check()
+                j['_archive_guard']=archive_guard
+                self.run_stage(j,'正在检查存储哨兵')
                 j['_archive_guard']()
+                self.run_stage(j,'正在准备压缩')
                 return archive_backup.execute(self,j,a,b)
             if j.get('extra_peers'):
                 peers=sync_group.endpoints(j);stores=[a,b]
@@ -1324,7 +1364,7 @@ class Manager:
                 result=unified_stream.execute(self,j,a,b,resolution)
                 j['root_identities']=sync_safety.identities([a,b],[j['a'],j['b']],directory)
                 return result
-            options=protection.settings(j)
+            options={**protection.settings(j),'_stop':j.get('_stop',self.console.stop.is_set)}
             # Hooks are explicit-run/plan only; watcher events must never create command loops.
             hooks=(j.get('_force_full') or j.get('_scheduled')) and not j.get('transfer_paused')
             if not hooks:return sync()
@@ -1411,11 +1451,16 @@ class Manager:
                         except Exception as exc:
                             core.LOG.error('压缩任务工作线程异常：%s',core.safe_error(exc))
                             with self.lock:
-                                self.busy.discard(ident)
-                                if ident in self.jobs:self.jobs[ident].update(state='error',message=core.safe_error(exc))
+                                self.busy.discard(ident);self.cancel_sync.pop(ident,None)
+                                if ident in self.jobs:
+                                    self.jobs[ident].pop('stopping',None);self.jobs[ident].update(state='error',message=core.safe_error(exc))
+                                    self.persist()
                         active.pop(ident,None)
                     if gate and not active:
-                        self.console.file_write_lock.release();gate=False
+                        lock=self.console.file_write_lock
+                        if hasattr(lock,'acquire_exclusive'):lock.__exit__(None,None,None)
+                        else:lock.release()
+                        gate=False
                     restore=None
                     with self.lock:
                         if self.restore_queue and not active:restore=self.restore_queue.pop(0)
@@ -1454,24 +1499,43 @@ class Manager:
                                 if peers and (len(peers)>=self.parallel_limit or not all(self.parallel_safe(j,peer) for peer in peers)):continue
                                 if plan and now>=planned_due:self.plan_deadlines[ident]=(plan,now+task_plan.next_delay(plan))
                                 picked=ident;manual=ident in self.queued;resolution=self.queued.pop(ident,None);self.events.pop(ident,None);pending=self.event_paths.pop(ident,set());self.busy.add(ident);self.last_run[ident]=now
-                                j['state']='running';j['message']='正在检查变更';draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_delete_approval']=self.delete_approvals.pop(ident,None) if manual else None;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if not manual else [];draft['_events_only']=bool(due and not manual and plan is None and now<self.next.get(ident,0))
-                                if j['mode']!='archive':
-                                    self.cancel_sync[ident]=threading.Event();j.pop('transfer_paused',None)
+                                j['state']='running';j['message']='等待存储操作释放' if not gate else '正在准备任务';j.pop('stopping',None);draft=copy.deepcopy(j);draft['_force_full']=manual;draft['_delete_approval']=self.delete_approvals.pop(ident,None) if manual else None;draft['_scheduled']=bool(plan and not manual);draft['_events']=list(pending) if not manual else [];draft['_events_only']=bool(due and not manual and plan is None and now<self.next.get(ident,0))
+                                self.cancel_sync[ident]=RunControl(self.console.stop.is_set)
+                                if j['mode']!='archive':j.pop('transfer_paused',None)
                                 batch.append((picked,draft,resolution))
                                 if len(active)+len(batch)>=self.parallel_limit:break
                     if not batch:
                         self.wake.wait(1);self.wake.clear();continue
                     if not gate:
-                        self.console.file_write_lock.acquire();gate=True
+                        lock=self.console.file_write_lock
+                        stopped=lambda:self.console.stop.is_set() or all(self.cancel_sync[item[0]].is_set() for item in batch)
+                        if hasattr(lock,'acquire_exclusive'):
+                            gate=lock.acquire_exclusive(stopped)
+                        else:
+                            while not stopped():
+                                if lock.acquire(timeout=.1):gate=True;break
+                        if not gate:
+                            for item in batch:self.cancel_sync[item[0]].set()
+                            # All selected jobs were stopped while awaiting the writer gate;
+                            # retire them without touching any storage.
+                            for item in batch:
+                                item[1]['_archive_parallel']=True
+                                self.run_one(*item)
+                            continue
                     for item in batch:
                         ident,draft,_=item;draft['_archive_parallel']=True
                         active[ident]=(pool.submit(self.run_one,*item),draft)
             finally:
-                # Wait for archive workers before releasing exclusivity on shutdown.
+                # Interrupt task-owned channels on shutdown, then wait for safe unwind.
+                with self.lock:
+                    for control in self.cancel_sync.values():control.set()
                 for future,_ in active.values():
                     try:future.result()
                     except Exception as exc:core.LOG.error('压缩任务退出异常：%s',core.safe_error(exc))
-                if gate:self.console.file_write_lock.release()
+                if gate:
+                    lock=self.console.file_write_lock
+                    if hasattr(lock,'acquire_exclusive'):lock.__exit__(None,None,None)
+                    else:lock.release()
 
     def run_one(self,picked,draft,resolution):
         mode_label=MODE_LABELS.get(draft.get('mode'), '万物同源')
@@ -1480,9 +1544,10 @@ class Manager:
         def metric(size):
             with metric_lock:metrics['files']+=1;metrics['bytes']+=size
         try:
+            with self.lock:cancel=self.cancel_sync.setdefault(picked,RunControl(self.console.stop.is_set))
+            draft['_stop']=cancel if isinstance(cancel,RunControl) else lambda:self.console.stop.is_set() or cancel.is_set()
+            if draft['_stop']():err('任务已暂停或取消')
             if draft['mode']!='archive':
-                with self.lock:cancel=self.cancel_sync.setdefault(picked,threading.Event())
-                draft['_stop']=lambda:self.console.stop.is_set() or cancel.is_set()
                 opts=draft.get('sync_options',{})
                 draft['_recoverable']=bool(opts.get('smart_recovery') and draft.get('enabled') and not draft.get('mirror') and not draft.get('_force_full') and not draft.get('_scheduled') and draft.get('initial')=='safe' and opts.get('conflict_policy','manual')=='manual' and not any(opts.get(k) for k in ('before_command','after_command','failure_command')))
                 run=self.journal.begin(draft)
@@ -1536,9 +1601,11 @@ class Manager:
                     result['fanout_states']=draft.get('fanout_states',{});result['root_identities']=draft.get('root_identities',{})
                     if result['state']=='success' and any(x.get('state')=='error' for x in result['fanout_states'].values()):result.update(state='error',message=result.get('message','')+'；部分目标等待重试')
                 else:result['oneway_stats']=sync_fanout.account(draft.get('oneway_stats',{}),result['state'],result.get('changed',0),metrics,time.monotonic()-started)
-            if cancel is not None and cancel.is_set() and result['state']!='blocked':result.update(state='waiting',enabled=False,transfer_paused=True,message='本轮传输已暂停，继续时重新校验文件状态')
+            if cancel is not None and cancel.is_set() and result['state']!='blocked':
+                result.update(state='waiting',enabled=False,message='任务已停止，已完成及可恢复数据保留')
+                if draft['mode']!='archive':result['transfer_paused']=True
             self.cancel_sync.pop(picked,None)
-            j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None)
+            j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None);j.pop('archive_progress',None);j.pop('stopping',None)
             for key in list(self.sync_speeds):
                 if key[0]==picked:self.sync_speeds.pop(key,None)
             if result['state']!='blocked':j.pop('delete_guard',None)

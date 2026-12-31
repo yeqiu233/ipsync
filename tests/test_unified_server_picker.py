@@ -15,7 +15,7 @@ import unified_sync as unified
 
 
 @contextlib.contextmanager
-def sftp_fixture(root):
+def sftp_fixture(root,blocked=None):
     paramiko = pytest.importorskip('paramiko')
     key = paramiko.RSAKey.generate(2048)
     class Login(paramiko.ServerInterface):
@@ -33,6 +33,8 @@ def sftp_fixture(root):
                 return paramiko.SFTPServer.convert_errno(exc.errno)
         def list_folder(self, path):
             try:
+                if blocked and Path(path).resolve()==blocked[0]:
+                    blocked[1].set();blocked[2].wait(20)
                 if not Path(path).resolve().is_relative_to(root):
                     return paramiko.SFTPServer.convert_errno(errno.EACCES)
                 return [paramiko.SFTPAttributes.from_stat(p.lstat(),filename=p.name) for p in Path(path).iterdir()]

@@ -424,7 +424,8 @@ def load_smb(data):
 class Remote:
     def __init__(self,cfg,data,shell_only=False):self.cfg=cfg;self.data=data;self.conn=None;self.ssh=None;self.shell_only=shell_only
     def __enter__(self):
-        c=self.cfg
+        c=self.cfg;control=getattr(self,'_unified_control',None)
+        if control:control.check();control.track(self.abort)
         try:
             if c['protocol']=='sftp':
                 if dependency(self.data,True)!='ready':raise core.SyncError('SFTP 组件未就绪，已请求自动安装，请稍后重试')
@@ -444,20 +445,36 @@ class Remote:
                         except Exception:continue
                     if pkey is None:raise core.SyncError('SSH 私钥或口令无效')
                 self.ssh.connect(c['host'],port=c['port'],username=c['username'],password=(c.get('password') or None) if mode=='password' else None,pkey=pkey,allow_agent=False,look_for_keys=False,timeout=c['timeout'],banner_timeout=c['timeout'],auth_timeout=c['timeout'])
+                if control:
+                    control.track_socket(self.ssh.get_transport().sock);control.check()
                 if self.shell_only:return self
                 self.open_files()
             elif c['protocol']=='smb':
                 load_smb(self.data)
                 from smb_storage import SMBTransport
-                self.conn=SMBTransport(c)
+                self.conn=SMBTransport(c,control=control) if control else SMBTransport(c)
             else:
-                self.conn=ftplib.FTP_TLS(context=ssl.create_default_context(),timeout=c['timeout']) if c['protocol']=='ftps' else ftplib.FTP(timeout=c['timeout'])
-                self.conn.connect(c['host'],c['port']);self.conn.login(c['username'],c.get('password',''))
-                if c['protocol']=='ftps':self.conn.prot_p()
+                cls=ftplib.FTP_TLS if c['protocol']=='ftps' else ftplib.FTP
+                if control:
+                    class TaskFTP(cls):
+                        def ntransfercmd(self,*args,**kwargs):
+                            control.check()
+                            sock,size=super().ntransfercmd(*args,**kwargs)
+                            control.track_socket(sock)
+                            return sock,size
+                    cls=TaskFTP
+                self.conn=cls(context=ssl.create_default_context(),timeout=c['timeout']) if c['protocol']=='ftps' else cls(timeout=c['timeout'])
+                self.conn.connect(c['host'],c['port'])
+                if control:control.track_socket(self.conn.sock)
+                self.conn.login(c['username'],c.get('password',''))
+                if c['protocol']=='ftps':
+                    if control:control.track_socket(self.conn.sock)
+                    self.conn.prot_p()
                 from ftp_storage import FTPTransport
                 self.conn=FTPTransport(self.conn,c['root'])
                 # Interactive readers already require MLSD on their first path check.
                 if not getattr(self,'interactive_read',False):self.list('')
+            if control:control.check()
             return self
         except Exception as exc:
             self.__exit__()
@@ -501,6 +518,15 @@ class Remote:
         transport=self.ssh.get_transport()
         channel=self.conn.get_channel()
         return bool(transport and transport.is_active() and not channel.closed)
+    def abort(self):
+        # Interrupt only this run's transport, including blocked SFTP/FTP reads.
+        control=getattr(self,'_unified_control',None)
+        if control:
+            transport=self.ssh.get_transport() if self.ssh else None
+            for sock in (getattr(transport,'sock',None),getattr(self.conn,'sock',None)):
+                if sock is not None:control.disconnect(sock)
+        self.__exit__()
+
     def __exit__(self,*_):
         if self.conn:
             try:self.conn.close()
@@ -513,6 +539,8 @@ class Remote:
     @property
     def ftp(self):return self.cfg['protocol'] in ('ftp','ftps')
     def absolute(self,p):
+        control=getattr(self,'_unified_control',None)
+        if control:control.check()
         p=browse.directory(p)
         if any(ord(ch)<32 or ord(ch)==127 for ch in p):raise core.SyncError('文件路径无效')
         return posixpath.join(self.cfg['root'],p) if p else self.cfg['root']

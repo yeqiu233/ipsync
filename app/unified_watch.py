@@ -100,7 +100,8 @@ class RemoteWatch:
     """Optional SSH inotifywait watcher; failure leaves polling enabled."""
     def __init__(self,cfg,data,path,recursive,callback):
         self.cfg=cfg;self.data=data;self.path=path;self.recursive=recursive;self.callback=callback
-        self.stop=threading.Event();self.ready=False;self.error='正在连接 SSH'
+        from unified_cancel import RunControl
+        self.stop=RunControl();self.ready=False;self.error='正在连接 SSH'
         self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
     def close(self):self.stop.set()
     def run(self):
@@ -108,7 +109,8 @@ class RemoteWatch:
         import shlex
         from server_storage import Remote
         try:
-            with Remote(self.cfg,self.data) as remote:
+            remote=Remote(self.cfg,self.data);remote._unified_control=self.stop
+            with remote:
                 if not remote.sftp:return
                 folder=self.path if self.recursive else self.path.rpartition('/')[0]
                 remote.verify(folder,directory=True)

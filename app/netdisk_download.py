@@ -118,8 +118,8 @@ class Transport:
     No cookie jar, ambient netrc or proxy configuration, automatic redirects
     or DNS lookup during connection (the IP is fixed by the preceding check).
     """
-    def __init__(self):
-        self.pools={}
+    def __init__(self,control=None):
+        self.pools={};self.control=control
     def __enter__(self):return self
     def __exit__(self,*_):self.close()
     def close(self):
@@ -129,7 +129,8 @@ class Transport:
         key=(host,address)
         if key not in self.pools:
             if len(self.pools)>=16:self.pools.pop(next(iter(self.pools))).close()
-            self.pools[key]=urllib3.HTTPSConnectionPool(address,port=443,server_hostname=host,assert_hostname=host,
+            pool_class=self.control.pool_classes['https'] if self.control else urllib3.HTTPSConnectionPool
+            self.pools[key]=pool_class(address,port=443,server_hostname=host,assert_hostname=host,
                 cert_reqs='CERT_REQUIRED',ca_certs=requests.certs.where(),maxsize=1)
         return self.pools[key]
     @contextmanager

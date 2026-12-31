@@ -136,9 +136,10 @@ def webdav_browse(cfg,folder,emit,stop):
         client.session.close()
 
 
-def webdav(cfg, folder, metadata=False, strict=False):
+def webdav(cfg, folder, metadata=False, strict=False,control=None):
     client=core.WebDAV(cfg)
     try:
+        if control:control.bind_client(client)
         root=cfg['url'].rstrip('/')+'/'
         # Validate the configured root, even when browsing its first level.
         core.source_url(root,'validation')
@@ -165,9 +166,10 @@ def webdav(cfg, folder, metadata=False, strict=False):
     finally: client.session.close()
 
 
-def github(cfg,folder,metadata=False,strict=False):
+def github(cfg,folder,metadata=False,strict=False,control=None):
     client=core.GitHub(cfg)
     try:
+        if control:control.bind_client(client)
         url=client.endpoint(folder) if folder else client.base+'/contents'
         with client.get(url,params={'ref':cfg['branch']},timeout=cfg['timeout']) as r:
             if r.status_code!=200: raise core.SyncError(f'GitHub 目录读取失败 HTTP {r.status_code}，请检查仓库、分支、Token 或代理')

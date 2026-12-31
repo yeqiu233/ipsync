@@ -86,5 +86,8 @@ def guard_callback(job,stores,peers):
     import threading
     lock=threading.Lock()
     def verify():
-        with lock:guard(job,stores,peers)
+        with lock:
+            if job.get('_stop',lambda:False)():raise core.SyncError('任务已暂停或取消')
+            guard(job,stores,peers)
+            if job.get('_stop',lambda:False)():raise core.SyncError('任务已暂停或取消')
     return verify

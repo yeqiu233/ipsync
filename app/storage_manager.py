@@ -35,7 +35,11 @@ class ManagedStorage(fm.Storage):
             if self.remote_pool is not None:
                 self.remote_lease=self.remote_pool.borrow(self.cfg,self.data)
                 self.remote=self.remote_lease.__enter__()
-            else:self.remote = servers.Remote(self.cfg,self.data).__enter__()
+            else:
+                self.remote=servers.Remote(self.cfg,self.data)
+                control=getattr(self,'_unified_control',None)
+                if control:self.remote._unified_control=control
+                self.remote.__enter__()
         return self
 
     def __exit__(self,*args):
@@ -207,8 +211,10 @@ def children(storage, folder):
     if storage.kind=='netdisk':return storage.list(folder)
     if storage.kind=='local':return storage.list(folder,strict=True)
     if storage.kind=='server': return storage.remote.list(folder)
-    rows = (browse.github(storage.cfg, folder, metadata=True, strict=True)
-            if storage.kind == 'github' else browse.webdav(storage.cfg, folder, metadata=True, strict=True))
+    control=getattr(storage,'_unified_control',None)
+    kw={'control':control} if control else {}
+    rows = (browse.github(storage.cfg, folder, metadata=True, strict=True,**kw)
+            if storage.kind == 'github' else browse.webdav(storage.cfg, folder, metadata=True, strict=True,**kw))
     return rows
 
 

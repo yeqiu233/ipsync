@@ -29,6 +29,8 @@ class NetdiskStorage:
         transport=getattr(self,'media_transport',None)
         self.client=nd.Client(self.original,browsing=True) if transport is not None else nd.Client(self.original)
         if transport is not None:self.client._downloads=transport
+        control=getattr(self,'_unified_control',None)
+        if control:control.bind_client(self.client)
         self.client.__enter__();return self
     def __exit__(self,*args):
         try:
@@ -341,7 +343,10 @@ class NetdiskStorage:
         self.check_binding()
         cfg=dict(self.client.cfg)
         self.client.__exit__(None,None,None)
-        self.client=nd.Client(cfg);self.client.__enter__()
+        self.client=nd.Client(cfg)
+        control=getattr(self,'_unified_control',None)
+        if control:control.bind_client(self.client)
+        self.client.__enter__()
     def stream_replace(self,p,body,size,wanted,previous,*,stop=lambda:False,progress=lambda n:None,guard=lambda:None,expected=None):
         """Verify a staged upload before renaming the previous file.
 

@@ -62,6 +62,7 @@ def stream_source(storage,p,write):
 
 def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None,stop=None):
     """Drain both streams with inactivity timeout and bounded diagnostics."""
+    if stop and stop():fail('任务已暂停或取消')
     channel=remote.ssh.get_transport().open_session(timeout=remote.cfg['timeout'])
     last=time.monotonic(); started=last; errors=bytearray(); total=0
     try:
@@ -125,7 +126,11 @@ def walk(storage,items,patterns=(),stop=lambda:False):
     import unified_sync as u
     for item in items:
         root=item['path']; base=root.rsplit('/',1)[-1]
-        e=storage.entry(root,fresh=False) if storage.kind=='netdisk' else u.entry(storage,root)
+        if stop():fail('任务已暂停或取消')
+        if storage.kind=='server':
+            storage.remote.verify(root,directory=item['directory'])
+            e=next((row for row in storage.remote.list(root.rpartition('/')[0]) if row['path']==root),None)
+        else:e=storage.entry(root,fresh=False) if storage.kind=='netdisk' else u.entry(storage,root)
         if not e or bool(e['directory'])!=item['directory']:fail('源路径不存在或类型变化：'+root)
         stack=[(root,base,e)]
         while stack:
@@ -253,9 +258,12 @@ def existing(storage,p):
     return bool(e)
 
 def target_digest(storage,p,native=False,stop=lambda:False,report=None,total=None):
+    control=getattr(storage,'_unified_control',None)
+    if control:stop=control
+    if stop():fail('任务已暂停或取消')
     if getattr(storage,'_archive_offline',False):fail('备份目标暂不可用')
     if storage.kind=='multi':
-        values=[target_digest(dest,path,native=True) for dest,path in storage.routes(p)]
+        values=[target_digest(dest,path,native=True,stop=stop) for dest,path in storage.routes(p)]
         return values[0] if len(set(values))==1 else None
     if native and storage.kind=='server' and getattr(storage.remote,'sftp',False) and getattr(storage.remote,'ssh',None):
         remote=storage.remote;remote.verify(p)
@@ -278,18 +286,21 @@ def target_digest(storage,p,native=False,stop=lambda:False,report=None,total=Non
         if stop():fail('任务已暂停或取消')
         h.update(chunk);done+=len(chunk)
         if report:report('正在校验上传结果',done,total)
-    stream_source(storage,p,add)
+    if storage.kind=='netdisk':storage.stream_read(p,add,stop=stop)
+    else:stream_source(storage,p,add)
     if stop():fail('任务已暂停或取消')
     return h.hexdigest()
 
 class SourceNotStable(core.SyncError):
     pass
 
-def scan_source(storage,items,options):
+def scan_source(storage,items,options,report=None):
     """Metadata preflight; returns a stable signature and total regular-file bytes."""
     rows=[['options',options.get('compression_level',6),options.get('file_mode','compress'),options.get('exclude',[])]];total=0;stable=options.get('stable_seconds',0);patterns=options.get('exclude',[])
     if storage.kind=='netdisk':storage.client.cache.clear()
-    for p,member,e in walk(storage,items,patterns):
+    stop=options.get('_stop',lambda:False)
+    for p,member,e in walk(storage,items,patterns,stop):
+        if report:report('检查源文件变化 · '+str(len(rows))+' 项',total,None)
         modified=e.get('modified');size=e.get('size');directory=e['directory']
         token=None
         if storage.kind=='server':
@@ -332,6 +343,8 @@ class CheckedSpool:
         return self.stream.write(data)
 
 def reconnect(storage):
+    control=getattr(storage,'_unified_control',None)
+    if control:control.check()
     if getattr(storage,'_archive_offline',False):return
     if storage.kind=='multi':
         for dest,_ in storage.targets:
@@ -343,12 +356,13 @@ def reconnect(storage):
     elif storage.kind in ('webdav','github'):
         storage.client.session.close()
         storage.client=core.WebDAV(storage.cfg) if storage.kind=='webdav' else core.GitHub(storage.cfg)
+        if control:control.bind_client(storage.client)
 
 def run_hook(storage,options,key):
     command=options.get(key,'').strip()
     if not command:return
     if storage.kind!='server' or not storage.remote.sftp:fail('VPS 执行命令仅支持 SSH/SFTP')
-    ssh_command(storage.remote,command,lambda chunk:None,timeout=options.get('hook_timeout',300),stage='VPS '+key,hard_timeout=options.get('hook_timeout',300))
+    ssh_command(storage.remote,command,lambda chunk:None,timeout=options.get('hook_timeout',300),stage='VPS '+key,hard_timeout=options.get('hook_timeout',300),stop=options.get('_stop'))
 
 
 def dav_version(storage,p):
@@ -359,17 +373,21 @@ def dav_version(storage,p):
         return tag
 
 class ProgressReader:
-    def __init__(self,stream,report,size,rate=0):
-        self.stream=stream;self.report=report;self.size=size;self.rate=rate;self.started=time.monotonic();self.sent=0
+    def __init__(self,stream,report,size,rate=0,stop=None):
+        self.stream=stream;self.report=report;self.size=size;self.rate=rate;self.started=time.monotonic();self.sent=0;self.stop=stop or (lambda:False)
     def __getattr__(self,name):return getattr(self.stream,name)
     def read(self,n=-1):
+        if self.stop():fail('任务已暂停或取消')
         data=self.stream.read(n);self.sent+=len(data)
         if self.rate and data:
             wait=self.sent/self.rate-(time.monotonic()-self.started)
-            if wait>0:time.sleep(wait)
+            while wait>0:
+                if self.stop():fail('任务已暂停或取消')
+                time.sleep(min(.2,wait));wait=self.sent/self.rate-(time.monotonic()-self.started)
         self.report('正在上传',self.stream.tell(),self.size);return data
 
 def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=lambda:None,stop=None):
+    if stop and stop():fail('任务已暂停或取消')
     if storage.kind=='multi':
         routes=storage.routes(p);results=[];errors=[];lock=threading.RLock()
         def deliver(i,dest,path,body):
@@ -420,7 +438,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
         if policy=='skip':return 'skipped'
         if policy!='overwrite':fail('目标压缩包已存在：'+p)
     else:actual=None
-    size=size_of(stream);reader=ProgressReader(stream,report,size,rate)
+    size=size_of(stream);reader=ProgressReader(stream,report,size,rate,stop)
     if storage.kind=='local':
         target=storage.locate(p)
         fd,tmp=tempfile.mkstemp(prefix='.ipsync-archive-',dir=target.parent)
@@ -522,6 +540,7 @@ def cleanup_source(storage,sources,spool,report,direct=False,patterns=(),approve
     """
     if storage.kind!='server':fail('上传后清理目前仅支持 VPS 服务器源端')
     remote=storage.remote
+    stop=getattr(storage,'_unified_control',lambda:False)
     roots={item['path'].rsplit('/',1)[-1]:item for item in sources}
     removed=retained=0
     spool.seek(0)
@@ -529,10 +548,11 @@ def cleanup_source(storage,sources,spool,report,direct=False,patterns=(),approve
     files={};unsupported=set();seen=set()
     if direct:
         if len(sources)!=1 or sources[0]['directory']:fail('直接上传清理范围无效')
-        files[sources[0]['path']]=digest_stream(spool)
+        files[sources[0]['path']]=digest_stream(spool,stop=stop)
     else:
         with tarfile.open(fileobj=spool,mode='r|gz') as archive:
             for member in archive:
+                if stop():fail('任务已暂停或取消')
                 name=member.name
                 while name.startswith('./'):name=name[2:]
                 name=name.rstrip('/')
@@ -551,7 +571,9 @@ def cleanup_source(storage,sources,spool,report,direct=False,patterns=(),approve
                 f=archive.extractfile(member)
                 if f is None:fail('压缩包文件无法校验，源文件全部保留')
                 h=hashlib.sha256()
-                while chunk:=f.read(CHUNK):h.update(chunk)
+                while chunk:=f.read(CHUNK):
+                    if stop():fail('任务已暂停或取消')
+                    h.update(chunk)
                 files[p]=h.hexdigest()
     # Do not follow symlinks/hardlinks; their source paths are left intact.
     retained+=len(unsupported)
@@ -573,7 +595,7 @@ def cleanup_source(storage,sources,spool,report,direct=False,patterns=(),approve
         guard()
         try:
             if remote.entry_token(p)!=before or target_digest(storage,p,native=True)!=digest or remote.entry_token(p)!=before:retained+=1;continue
-            remote.remove_entry(p);removed+=1
+            guard();remote.remove_entry(p);removed+=1
         except Exception as exc:
             retained+=1;core.LOG.warning('压缩上传：源文件未清理 %s：%s',p,core.safe_error(exc))
     return removed,retained
@@ -668,6 +690,17 @@ def execute(manager,j,a,b):
     scope=storage_scope(b);source_scope=storage_scope(a)
     history=j.setdefault('archive_history',[])
     config_key=hashlib.sha256(json.dumps([j.get('archive_mode'),j.get('a'),j.get('b'),j.get('extra_targets',[]),j.get('selections'),j.get('directory'),options],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    stop=j.get('_stop',lambda:False)
+    options={**options,'_stop':stop}
+    def check():
+        if stop():fail('任务已暂停或取消')
+    def retry_wait(seconds):
+        deadline=time.monotonic()+seconds
+        while time.monotonic()<deadline:
+            check();time.sleep(min(.2,max(0,deadline-time.monotonic())))
+        check()
+    check()
+
     # Resume a partially completed run on the same source/destination and policy.
     pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp') and (x.get('config_key')==config_key or ('config_key' not in x and options.get('file_mode','compress')=='compress' and not options.get('exclude')))),None)
     stamp=pending['stamp'] if pending else datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -685,6 +718,7 @@ def execute(manager,j,a,b):
     last_report=0;last_stage=None;last_bytes=0;speed=0
     def report(stage,done=0,total=None,force=False):
         nonlocal last_report,last_stage,last_bytes,speed
+        check()
         now=time.monotonic()
         if stage==last_stage and not force and now-last_report<.5:return
         speed=int(max(0,done-last_bytes)/max(.1,now-last_report)) if stage==last_stage else 0
@@ -693,7 +727,7 @@ def execute(manager,j,a,b):
         if total:msg+=' / '+format(total/1048576,'.2f')+' MiB'
         with manager.lock:
             live=manager.jobs.get(j['id'])
-            if live is not None:
+            if live is not None and not live.get('stopping'):
                 live['message']=msg;live['archive_progress']={'stage':stage,'bytes':done,'total':total,'index':index,'count':len(tasks),'average_bps':speed}
     def checkpoint():
         with manager.lock:
@@ -706,6 +740,7 @@ def execute(manager,j,a,b):
     def event(stage,state,detail=''):
         run['events'].append(dict(time=int(time.time()),slot=index,stage=stage,state=state,detail=detail[:500]));run['events']=run['events'][-500:];checkpoint()
     def hook(key,slot=0):
+        check()
         if not options.get(key,'').strip():return
         tag=str(slot)+':'+key;state=run['hooks'].get(tag)
         if state=='success':return
@@ -715,11 +750,12 @@ def execute(manager,j,a,b):
         run['hooks'][tag]='success';event(key,'success')
     def clean(record,sources,spool,direct):
         nonlocal removed,retained
+        check()
         if not clean_source or record.get('source_cleanup_done'):return True
         record.setdefault('cleanup_after',int(time.time())+options.get('cleanup_delay_hours',0)*3600);checkpoint()
         if time.time()<record['cleanup_after']:return False
         if target_digest(b,record['path'])!=record['digest']:fail('目标校验失败，源文件保留')
-        verify_archive(spool,'raw' if direct else 'tar')
+        verify_archive(spool,'raw' if direct else 'tar',stop=stop)
         def approve(candidates):
             count=len(candidates);limit=options.get('cleanup_limit',100)
             items=[dict(path=p,digest=d) for p,d,_ in candidates]
@@ -751,6 +787,7 @@ def execute(manager,j,a,b):
         hook('before_command')
         pending_cleanup=False
         for index,(sources,target) in enumerate(tasks,1):
+            check()
             direct=direct_file(sources,options,separate)
             if direct and excluded(sources[0]['path'],options.get('exclude',[])):skipped+=1;continue
             for item in sources:
@@ -778,12 +815,12 @@ def execute(manager,j,a,b):
                 # A scheduled cleanup job may have consumed all selected files on its previous run.
                 sources=[item for item in sources if a.remote.occupied(item['path'])]
                 if not sources:skipped+=1;continue
-                if not any(not e['directory'] for _,_,e in walk(a,sources,options.get('exclude',[]))):
+                if not any(not e['directory'] for _,_,e in walk(a,sources,options.get('exclude',[]),stop)):
                     skipped+=1;continue
             signature=None;source_bytes=None
             if not cached and a.kind in ('server','netdisk') and (options.get('fast_check') or options.get('stable_seconds') or direct):
                 report('检查源文件变化及稳定性',force=True)
-                try:signature,source_bytes=scan_source(a,sources,options)
+                try:signature,source_bytes=scan_source(a,sources,options,report)
                 except SourceNotStable:
                     deferred+=1;continue
                 if options.get('fast_check') and options.get('skip_unchanged') and not clean_source:
@@ -792,28 +829,31 @@ def execute(manager,j,a,b):
                         run['files'].append(dict(prior));checkpoint();skipped+=1;continue
             spool_path=None
             with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
-                valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool)==cached['digest'])
+                valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool,stop=stop)==cached['digest'])
                 if cached and not valid_cache:fail('断点缓存缺失或校验失败，已保留源文件和已有目标备份；请检查中转缓存')
                 check_space(reserve,(source_bytes or 0) if direct and not valid_cache else 0,spool_path.parent if spool_path else None)
                 if valid_cache:
                     signature=cached.get('signature');source_bytes=cached.get('source_bytes');report('复用断点压缩包',cached['size'],cached['size'],True)
                 for attempt in range(options.get('retries',2)+1):
                     try:
+                        check()
                         if valid_cache:break
                         spool.seek(0);spool.truncate();checked=CheckedSpool(spool,reserve,spool_path.parent if spool_path else None)
                         if direct:
-                            stream_source(a,sources[0]['path'],checked.write)
+                            def write(chunk):check();checked.write(chunk)
+                            stream_source(a,sources[0]['path'],write)
                         else:make_archive(a,sources,checked,report,options)
-                        if signature is not None and scan_source(a,sources,options)[0]!=signature:fail('源文件在压缩或读取期间发生变化，保留源文件')
+                        if signature is not None and scan_source(a,sources,options,report)[0]!=signature:fail('源文件在压缩或读取期间发生变化，保留源文件')
                         break
                     except Exception:
+                        check()
                         if attempt>=options.get('retries',2):raise
-                        report('压缩失败，正在重试 '+str(attempt+1),force=True);time.sleep(min(8,2**attempt))
+                        report('压缩失败，正在重试 '+str(attempt+1),force=True);retry_wait(min(8,2**attempt))
                         if options.get('reconnect',True):
                             with contextlib.suppress(Exception):reconnect(a)
-                size=size_of(spool);digest=digest_stream(spool)
+                size=size_of(spool);digest=digest_stream(spool,stop=stop,report=report)
                 if options.get('verify_archive',True) or clean_source:
-                    report('验证压缩包内部完整性',force=True);verify_archive(spool,'raw' if direct else 'tar' if suffix=='.tar.gz' else 'zip');event('归档校验','success',digest)
+                    report('验证压缩包内部完整性',force=True);verify_archive(spool,'raw' if direct else 'tar' if suffix=='.tar.gz' else 'zip',stop=stop,report=report);event('归档校验','success',digest)
                 if spool_path:
                     spool.flush();os.fsync(spool.fileno())
                     run['spools'][str(index)]={'digest':digest,'size':size,'signature':signature,'source_bytes':source_bytes};checkpoint()
@@ -835,15 +875,17 @@ def execute(manager,j,a,b):
                         spool.seek(0)
                         args=(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024)
                         cloud_target=b.kind=='netdisk' or b.kind=='multi' and any(dest.kind=='netdisk' for dest,_ in b.targets)
-                        kw={'guard':j.get('_archive_guard',lambda:None),'stop':manager.console.stop.is_set} if cloud_target else {}
+                        kw={'guard':j.get('_archive_guard',lambda:None),'stop':stop} if cloud_target or '_stop' in j else {}
                         outcome=upload(*args,j['id'],**kw) if options.get('resume_upload',True) else upload(*args,**kw)
                         break
                     except Exception:
+                        check()
                         if attempt>=options.get('retries',2):raise
                         report('上传失败，正在重试 '+str(attempt+1),force=True)
-                        time.sleep(min(8,2**attempt))
+                        retry_wait(min(8,2**attempt))
                         if options.get('reconnect',True):
                             with contextlib.suppress(Exception):reconnect(b)
+                check()
                 if outcome=='skipped':
                     skipped+=1;run['spools'].pop(str(index),None);checkpoint()
                     if spool_path:spool.close();remove_spool(spool_path)
@@ -869,6 +911,7 @@ def execute(manager,j,a,b):
                     if not clean(record,sources,spool,direct):pending_cleanup=True
                 run['spools'].pop(str(index),None);checkpoint()
             remove_spool(spool_path)
+        check()
         if deferred:fail(str(deferred)+' 个对象未达到稳定等待时间，已保留源文件，等待下次执行')
         if pending_cleanup:fail('备份已校验，等待源端延迟清理时间')
         hook('after_command')
@@ -888,6 +931,7 @@ def execute(manager,j,a,b):
                 for f in old['files'][:]:
                     if f['path'] in protected or any(f['path']==n['path'] for newer in history[history.index(old)+1:] if newer.get('scope')==scope for n in newer['files']):
                         old['files'].remove(f);continue
+                    check()
                     try:
                         if delete_owned(b,f['path'],f['digest'],f.get('owned_targets')):old['files'].remove(f)
                         else:core.LOG.warning('备份保留：目标内容已变化，跳过清理 %s',f['path'])

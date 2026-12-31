@@ -196,6 +196,8 @@ def _transport(method,url,*,domains,exact=(),headers=None,params=None,data=None,
     if method=='PUT' and data==b'' and files is None:headers['Content-Length']='0'
     try:
         with requests.Session() as session:
+            from unified_cancel import install_if_owned
+            install_if_owned(session,stop)
             # Do not obtain an ambient netrc account for provider storage URLs.
             session.trust_env=False
             with session.request(method,url,headers=headers or {},params=params,data=data,files=files,
@@ -635,6 +637,8 @@ def _pan115(client,path,file,size,target,stop,progress):
         nd.check_url(url,('aliyuncs.com',))
         try:
             with requests.Session() as session:
+                from unified_cancel import install_if_owned
+                install_if_owned(session,stop)
                 session.trust_env=False
                 with session.request(method,url,headers=h,data=body,timeout=(10,120),allow_redirects=False,stream=True) as response:
                     if response.status_code!=200:_fail('115 OSS 上传初始化失败')
@@ -669,6 +673,8 @@ def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
     The caller must validate visible destination after commit (and before a
     copy/move source deletion). Underlying APIs can be eventually consistent.
     """
+    control=getattr(client,'_unified_control',None)
+    if control:stop=control
     try:file.rapid_used=False
     except (AttributeError,TypeError):pass
     if type(size) is not int or size<0:_fail('上传文件大小无效')

@@ -27,10 +27,22 @@ def component(name):
 
 
 class SMBTransport:
-    def __init__(self,cfg,client=None):
+    def __init__(self,cfg,client=None,control=None):
         if client is None:
             import smbclient as client
-        self.client=client;self.cfg=cfg;self.cache={};self.connected=False
+        self.client=client;self.cfg=cfg;self.connected=False;self.control=control
+        if control:
+            class TaskCache(dict):
+                def get(self,*args):
+                    control.check()
+                    return super().get(*args)
+                def __setitem__(self,key,connection):
+                    sock=getattr(getattr(connection,'transport',None),'_sock',None)
+                    if sock is not None:control.track_socket(sock)
+                    control.check()
+                    return super().__setitem__(key,connection)
+            self.cache=TaskCache()
+        else:self.cache={}
         # No other SMB adapter uses the global default client configuration.
         # Disabling DFS avoids forwarding a NAS account to a referred host.
         client.ClientConfig(skip_dfs=True,domain_controller=None)
@@ -41,6 +53,7 @@ class SMBTransport:
         self.base=self.host_base+('\\'+cfg['share'] if cfg['share'] else '')
         self._shares=None;self._shares_at=0
         try:
+            if control:control.check();control.track(self.abort)
             client.register_session(cfg['host'],**self.kw)
             # Inspect the selected share before any file request. A DFS
             # namespace is outside the supported direct-share workflow.
@@ -107,11 +120,26 @@ class SMBTransport:
         finally:it.close()
         return None
 
+    def abort(self):
+        self.connected=False
+        for connection in list(self.cache.values()):
+            sock=getattr(getattr(connection,'transport',None),'_sock',None)
+            if sock is not None and self.control:self.control.disconnect(sock)
+        self.close()
+
     def close(self):
         self.connected=False
-        self.client.reset_connection_cache(fail_on_error=False,connection_cache=self.cache)
+        # On cancellation the private sockets were already shut down. Avoid a
+        # graceful SMB logout that might initiate another network operation.
+        if self.control and self.control():
+            for connection in list(self.cache.values()):
+                try:connection.disconnect(close=False)
+                except Exception:pass
+            self.cache.clear()
+        else:self.client.reset_connection_cache(fail_on_error=False,connection_cache=self.cache)
 
     def _parts(self,path):
+        if self.control:self.control.check()
         if not isinstance(path,str) or not path.startswith('/') or '\\' in path:raise core.SyncError('SMB 路径无效')
         parts=path.strip('/').split('/') if path.strip('/') else []
         if any(not component(p) for p in parts):raise core.SyncError('SMB 路径含不支持的名称')

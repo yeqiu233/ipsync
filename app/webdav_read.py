@@ -56,7 +56,7 @@ class ExternalResponse:
         yield from self.raw.stream(n,decode_content=True)
 
 @contextmanager
-def public_get(url,headers,timeout):
+def public_get(url,headers,timeout,control=None):
     u,(_,host,port)=parsed(url)
     if u.scheme!='https' or port!=443:raise core.SyncError('WebDAV 跨域重定向仅允许公网 HTTPS 标准端口')
     addresses=public_addresses(host,port)
@@ -67,7 +67,8 @@ def public_get(url,headers,timeout):
     pool=None;raw=None
     try:
         for address in addresses[:4]:
-            pool=urllib3.HTTPSConnectionPool(address,port=port,server_hostname=host,assert_hostname=host,cert_reqs='CERT_REQUIRED',ca_certs=requests.certs.where(),maxsize=1)
+            pool_class=control.pool_classes['https'] if control else urllib3.HTTPSConnectionPool
+            pool=pool_class(address,port=port,server_hostname=host,assert_hostname=host,cert_reqs='CERT_REQUIRED',ca_certs=requests.certs.where(),maxsize=1)
             try:
                 raw=pool.urlopen('GET',target,headers={**headers,'Host':authority},timeout=urllib3.Timeout(connect=timeout,read=timeout),redirect=False,retries=False,preload_content=False)
                 break
@@ -82,6 +83,7 @@ def public_get(url,headers,timeout):
 @contextmanager
 def open_read(session,url,headers,timeout,verify):
     _,origin=parsed(url);current=url;previous=origin;seen=set();crossed=False
+    control=getattr(session,'_unified_control',None)
     # Never forward arbitrary caller headers to a public redirect.
     safe={k:v for k,v in headers.items() if k.lower() in ('range','accept-encoding','cache-control','accept')}
     for hop in range(MAX_REDIRECTS+1):
@@ -92,7 +94,7 @@ def open_read(session,url,headers,timeout,verify):
         upgraded=origin[0]=='http' and origin[2]==80 and where==('https',origin[1],443)
         trusted=not crossed and (where==origin or upgraded)
         if not trusted:crossed=True
-        request=session.get(current,headers=safe,timeout=timeout,verify=True if upgraded else verify,allow_redirects=False,stream=True) if trusted else public_get(current,safe,timeout)
+        request=session.get(current,headers=safe,timeout=timeout,verify=True if upgraded else verify,allow_redirects=False,stream=True) if trusted else public_get(current,safe,timeout,control=control) if control else public_get(current,safe,timeout)
         with request as response:
             if response.status_code not in REDIRECTS:
                 yield response;return

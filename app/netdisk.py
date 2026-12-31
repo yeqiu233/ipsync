@@ -475,7 +475,7 @@ class Client:
             self.refresh_access()
 
     def request(self,method,url,params=None,data=None,json_data=None,auth=True,retried=False,timeout=(10,45),read_only=False):
-        if self._cancel_list():fail('读取已取消')
+        if self._cancel_list() or getattr(self,'_unified_control',lambda:False)():fail('读取已取消')
         headers={}
         params=dict(params or {})
         if auth and self.provider=='baidu':
@@ -916,7 +916,9 @@ class Client:
         size=row.get('size')
         if row.get('directory') or type(size) is not int or size<0:fail('请选择普通网盘文件')
         if _transport is None:
-            if self._downloads is None:self._downloads=ndl.Transport()
+            if self._downloads is None:
+                control=getattr(self,'_unified_control',None)
+                self._downloads=ndl.Transport(control) if control else ndl.Transport()
             transport=self._downloads
         else:transport=_transport
         # The transport is private to one compatible-playback source. A short

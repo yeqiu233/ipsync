@@ -5600,3 +5600,36 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 #filesView #fmDock .fmDockToolTab{max-width:240px}
 #filesView #fmDock .fmDockToolTab>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:680px){dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowMax.fmDockMinimize{display:grid!important}#filesView #fmDock .fmDockToolTab{max-width:150px}}
+
+/* Unified tasks share the compact DNS card hierarchy: identity / endpoints / actions. */
+#unifiedView .unifiedPanel{padding:0;background:transparent;border:0;box-shadow:none}
+#unifiedView .unifiedContent{margin-top:0}
+#unifiedContent>.unifiedCard{display:grid;grid-template-columns:minmax(0,1fr);padding:0;overflow:hidden;border-radius:var(--card-radius,10px);background:var(--surface)}
+#unifiedContent .unifiedCardHead{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;padding:9px 12px;margin:0;gap:6px;min-width:0}
+#unifiedContent .unifiedIdentity{display:flex;align-items:center;gap:8px;min-width:0}
+#unifiedContent .unifiedIdentity .taskIcon{flex:none;width:34px;height:34px;border-radius:9px;background:var(--soft);color:var(--accent)}
+#unifiedContent .unifiedIdentityText{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+#unifiedContent .unifiedIdentityText strong{font-size:calc(14px * var(--system-font-scale,1));overflow-wrap:anywhere}
+#unifiedContent .unifiedSwitchRow{justify-content:flex-start;margin:0}
+#unifiedContent .unifiedSwitchRow .check{margin:0;white-space:nowrap}
+#unifiedContent .unifiedCardCore{display:grid;align-content:center;gap:7px;min-width:0;padding:8px 12px}
+#unifiedContent .unifiedRoute{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;gap:6px}
+#unifiedContent .unifiedEndpoint{align-content:center;min-width:0;padding:6px 9px;gap:3px;line-height:1.35;font-size:calc(12px * var(--system-font-scale,1))}
+#unifiedContent .unifiedArrow{align-self:center;font-size:17px;text-align:center}
+#unifiedContent .unifiedCardStatus{display:grid;gap:4px;min-width:0}
+#unifiedContent .unifiedTiming{display:flex;gap:5px 16px;flex-wrap:wrap;font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+#unifiedContent .unifiedCardStatus p{margin:0;line-height:1.4}
+#unifiedContent .unifiedProgress{display:block;width:100%;height:6px;margin-top:5px;accent-color:var(--accent)}
+#unifiedContent .unifiedActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;align-content:center;padding:8px 10px;border-top:1px solid var(--line)}
+#unifiedContent .unifiedActions button{width:100%;min-width:0;min-height:30px;padding:4px 6px;font-size:calc(11px * var(--system-font-scale,1));white-space:normal}
+@media(min-width:901px){
+ #unifiedContent>.unifiedCard{grid-template-columns:minmax(160px,.8fr) minmax(0,3.2fr) minmax(176px,1fr);align-items:stretch}
+ #unifiedContent .unifiedCardHead{border-right:1px solid var(--line)}
+ #unifiedContent .unifiedActions{border-top:0;border-left:1px solid var(--line)}
+}
+@media(max-width:900px){
+ #unifiedContent .unifiedCardHead{flex-direction:row;align-items:center;border-bottom:1px solid var(--line)}
+ #unifiedContent .unifiedRoute{grid-template-columns:minmax(0,1fr);gap:3px}
+ #unifiedContent .unifiedArrow{transform:rotate(90deg);line-height:1}
+ #unifiedContent .unifiedActions{grid-template-columns:repeat(3,minmax(0,1fr))}
+}

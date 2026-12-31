@@ -10,16 +10,24 @@ class StorageLocks:
         self.cv=threading.Condition(threading.RLock())
         self.exclusive=None;self.depth=0;self.waiting=0;self.held={}
 
-    def __enter__(self):
+    def acquire_exclusive(self,stop=None):
         ident=threading.get_ident()
         with self.cv:
-            if self.exclusive==ident:self.depth+=1;return self
+            if self.exclusive==ident:self.depth+=1;return True
             if any(v[0]==ident for v in self.held.values()):raise RuntimeError('scoped lock cannot be upgraded')
             self.waiting+=1
             try:
-                self.cv.wait_for(lambda:self.exclusive is None and not self.held)
+                while self.exclusive is not None or self.held:
+                    if stop and stop():return False
+                    self.cv.wait(.1 if stop else None)
+                if stop and stop():return False
                 self.exclusive=ident;self.depth=1
-            finally:self.waiting-=1
+            finally:
+                self.waiting-=1;self.cv.notify_all()
+        return True
+
+    def __enter__(self):
+        self.acquire_exclusive()
         return self
 
     def __exit__(self,*args):
