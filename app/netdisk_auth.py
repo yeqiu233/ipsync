@@ -1,8 +1,10 @@
 """Temporary, user-confirmed Quark QR and Tianyi password login.
 
-No automatic CAPTCHA solving. Tianyi passwords are
-encrypted in the browser with the official login public key. HTTP cookies and optionally remembered account credentials remain on this IP Sync
-server and are persisted only on an explicit, verified connection save.
+No automatic CAPTCHA solving. Interactive Tianyi passwords are encrypted in
+the browser with the official login public key. Background renewal uses the
+same verified login flow only for explicitly saved credentials. Passwords
+and cookies stay on the IP Sync server; verified cookie rotations are saved
+without changing the original storage binding.
 """
 import json
 import re
@@ -74,6 +76,10 @@ def image_type(raw):
     if raw.startswith(b'\xff\xd8\xff'):return 'image/jpeg'
     if raw.startswith((b'GIF87a',b'GIF89a')):return 'image/gif'
     nd.fail('网盘未返回有效二维码图片')
+
+
+class LoginRejected(nd.core.SyncError):
+    """Provider refused password login; wait for a new manual authorization."""
 
 
 class Flow:
@@ -210,7 +216,7 @@ class Flow:
             'lt':self.lt,'reqId':self.reqid,'Referer':self.tianyi_ref,'Origin':'https://open.e.189.cn'})
         self.password_key=None;self.password_prefix=''
         if num(j.get('result'))!=0:
-            nd.fail('天翼云盘未完成账号登录，请检查账号密码；如需验证码或设备验证，请先在天翼官网完成验证后填写 Cookie')
+            raise LoginRejected('天翼云盘未完成账号登录，请检查账号密码；如需验证码或设备验证，请先在天翼官网完成验证后填写 Cookie')
         redirect=j.get('toUrl') or j.get('redirectUrl')
         if redirect:self.fetch('GET',token(redirect),follow=True)
         self.verify()

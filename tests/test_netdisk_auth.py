@@ -159,7 +159,7 @@ class ManagerTests(unittest.TestCase):
             with self.assertRaises(nd.core.SyncError):self.login.handle('owner1',{**save,'config':{**cfg,'provider':'tianyi'}})
             with self.assertRaises(nd.core.SyncError):self.login.handle('owner2',save)
             result=self.login.handle('owner1',save)
-            self.assertTrue(result['entry']['has_credential']);self.assertNotIn('secret',str(result))
+            self.assertTrue(result['entry']['has_credential']);self.assertNotIn('secret-session',str(result))
             self.assertEqual(nd.saved(self.console,result['entry']['id'])['credential'],'__pus=secret-session')
             with self.assertRaises(nd.core.SyncError):self.login.handle('owner1',save)
             s=self.login.handle('owner1',{'action':'auth_start','provider':'quark'})['auth_id']

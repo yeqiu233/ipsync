@@ -66,6 +66,9 @@ ACCOUNT_URL_FIELDS={'accesstoken','refreshtoken','authorization','cookie','crede
 
 
 
+class AuthExpired(core.SyncError):
+    """The provider explicitly rejected the saved login session."""
+
 def fail(message):raise core.SyncError(message)
 
 def records(console):
@@ -244,12 +247,16 @@ def migration_export(console,sensitive):
             fields={'credential','refresh_token','expires_at','web_cookie','client_secret'} if token_auth(cfg) else {'credential','login_username','login_password'} if cfg.get('provider')=='tianyi' else {'credential'}
             row.update({k:cfg[k] for k in fields if k in cfg})
         out[ident]=row
-    return {'entries':out}
+    from netdisk_renewal import read_policy
+    return {'entries':out,'renewal':read_policy(console)}
 
 def migration_prepare(console,bundle,sensitive):
     from netdisk_storage import revision
-    if not isinstance(bundle,dict) or set(bundle)!={'entries'} or not isinstance(bundle['entries'],dict) or len(bundle['entries'])>50:
+    if not isinstance(bundle,dict) or set(bundle)-{'entries','renewal'} or not isinstance(bundle.get('entries'),dict) or len(bundle['entries'])>50:
         fail('网盘迁移格式无效')
+    if 'renewal' in bundle:
+        from netdisk_renewal import validate_policy
+        validate_policy(bundle['renewal'])
     merged=records(console);missing=0
     for ident,row in bundle['entries'].items():
         if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{20}',ident) or not isinstance(row,dict) or set(row)-(_MIGRATION_PUBLIC|_MIGRATION_SECRET) or not {'provider','label','root','auth_mode','workspace_revision'}<=set(row):
@@ -477,6 +484,10 @@ class Client:
                                       timeout=timeout,allow_redirects=False,stream=True) as response:
                 http_status=response.status_code
                 token_api=auth and self.provider in ('aliyun','115')
+                if auth and not token_api and http_status==401:raise AuthExpired('网盘登录已失效（HTTP 401），请重新授权')
+                if auth and self.provider=='tianyi' and http_status in (301,302,303,307,308):
+                    location=urlsplit(urljoin(url,response.headers.get('Location','')))
+                    if location.scheme=='https' and location.hostname=='open.e.189.cn':raise AuthExpired('天翼网页登录已失效，请重新授权')
                 if http_status!=200 and not token_api:fail('网盘请求失败 HTTP '+str(http_status)+'；请检查账号授权')
                 raw=bytearray()
                 for chunk in response.iter_content(65536):
@@ -488,7 +499,7 @@ class Client:
                 except (ValueError,UnicodeError):
                     if token_api and http_status==401:result={}
                     else:fail('网盘返回非 JSON，登录可能已过期，请更新凭据')
-                if auth and self.provider in ('quark','uc'):
+                if auth and self.provider in ('quark','uc') and isinstance(result,dict) and number(result.get('code'))==0 and number(result.get('status'),200)<400:
                     # Quark can rotate the web-session cookies in successful
                     # responses. Retain only provider-issued session updates.
                     replacements={k:response.cookies.get(k) for k in (('__puus',) if self.provider=='uc' else ('__puus','__pus')) if response.cookies.get(k)}
@@ -508,6 +519,7 @@ class Client:
                 if method=='GET' or read_only:
                     return self.request(method,url,params=params,data=data,json_data=json_data,auth=True,retried=True,timeout=timeout,read_only=read_only)
                 fail('网盘令牌已续期，请刷新目录后重新确认操作（未自动重试写入）')
+            if expired:raise AuthExpired('网盘令牌已失效（'+code_text(code if code is not None else http_status)+'），请重新授权')
             valid=200<=http_status<300 and (not code if self.provider=='aliyun' else result.get('state') is True or result.get('state')==1)
             if self.provider=='115' and url==PAN115_API+'upload/init' and http_status==200 and isinstance(result.get('data'),dict):
                 info=result['data']
@@ -522,6 +534,10 @@ class Client:
                     params.pop('access_token',None)
                     return self.request(method,url,params=params,data=data,json_data=json_data,auth=True,retried=True,timeout=timeout)
                 fail('百度令牌已续期，请刷新目录后重新确认操作（未自动重试写入）')
+            # The 189 web driver uses InvalidSessionKey for an expired web session:
+            # https://github.com/OpenListTeam/OpenList/blob/main/drivers/189/util.go
+            if (self.provider=='tianyi' and any(str(result.get(k,'')).lower() in ('invalidsessionkey','userinvalidopentoken','sessionexpired','notlogin','loginexpired','401') for k in ('res_code','errorCode','error_code','code'))) or (self.provider=='baidu' and number(code) in BAIDU_EXPIRED) or (self.provider in ('quark','uc') and (number(code)==401 or number(result.get('status'))==401)):
+                raise AuthExpired(PROVIDERS[self.provider]+' 登录已失效（'+code_text(code if number(code) not in (None,0) else result.get('errorCode',result.get('status',code)))+'），请重新授权')
             if number(code)!=0 or self.provider in ('quark','uc') and number(result.get('status'),200)>=400:
                 fail(PROVIDERS[self.provider]+' 接口失败（'+code_text(code if code is not None else result.get('errorCode','unknown'))+'）；请检查权限、登录状态和网盘限制')
         return result

@@ -5050,3 +5050,23 @@ dialog.windowedDialog.externalEditorDialog.serverConnectionEditor[open] .serverC
 .fmUploadDialog.dialogSized .fmTransferList{flex:1 0 64px;max-height:none}
 .fmUploadDialog .fmTransferFoot{padding-right:24px!important}
 @media(max-width:360px){.fmExchangeFields{grid-template-columns:1fr}}
+
+
+/* Netdisk background login maintenance settings. */
+#netdiskTool .netdiskRenewalAction{min-width:0!important}
+#netdiskTool .netdiskRenewalAction.netdiskRenewalOff{color:var(--muted);border-color:var(--line);background:var(--surface2)}
+.netdiskRenewalDialog{width:min(470px,calc(100vw - 24px));--dialog-default-width:min(470px,calc(100vw - 24px))}
+.netdiskRenewalDialog .externalEditorBody{display:grid;gap:8px}
+.netdiskRenewalPolicy{display:grid;gap:10px;padding:11px;border:1px solid var(--line);border-radius:9px;background:var(--surface2)}
+.netdiskRenewalToggle{display:flex;gap:12px;justify-content:space-between;align-items:center}
+.netdiskRenewalToggle>span,.netdiskRenewalDates>div{display:grid;gap:4px;min-width:0}
+.netdiskRenewalInterval{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0}
+.netdiskRenewalUnit{display:flex;align-items:center;gap:6px}
+.netdiskRenewalUnit input{width:86px;min-width:0}
+.netdiskRenewalDates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.netdiskRenewalDates>div{padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2)}
+.netdiskRenewalDates strong{font-size:calc(13px * var(--system-font-scale,1))}
+.netdiskRenewalNote{font-size:calc(11px * var(--system-font-scale,1));line-height:1.5;margin:0}
+.netdiskRenewalProblems{max-height:140px;overflow:auto;display:grid;gap:4px}
+.netdiskRenewalProblems>div{padding:6px 8px;border-radius:6px;background:var(--surface2);display:grid;gap:2px}
+@media(max-width:450px){#netdiskTool .netdiskPageHeading .actions{gap:4px}#netdiskTool .netdiskPageHeading .actions>button{font-size:11px;padding-inline:6px;min-width:0}}

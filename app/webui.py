@@ -30,6 +30,7 @@ import task_plan
 import server_storage
 import netdisk
 import netdisk_auth
+import netdisk_renewal
 import storage_locks
 import terminal_service
 import terminal_wire
@@ -204,6 +205,7 @@ def migrate_settings(console,bridge,obj,display_preferences=None,window_layouts=
         if 'netdisk' in keys:
             netdisk_items,missing=netdisk.migration_prepare(console,data['netdisk'],sensitive)
             writes[console.data/'netdisk-connections.json']=json.dumps(netdisk_items,ensure_ascii=False).encode()
+            if 'renewal' in data['netdisk']:writes[console.data/netdisk_renewal.SETTINGS]=json.dumps(netdisk_renewal.validate_policy(data['netdisk']['renewal'])).encode()
             if missing:messages.append(f'{missing} 个网盘连接缺少授权，需重新登录；相关同步任务请核对后启用')
         if set(keys)&{'uiPrefs','uiLayout','terminalPrefs','terminalFunctions'}:
             display=display_preferences.read()['settings'] or {}
@@ -452,6 +454,7 @@ class Console:
         self.quality_path = self.data / "quality-summary.json"
         self.wake = threading.Event()
         self.stop = threading.Event()
+        self.netdisk_renewal = netdisk_renewal.Manager(self)
         self.unified = unified_sync.Manager(self)
         self.pending = set()
         self.dns_pending = set()
@@ -1573,7 +1576,7 @@ def make_handler(console, username, password):
         for key, entry in list(media_links.items()):
             if entry[0] <= now: media_links.pop(key, None)
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'SyncConsole/1.14.114'
+        server_version = 'SyncConsole/1.14.115'
         def log_message(self, *args): pass
         def send(self, status, content, kind='application/json; charset=utf-8', attachment=None, cookie=None, csp=None, same_origin_frame=False):
             if isinstance(content,storage_manager.DownloadPayload):
@@ -2139,6 +2142,8 @@ def make_handler(console, username, password):
                         with session_lock:valid=bool(sid) and sessions.get(sid,0)>time.time()
                         if not valid:raise core.SyncError('请使用 IP Sync 网页登录')
                         self.send(200,netdisk_logins.handle(sid,obj))
+                    elif obj.get('action') in ('renewal_status','renewal_save'):self.send(200,console.netdisk_renewal.handle(obj))
+                    elif obj.get('action')=='connections':self.send(200,{**netdisk.manage(console,obj),'renewal':console.netdisk_renewal.status()})
                     else:self.send(200,netdisk.manage(console,obj))
                 elif path == '/api/storage/share': self.send(200,shares.manage(obj))
                 elif path == '/api/terminal/command-library': self.send(200,command_library.lookup(obj,console.data))
@@ -2215,6 +2220,7 @@ def main():
         for sig in (signal.SIGINT,signal.SIGTERM): signal.signal(sig,stop)
         worker = threading.Thread(target=console.worker, daemon=True); worker.start()
         unified_worker=threading.Thread(target=console.unified.loop,daemon=True); unified_worker.start()
+        threading.Thread(target=console.netdisk_renewal.loop,daemon=True,name='netdisk-renewal').start()
         import file_workspace
         file_workspace.instance(console)
         if windows:
