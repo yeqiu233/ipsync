@@ -35,12 +35,21 @@ class ArchiveTests(unittest.TestCase):
     def run_backup(self):
         return backup.execute(self.manager,copy.deepcopy(self.job),self.a,self.b)
 
-    def test_invalid_archive_rejected_before_upload(self):
+    def test_compression_failure_never_uploads_partial_archive(self):
         def broken(storage,items,out,report,options):
-            out.write(b'not an archive')
+            out.write(b'partial archive');raise OSError('compression failed')
         with patch.object(backup,'make_archive',side_effect=broken):
             with self.assertRaises(Exception):self.run_backup()
         self.assertFalse(list(self.b.locate('backups').glob('*.zip')))
+
+    def test_direct_upload_without_extra_verification(self):
+        import hashlib
+        with patch.object(backup,'verify_archive',side_effect=AssertionError('archive validation')), patch.object(backup,'quick_archive_check',side_effect=AssertionError('quick validation')), patch.object(backup,'archive_hashes',side_effect=AssertionError('second hash pass')), patch.object(backup,'target_digest',side_effect=AssertionError('download verification')):
+            self.run_backup()
+        record=self.job['archive_history'][-1]['files'][0]
+        raw=self.b.locate(record['path']).read_bytes()
+        self.assertEqual(record['verification'],'submitted')
+        self.assertEqual(record['digest'],hashlib.sha256(raw).hexdigest())
 
     def test_large_file_and_empty_directory(self):
         self.a.locate('source/empty').mkdir()
@@ -67,21 +76,22 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(unrelated.read_bytes(),b'not owned')
         self.assertEqual(len(list(self.b.locate('backups').glob('backup-*.zip'))),1)
 
-    def test_separate_resume_after_failure(self):
+    def test_separate_restarts_after_failure(self):
         self.a.locate('source/two.txt').write_bytes(b'two')
         self.job.update(archive_mode='separate',b={'path':'backups'},selections=[{'path':'source/one.txt','directory':False},{'path':'source/two.txt','directory':False}])
         real=backup.upload
-        def fail_second(storage,p,*args):
+        def fail_second(storage,p,*args,**kw):
             if p.endswith('/two.txt.zip'):raise OSError('simulated')
-            return real(storage,p,*args)
+            return real(storage,p,*args,**kw)
         with patch.object(backup,'upload',side_effect=fail_second):
             with self.assertRaises(Exception):self.run_backup()
         first=next(self.b.locate('backups').glob('*/one.txt.zip'))
         before=first.stat().st_mtime_ns
         self.run_backup()
         self.assertEqual(first.stat().st_mtime_ns,before)
-        self.assertTrue(first.with_name('two.txt.zip').exists())
-        self.assertEqual(len(list(self.b.locate('backups').iterdir())),1)
+        self.assertFalse(first.with_name('two.txt.zip').exists())
+        self.assertEqual(len(list(self.b.locate('backups').iterdir())),2)
+        self.assertEqual(len(list(self.b.locate('backups').glob('*/two.txt.zip'))),1)
 
     def test_separate_cancel_never_continues_to_later_items(self):
         for name in ('two.txt','three.txt'):self.a.locate('source/'+name).write_text(name)
@@ -153,7 +163,7 @@ class AdvancedArchiveTests(unittest.TestCase):
         self.assertTrue(backup.excluded('app/test.log',['*.log']))
         self.assertFalse(backup.excluded('app/config.yaml',['*.log','logs']))
 
-    def test_legacy_prechecks_removed_but_pending_cache_preserved(self):
+    def test_legacy_prechecks_and_resume_disabled(self):
         job={'mode':'archive','a':{'path':'source'},'b':{'path':'backup.tar.gz'},'archive_options':{'fast_check':True,'stable_seconds':86400,'skip_unchanged':True}}
         job['archive_sentinels']={'source:0':'legacy-marker'}
         previous=backup.config_key(job)
@@ -163,7 +173,9 @@ class AdvancedArchiveTests(unittest.TestCase):
         self.assertNotIn('archive_sentinels',job)
         for key in ('fast_check','stable_seconds','skip_unchanged'):
             self.assertNotIn(key,job['archive_options'])
-        self.assertEqual(pending['config_key'],backup.config_key(job))
+        self.assertNotEqual(pending['config_key'],backup.config_key(job))
+        self.assertFalse(job['archive_options']['resume_upload'])
+        self.assertEqual(job['archive_options']['verification_mode'],'direct')
         self.assertEqual(pending['spools'],{'1':{'digest':'test','size':1}})
         self.assertFalse(backup.retire_prechecks(job))
 

@@ -37,13 +37,15 @@ class ArchiveSettingsDialogTests(unittest.TestCase):
     def test_original_options_and_multi_target_data_remain_connected_to_save(self):
         for token in (
             "policy.i.value", "keepCount.i.value", "keepDays.i.value", "retries.i.value",
-            "fileMode.i.value", "level.i.value", "resume.i.checked", "excludes.i.value",
+            "fileMode.i.value", "level.i.value", "excludes.i.value",
             "extras.map(x=>x.read())", "before.i.value", "afterCompress.i.value",
             "after.i.value", "failure.i.value", "hookTimeout.i.value",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, SOURCE)
         self.assertIn("extras.length>=4", SOURCE)
+        self.assertNotIn("resume.i.checked", SOURCE)
+        self.assertNotIn("备份校验方式", SOURCE)
         self.assertIn("全部校验成功后才执行源端自动清理", SOURCE)
 
     def test_archive_prechecks_removed_without_changing_sync_protection(self):

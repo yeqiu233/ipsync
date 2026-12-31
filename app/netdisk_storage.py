@@ -347,32 +347,33 @@ class NetdiskStorage:
         control=getattr(self,'_unified_control',None)
         if control:control.bind_client(self.client)
         self.client.__enter__()
-    def stream_replace(self,p,body,size,wanted,previous,*,stop=lambda:False,progress=lambda n:None,guard=lambda:None,expected=None):
+    def stream_replace(self,p,body,size,wanted,previous,*,stop=lambda:False,progress=lambda n:None,guard=lambda:None,expected=None,verify_content=True):
         """Verify a staged upload before renaming the previous file.
 
         Providers have no common atomic overwrite protocol. The old file is
         preserved under a recovery name until the replacement is published
-        and independently hashed. A failure leaves a recoverable original,
+        and independently hashed by default. Direct archive upload may rely
+        on the provider commit and identity/size instead. A failure leaves a recoverable original,
         rather than deleting or overwriting an unverified object.
         """
         guard();self._check_stop(stop)
         old=self.entry(p,stop=stop)
         if not old or old['directory'] or (expected is not None and not self._matches_expected(old,expected)):
             nd.fail('网盘目标已变化')
-        if self.digest(p,stop)!=previous:nd.fail('网盘目标内容已变化')
+        if verify_content and self.digest(p,stop)!=previous:nd.fail('网盘目标内容已变化')
         parent=p.rpartition('/')[0]
         stage=nd.join(parent,'.ipsync-sync-'+secrets.token_hex(20)+'.part')
         backup=nd.join(parent,'IPSync-恢复-'+secrets.token_hex(8)+'-'+p.rsplit('/',1)[-1][:200])
         new=self.stream_create(stage,body,size,stop=stop,progress=progress)
-        if self.digest(stage,stop)!=wanted:nd.fail('网盘暂存文件内容校验失败，原文件未更改')
+        if verify_content and self.digest(stage,stop)!=wanted:nd.fail('网盘暂存文件内容校验失败，原文件未更改')
         guard();self._check_stop(stop)
         again=self.entry(p,stop=stop)
-        if not self._same_row(again,old) or self.digest(p,stop)!=previous:nd.fail('网盘源文件已改变，原文件未覆盖')
+        if not self._same_row(again,old) or verify_content and self.digest(p,stop)!=previous:nd.fail('网盘源文件已改变，原文件未覆盖')
         try:
             self.rename_entry(p,backup,False,expected=old)
             guard();self._check_stop(stop)
             self.rename_entry(stage,p,False,expected=new)
-            if self.digest(p,stop)!=wanted:nd.fail('已发布文件内容校验失败')
+            if verify_content and self.digest(p,stop)!=wanted:nd.fail('已发布文件内容校验失败')
         except Exception as exc:
             with contextlib.suppress(Exception):
                 if not self.entry(p) and (self.entry(backup) or {}).get('id')==old['id']:
@@ -383,11 +384,11 @@ class NetdiskStorage:
         try:
             guard();self._check_stop(stop)
             saved=self.entry(backup,stop=stop)
-            if not saved or saved['id']!=old['id'] or saved['directory'] or self.digest(backup,stop)!=previous:
+            if not saved or saved['id']!=old['id'] or saved['directory'] or verify_content and self.digest(backup,stop)!=previous:
                 nd.fail('原文件恢复副本已变化，未清理')
             self.remove_entry(backup,old['id'],expected=saved)
         except Exception as exc:
-            nd.fail('新内容已校验，原文件恢复副本仍在 '+backup+'；'+core.safe_error(exc))
+            nd.fail(('新内容已校验' if verify_content else '新内容已上传')+'，原文件恢复副本仍在 '+backup+'；'+core.safe_error(exc))
     def apply(self,p,raw,version,delete=False,create=False):
         if not delete:self.bounded(raw)
         if create:

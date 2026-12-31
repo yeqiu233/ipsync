@@ -702,7 +702,7 @@ class Manager:
                 value=options.get(key,default)
                 if type(value) is not int or not low<=value<=high:err('压缩、空间、限速或命令超时参数无效')
                 extra[key]=value
-            for key,default in (('reconnect',True),('clean_empty_dirs',True),('resume_upload',True)):
+            for key,default in (('reconnect',True),('clean_empty_dirs',True)):
                 value=options.get(key,default)
                 if type(value) is not bool:err('压缩开关配置无效')
                 extra[key]=value
@@ -717,10 +717,8 @@ class Manager:
                 value=options.get(key,default)
                 if type(value) is not bool:err('备份选项无效')
                 extra[key]=value
-            if 'verify_archive' in options and type(options['verify_archive']) is not bool:err('备份选项无效')
-            verification=options.get('verification_mode','fast')
-            if verification not in ('fast','full'):err('备份校验方式无效')
-            extra['verification_mode']=verification;extra['verify_archive']=archive_backup.full_verification(extra)
+            extra['verification_mode']='direct';extra['verify_archive']=archive_backup.full_verification(extra)
+            extra['resume_upload']=False
             for key in ('before_command','after_compress_command','after_command','failure_command'):
                 command=options.get(key,'')
                 if not isinstance(command,str) or len(command)>8192 or chr(0) in command:err('VPS 执行命令无效')

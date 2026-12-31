@@ -82,9 +82,8 @@ def quick_archive_check(spool,kind,stop=lambda:False):
 
 
 def full_verification(options):
-    # Weak size-only proof must never authorize replacement or source/history deletion.
-    return (options.get('verification_mode','fast')=='full' or options.get('cleanup_source') is True
-            or options.get('policy')=='overwrite' or bool(options.get('keep_count') or options.get('keep_days')))
+    # Source deletion is a separate destructive operation and still requires proof.
+    return options.get('cleanup_source') is True
 
 
 def fast_delivery_proof(storage,p,size,hashes,row=None,stop=lambda:False):
@@ -392,6 +391,22 @@ class CheckedSpool:
             check_space(self.reserve,len(data),self.folder);self.next_check=self.stream.tell()+8*CHUNK
         return self.stream.write(data)
 
+class DirectSpool(CheckedSpool):
+    """Record restore fingerprints during the initial write, never re-read
+    or validate the compressed archive during ordinary backup."""
+    def __init__(self,stream,reserve,folder,cloud):
+        super().__init__(stream,reserve,folder)
+        self.hashes={k:hashlib.new(k) for k in (('sha256','md5','sha1') if cloud else ('sha256',))}
+    def seek(self,*args):
+        raise OSError('archive output is append-only')
+    def seekable(self):return False
+    def write(self,data):
+        n=super().write(data)
+        for h in self.hashes.values():h.update(memoryview(data)[:n])
+        return n
+    def fingerprints(self):return {k:h.hexdigest() for k,h in self.hashes.items()}
+
+
 def reconnect(storage):
     control=getattr(storage,'_unified_control',None)
     if control:control.check()
@@ -436,9 +451,10 @@ class ProgressReader:
                 time.sleep(min(.2,wait));wait=self.sent/self.rate-(time.monotonic()-self.started)
         self.report('正在上传',self.stream.tell(),self.size);return data
 
-def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=lambda:None,stop=None,*,verification='full',hashes=None,receipt=None):
+def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=lambda:None,stop=None,*,verification='full',hashes=None,receipt=None,prepared=None):
     if stop and stop():fail('任务已暂停或取消')
     hashes=hashes or {};receipt={} if receipt is None else receipt
+    direct=verification=='direct'
     if storage.kind=='multi':
         routes=storage.routes(p);results=[];errors=[];lock=threading.RLock()
         def deliver(i,dest,path,body):
@@ -453,9 +469,9 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
                 with lock:storage.target_state(i,p,digest,dict(state='running',path=path,failures=prior.get('failures',0)))
                 proof={}
                 if hashes:body.rapid_hashes={k:v for k,v in hashes.items() if k in ('md5','sha1')}
-                result=upload(dest,path,body,digest,policy,progress,rate,resume_key,guard,stop,verification=verification,hashes=hashes,receipt=proof)
+                result=upload(dest,path,body,digest,policy,progress,rate,resume_key,guard,stop,verification=verification,hashes=hashes,receipt=proof,prepared=prepared)
                 if result=='skipped':fail('多目标备份存在不同内容的同名文件：'+path)
-                if verification!='fast' and target_digest(dest,path,native=True)!=digest:fail('目标备份校验失败')
+                if verification not in ('fast','direct') and target_digest(dest,path,native=True)!=digest:fail('目标备份校验失败')
                 if result not in ('uploaded','identical'):fail('目标上传未确认')
                 with lock:
                     if result=='uploaded':storage.mark_uploaded(i,p,digest)
@@ -481,19 +497,45 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
             if error:errors.append(error)
             else:results.append(result)
         if errors:raise errors[0]
-        if verification!='fast' and target_digest(storage,p)!=digest:fail('多目标备份未全部通过校验')
-        methods=set(receipt.get('targets',{}).values());receipt['method']='size' if 'size' in methods else 'provider_hash' if 'provider_hash' in methods else 'sha256'
+        if verification not in ('fast','direct') and target_digest(storage,p)!=digest:fail('多目标备份未全部通过校验')
+        methods=set(receipt.get('targets',{}).values());receipt['method']='submitted' if direct else 'size' if 'size' in methods else 'provider_hash' if 'provider_hash' in methods else 'sha256'
         return 'uploaded' if 'uploaded' in results else 'identical'
     import unified_sync as u
-    u.ensure_directory(storage,p.rpartition('/')[0])
+    parent=p.rpartition('/')[0];directory_key=(id(storage),parent)
+    if prepared is None or directory_key not in prepared:
+        u.ensure_directory(storage,parent)
+        if prepared is not None:prepared.add(directory_key)
     guard()
-    found=existing(storage,p)
+    github_version=None
+    if direct and storage.kind=='github':
+        client=storage.client;c=storage.cfg
+        response=client.get(client.endpoint(p),params={'ref':c['branch']},timeout=c['timeout'],headers={'Accept':'application/vnd.github.object+json'})
+        if response.status_code==404:
+            branch=client.get(client.base+'/branches/'+core.quote(c['branch'],safe=''),timeout=c['timeout'])
+            if branch.status_code!=200:fail('GitHub 分支不可访问')
+            found=False
+        elif response.status_code==200:
+            obj=response.json()
+            if not isinstance(obj,dict) or obj.get('type')!='file' or not re.fullmatch(r'[0-9a-f]{40}',str(obj.get('sha',''))):fail('GitHub 目标不是普通文件')
+            github_version=obj['sha'];found=True
+        else:fail('GitHub 目标查询失败 HTTP '+str(response.status_code))
+    else:found=existing(storage,p)
     if found:
-        actual=target_digest(storage,p)
-        if actual==digest:receipt['method']='sha256';return 'identical'
+        if not direct:
+            actual=target_digest(storage,p)
+            if actual==digest:receipt['method']='sha256';return 'identical'
+        else:actual=None
         if policy=='skip':return 'skipped'
         if policy!='overwrite':raise ArchiveNameConflict('目标压缩包已存在：'+p+'；如需每次生成独立备份，请选择时间戳命名')
     else:actual=None
+    # For direct overwrite use protocol metadata/conditional operations, not
+    # a full download. Other callers retain their content-based checks.
+    before=u.entry(storage,p) if direct and found and storage.kind in ('local','server','netdisk') else None
+    if direct and found and storage.kind in ('local','server','netdisk') and (not before or before.get('directory')):fail('目标在上传前变化')
+    def unchanged():
+        if direct:
+            if not before or u.entry(storage,p)!=before:fail('目标在上传期间变化')
+        elif target_digest(storage,p)!=actual:fail('目标在上传期间变化')
     size=size_of(stream);reader=ProgressReader(stream,report,size,rate,stop);published=None
     if storage.kind=='local':
         target=storage.locate(p)
@@ -502,7 +544,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
             with os.fdopen(fd,'wb') as f:shutil.copyfileobj(reader,f,CHUNK);f.flush();os.fsync(f.fileno())
             guard()
             if found:
-                if target_digest(storage,p)!=actual:fail('目标在上传期间变化')
+                unchanged()
                 os.replace(tmp,target)
             elif os.name=='nt':os.rename(tmp,target)
             else:os.link(tmp,target)
@@ -517,14 +559,15 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
         try:
             if stable:resume_sftp(remote,tmp,stream,reader,size,report)
             else:remote.stream_create(tmp,reader)
-            if stop:
+            if direct:actual_digest=digest
+            elif stop:
                 report('校验服务器临时文件',0,size)
                 actual_digest=target_digest(storage,tmp,native=True,stop=stop,report=report,total=size)
             else:actual_digest=target_digest(storage,tmp)
             if actual_digest!=digest:fail('服务器临时压缩包校验失败')
             guard()
             if found:
-                if target_digest(storage,p)!=actual:fail('目标在上传期间变化')
+                unchanged()
                 if getattr(remote,'smb',False):remote.conn.replace(remote.absolute(tmp),remote.absolute(p))
                 else:remote.conn.posix_rename(remote.absolute(tmp),remote.absolute(p))
             else:remote.rename_entry(tmp,p)
@@ -535,7 +578,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
     elif storage.kind=='webdav':
         c=storage.cfg
         tag=dav_version(storage,p) if found else None
-        if found and target_digest(storage,p)!=actual:fail('目标在上传期间变化')
+        if found and not direct and target_digest(storage,p)!=actual:fail('目标在上传期间变化')
         headers={'Content-Type':'application/octet-stream','Content-Length':str(size),**({'If-Match':tag} if found else {'If-None-Match':'*'})}
         guard()
         with storage.client.session.put(core.source_url(c['url'],p),headers=headers,data=reader,timeout=c['timeout'],verify=c['verify_ssl'],allow_redirects=False) as r:
@@ -549,17 +592,24 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
                     time.sleep(min(.2,max(0,n/rate-(time.monotonic()-started))))
             report('正在上传网盘',n,size)
         guard()
-        if found:storage.stream_replace(p,stream,size,digest,actual,stop=cancel,progress=progress,guard=guard)
+        if found:
+            if direct:storage.stream_replace(p,stream,size,digest,None,stop=cancel,progress=progress,guard=guard,expected=before,verify_content=False)
+            else:storage.stream_replace(p,stream,size,digest,actual,stop=cancel,progress=progress,guard=guard)
         else:published=storage.stream_create(p,stream,size,stop=cancel,progress=progress)
     else:
         if size>GITHUB_LIMIT:fail('GitHub 单文件最多 100 MiB，请选择 WebDAV、本地或 VPS')
         core.check_file_memory(size,multiplier=5)
         raw=stream.read();report('正在上传 GitHub',0,size)
-        _,version=storage.read(p,True)
-        if found and target_digest(storage,p)!=actual:fail('目标在上传期间变化')
+        if direct:version=github_version
+        else:_,version=storage.read(p,True)
+        if found and not direct and target_digest(storage,p)!=actual:fail('目标在上传期间变化')
         if not found and version is not None:fail('目标已出现')
         guard()
         storage.apply(p,raw,version,create=not found)
+    if direct:
+        receipt['method']='submitted'
+        report('上传完成',size,size,True)
+        return 'uploaded'
     # Only a newly committed non-destructive upload may use the weaker proof.
     # An existing file (including overwrite/identical detection) always uses SHA-256.
     if verification=='fast' and not found and storage.kind in ('netdisk','webdav'):
@@ -754,19 +804,17 @@ def config_key(job,options=None):
 
 
 def retire_prechecks(job):
-    """Remove archive-only prechecks without invalidating compatible resumed uploads."""
+    """Migrate ordinary archive tasks to one-shot uploads; preserve pending source-cleanup authorization."""
     old=job.get('archive_options',{})
     options={key:value for key,value in old.items() if key not in ('fast_check','stable_seconds','skip_unchanged')}
-    # Previous releases stored verify_archive=True for every job by default.
-    # The user-approved new default is fast; explicit new full choices persist.
-    if 'verification_mode' not in options:options['verification_mode']='fast'
-    elif options['verification_mode'] not in ('fast','full'):options['verification_mode']='full'
+    options['verification_mode']='direct'
     options['verify_archive']=full_verification(options)
+    options['resume_upload']=False
     changed=options!=old
     if changed:
         previous=config_key(job,old);current=config_key(job,options)
         for run in job.get('archive_history',[]):
-            if not run.get('complete') and run.get('config_key')==previous:run['config_key']=current
+            if options.get('cleanup_source') and not run.get('complete') and run.get('config_key')==previous:run['config_key']=current
         job['archive_options']=options
     # Never delete historical marker files on the source/target; they remain
     # excluded from archives and no longer participate in execution.
@@ -787,6 +835,14 @@ def execute(manager,j,a,b):
     if clean_source and a.kind!='server':fail('上传后清理目前仅支持 VPS 服务器源端')
     scope=storage_scope(b);source_scope=storage_scope(a)
     history=j.setdefault('archive_history',[])
+    if not clean_source:
+        for previous in history:
+            if previous.get('complete') or previous.get('direct_run') or not previous.get('stamp'):continue
+            for key in list(previous.get('spools',{})):
+                if str(key).isdigit():
+                    remove_spool(spool_location(manager,j,previous,int(key)))
+                    previous['spools'].pop(key,None)
+            previous['direct_run']=True
     config_signature=config_key(j,options)
     stop=j.get('_stop',lambda:False)
     options={**options,'_stop':stop}
@@ -800,7 +856,9 @@ def execute(manager,j,a,b):
     check()
 
     # Resume a partially completed run on the same source/destination and policy.
-    pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp') and (x.get('config_key')==config_signature or ('config_key' not in x and options.get('file_mode','compress')=='compress' and not options.get('exclude')))),None)
+    pending=next((x for x in reversed(history) if not x.get('complete') and not x.get('direct_run') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp') and (x.get('config_key')==config_signature or ('config_key' not in x and options.get('file_mode','compress')=='compress' and not options.get('exclude')))),None)
+    if not clean_source:
+        pending=None
     stamp=pending['stamp'] if pending else datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     bp=j['b']['path'];separate=j.get('archive_mode')=='separate'
     suffix='.tar.gz' if a.kind=='server' else '.zip'
@@ -810,7 +868,7 @@ def execute(manager,j,a,b):
     items=j.get('selections') or [{'path':j['a']['path'],'directory':j['directory']}]
     tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+('' if direct_file([item],options,True) else suffix))) for item in items] if separate else [(items,bp)]
     if len({target.casefold() for _,target in tasks})!=len(tasks):fail('压缩或直传后目标文件名重复，请调整源对象')
-    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled,'config_key':config_signature}
+    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled,'config_key':config_signature,'direct_run':not clean_source}
     # Every successful output is checkpointed. Retention never enumerates or deletes unrelated files.
     if pending is None:history.append(run)
     last_report=0;last_stage=None;last_bytes=0;speed=0
@@ -886,10 +944,47 @@ def execute(manager,j,a,b):
         if digest is not None:row['digest']=digest
         elif state=='error' and slots.get(str(index),{}).get('digest'):row['digest']=slots[str(index)]['digest']
         slots[str(index)]=row;checkpoint()
-    pending_cleanup=False
+    pending_cleanup=False;prepared_dirs=set()
     def process_item(sources,target,direct):
         nonlocal uploaded,skipped,spool_path,pending_cleanup
         report('准备压缩',force=True)
+        if not clean_source:
+            check_space(reserve)
+            with tempfile.TemporaryDirectory(prefix='ipsync-archive-') as folder:
+                with open(Path(folder)/'archive.part','w+b') as spool:
+                    checked=DirectSpool(spool,reserve,folder,cloud_target)
+                    if direct:
+                        def write(chunk):check();checked.write(chunk)
+                        stream_source(a,sources[0]['path'],write)
+                    else:make_archive(a,sources,checked,report,options)
+                    check()
+                    size=size_of(spool);known=checked.fingerprints()
+                    digest=known['sha256']  # recorded inline for optional future restore/retention, not checked now
+                    if cloud_target:spool.rapid_hashes={k:v for k,v in known.items() if k in ('md5','sha1')}
+                    hook('after_compress_command',index)
+                    receipt={}
+                    for attempt in range(options.get('retries',2)+1):
+                        try:
+                            check();j.get('_archive_guard',lambda:None)()
+                            spool.seek(0);report('准备上传',0,size,True)
+                            outcome=upload(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024,
+                                guard=j.get('_archive_guard',lambda:None),stop=stop,verification='direct',hashes=known,receipt=receipt,prepared=prepared_dirs)
+                            break
+                        except Exception as exc:
+                            check()
+                            if isinstance(exc,ArchiveNameConflict) or b.kind=='multi' or attempt>=options.get('retries',2):raise
+                            prepared_dirs.clear();report('上传失败，从头重试 '+str(attempt+1),force=True);retry_wait(min(8,2**attempt))
+                            if options.get('reconnect',True):
+                                with contextlib.suppress(Exception):reconnect(b)
+                    check()
+                    if outcome=='skipped':
+                        skipped+=1;slot_result('skipped','按同名策略跳过');return
+                    owned_targets=list(run['deliveries'].get(hashlib.sha256(json.dumps([target,digest]).encode()).hexdigest(),[])) if b.kind=='multi' else []
+                    record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],
+                        'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'direct':direct,
+                        'verification':'submitted','elapsed_seconds':round(time.monotonic()-started,2)}
+                    run['files'].append(record);uploaded+=1;slot_result('uploaded','上传完成')
+            return
         completed=next((f for f in run['files'] if f.get('slot')==index),None)
         if completed:
             if (not strict and fast_resume_proof(b,completed['path'],completed.get('verification_proof'),stop)) or (existing(b,completed['path']) and target_digest(b,completed['path'])==completed['digest']):
@@ -916,7 +1011,7 @@ def execute(manager,j,a,b):
             sources=[item for item in sources if a.remote.occupied(item['path'])]
             if not sources:skipped+=1;slot_result('skipped','源端已清理');return
         spool_path=None
-        with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
+        with backup_spool(manager,j,run,index,bool(cached)) as (spool,spool_path):
             known=archive_hashes(spool,stop=stop,cloud=cloud_target) if cached and spool_path and size_of(spool)==cached['size'] else {}
             valid_cache=bool(cached and known.get('sha256')==cached['digest'])
             if cached and not valid_cache:fail('断点缓存缺失或校验失败，已保留源文件和已有目标备份；请检查中转缓存')
@@ -1024,17 +1119,17 @@ def execute(manager,j,a,b):
                 if not separate or clean_source or any(v=='running' for v in run['hooks'].values()):raise
                 if spool_path and str(index) not in run['spools']:
                     with contextlib.suppress(OSError):remove_spool(spool_path)
-                failed.append((index,current_item,detail))
+                failed.append((index,current_item,detail));prepared_dirs.clear()
                 report('本项失败，继续下一项',force=True)
                 if options.get('reconnect',True):
                     with contextlib.suppress(Exception):reconnect(a)
                     with contextlib.suppress(Exception):reconnect(b)
         if failed:
-            done=sum(v.get('state')=='verified' for v in slots.values())
+            done=sum(v.get('state') in ('verified','uploaded') for v in slots.values())
             ignored=sum(v.get('state')=='skipped' for v in slots.values())
             run.update(elapsed_seconds=round(time.monotonic()-started,2),uploaded=uploaded,skipped=ignored,failed=len(failed));checkpoint()
             examples='；'.join(str(i)+'/'+str(len(tasks))+' '+p+'：'+err for i,p,err in failed[:3])
-            fail('本轮 '+str(len(tasks))+' 项，已校验 '+str(done)+'，跳过 '+str(ignored)+'，失败 '+str(len(failed))+'；'+examples+'；可在备份历史查看各项错误并续跑')
+            fail('本轮 '+str(len(tasks))+' 项，已上传 '+str(done)+'，跳过 '+str(ignored)+'，失败 '+str(len(failed))+'；'+examples+'；可在备份历史查看各项错误，下次重新执行')
         check()
         if pending_cleanup:fail('备份已校验，等待源端延迟清理时间')
         hook('after_command')
@@ -1070,8 +1165,8 @@ def execute(manager,j,a,b):
                             except Exception:pass
                     history.remove(old)
             checkpoint()
-        verified=sum(v.get('state')=='verified' for v in slots.values())
-        return {},[],uploaded,'压缩上传完成：已校验 '+str(verified)+'/'+str(len(tasks))+' 项，本次上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
+        verified=sum(v.get('state') in ('verified','uploaded') for v in slots.values())
+        return {},[],uploaded,'压缩上传完成：已完成 '+str(verified)+'/'+str(len(tasks))+' 项，本次上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
     except Exception as exc:
         if spool_path and str(index) not in run.get('spools',{}):
             with contextlib.suppress(OSError):remove_spool(spool_path)
