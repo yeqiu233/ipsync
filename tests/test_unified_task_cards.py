@@ -131,3 +131,49 @@ def test_compact_cards_eight_per_page_drag_and_copy():
             assert not errors,errors
             browser.close()
     finally:case.console.stop.set();case.doCleanups()
+
+
+@pytest.mark.skipif(not os.environ.get('IPSYNC_CHROMIUM'),reason='Set IPSYNC_CHROMIUM for UI regression')
+def test_all_task_pages_share_four_pixel_rows_and_card_layout():
+    from playwright.sync_api import sync_playwright,expect
+    case=test_webui.WebTests();case.setUp()
+    try:
+        for i in range(1,10):new(case,'备份任务 '+str(i),index=i)
+        def route(r):
+            u=urlsplit(r.request.url);path=u.path+('?' +u.query if u.query else '')
+            obj=r.request.post_data_json if r.request.method=='POST' else None
+            response=case.post(path,obj) if obj is not None else case.get(path)
+            r.fulfill(status=response.status_code,headers={k:v for k,v in response.headers.items() if k.lower() not in ('content-encoding','content-length','transfer-encoding','connection','server','date')},body=response.content)
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ['IPSYNC_CHROMIUM'],args=['--no-sandbox','--disable-dev-shm-usage'])
+            page=browser.new_page(viewport={'width':1440,'height':900});page.set_default_timeout(10000)
+            errors=[];page.on('pageerror',lambda exc:errors.append(str(exc)))
+            page.route('http://ipsync.test/**',route);page.goto('http://ipsync.test/',wait_until='domcontentloaded')
+            page.wait_for_function("()=>typeof cfg!=='undefined'&&!!cfg")
+            page.evaluate("""()=>{
+              const base=cfg.tasks[0];
+              cfg.tasks=Array.from({length:9},(_,i)=>({...base,name:'同步测试 '+(i+1),enabled:false,source:'/测速结果/测试-'+i+'.xlsx',target:'ip-'+i+'.txt'}));
+              cfg.dns_tasks=Array.from({length:9},(_,i)=>({...dnsDefaults(),name:'DNS 测试 '+(i+1),record_name:'speed-'+i+'.example.com',source:'/测速结果/测试-'+i+'.xlsx',linked_task:cfg.tasks[i].name}));
+              renderTasks();renderDnsTasks();
+            }""")
+            for view,root,selector in [('tasksView','tasks','.task'),('dnsView','dnsTasks','.task'),('unifiedArchiveView','unifiedContent','.unifiedCard')]:
+                if root=='unifiedContent':page.locator('#unifiedSidebarNav').click()
+                page.locator('[data-view="'+view+'"]').click()
+                cards=page.locator('#'+root+'>'+selector+':not([hidden])')
+                expect(cards).to_have_count(8)
+                page.wait_for_function("""([root,selector])=>{const r=document.getElementById(root),c=r.querySelectorAll(selector+':not([hidden])');return c.length===8&&parseFloat(r.style.getPropertyValue('--task-page-row-height'))>72&&getComputedStyle(r).rowGap==='4px'}""",arg=[root,selector])
+                geometry=cards.evaluate_all("""els=>els.map(e=>{const r=e.getBoundingClientRect(),g=e.querySelector('.taskDragHandle').getBoundingClientRect(),b=e.querySelector('.taskHeadCopyDelete,.unifiedCopyDelete').getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height,grip:g.bottom,copy:b.top,overflow:e.scrollWidth>e.clientWidth+2||e.scrollHeight>e.clientHeight+2}})""")
+                print(view,geometry[0],geometry[-1])
+                assert all(abs(b['top']-a['bottom']-4)<0.5 for a,b in zip(geometry,geometry[1:])),geometry
+                assert all(x['grip']<=x['copy'] and not x['overflow'] for x in geometry),geometry
+                assert geometry[-1]['bottom']<=900,geometry
+                if os.environ.get('IPSYNC_CARD_SHOT'):page.screenshot(path=os.environ['IPSYNC_CARD_SHOT']+'-'+root+'.png')
+                page.set_viewport_size({'width':390,'height':820})
+                expect(cards.first).to_be_visible()
+                page.wait_for_function("""([root,selector])=>{const e=document.querySelector('#'+root+'>'+selector+':not([hidden])');return e&&getComputedStyle(document.getElementById(root)).rowGap==='4px'&&e.scrollWidth<=e.clientWidth+2}""",arg=[root,selector])
+                expect(cards.first.get_by_role('button',name='复制',exact=True)).to_be_visible()
+                if os.environ.get('IPSYNC_CARD_SHOT'):page.screenshot(path=os.environ['IPSYNC_CARD_SHOT']+'-'+root+'-mobile.png')
+                page.set_viewport_size({'width':1440,'height':900})
+            assert not errors,errors
+            browser.close()
+    finally:case.console.stop.set();case.doCleanups()

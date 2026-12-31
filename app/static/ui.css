@@ -5604,8 +5604,8 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 
 /* Shared task cards: eight adaptive desktop rows, with three balanced zones. */
 #unifiedView>.unifiedPanel{padding:0;background:transparent!important;border:0!important;box-shadow:none!important}
-#unifiedView .unifiedContent{display:grid;align-content:start;margin-top:0;gap:5px}
-#unifiedContent>.unifiedCard{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:var(--card-radius,10px);background:var(--surface);box-shadow:0 2px 7px #172b4d08}
+#unifiedView .unifiedContent{display:grid;align-content:start;margin-top:0;gap:4px}
+#unifiedContent>.unifiedCard{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;margin:0;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:var(--card-radius,10px);background:var(--surface);box-shadow:0 2px 7px #172b4d08}
 #unifiedContent .unifiedCardHead{display:grid;grid-template-columns:minmax(0,1fr) clamp(88px,7vw,122px);align-items:center;padding:7px 10px;margin:0;gap:10px;min-width:0;background:linear-gradient(115deg,var(--surface2),var(--surface) 85%)}
 #unifiedContent .unifiedCardHeadContent{display:grid;gap:6px;min-width:0;align-content:center}
 #unifiedContent .unifiedIdentity{display:flex;align-items:center;gap:8px;min-width:0}
@@ -5663,4 +5663,59 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
  #unifiedContent .unifiedCardStatus{display:grid;gap:4px}
  #unifiedContent .unifiedTiming{flex-wrap:wrap}
  #unifiedContent .unifiedActions button{min-height:34px}
+}
+
+/* DNS and table/GitHub task cards use the same visual hierarchy as unified sync. */
+:is(#tasks,#dnsTasks){gap:4px}
+:is(#tasksView,#dnsView)>:is(#tasks,#dnsTasks){scrollbar-gutter:auto}
+:is(#tasks,#dnsTasks)>.task{margin:0;border-radius:var(--card-radius,10px);box-shadow:0 2px 7px #172b4d08}
+:is(#tasks,#dnsTasks)>.task .taskHead{display:grid;grid-template-columns:minmax(0,1fr) clamp(88px,7vw,122px);align-items:center;align-content:center;gap:10px;min-width:0;margin:0;padding:7px 10px;background:linear-gradient(115deg,var(--surface2),var(--surface) 85%)}
+:is(#tasks,#dnsTasks) .taskHeadContent{display:grid;gap:6px;min-width:0;align-content:center}
+:is(#tasks,#dnsTasks) .taskHead .taskIdentity{display:flex;align-items:center;gap:8px;min-width:0}
+:is(#tasks,#dnsTasks) .taskHead .taskIcon{width:36px;height:36px;border-radius:10px;background:var(--soft);box-shadow:none;color:var(--accent);border:1px solid var(--line);flex:none}
+:is(#tasks,#dnsTasks) .taskHead .taskIdentity>div{flex:1;min-width:0}
+:is(#tasks,#dnsTasks) .taskHead .taskIdentity strong{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25}
+:is(#tasks,#dnsTasks) .taskHead .taskIdentity small{margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25}
+#dnsTasks .dnsCardTitle{display:block;min-width:0;overflow:hidden}
+:is(#tasks,#dnsTasks) .taskHeadSwitch{justify-content:flex-start;margin:0;min-width:0}
+:is(#tasks,#dnsTasks) .taskHeadSwitch .check{margin:0;white-space:nowrap;min-height:26px;padding:3px 8px}
+:is(#tasks,#dnsTasks) .taskHeadSwitch input.switchControl[type=checkbox]{width:26px!important;height:15px!important;min-width:26px;margin:0;border:0;background:#9ba9bc}
+:is(#tasks,#dnsTasks) .taskHeadSwitch input.switchControl[type=checkbox]::before{width:11px;height:11px;top:2px;left:2px;background:white;box-shadow:none}
+:is(#tasks,#dnsTasks) .taskHeadSwitch input.switchControl[type=checkbox]:checked{background:#13a47c}
+:is(#tasks,#dnsTasks) .taskHeadSwitch input.switchControl[type=checkbox]:checked::before{transform:translateX(11px)}
+:is(#tasks,#dnsTasks) .taskHeadTools{display:grid;gap:6px;align-content:center;min-width:0}
+:is(#tasks,#dnsTasks) .taskHeadTools .taskDragHandle{width:100%;height:clamp(30px,calc(var(--task-page-row-height,94px)*.31),38px);margin:0;min-width:0;border:1px dashed var(--line);border-radius:7px;background:var(--surface)}
+:is(#tasks,#dnsTasks) .taskHeadTools .taskDragHandle svg{width:20px;height:20px;transform:rotate(90deg)}
+:is(#tasks,#dnsTasks) .taskHeadTools .taskDragHandle:hover:not(:disabled){background:var(--soft);border-color:var(--accent);color:var(--accent)}
+:is(#tasks,#dnsTasks) .taskHeadCopyDelete{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:0}
+:is(#tasks,#dnsTasks) .taskHeadCopyDelete button{min-width:0;padding:3px 2px;min-height:26px;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-size:calc(11px * var(--system-font-scale,1))}
+:is(#tasks,#dnsTasks) .taskHeadCopyDelete button:hover{background:var(--soft)}
+:is(#tasks,#dnsTasks) .taskHeadCopyDelete .danger:hover{background:var(--badBg)}
+:is(#tasks,#dnsTasks) .taskCardDetails{display:grid;align-items:center;align-content:center;gap:6px;min-width:0;padding:6px 10px}
+:is(#tasks,#dnsTasks) .taskCardInfo{background:var(--surface2);border:1px solid var(--line);border-radius:8px;display:grid;align-content:center;gap:4px 9px;min-width:0;padding:5px 9px}
+:is(#tasks,#dnsTasks) .taskCardPair{min-width:0;gap:2px}
+:is(#tasks,#dnsTasks) .taskCardPair small{line-height:1.2;font-weight:550;color:var(--muted)}
+:is(#tasks,#dnsTasks) .taskCardPair span{line-height:1.25;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(#tasks,#dnsTasks) .taskCardMetrics{background:var(--surface2);border:1px solid var(--line);border-radius:8px;align-items:center;min-width:0}
+:is(#tasks,#dnsTasks) .taskCardMetrics>.ipMetric{min-width:0;gap:1px;border:0;border-radius:0;background:transparent}
+:is(#tasks,#dnsTasks) .taskCardMetrics>.ipMetric+.ipMetric{border-left:1px solid var(--line)}
+:is(#tasks,#dnsTasks) .taskCardMetrics .ipMetricLabel{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+:is(#tasks,#dnsTasks) .taskCardMetrics .ipMetric strong{color:var(--text);line-height:1.2;font-variant-numeric:tabular-nums}
+:is(#tasks,#dnsTasks) .taskCardRun{display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:5px;min-width:0}
+:is(#tasks,#dnsTasks) .taskCardRun .tag{flex:none;min-height:0;line-height:1.2;padding:2px 6px}
+:is(#tasks,#dnsTasks) .taskCardTimes{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+:is(#tasks,#dnsTasks) .taskCardFooter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:center;gap:6px;min-width:0;margin:0;padding:7px 10px}
+:is(#tasks,#dnsTasks) .taskCardFooter button{width:100%;min-width:0;border-radius:7px;padding:4px 5px}
+@media(min-width:901px){
+ :is(#tasks,#dnsTasks)>.task{grid-template-columns:clamp(246px,20vw,322px) minmax(0,1fr) clamp(174px,14vw,236px)}
+ :is(#tasks,#dnsTasks) .taskCardInfo{align-self:stretch}
+ :is(#tasks,#dnsTasks) .taskCardMetrics{grid-row:1;align-self:stretch}
+ :is(#tasks,#dnsTasks) .taskCardRun{grid-row:2}
+}
+@media(max-width:900px){
+ :is(#tasks,#dnsTasks)>.task .taskHead{grid-template-columns:minmax(0,1fr) 112px;border-bottom:1px solid var(--line)}
+ :is(#tasks,#dnsTasks) .taskHeadTools .taskDragHandle{height:34px}
+ :is(#tasks,#dnsTasks) .taskHeadCopyDelete button{min-height:32px}
+ :is(#tasks,#dnsTasks) .taskCardInfo{grid-template-columns:repeat(2,minmax(0,1fr))}
+ :is(#tasks,#dnsTasks) .taskCardFooter button{min-height:34px}
 }

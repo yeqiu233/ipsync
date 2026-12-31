@@ -212,13 +212,13 @@ function spacingBuiltinSnapshot(mode){
   if(device==='desktop')put('filesView',{headingMinHeight:mode==='compact'?32:42,headingPadY:mode==='compact'?2:0,headingActionHeight:mode==='compact'?26:28});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
   for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
-   put(scope,{cardColumns:1,cardMinWidth:0,cardY:mode==='relaxed'?8:5,cardPaddingX:0,cardPaddingY:0,modulePadX:0,modulePadY:0,moduleBorderWidth:0});
-   if(mode==='compact')put(scope,{bottom:3,cardY:5});
+   put(scope,{cardColumns:1,cardMinWidth:0,cardY:mode==='relaxed'?8:4,cardPaddingX:0,cardPaddingY:0,modulePadX:0,modulePadY:0,moduleBorderWidth:0});
+   if(mode==='compact')put(scope,{bottom:3,cardY:4});
   }
   for(const scope of ['tasksView','dnsView']){
-   put(scope,{cardColumns:1,cardMinWidth:0});
-   if(device==='desktop'&&mode==='compact')put(scope,{bottom:3,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:28,taskFooterActionGap:4});
-   if(device==='mobile'&&mode==='compact')put(scope,{bottom:3,cardY:5,fieldGap:5,taskHeadPadX:8,taskHeadPadY:5,taskHeadActionHeight:30,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:3,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:32,taskFooterActionPadX:5,taskFooterActionGap:4});
+   put(scope,{cardColumns:1,cardMinWidth:0,cardY:mode==='relaxed'?8:4});
+   if(device==='desktop'&&mode==='compact')put(scope,{bottom:3,cardY:4,fieldGap:4,taskHeadPadX:10,taskHeadPadY:5,taskHeadActionHeight:26,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:4,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:31,taskFooterActionGap:6});
+   if(device==='mobile'&&mode==='compact')put(scope,{bottom:3,cardY:4,fieldGap:5,taskHeadPadX:8,taskHeadPadY:5,taskHeadActionHeight:30,taskHeadActionGap:4,taskBodyPadX:8,taskBodyPadY:5,taskInfoGap:4,taskRunGap:4,taskMetricGap:3,taskFooterPadX:8,taskFooterPadY:5,taskFooterActionHeight:32,taskFooterActionPadX:5,taskFooterActionGap:4});
   }
   for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','terminalSettings'])put(scope,{cardColumns:device==='mobile'?1:mode==='relaxed'?1:2,cardMinWidth:device==='mobile'?265:mode==='compact'?265:300});
   if(device==='mobile'&&mode==='compact')for(const scope of ['settingWebdav','settingGithub','settingCloudflare','settingMonitor','settingEditor','settingAdvanced','settingLayout','settingHelp','terminalSettings'])put(scope,{cardPadding:6,cardPaddingX:8,cardPaddingY:6,headingPadX:8,headingPadY:4,moduleGap:5,cardY:5,fieldGap:6});
@@ -412,10 +412,10 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    if(options.tasks){
     const horizontal=device==='desktop'&&count===1;
     if(horizontal){
-     rule(items+':not([hidden])','display:grid!important;grid-template-columns:minmax(215px,1fr) minmax(0,3.2fr) 172px!important;align-items:stretch!important;min-width:0;overflow-wrap:anywhere');
-     rule(items+' .taskHead','justify-content:center!important;border-right:1px solid var(--line)!important;border-bottom:0!important;gap:5px!important');
-     rule(items+' .taskCardDetails','display:grid!important;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)!important;align-items:center!important;align-content:center!important;min-width:0');
-     rule(items+' .taskCardInfo','grid-row:1/3;grid-template-columns:repeat('+(scope==='dnsView'?3:2)+',minmax(0,1fr))!important;min-width:0;padding:4px 6px!important;align-content:center');
+     rule(items+':not([hidden])','display:grid!important;grid-template-columns:clamp(246px,20vw,322px) minmax(0,1fr) clamp(174px,14vw,236px)!important;align-items:stretch!important;min-width:0;overflow-wrap:anywhere');
+     rule(items+' .taskHead','justify-content:center!important;border-right:1px solid var(--line)!important;border-bottom:0!important');
+     rule(items+' .taskCardDetails','display:grid!important;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)!important;align-items:center!important;align-content:center!important;min-width:0');
+     rule(items+' .taskCardInfo','grid-row:1/3;grid-template-columns:'+(scope==='dnsView'?'minmax(0,1.45fr) minmax(0,.85fr) minmax(0,1fr)':'repeat(2,minmax(0,1fr))')+'!important;min-width:0;align-content:center');
      rule(items+' .taskCardPair','gap:1px!important;min-width:0');
      rule(items+' .taskCardRun','grid-column:2;min-width:0');
      rule(items+' .taskCardMetrics','grid-column:2;min-width:0;padding:0!important');
@@ -869,7 +869,7 @@ function taskPageResizeRows(root,pager,win){
  const top=root.getBoundingClientRect().top+scroll;
  const overhead=(parseFloat(cs.paddingTop)||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0)+pager.getBoundingClientRect().height;
  const configured=cs.getPropertyValue('--layout-taskAutoMinHeight').trim(),minimum=configured===''?72:Number(configured);
- const footerGap=root.id==='unifiedContent'?5:0;
+ const footerGap=0;
  const height=taskPageRowHeight(limit-top-overhead-footerGap,gap,columns,taskPageFit(root,pager,win),minimum);
  root.style.setProperty('--task-page-row-height',height+'px');
 }
