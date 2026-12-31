@@ -58,6 +58,7 @@ def main():
                 assert len({round(a['y']) for a in bounds})==(1 if n<=2 else 2),bounds
             assert_tiles(2)
             def drag(name):
+                page.wait_for_function("()=>[...fmWindows.values()].every(w=>w.controller.state.ready&&!w.controller.state.busy)")
                 w1.locator('[data-ssh-path="'+name+'"]').drag_to(w2.locator('.fmTableWrap'),target_position={'x':45,'y':90})
             # A cross-window duplicate prompts: skip leaves the old bytes intact.
             drag('sample.txt')
@@ -66,13 +67,15 @@ def main():
             expect(conflict.locator('.fmConflictHead h2')).to_have_text('同名文件处理')
             expect(conflict.locator('.dialogWindowBar,.dialogWindowResize')).to_have_count(0)
             expect(conflict.get_by_role('button')).to_have_count(4)
+            widths=[b.bounding_box()['width'] for b in conflict.locator('.fmConflictActions button').all()]
+            assert max(widths)-min(widths)<=1
             assert conflict.bounding_box()['height']<300
             # Closing conflict via the top-right X cancels before any copy.
             conflict.get_by_role('button',name='取消本次复制').click()
             page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
             assert not any(x.get('action')=='workspace_enqueue' for x in sent)
             drag('sample.txt')
-            conflict.get_by_role('button',name='跳过复制',exact=True).click()
+            conflict.get_by_role('button',name='跳过同名',exact=True).click()
             expect(conflict).to_have_count(0)
             page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
             assert (dst/'sample.txt').read_text()=='original target'
@@ -103,7 +106,7 @@ def main():
             drag('fresh.txt')
             expect(conflict).to_be_visible()
             # Skip refers only to same-name files. With none, copy normally.
-            conflict.get_by_role('button',name='跳过复制',exact=True).click()
+            conflict.get_by_role('button',name='跳过同名',exact=True).click()
             expect(w2.get_by_text('fresh.txt',exact=True)).to_be_visible(timeout=12000)
             assert (dst/'fresh.txt').read_text()=='fresh'
             drag('sample.txt')
@@ -116,7 +119,7 @@ def main():
             page.evaluate("""async()=>{const a=[...fmWindows.values()][0].controller.state.scope,b=[...fmWindows.values()][1].controller.state.scope;window.batchResult=fmRunTransfer('copy',a,[{name:'sample.txt',path:'sample.txt',size:11},{name:'fresh.txt',path:'fresh.txt',size:5}],b,'',{drop:true});}""")
             expect(conflict.get_by_text('对本次所有重复文件执行此操作')).to_be_visible()
             conflict.locator('input[type=checkbox]').check()
-            conflict.get_by_role('button',name='跳过复制',exact=True).click()
+            conflict.get_by_role('button',name='跳过同名',exact=True).click()
             assert page.evaluate('async()=>await window.batchResult')['done']==0
             expect(conflict).to_have_count(0)
             # Same named storage in a different window: copy to a different directory.
