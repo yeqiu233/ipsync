@@ -9,6 +9,7 @@ def main():
     local=case.data/'local-tables';local.mkdir(exist_ok=True)
     dst=case.data/'unified-files';dst.mkdir(exist_ok=True)
     (local/'inside').mkdir()
+    (dst/'remember-right').mkdir()
     (local/'sample.txt').write_text('from source')
     (dst/'sample.txt').write_text('original target')
     (local/'fresh.txt').write_text('fresh')
@@ -38,6 +39,9 @@ def main():
             select_local('本地表格')
             w1=windows.nth(0)
             expect(w1.get_by_text('sample.txt',exact=True)).to_be_visible()
+            tab1=page.locator('#fmWindowTabs .fmWindowTab:not(.fmDockToolTab)').first
+            expect(tab1).to_have_text('根目录')
+            expect(tab1).to_have_attribute('title','本地表格 / 根目录')
             # Parking an upload must keep the original target, even if the
             # file window navigates to another directory before restoring it.
             w1.locator('[data-fm-id="fmUpload"]').click()
@@ -49,6 +53,8 @@ def main():
             expect(dock).to_be_visible()
             w1.locator('[data-ssh-path="inside"] .fmFileName').dblclick()
             expect(w1.locator('.fmAddress nav').get_by_text('inside',exact=True)).to_be_visible()
+            expect(tab1).to_have_text('inside')
+            expect(tab1).to_have_attribute('title','本地表格 / inside')
             dock.click()
             expect(upload.get_by_text('dock-upload.txt',exact=True)).to_be_visible()
             upload.get_by_role('button',name='开始上传',exact=True).click()
@@ -304,10 +310,26 @@ def main():
             expect(exchange.get_by_role('button',name='关闭',exact=True)).to_be_enabled()
             assert not (local/'sample.txt').exists() and (dst/'sample.txt').read_text()=='from source'
             expect(exchange.get_by_role('button',name='关闭',exact=True)).to_be_enabled()
+            # Closing and reopening follows the active file manager on the left
+            # but restores the independently selected right space and directory.
+            right.get_by_text('remember-right',exact=True).click()
+            expect(right.locator('.fmTransferCrumbs').get_by_text('remember-right',exact=True)).to_be_visible()
+            assert page.evaluate("()=>uiPreference('fm.exchange.right')")=={'scope':{'service':'local','profile_id':'unified-files'},'folder':'remember-right'}
             exchange.get_by_role('button',name='关闭',exact=True).click()
             expect(exchange).to_have_count(0)
             expect(page.locator('#fmWindowTabs .fmExchangeWindowTab')).to_have_count(0)
             expect(page.locator('#fmDockCount')).to_have_text('2')
+            w1.locator('.fmTitleBar').click()
+            w1.locator('[data-ssh-path="inside"] .fmFileName').dblclick()
+            expect(w1.locator('.fmAddress nav').get_by_text('inside',exact=True)).to_be_visible()
+            expect(tab1).to_have_text('inside')
+            page.locator('#fmExchange').click();expect(exchange).to_be_visible()
+            expect(left.get_by_label('左侧空间存储空间').locator('option:checked')).to_have_text('本地表格')
+            expect(left.locator('.fmTransferCrumbs').get_by_text('inside',exact=True)).to_be_visible()
+            expect(right.get_by_label('右侧空间存储空间').locator('option:checked')).to_have_text('本地同步文件')
+            expect(right.locator('.fmTransferCrumbs').get_by_text('remember-right',exact=True)).to_be_visible()
+            exchange.get_by_role('button',name='关闭',exact=True).click()
+            expect(exchange).to_have_count(0)
             # 3/4 -> four, 5/6 -> six, 7/8 -> eight; nine cascade.
             for n in range(3,10):
                 page.locator('#fmNewWindow').click()

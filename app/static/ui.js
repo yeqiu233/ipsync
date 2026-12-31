@@ -4148,7 +4148,14 @@ async function fmShareManager(){
 }
 function fmFormatMediaDuration(n){if(!Number.isFinite(n))return '时长未知';const sec=Math.floor(n);return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(x=>String(x).padStart(2,'0')).join(':');}
 function fmColoredIcon(item){const icon=el('span',undefined,'fmDocIcon');icon.setAttribute('aria-hidden','true');if(item.directory){icon.classList.add('folder');icon.append(fileIcon(true));return icon;}const ext=item.name.split('.').pop().toLowerCase();const media=fmMediaKind(item.name);const kind=media?['media',media==='video'?'▶':'♫']:/^(xls[xm]?|csv)$/.test(ext)?['sheet','X']:/^(docx?|md)$/.test(ext)?['word','W']:(/^(svg)$/.test(ext)||fmImageSupported(item.name))?['picture','▧']:/^(js|json|sh|yaml|yml|py|ts|html|css)$/.test(ext)?['code','<>']:['text','T'];icon.classList.add(kind[0]);icon.textContent=kind[1];return icon;}
-function fmDockCaption(name,scope,folder,fallback){if(!scope)return fallback;const leaf=String(folder||'').split('/').filter(Boolean).pop();return name+' / '+(leaf||(scope.service==='github'&&scope.repo?scope.repo:'根目录'));}
+function fmDockCaption(name,scope,folder,fallback){
+ if(!scope)return fallback;
+ return String(folder||'').split('/').filter(Boolean).pop()||'根目录';
+}
+function fmDockLocation(name,scope,folder,fallback){
+ if(!scope)return fallback;
+ return name+(scope.service==='github'&&scope.repo?' / '+scope.repo:'')+' / '+(folder||'根目录');
+}
 function fmDialogAlive(d){return d.isConnected&&(d.open||d.dataset.windowMinimized==='true');}
 function fmRestoreDockDialog(w){
  if(!w||!w.parked||w.d.open||!w.d.isConnected)return;
@@ -4195,7 +4202,7 @@ function fmDrawTabs(){
  fmTabs.replaceChildren();
  for(const w of fmWindows.values()){
   const tab=button('',()=>{if(w.minimized||fmActive!==w.id)fmActivate(w);else fmMinimize(w);},'fmWindowTab'+(fmActive===w.id&&!w.minimized?' active':'')+(w.minimized?' minimized':''));
-  tab.append(fileIcon(true),el('span',w.dockCaption||w.caption));tab.title=w.caption;tab.setAttribute('aria-label','切换窗口 '+(w.dockCaption||w.caption));tab.setAttribute('aria-pressed',String(fmActive===w.id&&!w.minimized));fmTabs.append(tab);
+  tab.append(fileIcon(true),el('span',w.dockCaption||w.caption));tab.title=w.dockTitle||w.caption;tab.setAttribute('aria-label','切换窗口 '+(w.dockTitle||w.caption));tab.setAttribute('aria-pressed',String(fmActive===w.id&&!w.minimized));fmTabs.append(tab);
  }
  for(const w of fmDockDialogs.values()){
   const parked=w.parked,tab=button('',()=>fmRestoreDockDialog(w),'fmWindowTab fmDockToolTab '+w.tabClass+(parked?' minimized':' active'));
@@ -4214,7 +4221,7 @@ function fmRememberWindow(w){if(w.tiled||fmMobile()||!fmDesktop.clientWidth)retu
 function fmClamp(w){if(fmMobile()||w.minimized||w.maximized||!fmDesktop.clientWidth)return;fmBounds(w,...['left','top','width','height'].map(k=>parseFloat(w.node.style[k])||0));}
 function fmMaximize(w){if(fmMobile())return;fmArrangement=false;if(w.maximized){w.maximized=false;w.node.classList.remove('fmMaximized');fmBounds(w,...(w.restore||[12,12,880,570]));}else{w.restore=fmGeometry(w);w.maximized=true;w.node.classList.add('fmMaximized');}w.maxButton.textContent=w.maximized?'❐':'□';w.maxButton.title=w.maximized?'还原窗口':'最大化窗口';w.maxButton.setAttribute('aria-label',w.maxButton.title);fmActivate(w);fmRememberWindow(w);}
 function fmPointer(w,handle,resize=false){handle.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('button')||fmMobile()||w.maximized)return;e.preventDefault();fmActivate(w);w.root.focus({preventScroll:true});const start=fmGeometry(w),sx=e.clientX,sy=e.clientY;handle.setPointerCapture(e.pointerId);w.node.classList.add('fmDragging');const move=ev=>{const dx=ev.clientX-sx,dy=ev.clientY-sy;if(Math.abs(dx)+Math.abs(dy)>2){fmArrangement=false;w.tiled=false;w.node.classList.remove('fmTiled');}if(resize)fmBounds(w,start[0],start[1],start[2]+dx,start[3]+dy);else fmBounds(w,start[0]+dx,start[1]+dy,start[2],start[3]);};const stop=()=>{if(!w.node.classList.contains('fmDragging'))return;fmRememberWindow(w);w.node.classList.remove('fmDragging');handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',stop);handle.removeEventListener('pointercancel',stop);handle.removeEventListener('lostpointercapture',stop);};handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',stop);handle.addEventListener('pointercancel',stop);handle.addEventListener('lostpointercapture',stop);});}
-function fmCreateWindow(){if(fmWindows.size>=16){notice('最多同时打开 16 个文件窗口，请关闭不需要的窗口。',true);return null;}const id=++fmSerial,node=el('section',undefined,'fmWindow'),bar=el('header',undefined,'fmTitleBar'),title=el('div',undefined,'fmTitleText'),caption=el('strong','文件管理'),controls=el('div',undefined,'fmWindowControls'),root=$('fmWindowTemplate').content.firstElementChild.cloneNode(true);title.append(el('span','▣','fmTitleIcon'),caption);const usedSlots=new Set([...fmWindows.values()].map(x=>x.layoutSlot));const layoutSlot=Array.from({length:16},(_,i)=>i+1).find(n=>!usedSlots.has(n));const w={id,node,layoutSlot,caption:'文件管理 '+id,minimized:false,maximized:false,root,storagePanel:root.querySelector('.fmStoragePanel')};root.dataset.uiLayoutSlot=String(layoutSlot);node.setAttribute('aria-label','文件管理窗口 '+id);node.dataset.windowId=id;for(const e of root.querySelectorAll('[id]')){e.dataset.fmId=e.id;if(id!==1)e.id='fmw'+id+'-'+e.id;}const min=button('−',()=>fmMinimize(w),'fmWindowControl'),max=button('□',()=>fmMaximize(w),'fmWindowControl'),close=button('×',()=>{if(w.controller.state.busy){notice('该窗口正在执行文件操作，请等待当前操作结束。',true);return;}w.controller.dispose?.();fmWindows.delete(id);w.storagePanel.remove();node.remove();if(fmArrangement)fmReflowWindows();if(fmActive===id)fmNextActive();else fmVisibility();},'fmWindowControl fmClose');for(const [b,t] of [[min,'最小化窗口'],[max,'最大化窗口'],[close,'关闭窗口']]){b.title=t;b.setAttribute('aria-label',t);}w.maxButton=max;controls.append(min,max,close);bar.append(title,controls);const grip=el('div',undefined,'fmResizeGrip');grip.title='拖动调整窗口大小';node.append(bar,root,grip);fmDesktop.append(node);fmWindows.set(id,w);w.controller=createFileController(root,()=>{const s=w.controller?.state;if(!s)return;const name=w.storagePanel.querySelector('[data-fm-id="fmSourceTitle"]').textContent;const next=(s.scope?name+(s.scope.repo?' / '+s.scope.repo:'')+(s.folder?' / '+s.folder.split('/').pop():''):'文件管理 '+id);const short=fmDockCaption(name,s.scope,s.folder,'文件管理 '+id);if(w.caption!==next||w.dockCaption!==short){w.caption=next;w.dockCaption=short;caption.textContent=next;caption.title=next;fmDrawTabs();}});w.storagePanel.hidden=true;fmStorageHost.append(w.storagePanel);const n=(fmWindows.size-1)%5;fmBounds(w,12+n*38,12+n*34,Math.min(1060,fmDesktop.clientWidth*.84),Math.min(640,fmDesktop.clientHeight-28));fmPointer(w,bar);fmPointer(w,grip,true);bar.addEventListener('dblclick',e=>{if(!e.target.closest('button'))fmMaximize(w);});node.addEventListener('pointerdown',e=>{if(fmActive!==id)fmActivate(w);if(bar.contains(e.target)&&!e.target.closest('button'))w.root.focus({preventScroll:true});},true);node.addEventListener('focusin',()=>{if(fmActive!==id)fmActivate(w);});fmActivate(w);if(fmArrangement)fmReflowWindows();else if(!fmMobile()){const restoreWindow=()=>{if(!w.node.isConnected||fmMobile()||fmArrangement)return;const saved=uiPreference('fm.window.'+layoutSlot);if(Array.isArray(saved?.rect)&&saved.rect.length===4&&saved.rect.every(Number.isFinite)&&saved.rect[2]>0&&saved.rect[3]>0){fmBounds(w,...saved.rect);if(saved.maximized)fmMaximize(w);}else fmMaximize(w);};if(uiWindowLayoutsLoaded)restoreWindow();else uiWindowLayoutsReady.then(restoreWindow);}w.loading=w.controller.open().catch(fail);return w;}
+function fmCreateWindow(){if(fmWindows.size>=16){notice('最多同时打开 16 个文件窗口，请关闭不需要的窗口。',true);return null;}const id=++fmSerial,node=el('section',undefined,'fmWindow'),bar=el('header',undefined,'fmTitleBar'),title=el('div',undefined,'fmTitleText'),caption=el('strong','文件管理'),controls=el('div',undefined,'fmWindowControls'),root=$('fmWindowTemplate').content.firstElementChild.cloneNode(true);title.append(el('span','▣','fmTitleIcon'),caption);const usedSlots=new Set([...fmWindows.values()].map(x=>x.layoutSlot));const layoutSlot=Array.from({length:16},(_,i)=>i+1).find(n=>!usedSlots.has(n));const w={id,node,layoutSlot,caption:'文件管理 '+id,minimized:false,maximized:false,root,storagePanel:root.querySelector('.fmStoragePanel')};root.dataset.uiLayoutSlot=String(layoutSlot);node.setAttribute('aria-label','文件管理窗口 '+id);node.dataset.windowId=id;for(const e of root.querySelectorAll('[id]')){e.dataset.fmId=e.id;if(id!==1)e.id='fmw'+id+'-'+e.id;}const min=button('−',()=>fmMinimize(w),'fmWindowControl'),max=button('□',()=>fmMaximize(w),'fmWindowControl'),close=button('×',()=>{if(w.controller.state.busy){notice('该窗口正在执行文件操作，请等待当前操作结束。',true);return;}w.controller.dispose?.();fmWindows.delete(id);w.storagePanel.remove();node.remove();if(fmArrangement)fmReflowWindows();if(fmActive===id)fmNextActive();else fmVisibility();},'fmWindowControl fmClose');for(const [b,t] of [[min,'最小化窗口'],[max,'最大化窗口'],[close,'关闭窗口']]){b.title=t;b.setAttribute('aria-label',t);}w.maxButton=max;controls.append(min,max,close);bar.append(title,controls);const grip=el('div',undefined,'fmResizeGrip');grip.title='拖动调整窗口大小';node.append(bar,root,grip);fmDesktop.append(node);fmWindows.set(id,w);w.controller=createFileController(root,()=>{const s=w.controller?.state;if(!s)return;const name=w.storagePanel.querySelector('[data-fm-id="fmSourceTitle"]').textContent;const next=(s.scope?name+(s.scope.repo?' / '+s.scope.repo:'')+(s.folder?' / '+s.folder.split('/').pop():''):'文件管理 '+id);const short=fmDockCaption(name,s.scope,s.folder,'文件管理 '+id),location=fmDockLocation(name,s.scope,s.folder,'文件管理 '+id);if(w.caption!==next||w.dockCaption!==short||w.dockTitle!==location){w.caption=next;w.dockCaption=short;w.dockTitle=location;caption.textContent=next;caption.title=location;fmDrawTabs();}});w.storagePanel.hidden=true;fmStorageHost.append(w.storagePanel);const n=(fmWindows.size-1)%5;fmBounds(w,12+n*38,12+n*34,Math.min(1060,fmDesktop.clientWidth*.84),Math.min(640,fmDesktop.clientHeight-28));fmPointer(w,bar);fmPointer(w,grip,true);bar.addEventListener('dblclick',e=>{if(!e.target.closest('button'))fmMaximize(w);});node.addEventListener('pointerdown',e=>{if(fmActive!==id)fmActivate(w);if(bar.contains(e.target)&&!e.target.closest('button'))w.root.focus({preventScroll:true});},true);node.addEventListener('focusin',()=>{if(fmActive!==id)fmActivate(w);});fmActivate(w);if(fmArrangement)fmReflowWindows();else if(!fmMobile()){const restoreWindow=()=>{if(!w.node.isConnected||fmMobile()||fmArrangement)return;const saved=uiPreference('fm.window.'+layoutSlot);if(Array.isArray(saved?.rect)&&saved.rect.length===4&&saved.rect.every(Number.isFinite)&&saved.rect[2]>0&&saved.rect[3]>0){fmBounds(w,...saved.rect);if(saved.maximized)fmMaximize(w);}else fmMaximize(w);};if(uiWindowLayoutsLoaded)restoreWindow();else uiWindowLayoutsReady.then(restoreWindow);}w.loading=w.controller.open().catch(fail);return w;}
 async function openStorageManager(){if(!fmWindows.size)fmCreateWindow();else {if(fmActive===null)fmActivate([...fmWindows.values()][0]);for(const w of fmWindows.values())fmClamp(w);}}
 async function fmOpenNetdiskWorkspace(preferred=null){
  if(activeView!=='filesView')await view('filesView');
@@ -4627,6 +4634,23 @@ async function fmRunTransfer(action,source,items,dest,folder,{duplicate=false,pa
  return {done,errors,notes,jobs};
 }
 function fmTransferReport(r){return '已受理或完成 '+r.done+' 项'+(r.errors.length?'，失败 '+r.errors.length+' 项：'+r.errors.join('；'):'')+(r.notes.length?'；'+r.notes.join('；'):'');}
+// Remember only a successfully resolved destination, with no authorization
+// data. It is independent from the file manager's current/left space.
+const fmExchangeRightKey='fm.exchange.right';
+function fmReadExchangeRight(){
+ const saved=uiPreference(fmExchangeRightKey),scope=saved?.scope;
+ if(!scope||!['webdav','server','github','local','netdisk'].includes(scope.service)||typeof scope.profile_id!=='string'||typeof saved.folder!=='string')return null;
+ const clean={service:scope.service,profile_id:scope.profile_id};
+ if(scope.service==='github')for(const k of ['owner','repo','branch']){
+  if(typeof scope[k]!=='string'||!scope[k])return null;clean[k]=scope[k];
+ }
+ return {scope:clean,folder:saved.folder};
+}
+function fmRememberExchangeRight(scope,folder){
+ const saved={scope:{service:scope.service,profile_id:scope.profile_id},folder};
+ if(scope.service==='github')for(const k of ['owner','repo','branch'])saved.scope[k]=scope[k];
+ uiRemember(fmExchangeRightKey,saved);
+}
 function fmTransferPane(connections,label,initial,options={}){
  const pane=el('section',undefined,'fmExchangePane'),heading=el('h3',label),type=el('select'),select=el('select'),repo=el('select'),branch=el('select'),nav=el('div',undefined,'fmExchangeNav'),crumb=el('nav',undefined,'fmTransferCrumbs'),pathInput=el('input'),list=el('div',undefined,'fmExchangeList'),status=el('p','','muted'),fields=el('div',undefined,'fmExchangeFields');
  let scope=null,folder='',entries=[],selected=new Set(),ready=false,busy=false,locked=false,seq=0,history=[],historyIndex=-1;
@@ -4657,14 +4681,48 @@ function fmTransferPane(connections,label,initial,options={}){
  async function listing(p,index=null){const r=await fmStorageCall('list',scope,{path:String(p||'').trim().replace(/^\/+|\/+$/g,'')});const next=r.path||'';
   if(Number.isInteger(index)&&index>=0&&index<history.length&&history[index]===next)historyIndex=index;
   else if(historyIndex<0||history[historyIndex]!==next){history=history.slice(0,historyIndex+1);history.push(next);if(history.length>100)history.shift();historyIndex=history.length-1;}
-  folder=next;entries=r.entries||[];selected.clear();pathInput.value='';drawCrumbs();
+  folder=next;entries=r.entries||[];selected.clear();pathInput.value='';drawCrumbs();options.remember?.({...scope},folder);
  }
  function load(p,index=null){if(!scope||p===undefined)return;return work(()=>listing(p,index));}
- async function branches(preferred,at=''){resetNavigation();const [owner,...parts]=repo.value.split('/');scope={service:'github',profile_id:scope.profile_id,owner,repo:parts.join('/')};branch.replaceChildren();const r=await fmStorageCall('branches',scope);for(const b of r.branches||[]){const o=el('option',b.name);o.value=b.name;branch.append(o);}if(!branch.options.length)throw Error('仓库没有可访问分支');if([...branch.options].some(o=>o.value===preferred))branch.value=preferred;scope.branch=branch.value;await listing(at);}
- function connect(preferred=null,at=''){return work(async()=>{resetNavigation();const choice=select.value!==''?choices[Number(select.value)]:null;if(!choice||options.fixed&&!preferred){scope=null;repo.hidden=branch.hidden=true;throw Error('当前类型暂无可用的存储连接');}const {service,c}=choice;scope={service,profile_id:c.id};repo.hidden=branch.hidden=service!=='github';if(service!=='github'){await listing(at);return;}repo.replaceChildren();const r=await fmStorageCall('repos',scope);for(const x of r.repositories||[]){const o=el('option',x.owner+'/'+x.name);o.value=x.owner+'/'+x.name;o.dataset.branch=x.default_branch||'main';repo.append(o);}if(!repo.options.length)throw Error('未发现可访问仓库');const wanted=preferred?.owner&&preferred?.repo?preferred.owner+'/'+preferred.repo:c.owner+'/'+c.repo;if([...repo.options].some(o=>o.value===wanted))repo.value=wanted;else if(options.fixed)throw Error('原仓库不可访问');const wantedBranch=preferred?.branch||c.branch||repo.selectedOptions[0]?.dataset.branch;await branches(wantedBranch,at);if(options.fixed&&!fmSameScope(scope,preferred))throw Error('原存储空间不可访问');});}
+ async function openPreferred(at,restoring=false){
+  try{await listing(at);}
+  catch(e){
+   if(restoring&&at){
+    // A deleted folder can fall back to the same connection's root. For
+    // transient authorization/network errors retain the path for manual retry.
+    if(/不存在|未找到|路径无效|not found|HTTP 404/i.test(e.message)){
+     await listing('');notice('右侧上次目录已不存在，已返回根目录');
+     return;
+    }
+    pathInput.value=at;
+   }
+   throw e;
+  }
+ }
+ async function branches(preferred,at='',restoring=false){
+  resetNavigation();const [owner,...parts]=repo.value.split('/');scope={service:'github',profile_id:scope.profile_id,owner,repo:parts.join('/')};branch.replaceChildren();
+  const r=await fmStorageCall('branches',scope);for(const b of r.branches||[]){const o=el('option',b.name);o.value=b.name;branch.append(o);}
+  if(!branch.options.length)throw Error('仓库没有可访问分支');
+  if([...branch.options].some(o=>o.value===preferred))branch.value=preferred;
+  else if(restoring){const preferredDefault=repo.selectedOptions[0]?.dataset.branch;if([...branch.options].some(o=>o.value===preferredDefault))branch.value=preferredDefault;at='';notice('右侧上次分支不可用，已打开可用分支根目录');}
+  scope.branch=branch.value;await openPreferred(at,restoring);
+ }
+ function connect(preferred=null,at='',restoring=false){return work(async()=>{
+  resetNavigation();const choice=select.value!==''?choices[Number(select.value)]:null;if(!choice||options.fixed&&!preferred){scope=null;repo.hidden=branch.hidden=true;throw Error('当前类型暂无可用的存储连接');}
+  const {service,c}=choice;scope={service,profile_id:c.id};repo.hidden=branch.hidden=service!=='github';
+  if(service!=='github'){await openPreferred(at,restoring);return;}
+  repo.replaceChildren();const r=await fmStorageCall('repos',scope);for(const x of r.repositories||[]){const o=el('option',x.owner+'/'+x.name);o.value=x.owner+'/'+x.name;o.dataset.branch=x.default_branch||'main';repo.append(o);}
+  if(!repo.options.length)throw Error('未发现可访问仓库');
+  const wanted=preferred?.owner&&preferred?.repo?preferred.owner+'/'+preferred.repo:c.owner+'/'+c.repo,matched=[...repo.options].some(o=>o.value===wanted);
+  if(matched)repo.value=wanted;else if(options.fixed)throw Error('原仓库不可访问');
+  else if(restoring){at='';notice('右侧上次仓库不可用，已打开可用仓库根目录');}
+  const wantedBranch=(matched?preferred?.branch||c.branch:null)||repo.selectedOptions[0]?.dataset.branch;
+  await branches(wantedBranch,at,restoring&&matched);
+  if(options.fixed&&!fmSameScope(scope,preferred))throw Error('原存储空间不可访问');
+ });}
  type.addEventListener('change',()=>{fillSpaces();connect();});select.addEventListener('change',()=>connect());repo.addEventListener('change',()=>work(()=>branches(repo.selectedOptions[0]?.dataset.branch)));branch.addEventListener('change',()=>work(async()=>{resetNavigation();scope={...scope,branch:branch.value};await listing('');}));pathInput.addEventListener('input',()=>{if(ready&&!busy&&!locked)draw();});pathInput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(ready&&!busy&&!locked)draw();}});
  const initIndex=choices.findIndex(x=>x.service===initial?.scope?.service&&x.c.id===initial?.scope?.profile_id),defaultIndex=initIndex>=0?initIndex:choices.length?Math.min(options.index??0,choices.length-1):-1;type.value=choices[defaultIndex]?.category||fmConnectionOrder[0];fillSpaces(defaultIndex);
- return {pane,init:()=>connect(initIndex>=0?initial.scope:null,initIndex>=0?initial.folder:''),load,chosen,get scope(){return scope},get label(){return fmServiceLabels[type.value]+' · '+(select.selectedOptions[0]?.textContent||'')+(scope?.service==='github'?' · '+scope.owner+'/'+scope.repo+' @ '+scope.branch:'')},get folder(){return folder},get ready(){return ready&&!busy},lock(v){locked=v;update();}};
+ return {pane,init:()=>{if(options.restorePath&&initial&&initIndex<0)notice('右侧上次存储空间不可用，已选择可用空间');return connect(initIndex>=0?initial.scope:null,initIndex>=0?initial.folder:'',!!options.restorePath&&initIndex>=0);},load,chosen,get scope(){return scope},get label(){return fmServiceLabels[type.value]+' · '+(select.selectedOptions[0]?.textContent||'')+(scope?.service==='github'?' · '+scope.owner+'/'+scope.repo+' @ '+scope.branch:'')},get folder(){return folder},get ready(){return ready&&!busy},lock(v){locked=v;update();}};
 }
 async function fmExchangeDialog(){
  if(fmRestoreDockExisting('exchange')||fmExchangeOpening)return;
@@ -4678,7 +4736,7 @@ async function fmExchangeDialog(){
  function update(){if(!left||!right)return;toRight.disabled=busy||!left.ready||!right.ready||!left.chosen().length;toLeft.disabled=busy||!left.ready||!right.ready||!right.chosen().length;mode.disabled=busy;close.disabled=busy;min.disabled=busy&&!confirmed;min.title=min.disabled?'等待传输确认':'最小化到窗口栏';}
  function clearDrag(){drag=null;left.pane.classList.remove('fmDropActive');right.pane.classList.remove('fmDropActive');}
  function options(side,index){return {index,change:update,drag:(e,items)=>{const p=side==='left'?left:right;drag={side,scope:{...p.scope},items:items.map(x=>({...x}))};e.dataTransfer.effectAllowed='copyMove';e.dataTransfer.setData('application/x-ipsync-transfer','1');},dragEnd:clearDrag};}
- left=fmTransferPane(connections,'左侧空间',initial,options('left',0));right=fmTransferPane(connections,'右侧空间',null,options('right',1));
+ left=fmTransferPane(connections,'左侧空间',initial,options('left',0));right=fmTransferPane(connections,'右侧空间',fmReadExchangeRight(),{...options('right',1),restorePath:true,remember:(scope,folder)=>{if(fmDialogAlive(d))fmRememberExchangeRight(scope,folder);}});
  const close=button('关闭',()=>{if(!busy)d.close();}),toRight=button('向右传输 →',()=>run(left,right,left.chosen(),right.folder),'primary'),toLeft=button('← 向左传输',()=>run(right,left,right.chosen(),left.folder),'primary');
  async function run(from,to,items,folder,source=from.scope){if(busy||!from.ready||!to.ready||!items.length)return;busy=true;confirmed=false;left.lock(true);right.lock(true);update();try{const r=await fmRunTransfer(mode.value,{...source},items,{...to.scope},folder,{exchange:true,progress:m=>status.textContent=m,onConfirmed:()=>{confirmed=true;update();},sourceLabel:from.label,destLabel:to.label});if(!r.cancelled){status.textContent=fmTransferReport(r);status.classList.toggle('errorText',!!r.errors.length);notice(status.textContent,!!r.errors.length);}}catch(e){status.textContent=e.message;status.classList.add('errorText');notice(e.message,true);}finally{left.lock(false);right.lock(false);await Promise.all([left.load(left.folder),right.load(right.folder)]);busy=false;update();for(const w of fmWindows.values())if(w.controller.state.ready&&!w.controller.state.busy&&(fmSameScope(w.controller.state.scope,source)||fmSameScope(w.controller.state.scope,to.scope)))w.controller.reload?.().catch(fail);}}
  for(const [side,p] of [['left',left],['right',right]]){p.pane.addEventListener('dragover',e=>{if(drag&&drag.side!==side&&p.ready&&!busy){e.preventDefault();e.dataTransfer.dropEffect=mode.value==='move'?'move':'copy';p.pane.classList.add('fmDropActive');}});p.pane.addEventListener('dragleave',e=>{if(!p.pane.contains(e.relatedTarget))p.pane.classList.remove('fmDropActive');});p.pane.addEventListener('drop',e=>{if(!drag||drag.side===side||busy||!p.ready)return;e.preventDefault();const x=drag,folder=e.target.closest('[data-exchange-folder]')?.dataset.exchangeFolder??p.folder;clearDrag();run(x.side==='left'?left:right,p,x.items,folder,x.scope);});}
