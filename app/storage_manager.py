@@ -578,7 +578,17 @@ def server_stage(p,kind):
     parent=p.rpartition('/')[0]
     return (parent+'/' if parent else '')+'ipsync-'+kind+'-'+secrets.token_hex(12)
 
-def server_copy_file(source,destination,p,q,token):
+def server_copy_file(source,destination,p,q,token,options=None):
+    a,b=source.remote,destination.remote
+    if b.sftp or getattr(b,'smb',False):
+        import unified_stream as stream
+        def guard():
+            if a.entry_token(p)!=token:raise core.SyncError('源文件在读取期间发生变化')
+            b.protect_namespace(q)
+        guard()
+        stream.workspace_put(source,p,destination,job={'sync_options':options if options is not None else {'resume':False},'_guard':guard},stop=lambda:False)
+        guard();return
+    source,destination=a,b
     if source.entry_token(p)!=token:raise core.SyncError('源文件已变化')
     expected=hashlib.sha256()
     with tempfile.TemporaryFile() as spool:
@@ -615,11 +625,12 @@ def server_transfer(source,destination,obj,directory):
     if b.occupied(target):raise core.SyncError('目标已存在，不允许覆盖')
     stage=server_stage(target,'copy-temp')
     def join(root,rel):return root+('/'+rel if rel else '')
+    options={'resume':False}
     try:
         for rel,d,token in rows:
             q=join(stage,rel)
             if d:b.mkdir(q)
-            else:server_copy_file(a,b,join(p,rel),q,token)
+            else:server_copy_file(source,destination,join(p,rel),q,token,options)
         if server_snapshot(a,p,directory)!=rows:raise core.SyncError('源路径在复制期间发生变化')
         if {(r,d) for r,d,_ in server_snapshot(b,stage,directory)}!={(r,d) for r,d,_ in rows}:raise core.SyncError('目标目录结构校验失败')
         # Publish only after every copied file and directory has been verified.

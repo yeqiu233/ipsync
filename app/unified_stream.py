@@ -4,6 +4,8 @@ import fnmatch
 import hashlib
 import json
 import os
+import queue
+import threading
 import re
 import secrets
 import shutil
@@ -111,7 +113,7 @@ def stream(storage,p,write,stop):
     return after
 
 def digest(storage,p,stop):
-    if getattr(storage,'_sync_remote_hash',False) and storage.kind=='server' and storage.remote.sftp:
+    if getattr(storage,'_sync_remote_hash',False) and storage.kind=='server' and storage.remote.sftp and (not hasattr(storage,'_workspace_hash_parents') or p.rpartition('/')[0] in storage._workspace_hash_parents or p in getattr(storage,'_workspace_hash_files',set())):
         e=entry(storage,p)
         if e and not e['directory'] and type(e.get('size')) is int and e['size']>=8*sync_delta.MIB:
             result=sync_delta.manifest(storage.remote,p,e['size'],0,stop)
@@ -281,6 +283,12 @@ def read_for_copy(source,p,h,job,write,stop):
     if cached:cached(source,p,h,write,stop)
     else:stream(source,p,write,stop)
 
+def captured_digest(h,actual,job):
+    if h is not None and actual!=h:fail('源文件已变化，请重新同步')
+    capture=job.get('_capture_digest')
+    if capture:capture(actual)
+    return actual
+
 def put_local(source,p,target,q,h,previous,job,stop):
     loc=target.locate(q);opts=protection.settings(job)
     # Stream directly into the destination filesystem's verified staging file,
@@ -295,12 +303,13 @@ def put_local(source,p,target,q,h,previous,job,stop):
             throttle(started,out.tell(),opts['upload_kib'],stop)
             report(job,'正在写入',q,out.tell(),total)
         read_for_copy(source,p,h,job,add,stop)
-        if hh.hexdigest()!=h:fail('源文件已变化，请重新同步：'+p)
+        h=captured_digest(h,hh.hexdigest(),job)
         out.flush();os.fsync(out.fileno())
         if backup.digest_stream(out)!=h:fail('本地暂存校验失败')
         # Windows cannot rename an open temporary file.
         out.close()
         before_write(job,stop);expected(target,q,previous,stop)
+        if job.get('_capture_digest') and previous==h:return h
         if previous is None:
             if os.name=='nt':os.rename(tmp,loc)
             else:os.link(tmp,loc)
@@ -308,6 +317,7 @@ def put_local(source,p,target,q,h,previous,job,stop):
     expected(target,q,h,stop)
     try:metadata(source,p,target,q,opts.get('permissions',False))
     except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
+    return h
 
 def cleanup_local_stages(manager,job,stores,peers):
     from pathlib import Path
@@ -363,7 +373,7 @@ def direct_copy(source,p,target,q,h,previous,job,stop):
     sr,tr=source.remote,target.remote
     e=entry(source,p);size=(e or {}).get('size')
     if type(size) is not int or size<8*1024*1024:return False
-    tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+secrets.token_hex(16)+'.direct')
+    tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+(secrets.token_hex(20)+'.part' if job.get('_capture_digest') else secrets.token_hex(16)+'.direct'))
     command=direct_command(sr,tr,p,tmp)
     if command is None:return False
     try:
@@ -398,6 +408,209 @@ def direct_copy(source,p,target,q,h,previous,job,stop):
             with contextlib.suppress(Exception):
                 if tr.occupied(tmp):tr.remove_entry(tmp)
 
+def workspace_remote_hash(storage,stop,path=None):
+    """Detect SSH hashing capability. For a writable destination prove the
+    SFTP/SSH path mapping with an exclusive, random, short-lived marker before
+    allowing the automatic server-side write or remote hash fast path."""
+    if storage.kind!='server' or not storage.remote.sftp:return False
+    remote=storage.remote
+    try:ready=sync_delta.available(remote)
+    except Exception:
+        if stop():raise
+        remote._ipsync_delta_ready=False
+        return False
+    if not ready or path is None:return ready
+    parent=path.rpartition('/')[0]
+    tested=getattr(storage,'_workspace_hash_tests',{})
+    storage._workspace_hash_tests=tested
+    if parent in tested:return tested[parent]
+    import unified_sync as u
+    probe=u.join(parent,'.ipsync-sync-'+secrets.token_hex(20)+'.part')
+    raw=secrets.token_bytes(32);owned=False;valid=False
+    try:
+        if stop():fail('服务正在停止')
+        remote.protect_namespace(probe);remote.verify(parent,directory=True)
+        with remote.conn.open(remote.absolute(probe),'wx') as body:
+            owned=True;body.write(raw)
+        result=sync_delta.manifest(remote,probe,len(raw),0,stop)
+        valid=result is not None and result[0]==hashlib.sha256(raw).hexdigest()
+    except Exception:
+        if stop():raise
+    finally:
+        if owned:
+            # Removal is restricted to the exact exclusive marker. If cleanup
+            # is not confirmed, fail rather than create repeated hidden files.
+            remote.remove_entry(probe)
+    tested[parent]=valid
+    if valid:
+        storage._workspace_hash_parents=getattr(storage,'_workspace_hash_parents',set())|{parent}
+        storage._sync_remote_hash=True
+    return valid
+
+def workspace_direct_source(source,p,stop):
+    """Bind the remote shell's content to the actual SFTP source before
+    permitting an automatic direct transfer. This is read-only on the source."""
+    e=entry(source,p);size=(e or {}).get('size')
+    if type(size) is not int or size<8*sync_delta.MIB:return None
+    parent=p.rpartition('/')[0]
+    if parent in getattr(source,'_workspace_hash_parents',set()):
+        return digest(source,p,stop)
+    hh=hashlib.sha256();stream(source,p,hh.update,stop);h=hh.hexdigest()
+    try:result=sync_delta.manifest(source.remote,p,size,0,stop)
+    except Exception:
+        if stop():raise
+        return None
+    if result is None or result[0]!=h:return None
+    source._workspace_hash_parents=getattr(source,'_workspace_hash_parents',set())
+    source._workspace_hash_files=getattr(source,'_workspace_hash_files',set())|{p}
+    source._sync_remote_hash=True
+    return h
+
+def workspace_pipeline(source,p,target,q,h,job,stop):
+    """Bounded simultaneous read/write to an exclusive temporary remote file.
+    Only distinct adapters, new files, and safe no-overwrite publication.
+    The source reader exits before the target is verified or published."""
+    import unified_sync as u
+    remote=target.remote
+    tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+secrets.token_hex(20)+'.part')
+    if entry(target,tmp):fail('流式暂存名冲突')
+    total=(entry(source,p) or {}).get('size')
+    fifo=queue.Queue(maxsize=8);aborted=threading.Event();ended=object()
+    failure=[];hh=hashlib.sha256();actual=[];written=0
+    def stopped():return aborted.is_set() or stop()
+    def send(data):
+        while not stopped():
+            try:fifo.put(data,timeout=.2);return
+            except queue.Full:pass
+        fail('任务已暂停或取消')
+    def produce():
+        try:
+            def add(data):
+                hh.update(data)
+                for i in range(0,len(data),CHUNK):send(data[i:i+CHUNK])
+            stream(source,p,add,stopped)
+            actual.append(hh.hexdigest())
+        except Exception as exc:failure.append(exc)
+        finally:
+            if not stopped():
+                with contextlib.suppress(Exception):send(ended)
+    class Reader:
+        pending=b''
+        done=False
+        def read(self,n=CHUNK):
+            nonlocal written
+            if self.done:return b''
+            while not self.pending:
+                if stopped():fail('任务已暂停或取消')
+                try:value=fifo.get(timeout=.2)
+                except queue.Empty:continue
+                if value is ended:
+                    self.done=True
+                    if failure:raise failure[0]
+                    return b''
+                self.pending=value
+            data,self.pending=self.pending[:n],self.pending[n:]
+            written+=len(data);report(job,'边读取边写入',q,written,total)
+            return data
+    before_write(job,stop);expected(target,q,None,stop)
+    worker=threading.Thread(target=produce,name='workspace-relay',daemon=True)
+    worker.start()
+    owned=False
+    try:
+        # Obtain the exclusive handle ourselves so a failed upload can clean
+        # only its own stage, without guessing ownership after a failed call.
+        remote.protect_namespace(tmp);remote.verify(tmp.rpartition('/')[0],directory=True)
+        reader=Reader()
+        with remote.conn.open(remote.absolute(tmp),'wx') as out:
+            owned=True
+            if hasattr(out,'set_pipelined'):out.set_pipelined(True)
+            while data:=reader.read(CHUNK):out.write(data)
+        if not reader.done:fail('目标未完整读取流式文件')
+        worker.join()
+        if failure:raise failure[0]
+        if not actual or type(total) is int and written!=total:fail('流式传输长度不一致')
+        h=captured_digest(h,actual[0],job)
+        report(job,'校验远程暂存文件',q,written,total)
+        if digest(target,tmp,stop)!=h:fail('远程暂存文件校验失败')
+        before_write(job,stop);expected(target,q,None,stop)
+        remote.rename_entry(tmp,q);owned=False
+        expected(target,q,h,stop)
+        try:metadata(source,p,target,q,False)
+        except Exception as exc:core.LOG.warning('文件已校验，但修改时间保留失败：%s',core.safe_error(exc))
+        return h
+    finally:
+        aborted.set();worker.join()
+        # An ambiguous create may have left a partial file. Do not remove an
+        # unconfirmed object. A successfully created exclusive stage is ours.
+        if owned:
+            with contextlib.suppress(Exception):
+                if remote.occupied(tmp):remote.remove_entry(tmp)
+
+def workspace_put(source,p,target,q,*,previous=None,expected_digest=None,job,stop,capture=lambda h:None):
+    """Single source read for ordinary copies; keep strong destination checks.
+    Direct SFTP is attempted only with pre-existing key authentication and a
+    pinned destination host key. No passwords or agent keys are forwarded."""
+    def record(h):
+        if expected_digest is not None and h!=expected_digest:fail('源文件已变化，禁止续传原任务')
+        capture(h)
+    job={**job,'_capture_digest':record}
+    e=entry(source,p);size=(e or {}).get('size')
+    large=type(size) is int and size>=8*sync_delta.MIB
+    sr=large and workspace_remote_hash(source,stop)
+    tr=large and workspace_remote_hash(target,stop,q)
+    options=job.get('sync_options',{})
+    if sr and tr and source is target and previous is None:
+        # The same pinned SFTP namespace can copy bytes locally on its host.
+        e=entry(source,p);size=(e or {}).get('size')
+        if type(size) is int and 8*sync_delta.MIB<=size<=8*sync_delta.MIB*sync_delta.MAX_BLOCKS:
+            h=workspace_direct_source(source,p,stop)
+            if h is None:return put(source,p,target,q,None,previous,job,stop)
+            record(h)
+            import unified_sync as u
+            u.ensure_directory(target,q.rpartition('/')[0]);before_write(job,stop);expected(target,q,None,stop)
+            tmp=u.join(q.rpartition('/')[0],'.ipsync-sync-'+secrets.token_hex(20)+'.part')
+            report(job,'服务器内部复制',q,0,size)
+            ready=False
+            try:
+                sync_delta.remote_stage(source.remote,p,tmp,size,h,8*sync_delta.MIB,stop);ready=True
+                expected(target,tmp,h,stop);before_write(job,stop);expected(target,q,None,stop)
+                target.remote.rename_entry(tmp,q);ready=False
+                expected(target,q,h,stop)
+                try:metadata(source,p,target,q,False)
+                except Exception as exc:core.LOG.warning('文件已校验，但修改时间保留失败：%s',core.safe_error(exc))
+                report(job,'服务器内部复制完成',q,size,size);return h
+            except Exception:
+                if ready or stop():raise
+                # A failed exclusive remote command may have written data;
+                # do not guess ownership or replay if its outcome is unclear.
+                if entry(target,tmp) or entry(target,q):raise
+                expected_digest=h
+            finally:
+                getattr(source,'_workspace_hash_files',set()).discard(p)
+                if ready:
+                    with contextlib.suppress(Exception):
+                        if target.remote.occupied(tmp):target.remote.remove_entry(tmp)
+    if sr and tr and source is not target and previous is None and not options.get('_workspace_direct_unavailable'):
+        e=entry(source,p);size=(e or {}).get('size')
+        if type(size) is int and size>=8*sync_delta.MIB:
+            h=workspace_direct_source(source,p,stop)
+            if h is None:
+                options['_workspace_direct_unavailable']=True
+                return put(source,p,target,q,None,previous,job,stop)
+            record(h)
+            direct_job={**job,'sync_options':{**options,'direct_transfer':True}}
+            try:
+                if direct_copy(source,p,target,q,h,None,direct_job,stop):return h
+            finally:getattr(source,'_workspace_hash_files',set()).discard(p)
+            options['_workspace_direct_unavailable']=True
+            expected_digest=h
+    # SFTP resumable single-file jobs keep the verified prefix and stable
+    # digest-named .part; directory transfers and SMB can stream concurrently.
+    if source is not target and target.kind=='server' and previous is None and (
+            getattr(target.remote,'smb',False) or target.remote.sftp and not options.get('resume',True)):
+        return workspace_pipeline(source,p,target,q,expected_digest,job,stop)
+    return put(source,p,target,q,None,previous,job,stop)
+
 def put(source,p,target,q,h,previous,job,stop):
     import unified_sync as u
     before_write(job,stop)
@@ -407,8 +620,8 @@ def put(source,p,target,q,h,previous,job,stop):
             if storage.kind=='server':storage._sync_remote_hash=True
     u.ensure_directory(target,q.rpartition('/')[0])
     expected(target,q,previous,stop)
-    if opts.get('block_delta',False) and delta_from_remote(source,p,target,q,h,previous,job,stop):return
-    if opts.get('direct_transfer') and direct_copy(source,p,target,q,h,previous,job,stop):return
+    if h is not None and opts.get('block_delta',False) and delta_from_remote(source,p,target,q,h,previous,job,stop):return
+    if h is not None and opts.get('direct_transfer') and direct_copy(source,p,target,q,h,previous,job,stop):return
     if target.kind=='local':return put_local(source,p,target,q,h,previous,job,stop)
     with tempfile.SpooledTemporaryFile(max_size=1024*1024) as spool:
         checked=backup.CheckedSpool(spool,RESERVE)
@@ -419,7 +632,9 @@ def put(source,p,target,q,h,previous,job,stop):
             throttle(started,spool.tell(),rate,stop)
             report(job,'正在读取',p,spool.tell(),total)
         read_for_copy(source,p,h,job,add,stop)
-        if hh.hexdigest()!=h:fail('源文件已变化，请重新同步：'+p)
+        h=captured_digest(h,hh.hexdigest(),job)
+        if job.get('_capture_digest') and previous==h:
+            expected(target,q,previous,stop);return h
         size=backup.size_of(spool);reader=SyncReader(spool,job,q,size,stop)
         if target.kind=='server':
             remote=target.remote
@@ -490,6 +705,7 @@ def put(source,p,target,q,h,previous,job,stop):
         expected(target,q,h,stop)
         try:metadata(source,p,target,q,opts.get('permissions',False))
         except Exception as exc:core.LOG.warning('同步内容已校验，但文件权限或时间保留失败：%s',core.safe_error(exc))
+    return h
 
 def remove(storage,p,previous,stop):
     if stop():fail('同步已停止')

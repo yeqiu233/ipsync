@@ -59,6 +59,25 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(identical['state'],'success',identical)
         with self.assertRaises(ws.core.SyncError):self.manager.new({**self.ep,**values,'directory':True,'replace':snapshot(),'confirm':True},'copy')
 
+    def test_new_copy_reads_source_once_and_keeps_retry_digest(self):
+        from unittest.mock import patch
+        import unified_stream as stream
+        import hashlib
+        src=self.storage.locate('source.bin');src.write_bytes(b'content'*10000)
+        original=stream.stream;reads=[]
+        def count(storage,p,write,stop):
+            reads.append(p);return original(storage,p,write,stop)
+        with patch.object(stream,'stream',side_effect=count):
+            job=self.run_task('copy',path='target.bin',source={**self.ep,'path':'source.bin'},directory=False)
+        self.assertEqual(job['state'],'success',job)
+        self.assertEqual(reads.count('source.bin'),1)
+        self.assertEqual(self.storage.locate('target.bin').read_bytes(),src.read_bytes())
+        with self.manager.db() as db:stored=self.manager.get(job['id'],db)
+        self.assertEqual(stored['digest'],hashlib.sha256(src.read_bytes()).hexdigest())
+        with self.assertRaises(ws.core.SyncError):
+            stream.workspace_put(self.storage,'source.bin',self.storage,'invalid.bin',expected_digest='0'*64,job={},stop=lambda:False)
+        self.assertFalse(self.storage.locate('invalid.bin').exists())
+
     def test_verified_move_conflict_policy(self):
         import storage_manager as sm
         self.console.file_workspace=self.manager

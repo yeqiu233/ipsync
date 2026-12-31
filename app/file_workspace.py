@@ -212,7 +212,7 @@ def rows(storage,p,directory,stop=lambda:False,internal_root=None):
 
 def hash_file(storage,p,stop=lambda:False):
     import unified_stream as stream
-    h=hashlib.sha256();stream.stream(storage,p,h.update,stop);return h.hexdigest()
+    return stream.digest(storage,p,stop)
 
 def copy_replace_snapshot(console,ep,storage,p,stop=lambda:False):
     import unified_stream as stream
@@ -460,12 +460,14 @@ def extract_remote(storage,body,record,target,selection,root,report,stop,guard,o
         except Exception as exc:
             fail(core.safe_error(exc)+'；原压缩包保留，'+('已完成部分留在暂存目录：' if netdisk else '目标可能有部分文件：')+target)
 
-def transfer_version(storage,p,directory,item_id=None):
+def transfer_version(storage,p,directory,item_id=None,*,digest_out=None):
     import unified_stream as stream
     row=stream.entry(storage,p)
     if not row or row['directory']!=directory or item_id is not None and row.get('id')!=item_id:fail('源项目已变化，请刷新')
     if directory:return 'native-workspace:'+fingerprint(rows(storage,p,True))
-    return 'native-workspace:'+fingerprint([row,hash_file(storage,p)])
+    h=hash_file(storage,p)
+    if digest_out is not None:digest_out.append(h)
+    return 'native-workspace:'+fingerprint([row,h])
 
 def netdisk_move_metadata_version(storage,p,item_id):
     import unified_stream as stream
@@ -534,7 +536,8 @@ def netdisk_transfer(console,obj):
         metadata_version=action=='move' and source.kind=='netdisk' and not directory and str(obj.get('version','')).startswith('native-workspace-meta:')
         def current_version():
             return netdisk_move_metadata_version(source,p,obj.get('item_id')) if metadata_version else transfer_version(source,p,directory,obj.get('item_id'))
-        version=current_version()
+        initial_digest=[]
+        version=current_version() if metadata_version or directory else transfer_version(source,p,directory,obj.get('item_id'),digest_out=initial_digest)
         if obj.get('version')!=version:fail('源项目已变化，请刷新并重新确认')
         if source is dest and source.kind=='netdisk' and (action=='move' or source.client.supports_native_copy()):
             return native_netdisk_operation(console,source_ep,source,p,q,directory,action,item_id=obj.get('item_id'),replacement=replacement,stop=stop,guard=guard)
@@ -551,7 +554,7 @@ def netdisk_transfer(console,obj):
         snapshot=rows(source,p,directory,stop)
         sync_safety.validate_names([(set(e['path'] for e in snapshot if not e['directory']),set(e['path'] for e in snapshot if e['directory']))])
         stage=u.join(q.rpartition('/')[0],PREFIX+'copy-'+secrets.token_hex(16)) if directory else q
-        checks={};options={'sync_options':{'resume':False},'_guard':guard}
+        checks={};options={'id':secrets.token_hex(10),'sync_options':{'resume':False},'_guard':guard}
         if directory:
             if stream.entry(dest,stage):fail('暂存目录发生冲突')
             u.ensure_directory(dest,stage)
@@ -561,19 +564,17 @@ def netdisk_transfer(console,obj):
                 target=u.join(stage,rel)
                 if item['directory']:u.ensure_directory(dest,target);continue
                 if dest.kind=='netdisk':
-                    h=cloud_copy_file(source,item['path'],dest,target,previous=previous if not directory else None,item_id=item.get('id') if source.kind=='netdisk' else None,stop=stop,guard=guard,require_digest=True)
+                    h=cloud_copy_file(source,item['path'],dest,target,previous=previous if not directory else None,expected_digest=initial_digest[0] if initial_digest and not directory else None,item_id=item.get('id') if source.kind=='netdisk' else None,stop=stop,guard=guard,require_digest=True)
                     if not directory and previous==h and action=='move' and source_ep!=dest_ep:fail('源目标内容相同，跨连接可能指向同一文件；保留源文件，请核对后处理')
                     checks[rel]=h
                     continue
-                h=hash_file(source,item['path'],stop)
-                if not directory and previous==h:
-                    stream.expected(dest,target,h,stop)
-                    if action=='move' and source_ep!=dest_ep and not source.kind==dest.kind=='local':fail('源目标内容相同，跨连接可能指向同一文件；保留源文件，请核对后处理')
-                else:stream.put(source,item['path'],dest,target,h,previous if not directory else None,options,stop)
+                def verify_read(h):
+                    if not directory and previous==h and action=='move' and source_ep!=dest_ep and not source.kind==dest.kind=='local':fail('源目标内容相同，跨连接可能指向同一文件；保留源文件，请核对后处理')
+                h=stream.workspace_put(source,item['path'],dest,target,previous=previous if not directory else None,expected_digest=initial_digest[0] if initial_digest and not directory else None,job=options,stop=stop,capture=verify_read)
                 checks[rel]=h
             if rows(source,p,directory,stop)!=snapshot:fail('源目录或文件结构发生变化')
             for rel,h in checks.items():
-                if not directory and dest.kind=='netdisk':continue # cloud_copy_file already verified actual bytes; deletion rechecks below.
+                if not directory:continue # Actual bytes verified by the transfer; deletion rechecks below.
                 source_path=u.join(p,rel);target=u.join(stage,rel)
                 if hash_file(source,source_path,stop)!=h or hash_file(dest,target,stop)!=h:fail('源或目标内容哈希不一致')
             if directory:
@@ -621,7 +622,7 @@ class CloudTransferSource:
     def __init__(self,source,p,entry,spool,stop,guard,report,on_digest):
         self.source=source;self.p=p;self.entry=entry;self.size=entry['size'];self.spool=spool
         self.stop=stop;self.guard=guard;self.report=report;self.on_digest=on_digest
-        self.pos=0;self.loaded=False;self.sha256=None;self.rapid_used=False
+        self.pos=0;self.loaded=False;self.sha256=None;self.actual_hashes={};self.rapid_used=False
         self.rapid_hashes={k:entry[k] for k,n in (('md5',32),('sha1',40)) if source.kind=='netdisk' and isinstance(entry.get(k),str) and re.fullmatch('[0-9a-fA-F]{'+str(n)+'}',entry[k])}
     def check(self):
         import unified_stream as stream
@@ -656,7 +657,7 @@ class CloudTransferSource:
         actual={'md5':md5.hexdigest(),'sha1':sha1.hexdigest()}
         if any(actual[k]!=v.lower() for k,v in self.rapid_hashes.items()):fail('源文件与网盘返回的哈希不一致')
         self.check()
-        self.sha256=sha.hexdigest();self.loaded=True
+        self.sha256=sha.hexdigest();self.actual_hashes=actual;self.loaded=True
         self.on_digest(self.sha256)
     def read(self,n=-1):
         if self.pos>=self.size:return b''
@@ -684,7 +685,12 @@ class CloudTransferSource:
         if len(raw)!=length:fail('秒传校验范围响应不完整')
         return raw
 
-def cloud_copy_file(source,p,dest,q,*,previous=None,expected_digest=None,item_id=None,stop=lambda:False,guard=lambda:None,report=lambda *args:None,on_digest=lambda h:None,on_rapid=lambda:None,require_digest=False):
+def copy_content_proof(row,proof):
+    hashes=proof.get('hashes')
+    return bool(row and not row.get('directory') and row.get('size')==proof.get('size') and isinstance(hashes,dict) and hashes and
+                all(k in ('sha1','md5') and isinstance(v,str) and re.fullmatch('[0-9a-f]{'+str(40 if k=='sha1' else 32)+'}',v) and str(row.get(k,'')).lower()==v for k,v in hashes.items()))
+
+def cloud_copy_file(source,p,dest,q,*,previous=None,expected_digest=None,item_id=None,stop=lambda:False,guard=lambda:None,report=lambda *args:None,on_digest=lambda h:None,on_rapid=lambda:None,require_digest=False,on_proof=None):
     """A new destination on a cloud drive: provider rapid check first, normal
     upload on miss. For deletion or overwritten targets insist on SHA256
     verification of actual bytes, irrespective of the rapid-hit metadata.
@@ -720,11 +726,26 @@ def cloud_copy_file(source,p,dest,q,*,previous=None,expected_digest=None,item_id
             same=[k for k in ('sha1','md5') if k in body.rapid_hashes and isinstance(published.get(k),str)]
             if same and all(published[k].lower()==body.rapid_hashes[k].lower() for k in same):
                 report('网盘秒传成功（源目标哈希一致）',body.size,body.size)
+                if on_proof:on_proof({'size':body.size,'hashes':{k:body.rapid_hashes[k].lower() for k in same}})
                 on_rapid()
                 return None
         body.materialize()
         report('校验目标内容',body.size,body.size)
-        stream.expected(dest,q,body.sha256,stop);body.check()
+        # New copies may verify using authenticated destination content hashes
+        # matched against the bytes we just read. A move/replacement still
+        # verifies full SHA256 before any destructive step.
+        matching=False
+        if not require_digest and previous is None and published and published.get('size')==body.size:
+            hashes={k:published[k].lower() for k,n in (('sha1',40),('md5',32)) if isinstance(published.get(k),str) and re.fullmatch('[0-9a-fA-F]{'+str(n)+'}',published[k])}
+            if hashes:
+                if any(v!=body.actual_hashes[k] for k,v in hashes.items()):fail('目标网盘返回的文件哈希不一致')
+                fresh=dest.entry(q,stop=stop)
+                matching=bool(fresh and dest._matches_expected(fresh,published) and all(str(fresh.get(k,'')).lower()==v for k,v in hashes.items()))
+        if not matching:stream.expected(dest,q,body.sha256,stop)
+        body.check()
+        if matching and on_proof:
+            shared={k:v for k,v in hashes.items() if body.rapid_hashes.get(k,'').lower()==v}
+            if shared:on_proof({'size':body.size,'hashes':shared})
         report('网盘秒传成功' if body.rapid_used else '网盘文件传输完成',body.size,body.size)
         if body.rapid_used:on_rapid()
         return body.sha256
@@ -1244,14 +1265,14 @@ class Workspace:
                                 live=self.get(ident,db);live['digest']=h;self.save(live,db)
                         cloud_copy_file(src,sp,dest,p,previous=previous,expected_digest=job.get('digest'),item_id=job.get('source_id'),stop=stop,guard=lambda:write_checked(dest,p),report=report,on_digest=save_digest,on_rapid=mark_rapid)
                     elif not job['directory']:
-                        h=hash_file(src,sp,stop)
-                        if job.get('digest') and job['digest']!=h:fail('源文件已变化，禁止续传原任务')
-                        with self.lock,self.db() as db:
-                            live=self.get(ident,db);live['digest']=h;self.save(live,db)
-                        if previous!=h:stream.put(src,sp,dest,p,h,previous,options,stop)
-                        else:
-                            stream.expected(dest,p,h,stop)
-                            report('目标内容已相同，跳过写入',0,0)
+                        selected=stream.entry(src,sp)
+                        if not selected or selected['directory'] or job.get('source_id') is not None and selected.get('id')!=job['source_id']:fail('源文件不存在或标识变化')
+                        def saved(h):
+                            now=stream.entry(src,sp)
+                            if not now or now['directory'] or stream.token(src,now)!=stream.token(src,selected) or src.kind=='netdisk' and not src._matches_expected(now,selected):fail('源文件已变化')
+                            with self.lock,self.db() as db:
+                                live=self.get(ident,db);live['digest']=h;self.save(live,db)
+                        stream.workspace_put(src,sp,dest,p,previous=previous,expected_digest=job.get('digest'),job=options,stop=stop,capture=saved)
                     else:
                         if not native(dest) and dest.kind!='netdisk':fail('目录后台复制目标暂支持本地、SFTP、SMB及网盘')
                         snapshot=rows(src,sp,True,stop)
@@ -1281,17 +1302,23 @@ class Workspace:
                                 options['_report']=lambda phase,name,n,maximum:report(phase+' · '+rel,base+min(n or 0,e.get('size') or 0),total)
                                 found=stream.entry(dest,q)
                                 if dest.kind=='netdisk' and not found:
-                                    h=cloud_copy_file(src,e['path'],dest,q,item_id=e.get('id') if src.kind=='netdisk' else None,stop=stop,guard=lambda:write_checked(dest,p),report=lambda phase,n,t:report(phase+' · '+rel,base+min(n or 0,e.get('size') or 0),total),on_rapid=mark_rapid,require_digest=True)
+                                    proofs=[]
+                                    h=cloud_copy_file(src,e['path'],dest,q,item_id=e.get('id') if src.kind=='netdisk' else None,stop=stop,guard=lambda:write_checked(dest,p),report=lambda phase,n,t:report(phase+' · '+rel,base+min(n or 0,e.get('size') or 0),total),on_rapid=mark_rapid,require_digest=src.kind!='netdisk',on_proof=proofs.append)
+                                    if proofs:h=proofs[0]
                                 else:
-                                    h=hash_file(src,e['path'],stop)
                                     if found:
+                                        h=hash_file(src,e['path'],stop)
                                         if found['directory'] or hash_file(dest,q,stop)!=h:fail('暂存文件内容已变化：'+rel)
-                                    else:stream.put(src,e['path'],dest,q,h,None,options,stop)
+                                    else:h=stream.workspace_put(src,e['path'],dest,q,job=options,stop=stop)
                                 checks[rel]=h;done+=e.get('size') or 0;report('已校验 · '+rel,done,total)
-                            if rows(src,sp,True,stop)!=snapshot:fail('源目录结构或元数据已变化')
+                            source_now=rows(src,sp,True,stop)
+                            if source_now!=snapshot:fail('源目录结构或元数据已变化')
+                            staged={x['path'][len(stage):].lstrip('/'):x for x in rows(dest,stage,True,stop,internal_root=stage)}
+                            if set(staged)!=set(wanted):fail('暂存目录项目已变化')
                             for rel,h in checks.items():
-                                if hash_file(src,u.join(sp,rel),stop)!=h or hash_file(dest,u.join(stage,rel),stop)!=h:fail('文件在发布前发生变化：'+rel)
-                            if {x['path'][len(stage):].lstrip('/') for x in rows(dest,stage,True,stop,internal_root=stage)}!=set(wanted):fail('暂存目录项目已变化')
+                                if isinstance(h,dict):
+                                    if not copy_content_proof(wanted[rel],h) or not copy_content_proof(staged[rel],h):fail('文件在发布前发生变化：'+rel)
+                                elif hash_file(src,u.join(sp,rel),stop)!=h or hash_file(dest,u.join(stage,rel),stop)!=h:fail('文件在发布前发生变化：'+rel)
                             with self.lock,self.db() as db:
                                 live=self.get(ident,db);live.update(checks=checks,directory_paths=sorted(wanted));self.save(live,db)
                             write_checked(dest,p);rename(dest,stage,p,True)
@@ -1370,11 +1397,17 @@ class Workspace:
             if job['kind']=='copy' and job.get('directory') and job.get('checks') is not None:
                 if not e['directory']:fail('目标类型不匹配')
                 expected=job['checks']
-                actual={x['path'][len(p):].lstrip('/'):hash_file(storage,x['path']) for x in rows(storage,p,True) if not x['directory']}
-                if actual!=expected:fail('目标内容与发布前校验不一致')
+                tree=rows(storage,p,True)
+                actual={x['path'][len(p):].lstrip('/'):x for x in tree if not x['directory']}
+                if set(actual)!=set(expected):fail('目标内容与发布前校验不一致')
+                for rel,h in expected.items():
+                    row=actual[rel]
+                    if isinstance(h,dict):
+                        if not copy_content_proof(row,h):fail('目标内容与发布前校验不一致')
+                    elif hash_file(storage,row['path'])!=h:fail('目标内容与发布前校验不一致')
                 # Preserve the exact directory tree as well as file hashes.
                 if job.get('directory_paths') is None:fail('旧任务缺少完整目录清单，无法确认')
-                if sorted(x['path'][len(p):].lstrip('/') for x in rows(storage,p,True))!=job['directory_paths']:fail('目录结构不一致')
+                if sorted(x['path'][len(p):].lstrip('/') for x in tree)!=job['directory_paths']:fail('目录结构不一致')
             elif job['kind'] in ('upload','copy') and not job.get('directory') and job.get('digest'):
                 if e['directory'] or hash_file(storage,p)!=job['digest']:fail('目标内容不匹配，禁止标记完成')
             else:fail('任务缺少可核对的完整校验信息')

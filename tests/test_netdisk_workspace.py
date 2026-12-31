@@ -99,11 +99,37 @@ class WorkspaceNetdiskTests(unittest.TestCase):
             self.assertEqual(dst.raw,b'abc')
             self.assertEqual(dst.uploads,0 if hit else 1)
             self.assertEqual(src.reads,0 if hit and not strict else 1)
-            self.assertEqual(dst.reads,0 if hit and not strict else 1)
+            self.assertEqual(dst.reads,1 if strict else 0)
             self.assertEqual(h,None if hit and not strict else hashlib.sha256(b'abc').hexdigest())
+        src=FakeCloud(b'abc');dst=FakeCloud(hit=True);proofs=[]
+        ws.cloud_copy_file(src,'from.txt',dst,'to.txt',on_proof=proofs.append)
+        self.assertEqual((src.reads,dst.reads),(0,0))
+        self.assertTrue(ws.copy_content_proof(dst.entry('to.txt'),proofs[0]))
+        dst.raw=b'bad'
+        self.assertFalse(ws.copy_content_proof(dst.entry('to.txt'),proofs[0]))
         src=FakeCloud(b'abc');dst=FakeCloud();record=[]
         with self.assertRaises(nd.core.SyncError):ws.cloud_copy_file(src,'from.txt',dst,'to.txt',expected_digest='0'*64,on_digest=record.append)
         self.assertEqual(record,[]);self.assertIsNone(dst.raw)
+
+    def test_directory_rapid_copy_skips_body_reads_with_provider_hashes(self):
+        import hashlib
+        other=nd.manage(self.console,{'action':'save','config':{'provider':'quark','root':'0','label':'Target','credential':'__pus=other-secret'}})['entry']['id']
+        original=nd.Client.list
+        def with_hashes(client,path):
+            rows=original(client,path)
+            for row in rows:
+                if not row['directory']:
+                    row['sha1']=hashlib.sha1(self.entries[row['path']]['raw']).hexdigest()
+            return rows
+        def rapid(client,path,body,size,**kwargs):
+            self.assertEqual(body.rapid_hashes['sha1'],hashlib.sha1(b'abc').hexdigest())
+            self.put(path,b'abc');netdisk_upload._rapid(body,kwargs.get('progress',lambda n:None),size)
+        with patch.object(nd.Client,'list',with_hashes),patch.object(netdisk_upload,'upload',rapid),patch.object(nd.Client,'stream_download',side_effect=AssertionError('unexpected entire body read')):
+            job=sm.handle(self.console,{'service':'netdisk','profile_id':other,'action':'workspace_enqueue','kind':'copy','path':'newfolder','source':{**self.scope,'path':'folder'},'directory':True,'confirm':True})
+            completed=self.wait(job)
+        self.assertTrue(completed['rapid'])
+        self.assertEqual(self.entries['newfolder/a.txt']['raw'],b'abc')
+        self.assertEqual(self.entries['folder/a.txt']['raw'],b'abc')
 
     def test_transfer_labels_snapshot_and_legacy_lookup(self):
         other=nd.manage(self.console,{'action':'save','config':{'provider':'tianyi','root':'0','label':'天翼【3870】','credential':'session=fixture'}})['entry']['id']

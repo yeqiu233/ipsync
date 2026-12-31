@@ -133,6 +133,45 @@ class StreamSyncTests(unittest.TestCase):
         self.assertFalse(conflicts)
         self.assertEqual(c.locate('third/new').read_text(),'new')
 
+    def test_workspace_pipeline_overlaps_reads_and_writes_and_cleans_failed_stage(self):
+        from unittest.mock import patch
+        import hashlib
+        source=self.a;destination=self.b;source.locate('src/file').write_bytes(b'abcdef')
+        wrote=threading.Event();original_entry=s.entry;original_digest=s.digest
+        class Writer:
+            def __init__(self,file):self.file=file
+            def __enter__(self):return self
+            def __exit__(self,*args):self.file.close()
+            def write(self,data):self.file.write(data);wrote.set()
+        class Remote:
+            sftp=False;smb=True
+            def __init__(self):self.conn=self
+            def absolute(self,p):return p
+            def protect_namespace(self,p):destination.locate(p)
+            def verify(self,p,directory=False):return destination.locate(p).exists()
+            def occupied(self,p):return destination.locate(p).exists()
+            def open(self,p,mode):return Writer(destination.locate(p).open('xb'))
+            def remove_entry(self,p):destination.locate(p).unlink()
+            def rename_entry(self,p,q):destination.locate(p).rename(destination.locate(q))
+        target=SimpleNamespace(kind='server',remote=Remote())
+        def entry(storage,p):return original_entry(destination if storage is target else storage,p)
+        def digest(storage,p,stop):return original_digest(destination if storage is target else storage,p,stop)
+        good=True
+        def producer(storage,p,write,stop):
+            self.assertIs(storage,source);write(b'abc')
+            self.assertTrue(wrote.wait(2),'upload must start before download completes')
+            if not good:raise RuntimeError('source read failed')
+            write(b'def')
+        with patch.object(s,'entry',side_effect=entry),patch.object(s,'digest',side_effect=lambda a,p,stop:hashlib.sha256(destination.locate(p).read_bytes()).hexdigest()),patch.object(s,'stream',side_effect=producer):
+            h=s.workspace_put(source,'src/file',target,'dst/good',job={},stop=lambda:False)
+            self.assertEqual(h,hashlib.sha256(b'abcdef').hexdigest())
+            good=False;wrote.clear()
+            with self.assertRaisesRegex(RuntimeError,'source read failed'):
+                s.workspace_put(source,'src/file',target,'dst/bad',job={},stop=lambda:False)
+        self.assertEqual(destination.locate('dst/good').read_bytes(),b'abcdef')
+        self.assertFalse(destination.locate('dst/bad').exists())
+        self.assertEqual(list(destination.locate('dst').iterdir()),[destination.locate('dst/good')])
+
     def test_direct_command_uses_pinned_key_and_no_credentials(self):
         import base64
         import hashlib
