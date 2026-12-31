@@ -96,6 +96,8 @@ def test_compact_cards_eight_per_page_drag_and_copy():
             expect(cards.first.locator('.unifiedCardHead').get_by_role('button',name='复制',exact=True)).to_be_visible()
             expect(cards.first.locator('.unifiedCardHead').get_by_role('button',name='删除',exact=True)).to_be_visible()
             expect(cards.first.locator('.unifiedActions button')).to_have_count(4)
+            geometry=cards.first.evaluate("""e=>{const box=s=>e.querySelector(s).getBoundingClientRect();return {grip:box('.unifiedDragHandle').bottom,copy:box('.unifiedCopyDelete').top,source:box('.unifiedEndpointLabel').bottom,path:box('.unifiedEndpointPath').top,left:box('.unifiedCardHead').width,right:box('.unifiedActions').width}}""")
+            assert geometry['grip']<=geometry['copy'] and geometry['source']<=geometry['path'] and geometry['left']>246 and geometry['right']>174,geometry
             page.set_viewport_size({'width':1440,'height':1080})
             page.wait_for_function("(h)=>document.querySelector('#unifiedContent .unifiedCard').getBoundingClientRect().height>h+15",arg=metrics[0]['height'])
             tall=adaptive_metrics()

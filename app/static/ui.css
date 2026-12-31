@@ -5602,54 +5602,65 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 @media(max-width:680px){dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowMax.fmDockMinimize{display:grid!important}#filesView #fmDock .fmDockToolTab{max-width:150px}}
 
 
-/* Independent unified task cards: eight adaptive desktop rows, compact mobile cards. */
+/* Shared task cards: eight adaptive desktop rows, with three balanced zones. */
 #unifiedView>.unifiedPanel{padding:0;background:transparent!important;border:0!important;box-shadow:none!important}
 #unifiedView .unifiedContent{display:grid;align-content:start;margin-top:0;gap:5px}
 #unifiedContent>.unifiedCard{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:var(--card-radius,10px);background:var(--surface);box-shadow:0 2px 7px #172b4d08}
-#unifiedContent .unifiedCardHead{display:grid;grid-template-columns:22px minmax(0,1fr);align-items:center;padding:5px 8px;margin:0;gap:6px;min-width:0}
-#unifiedContent .unifiedCardHeadContent{display:grid;gap:5px;min-width:0;align-content:center}
-#unifiedContent .unifiedIdentity{display:flex;align-items:center;gap:7px;min-width:0}
-#unifiedContent .unifiedDragHandle{width:22px;height:38px;flex-basis:22px;min-width:22px;margin:0}
-#unifiedContent .unifiedDragHandle svg{width:18px;height:18px}
-#unifiedContent .unifiedIdentity .taskIcon{flex:none;width:32px;height:32px;border-radius:9px;background:var(--soft);color:var(--accent)}
-#unifiedContent .unifiedIdentityText{display:flex;flex-direction:column;align-items:flex-start;gap:2px;flex:1;min-width:0}
-#unifiedContent .unifiedIdentityText strong{font-size:calc(13px * var(--system-font-scale,1));max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
-#unifiedContent .unifiedIdentityText .tag{max-width:100%;min-height:0;padding:2px 6px;line-height:1.2;font-size:calc(10px * var(--system-font-scale,1))}
-#unifiedContent .unifiedSwitchRow{display:grid;grid-template-columns:minmax(0,1fr) 43px 43px;align-items:center;gap:4px;margin:0}
-#unifiedContent .unifiedSwitchRow .check{margin:0;justify-self:start;white-space:nowrap;padding:2px 6px;min-height:25px}
-#unifiedContent .unifiedSwitchRow button{min-width:0;min-height:25px;padding:2px 4px;border:1px solid var(--line);border-radius:6px;background:var(--surface);font-size:calc(11px * var(--system-font-scale,1));white-space:nowrap}
-#unifiedContent .unifiedSwitchRow button:hover:not(:disabled){background:var(--soft)}
-#unifiedContent .unifiedSwitchRow .danger{color:var(--danger,#ce3948)}
+#unifiedContent .unifiedCardHead{display:grid;grid-template-columns:minmax(0,1fr) clamp(88px,7vw,122px);align-items:center;padding:7px 10px;margin:0;gap:10px;min-width:0;background:linear-gradient(115deg,var(--surface2),var(--surface) 85%)}
+#unifiedContent .unifiedCardHeadContent{display:grid;gap:6px;min-width:0;align-content:center}
+#unifiedContent .unifiedIdentity{display:flex;align-items:center;gap:8px;min-width:0}
+#unifiedContent .unifiedIdentity .taskIcon{flex:none;width:36px;height:36px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--accent);font-size:19px}
+#unifiedContent .unifiedIdentityText{display:flex;flex-direction:column;align-items:flex-start;gap:3px;flex:1;min-width:0}
+#unifiedContent .unifiedIdentityText strong{font-size:calc(14px * var(--system-font-scale,1));max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25}
+#unifiedContent .unifiedIdentityText .tag{max-width:100%;min-height:0;padding:2px 7px;line-height:1.2;font-size:calc(10px * var(--system-font-scale,1))}
+#unifiedContent .unifiedSwitchRow{display:flex;align-items:center;justify-content:flex-start;gap:4px;margin:0}
+#unifiedContent .unifiedSwitchRow .check{margin:0;white-space:nowrap;padding:3px 8px;min-height:26px}
 #unifiedContent .unifiedSwitchRow .check input{padding:0;min-height:0;height:15px}
-#unifiedContent .unifiedCardCore{display:grid;align-content:center;gap:7px;min-width:0;padding:6px 10px}
-#unifiedContent .unifiedRoute{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;gap:6px}
-#unifiedContent .unifiedEndpoint{display:flex;align-items:center;min-width:0;padding:4px 7px;gap:5px;line-height:1.25;font-size:calc(12px * var(--system-font-scale,1))}
-#unifiedContent .unifiedEndpoint>small{flex:none;font-size:calc(10px * var(--system-font-scale,1))}
-#unifiedContent .unifiedEndpoint>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
-#unifiedContent .unifiedArrow{align-self:center;font-size:15px;text-align:center}
-#unifiedContent .unifiedCardStatus{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
-#unifiedContent .unifiedTiming{display:flex;gap:4px 12px;flex:none;min-width:0;flex-wrap:wrap;font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+#unifiedContent .unifiedHeadTools{display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:6px;min-width:0}
+#unifiedContent .unifiedDragHandle{width:100%;height:clamp(30px,calc(var(--task-page-row-height,94px)*.31),38px);min-width:0;margin:0;border:1px dashed var(--line);border-radius:7px;background:var(--surface)}
+#unifiedContent .unifiedDragHandle svg{width:20px;height:20px;transform:rotate(90deg)}
+#unifiedContent .unifiedDragHandle:hover:not(:disabled){background:var(--soft);border-color:var(--accent);color:var(--accent)}
+#unifiedContent .unifiedCopyDelete{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#unifiedContent .unifiedCopyDelete button{min-width:0;min-height:clamp(26px,calc(var(--task-page-row-height,94px)*.28),34px);padding:3px 2px;border:1px solid var(--line);border-radius:7px;background:var(--surface);font-size:calc(11px * var(--system-font-scale,1));white-space:nowrap}
+#unifiedContent .unifiedCopyDelete button:hover:not(:disabled){background:var(--soft)}
+#unifiedContent .unifiedCopyDelete .danger{color:var(--bad)}
+#unifiedContent .unifiedCopyDelete .danger:hover:not(:disabled){background:var(--badBg)}
+#unifiedContent .unifiedCardCore{display:grid;align-content:center;gap:6px;min-width:0;padding:6px 12px}
+#unifiedContent .unifiedRoute{display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);align-items:stretch;gap:5px;min-width:0}
+#unifiedContent .unifiedEndpoint{display:grid;align-content:center;min-width:0;min-height:clamp(43px,calc(var(--task-page-row-height,94px)*.52),62px);padding:5px 9px;gap:3px;line-height:1.25;border-radius:8px;background:var(--surface2)}
+#unifiedContent .unifiedEndpointLabel{display:flex;align-items:center;gap:5px;min-width:0}
+#unifiedContent .unifiedEndpointLabel small{flex:none;font-size:calc(10px * var(--system-font-scale,1));font-weight:650;background:var(--soft);color:var(--accent);border-radius:4px;padding:2px 5px;line-height:1.15}
+#unifiedContent .unifiedEndpointLabel strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(11px * var(--system-font-scale,1));font-weight:600;color:var(--muted)}
+#unifiedContent .unifiedEndpointPath{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(13px * var(--system-font-scale,1));font-weight:600}
+#unifiedContent .unifiedArrow{display:grid;place-items:center;align-self:center;width:24px;height:24px;border-radius:50%;font-size:15px;color:var(--accent);background:var(--soft)}
+#unifiedContent .unifiedCardStatus{display:flex;align-items:center;gap:10px;min-width:0;overflow:hidden}
+#unifiedContent .unifiedTiming{display:flex;gap:7px;flex:none;min-width:0;color:var(--muted);font-size:calc(11px * var(--system-font-scale,1));font-variant-numeric:tabular-nums}
+#unifiedContent .unifiedTimeItem{display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap}
+#unifiedContent .unifiedTimeItem small{font-size:inherit;color:var(--muted)}
+#unifiedContent .unifiedTimeItem b{font-weight:550;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+#unifiedContent .unifiedTimeItem+.unifiedTimeItem{border-left:1px solid var(--line);padding-left:7px}
 #unifiedContent .unifiedMeta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;line-height:1.3;font-size:calc(11px * var(--system-font-scale,1))}
-#unifiedContent .unifiedActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;align-content:center;padding:5px 8px;border-top:1px solid var(--line)}
+#unifiedContent .unifiedActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-content:center;padding:7px 10px;border-top:1px solid var(--line)}
 #unifiedContent .unifiedActions .ipHelpTrigger{display:none!important}
-#unifiedContent .unifiedActions button{width:100%;min-width:0;min-height:29px;padding:3px 5px;font-size:calc(11px * var(--system-font-scale,1));white-space:nowrap}
+#unifiedContent .unifiedActions button{width:100%;min-width:0;min-height:clamp(30px,calc(var(--task-page-row-height,94px)*.32),40px);padding:4px 5px;font-size:calc(12px * var(--system-font-scale,1));white-space:nowrap;border-radius:7px}
 #unifiedContent>.taskDropBefore{box-shadow:inset 0 3px 0 var(--accent)}
 #unifiedContent>.taskDropAfter{box-shadow:inset 0 -3px 0 var(--accent)}
 @media(min-width:901px){
- #unifiedContent>.unifiedCard{grid-template-columns:minmax(228px,248px) minmax(0,1fr) minmax(156px,178px);align-items:stretch}
+ #unifiedContent>.unifiedCard{grid-template-columns:clamp(246px,20vw,322px) minmax(0,1fr) clamp(174px,14vw,236px);align-items:stretch}
  #unifiedContent .unifiedCardHead{border-right:1px solid var(--line)}
  #unifiedContent .unifiedActions{border-top:0;border-left:1px solid var(--line)}
 }
 @media(min-width:901px) and (max-width:1250px){
  #unifiedContent .unifiedCardStatus{display:grid;gap:2px}
+ #unifiedContent .unifiedTiming{flex-wrap:wrap}
 }
 @media(max-width:900px){
- #unifiedContent .unifiedCardHead{grid-template-columns:32px minmax(0,1fr);align-items:center;border-bottom:1px solid var(--line);padding:7px 8px}
- #unifiedContent .unifiedDragHandle{width:32px;height:34px;flex-basis:32px}
- #unifiedContent .unifiedSwitchRow{grid-template-columns:minmax(0,1fr) 56px 56px}
- #unifiedContent .unifiedSwitchRow .check,#unifiedContent .unifiedSwitchRow button{min-height:32px}
- #unifiedContent .unifiedRoute{grid-template-columns:minmax(0,1fr);gap:3px}
+ #unifiedContent .unifiedCardHead{grid-template-columns:minmax(0,1fr) 112px;border-bottom:1px solid var(--line);padding:8px 10px}
+ #unifiedContent .unifiedDragHandle{height:34px}
+ #unifiedContent .unifiedSwitchRow .check,#unifiedContent .unifiedCopyDelete button{min-height:32px}
+ #unifiedContent .unifiedRoute{grid-template-columns:minmax(0,1fr);gap:4px}
  #unifiedContent .unifiedArrow{display:none}
- #unifiedContent .unifiedCardStatus{display:grid;gap:3px}
- #unifiedContent .unifiedActions button{min-height:32px}
+ #unifiedContent .unifiedCardStatus{display:grid;gap:4px}
+ #unifiedContent .unifiedTiming{flex-wrap:wrap}
+ #unifiedContent .unifiedActions button{min-height:34px}
 }
