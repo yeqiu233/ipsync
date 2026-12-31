@@ -276,6 +276,71 @@ class WorkspaceTests(unittest.TestCase):
             with zipfile.ZipFile(invalid,'w') as z:z.writestr('../oops',b'bad')
             with self.assertRaises(Exception):ws.extract_remote(remote,invalid,{'path':'bad.zip'},'bad',[],self.manager.root,lambda *x:None,lambda:False,lambda p:None)
             self.assertEqual(dirs,['out','out/nested'])
+    def test_transfer_history_retention_and_manual_clear_preserve_recovery(self):
+        import time,json
+        now=time.time();old=now-ws.HISTORY_SECONDS-1
+        scope={'service':'server','profile_id':'server-a'}
+        jobs=[
+            dict(state='success',ended=old),
+            dict(state='success',ended=now-1),
+            dict(state='cancelled',ended=old,scope=scope,digest='a'*64,seal='seal'),
+            dict(state='cancelled',ended=now-1,stage='parent/.ipsync-sync-workspace-copy-deadbeef'),
+            dict(state='error',inline=True,ended=old),
+            dict(state='interrupted',inline=True,ended=now-1),
+            dict(state='error',ended=old),dict(state='paused'),
+            dict(state='receiving'),dict(state='queued'),dict(state='running'),
+            dict(state='interrupted',ended=old),dict(state='cancelling'),
+        ]
+        # Old created dates must not expire a recently completed job.
+        with self.manager.db() as db:
+            for i,fields in enumerate(jobs,1):
+                job=dict(id=f'{i:032x}',kind='copy',scope=self.ep,path=f'file{i}',created=old-86400,done=0,total=1,**{k:v for k,v in fields.items() if k!='scope'})
+                if 'scope' in fields:job['scope']=fields['scope']
+                self.manager.save(job,db);self.manager.event(job,db)
+            # Legacy cancelled record lacking ended uses the last event time.
+            legacy=dict(id=f'{14:032x}',kind='copy',scope=self.ep,path='legacy',created=old-1,state='cancelled')
+            self.manager.save(legacy,db)
+            db.execute('INSERT INTO events(id,time,state,detail) VALUES(?,?,?,?)',(legacy['id'],old,'cancelled','old'))
+            # A recent legacy completion may have an old creation date.
+            recent={**legacy,'id':f'{15:032x}','path':'legacy-recent'}
+            self.manager.save(recent,db);self.manager.event(recent,db)
+        actual=self.storage.locate('file1');actual.write_text('untouched')
+        expired=self.manager.prune_history(force=True,now=now)
+        self.assertEqual(expired['cleared'],4)
+        result=self.manager.handle({'action':'workspace_tasks','state':'error'})
+        self.assertEqual(result['history_count'],4)
+        self.assertEqual(result['total'],1)
+        self.assertEqual(result['tasks'][0]['path'],'file7')
+        with self.manager.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE id=?",(f'{1:032x}',)).fetchone()[0],0)
+            recovery=json.loads(db.execute('SELECT payload FROM task_recovery WHERE id=?',(f'{3:032x}',)).fetchone()[0])
+            self.assertEqual(recovery['digest'],'a'*64)
+        with self.assertRaises(ws.core.SyncError):self.manager.handle({'action':'workspace_clear_history'})
+        cleared=self.manager.handle({'action':'workspace_clear_history','confirm':True})
+        self.assertEqual(cleared,{'cleared':4,'remaining':7})
+        after=self.manager.handle({'action':'workspace_tasks'})
+        self.assertEqual(after['history_count'],0)
+        self.assertEqual({x['state'] for x in after['tasks']},{'error','paused','receiving','queued','running','interrupted','cancelling'})
+        with self.manager.db() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM task_recovery').fetchone()[0],2)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM events').fetchone()[0],7)
+        self.assertEqual(actual.read_text(),'untouched')
+        self.assertEqual(self.manager.handle({'action':'workspace_clear_history','confirm':True})['cleared'],0)
+        # The old cancelled SFTP partial remains manually cleanable even
+        # though its public history record has been deleted.
+        import contextlib,hashlib,stat
+        from unittest.mock import patch
+        ident=f'{3:032x}';token=hashlib.sha256(json.dumps([ident,'file3','a'*64]).encode()).hexdigest()[:40]
+        partial='.ipsync-sync-'+token+'.part';removed=[]
+        remote=SimpleNamespace(sftp=True,occupied=lambda q:q==partial,verify=lambda q:None,
+            absolute=lambda q:q,conn=SimpleNamespace(lstat=lambda q:SimpleNamespace(st_mode=stat.S_IFREG|0o600,st_size=9)),
+            remove_entry=removed.append)
+        with patch.object(ws,'scope_lock',return_value=contextlib.nullcontext()),patch.object(self.manager,'open',return_value=contextlib.nullcontext(SimpleNamespace(remote=remote))):
+            result=self.manager.handle({'action':'workspace_cleanup','confirm':True})
+        self.assertEqual((result['remote_removed'],result['remote_bytes'],result['errors']),(1,9,[]))
+        self.assertEqual(removed,[partial])
+        with self.manager.db() as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM task_recovery').fetchone()[0],1)
+
     def test_transfer_search_dates_states_and_paging(self):
         from datetime import datetime,timezone
         base=datetime(2026,12,27,tzinfo=timezone.utc).timestamp()

@@ -33,6 +33,11 @@ TASK_SEARCH_SQL=(
     "WHEN 'move' THEN '移动' WHEN 'compress' THEN '压缩' WHEN 'extract' THEN '解压' WHEN 'hash' THEN '文件哈希' ELSE '' END)"
 )
 TASK_STATES=('receiving','queued','running','success','paused','error','interrupted','cancelled','pausing','cancelling')
+HISTORY_SECONDS=30*86400
+# Retryable failures, paused/receiving tasks and interrupted queue jobs are
+# not history yet. Inline operations cannot be retried by this queue.
+HISTORY_SQL="(state IN ('success','cancelled') OR (state IN ('error','interrupted') AND json_extract(payload,'$.inline')=1))"
+HISTORY_END_SQL="COALESCE(CAST(json_extract(payload,'$.ended') AS REAL),(SELECT MAX(time) FROM events WHERE events.id=tasks.id),"+TASK_CREATED_SQL+")"
 def task_filters(obj):
     # All criteria are bound values. Date boundaries are the browser's local
     # calendar midnights in Unix seconds; upper bound is exclusive.
@@ -892,17 +897,19 @@ class Workspace:
         self.root.mkdir(mode=0o700,parents=True,exist_ok=True)
         if self.root.is_symlink():fail('工作区数据目录无效')
         self.lock=threading.RLock();self.wake=threading.Event();self.active=None;self.signals={};self.rmrf_plans={}
-        self.read_lock=threading.Lock();self.reads={};self.cancelled_reads={}
+        self.read_lock=threading.Lock();self.reads={};self.cancelled_reads={};self.history_next=0.
         with self.db() as db:
-            db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
+            db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS task_recovery(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
+            db.execute('CREATE INDEX IF NOT EXISTS workspace_events_id_time_idx ON events(id,time)')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_created_idx ON tasks('+TASK_CREATED_SQL+')')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_state_idx ON tasks(state)')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_kind_idx ON tasks('+TASK_KIND_SQL+')')
             for ident,raw in db.execute("SELECT id,payload FROM tasks WHERE state IN ('running','pausing','cancelling')").fetchall():
                 job=json.loads(raw)
-                if job.get('inline'):job.update(state='interrupted',message='上次原窗口传输中断，请核对源和目标后手动处理')
+                if job.get('inline'):job.update(state='interrupted',ended=time.time(),message='上次原窗口传输中断，请核对源和目标后手动处理')
                 else:job.update(state='interrupted',message='上次传输中断，请核对目标后重试')
                 self.save(job,db)
+        self.prune_history(force=True)
         self.worker=threading.Thread(target=self.loop,daemon=True,name='workspace-transfer');self.worker.start()
     @contextlib.contextmanager
     def db(self):
@@ -920,6 +927,44 @@ class Workspace:
     def event(self,job,db):
         db.execute('INSERT INTO events(id,time,state,detail) VALUES(?,?,?,?)',(job['id'],time.time(),job['state'],job.get('message','')[:500]))
         db.execute('DELETE FROM events WHERE seq < (SELECT coalesce(max(seq),0)-20000 FROM events)')
+    @staticmethod
+    def pending_remote_cleanup(job):
+        return (job['state']=='cancelled' and job.get('digest') and not job.get('remote_cleanup')
+                and job.get('scope',{}).get('service')=='server' and job['kind'] in ('upload','copy') and not job.get('directory'))
+    def archive_recovery(self,job,db):
+        # Keep the smallest independent recovery reference after removing the
+        # history record; cleaning the history never deletes a user file or
+        # loses a cancelled SFTP partial's exact identity.
+        stage=job.get('stage') if job['state']!='success' else None
+        partial=self.pending_remote_cleanup(job)
+        if not stage and not partial:return
+        recovery={'id':job['id'],'scope':job['scope']}
+        if stage:recovery['stage']=stage
+        if partial:recovery.update({k:job.get(k) for k in ('kind','path','seal','digest')},state='cancelled',directory=False)
+        db.execute('INSERT OR REPLACE INTO task_recovery(id,payload) VALUES(?,?)',(job['id'],canonical(recovery)))
+    def prune_history(self,*,clear=False,force=False,now=None):
+        """Atomic deletion of finished history and its detailed events only."""
+        tick=time.monotonic()
+        with self.lock:
+            if not clear and not force and tick<self.history_next:return {'cleared':0}
+            now=time.time() if now is None else now
+            where=HISTORY_SQL if clear else HISTORY_SQL+' AND '+HISTORY_END_SQL+'<=?'
+            args=() if clear else (now-HISTORY_SECONDS,)
+            with self.db() as db:
+                # Acquire the write lock before selecting IDs so another
+                # process cannot change a selected record mid-transaction.
+                db.execute('BEGIN IMMEDIATE')
+                rows=db.execute('SELECT id,payload FROM tasks WHERE '+where,args).fetchall()
+                for ident,payload in rows:self.archive_recovery(json.loads(payload),db)
+                db.executemany('DELETE FROM events WHERE id=?',((ident,) for ident,_ in rows))
+                db.executemany('DELETE FROM tasks WHERE id=?',((ident,) for ident,_ in rows))
+                if not clear:db.execute('DELETE FROM events WHERE time<=?',(now-HISTORY_SECONDS,))
+                remaining=db.execute('SELECT COUNT(*) FROM tasks').fetchone()[0]
+            if not clear:self.history_next=tick+60
+            return {'cleared':len(rows),'remaining':remaining}
+    def clear_history(self,obj):
+        if obj.get('confirm') is not True:fail('请确认清空已结束的传输记录')
+        return self.prune_history(clear=True)
     def spool(self,ident):
         if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):fail('任务标识无效')
         return self.root/(ident+'.upload')
@@ -1068,8 +1113,8 @@ class Workspace:
         # Only the exact partial name of a cancelled task is eligible.
         remote_removed=0;remote_bytes=0;errors=[]
         with self.db() as db:
-            candidates=[json.loads(row[0]) for row in db.execute("SELECT payload FROM tasks WHERE state='cancelled'")]
-        candidates=[j for j in candidates if j.get('digest') and not j.get('remote_cleanup') and j.get('scope',{}).get('service')=='server' and j['kind'] in ('upload','copy') and not j.get('directory')][:100]
+            candidates=[json.loads(row[0]) for row in db.execute("SELECT payload FROM tasks WHERE state='cancelled' UNION ALL SELECT payload FROM task_recovery WHERE json_extract(payload,'$.state')='cancelled'")]
+        candidates=[j for j in candidates if self.pending_remote_cleanup(j)][:100]
         for j in candidates:
             try:
                 digest=j['digest'];ident=j['id']
@@ -1086,7 +1131,16 @@ class Workspace:
                         storage.remote.remove_entry(q)
                         remote_removed+=1;remote_bytes+=info.st_size
                 with self.lock,self.db() as db:
-                    live=self.get(ident,db);live['remote_cleanup']=True;self.save(live,db)
+                    row=db.execute('SELECT payload FROM tasks WHERE id=?',(ident,)).fetchone()
+                    if row:
+                        live=json.loads(row[0]);live['remote_cleanup']=True;self.save(live,db)
+                    archived=db.execute('SELECT payload FROM task_recovery WHERE id=?',(ident,)).fetchone()
+                    if archived:
+                        recovery=json.loads(archived[0])
+                        if recovery.get('stage'):
+                            recovery={k:recovery[k] for k in ('id','scope','stage')}
+                            db.execute('UPDATE task_recovery SET payload=? WHERE id=?',(canonical(recovery),ident))
+                        else:db.execute('DELETE FROM task_recovery WHERE id=?',(ident,))
             except Exception as exc:
                 errors.append(j['path']+'：'+core.safe_error(exc))
         return {'removed':removed,'bytes':released,'remote_removed':remote_removed,'remote_bytes':remote_bytes,'errors':errors}
@@ -1110,7 +1164,9 @@ class Workspace:
                 if j['state'] not in ('queued','running','receiving','paused','interrupted','error'):fail('当前任务无法取消')
                 if j['state']!='running':j['elapsed_seconds']=transfer_elapsed(j)
                 j.update(state='cancelling' if j['state']=='running' else 'cancelled',message='请求取消')
-                if j['state']=='cancelled' and j['kind']=='upload':self.spool(ident).unlink(missing_ok=True)
+                if j['state']=='cancelled':
+                    j['ended']=time.time()
+                    if j['kind']=='upload':self.spool(ident).unlink(missing_ok=True)
             elif action=='workspace_retry':
                 if j['state'] not in ('error','paused','interrupted'):fail('当前任务无法重试')
                 # No blind replay of uncertain publications: user must inspect existing target.
@@ -1135,6 +1191,7 @@ class Workspace:
         with concurrent.futures.ThreadPoolExecutor(max_workers=4,thread_name_prefix='workspace-transfer') as pool:
             while not self.console.stop.is_set():
                 try:
+                    self.prune_history()
                     for future in list(running):
                         if future.done():
                             ident,_=running.pop(future)
@@ -1465,7 +1522,7 @@ class Workspace:
             for raw, in db.execute('SELECT payload FROM recycle'):
                 record=json.loads(raw)
                 if record.get('scope')==ep and nested(record.get('trash')):fail('所选目录包含 IP Sync 回收记录，请先恢复或清理该记录')
-            for raw, in db.execute("SELECT payload FROM tasks WHERE state!='success'"):
+            for raw, in db.execute("SELECT payload FROM tasks WHERE state!='success' UNION ALL SELECT payload FROM task_recovery WHERE json_extract(payload,'$.stage') IS NOT NULL"):
                 record=json.loads(raw)
                 if record.get('scope')==ep and nested(record.get('stage')):fail('所选目录包含未完成的传输恢复暂存，请先核对传输中心')
 
@@ -1815,12 +1872,14 @@ class Workspace:
         if action=='workspace_upload_chunk':return self.append(obj)
         if action=='workspace_upload_resume':return self.resume_upload(obj)
         if action=='workspace_cleanup':return self.cleanup(obj)
+        if action=='workspace_clear_history':return self.clear_history(obj)
         if action in ('workspace_recycle_clear_plan','workspace_recycle_clear'):return self.recycle_clear(obj)
         if action in ('workspace_upload_finish','workspace_pause','workspace_cancel','workspace_retry'):return self.command(obj)
         if action in ('workspace_tasks','workspace_recycle_list'):
             page=obj.get('page',1);size=obj.get('page_size',200)
             if type(page) is not int or not 1<=page<=1000000 or type(size) is not int or not 1<=size<=200:fail('分页参数无效')
             table='tasks' if action=='workspace_tasks' else 'recycle'
+            if table=='tasks':self.prune_history()
             where,args=task_filters(obj) if table=='tasks' else ('',[])
             with self.db() as db:
                 total=db.execute('SELECT count(*) FROM '+table+where,args).fetchone()[0]
@@ -1830,7 +1889,7 @@ class Workspace:
                 if table=='tasks':
                     event_where=' WHERE id IN (SELECT id FROM tasks'+where+')' if where else ''
                     label_cache={}
-                    result.update(tasks=[self.public(x,label_cache) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
+                    result.update(history_count=db.execute('SELECT COUNT(*) FROM tasks WHERE '+HISTORY_SQL).fetchone()[0],tasks=[self.public(x,label_cache) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
                 else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','trash_snapshot','purge_plan','source_meta','trash_meta')} for x in raw]
                 return result
         if action=='workspace_reconcile':return self.reconcile(obj)

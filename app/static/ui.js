@@ -4364,7 +4364,7 @@ function fmTransferDuration(x){
 async function fmTransferCenter(){
  if(fmRestoreDockExisting('transfer'))return;
  const {d,body,footer}=editorModal('全局传输中心','服务端独立执行；关闭窗口不影响已入队任务。中断或目标已存在时须人工核对。',false,'archiveHistoryDialog fmTransferCenterDialog');
- let busy=false,page=1,revision=0,pending=false,searchTimer;
+ let busy=false,clearing=false,historyCount=0,page=1,revision=0,pending=false,searchTimer;
  const filter=el('select'),category=el('select'),dateMode=el('select'),search=el('input'),from=el('input'),to=el('input'),labels={receiving:'接收中',queued:'排队',running:'执行中',success:'成功',paused:'暂停',error:'失败',interrupted:'异常中断',cancelled:'已取消',pausing:'正在暂停',cancelling:'正在取消'};
  function options(select,values,initial){for(const [v,n] of values){const o=el('option',n);o.value=v;select.append(o);}select.value=initial;}
  options(category,[['','全部类型'],...Object.entries(fmTaskKinds)],'');category.setAttribute('aria-label','任务类型');
@@ -4377,6 +4377,19 @@ async function fmTransferCenter(){
  fromLabel.append(fromText,from);toLabel.append(el('span','结束日期'),to);dates.append(fromLabel,toLabel);main.append(search,category,filter,dateMode);controls.append(main,dates);
  const feedback=el('small','','errorText'),summary=el('div','','muted fmTransferSummary'),results=el('div',undefined,'fmTransferResults');feedback.hidden=true;feedback.setAttribute('role','alert');controls.append(feedback);body.append(controls,summary,results);
  const count=el('span','第 1 页 / 共 0 条','muted'),prev=button('上一页',()=>movePage(-1)),next=button('下一页',()=>movePage(1));prev.disabled=next.disabled=true;
+ const clearHistory=button('清空记录',async()=>{
+  if(clearing||!historyCount)return;
+  clearing=true;clearHistory.disabled=true;
+  try{
+   if(!await uiConfirm('清空所有分类、所有分页的已结束传输记录？\n已结束记录默认保留 30 天。正在执行、排队、暂停以及可重试的失败任务将保留。此操作仅清除记录，不删除传输文件或暂存文件。',{title:'清空传输记录',confirmText:'清空记录',tone:'warning'}))return;
+   if(!d.open)return;
+   revision++;pending=false;clearSearchTimer();
+   const r=await fmStorageCall('workspace_clear_history',{}, {confirm:true});
+   notice('已清空 '+r.cleared+' 条历史记录'+(r.remaining?'，保留 '+r.remaining+' 条待处理任务':''));
+   page=1;results.scrollTop=0;historyCount=0;
+  }finally{clearing=false;clearHistory.disabled=!historyCount;if(d.open)await draw(true);}
+ },'danger');
+ clearHistory.disabled=true;clearHistory.title='已结束记录最多保留 30 天；手动清空不删除文件或待处理任务';
  function updateDates(){dates.hidden=!['single','range'].includes(dateMode.value);toLabel.hidden=dateMode.value!=='range';fromText.textContent=dateMode.value==='single'?'日期':'开始日期';from.setAttribute('aria-label',fromText.textContent);}
  function clearSearchTimer(){if(searchTimer!==undefined){clearTimeout(searchTimer);searchTimer=undefined;}}
  function changed(delay=false){page=1;revision++;results.scrollTop=0;prev.disabled=next.disabled=true;clearSearchTimer();if(delay){pending=false;searchTimer=setTimeout(()=>{searchTimer=undefined;draw(true).catch(fail);},250);return;}return draw(true);}
@@ -4384,13 +4397,13 @@ async function fmTransferCenter(){
  category.onchange=filter.onchange=()=>changed();dateMode.onchange=()=>{updateDates();return changed();};from.onchange=to.onchange=()=>changed();search.oninput=()=>changed(true);search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();return changed();}};updateDates();
  function showError(message){feedback.textContent=message;feedback.hidden=!message;}
  async function draw(force=false){
-  if(!d.open||!force&&searchTimer!==undefined)return;
+  if(!d.open||clearing||!force&&searchTimer!==undefined)return;
   if(busy){if(force)pending=true;return;}
   let criteria;try{criteria={page,page_size:readSystemPreferences().transferPageSize,kind:category.value,state:filter.value,query:search.value.trim(),...fmTransferDateBounds(dateMode.value,from.value,to.value)};}catch(e){showError(e.message);results.replaceChildren();summary.textContent='';count.textContent='第 1 页 / 共 0 条';prev.disabled=next.disabled=true;return;}
   busy=true;const requestRevision=revision;
   try{
    const r=await fmStorageCall('workspace_tasks',{},criteria);if(!d.open||requestRevision!==revision)return;
-   showError('');page=r.page;count.textContent='第 '+page+' 页 / 共 '+r.total+' 条';prev.disabled=page<=1;next.disabled=page*r.page_size>=r.total;
+   showError('');historyCount=r.history_count||0;clearHistory.disabled=clearing||!historyCount;page=r.page;count.textContent='第 '+page+' 页 / 共 '+r.total+' 条';prev.disabled=page<=1;next.disabled=page*r.page_size>=r.total;
    const chips=Object.entries(r.stats||{}).filter(([,v])=>v>0).map(([k,v])=>{const chip=el('span',(labels[k]||k)+' '+v,'fmTransferStateChip');chip.setAttribute('data-task-state',k);return chip;});
    summary.replaceChildren(...(chips.length?chips:[el('small','暂无匹配任务','muted')]));const scrollTop=results.scrollTop||0;results.replaceChildren();
  if(!r.tasks.length){const empty=el('div',undefined,'fmTransferEmpty');empty.append(el('strong','暂无匹配任务'),el('small','可调整任务类型、搜索、状态或日期筛选。','muted'));results.append(empty);}
@@ -4430,7 +4443,7 @@ async function fmTransferCenter(){
   finally{busy=false;if(pending&&d.open){pending=false;await draw(true);}}
  }
  d.uiDockResume=()=>draw(true);const timer=setInterval(()=>draw(),1500);d.addEventListener('close',()=>{clearInterval(timer);clearSearchTimer();},{once:true});
- const pager=el('div',undefined,'fmTransferPager'),tools=el('div',undefined,'fmTransferFooterTools');pager.append(prev,count,next);tools.append(button('清理暂存',async()=>{if(!await uiConfirm('清理已完成、已取消及超过24小时的孤立上传暂存，并清理已取消任务的已知 SFTP 断点文件；保留可续传任务。',{title:'清理暂存',confirmText:'清理'}))return;const r=await fmStorageCall('workspace_cleanup',{}, {confirm:true});notice('已清理 '+(r.removed+(r.remote_removed||0))+' 个暂存文件 · '+fmFormatSize(r.bytes+(r.remote_bytes||0))+(r.errors?.length?'；部分远程清理失败：'+r.errors.join('；'):''),!!r.errors?.length);await draw(true);}),button('刷新',()=>{clearSearchTimer();return draw(true);}),button('关闭',()=>d.close(),'primary'));footer.append(pager,tools);await draw();
+ const pager=el('div',undefined,'fmTransferPager'),tools=el('div',undefined,'fmTransferFooterTools');pager.append(prev,count,next);tools.append(clearHistory,button('清理暂存',async()=>{if(!await uiConfirm('清理已完成、已取消及超过24小时的孤立上传暂存，并清理已取消任务的已知 SFTP 断点文件；保留可续传任务。',{title:'清理暂存',confirmText:'清理'}))return;const r=await fmStorageCall('workspace_cleanup',{}, {confirm:true});notice('已清理 '+(r.removed+(r.remote_removed||0))+' 个暂存文件 · '+fmFormatSize(r.bytes+(r.remote_bytes||0))+(r.errors?.length?'；部分远程清理失败：'+r.errors.join('；'):''),!!r.errors?.length);await draw(true);}),button('刷新',()=>{clearSearchTimer();return draw(true);}),button('关闭',()=>d.close(),'primary'));footer.append(pager,tools);await draw();
 }
 async function fmRecycleCenter(){
  if(fmRestoreDockExisting('recycle'))return;
