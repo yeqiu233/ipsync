@@ -1,6 +1,9 @@
 """Real scheduler/StorageLocks regression and cancellation of task-owned I/O."""
 import contextlib
 import os
+import shlex
+import subprocess
+import tarfile
 from pathlib import Path
 import threading
 import time
@@ -89,7 +92,15 @@ def test_stop_interrupts_actual_sftp_read_and_scheduler_stays_alive():
         root=(case.data/'server').resolve();root.mkdir();(root/'folder').mkdir();(root/'folder'/'a.txt').write_text('a')
         entered=threading.Event();release=threading.Event()
         try:
-            with sftp_fixture(root,blocked=(root/'folder',entered,release)) as (port,fingerprint),patch.object(servers,'dependency',return_value='ready'):
+            def stalled_tar(channel,command):
+                if not command.startswith(b'tar '):return False
+                entered.set()
+                def finish():
+                    release.wait(10)
+                    channel.close()
+                threading.Thread(target=finish,daemon=True).start()
+                return True
+            with sftp_fixture(root,exec_handler=stalled_tar) as (port,fingerprint),patch.object(servers,'dependency',return_value='ready'):
                 cfg=dict(label='SFTP',protocol='sftp',category='server',host='127.0.0.1',port=port,username='fixture',password='fixture-password',root=str(root),timeout=20)
                 r=case.post('/api/server-connections',{'action':'save','config':cfg,'trust_fingerprint':fingerprint})
                 assert r.status_code==200,r.text
@@ -105,6 +116,49 @@ def test_stop_interrupts_actual_sftp_read_and_scheduler_stays_alive():
                 assert (root/'folder'/'a.txt').read_text()=='a'
                 release.set()
         finally:release.set()
+
+
+def test_archive_direct_ssh_tar_ignores_legacy_prechecks_and_sentinels():
+    import archive_backup as backup
+    with console() as (case,worker):
+        root=(case.data/'server').resolve();root.mkdir();folder=root/'folder';folder.mkdir()
+        (folder/'a.txt').write_text('a');(folder/'empty').mkdir()
+        (folder/'.ipsync-archive-guard-old').write_text('legacy marker')
+        commands=[]
+        def native_tar(channel,command):
+            args=shlex.split(command.decode())
+            # Only the fixture's exact read-only tar command may execute.
+            if args[:3]!=['tar','-cf','-'] or args[-3:]!=['-C',str(root),'./folder']:return False
+            commands.append(args)
+            def send():
+                try:
+                    result=subprocess.run(args,capture_output=True,timeout=10)
+                    channel.sendall(result.stdout)
+                    if result.stderr:channel.sendall_stderr(result.stderr)
+                    channel.send_exit_status(result.returncode)
+                finally:channel.close()
+            threading.Thread(target=send,daemon=True).start();return True
+        with sftp_fixture(root,exec_handler=native_tar) as (port,fingerprint),patch.object(servers,'dependency',return_value='ready'):
+            cfg=dict(label='SFTP',protocol='sftp',category='server',host='127.0.0.1',port=port,username='fixture',password='fixture-password',root=str(root),timeout=5)
+            response=case.post('/api/server-connections',{'action':'save','config':cfg,'trust_fingerprint':fingerprint})
+            assert response.status_code==200,response.text
+            ident=archive(case,dict(service='server',profile_id=response.json()['id'],path='folder'),local('unified-files','backup.tar.gz'))
+            row=job(case,ident)
+            row['archive_options'].update(fast_check=True,stable_seconds=86400,skip_unchanged=True)
+            row['archive_sentinels']={'source:0':'nonexistent','target:0':'nonexistent'}
+            # Native server tar must not walk every source file in IP Sync.
+            with patch.object(backup,'walk',side_effect=AssertionError('unexpected source pre-scan')):
+                call(case,'run',id=ident)
+                wait_for(lambda:job(case,ident)['state'] in ('success','error'))
+            assert row['state']=='success',row['message']
+            assert len(commands)==1 and worker.is_alive()
+            with tarfile.open(case.data/'unified-files'/'backup.tar.gz','r:gz') as z:
+                assert z.extractfile('./folder/a.txt').read()==b'a'
+                assert not any('.ipsync-archive-guard-' in n for n in z.getnames())
+            assert (folder/'.ipsync-archive-guard-old').exists()
+            assert call(case,'archive_sentinels',id=ident)=={'sides':[]}
+            response=case.post('/api/unified-sync',{'action':'archive_sentinels','id':ident,'enroll':True,'confirm':True})
+            assert response.status_code!=200
 
 
 def test_active_http_socket_is_aborted_without_closing_unrelated_session():

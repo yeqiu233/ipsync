@@ -46,6 +46,12 @@ class ArchiveSettingsDialogTests(unittest.TestCase):
         self.assertIn("extras.length>=4", SOURCE)
         self.assertIn("全部校验成功后才执行源端自动清理", SOURCE)
 
+    def test_archive_prechecks_removed_without_changing_sync_protection(self):
+        for token in ("openArchiveSentinels", "源文件最短稳定时间", "压缩前按文件元数据检测变化", "内容未变化且已有完整备份时跳过上传"):
+            self.assertNotIn(token,SOURCE)
+        self.assertIn("存储哨兵检测",SOURCE)
+        self.assertIn("文件最短稳定时间（秒，0关闭）",SOURCE)
+
     def test_compact_tiles_reflow_only_on_mobile(self):
         self.assertIn(".modernUnifiedDialog .archiveSettingsTiles", STYLE)
         self.assertRegex(STYLE, r"@media\s*\(max-width:650px\)\s*\{\.modernUnifiedDialog \.archiveSettingsTiles\{grid-template-columns:1fr\}\}")

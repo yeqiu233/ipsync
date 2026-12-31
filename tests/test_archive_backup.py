@@ -52,17 +52,18 @@ class ArchiveTests(unittest.TestCase):
             self.assertIn('source/empty/',z.namelist())
             self.assertIsNone(z.testzip())
 
-    def test_retention_and_skip_unchanged(self):
+    def test_retention_and_no_unchanged_skip(self):
         self.job['archive_options'].update(keep_count=1,skip_unchanged=True)
         unrelated=self.b.locate('backups/unrelated.zip');unrelated.write_bytes(b'not owned')
         self.run_backup()
         first=next(self.b.locate('backups').glob('backup-*.zip'))
         self.run_backup()
-        self.assertTrue(first.exists())
+        self.assertFalse(first.exists())
+        current=next(self.b.locate('backups').glob('backup-*.zip'))
         self.assertEqual(len(list(self.b.locate('backups').glob('backup-*.zip'))),1)
         self.a.locate('source/one.txt').write_bytes(b'changed')
         self.run_backup()
-        self.assertFalse(first.exists())
+        self.assertFalse(current.exists())
         self.assertEqual(unrelated.read_bytes(),b'not owned')
         self.assertEqual(len(list(self.b.locate('backups').glob('backup-*.zip'))),1)
 
@@ -136,17 +137,19 @@ class AdvancedArchiveTests(unittest.TestCase):
         self.assertTrue(backup.excluded('app/test.log',['*.log']))
         self.assertFalse(backup.excluded('app/config.yaml',['*.log','logs']))
 
-    def test_source_stability_rejects_recent_file(self):
-        import time
-        class Remote:
-            def entry_token(self,p,directory=False):return 'token'
-        class Storage:
-            kind='server'
-            remote=Remote()
-        rows=[('db.sql','db.sql',{'directory':False,'modified':time.time(),'size':100})]
-        with patch.object(backup,'walk',return_value=iter(rows)):
-            with self.assertRaises(backup.SourceNotStable):
-                backup.scan_source(Storage(),[],{'stable_seconds':60})
+    def test_legacy_prechecks_removed_but_pending_cache_preserved(self):
+        job={'mode':'archive','a':{'path':'source'},'b':{'path':'backup.tar.gz'},'archive_options':{'fast_check':True,'stable_seconds':86400,'skip_unchanged':True}}
+        job['archive_sentinels']={'source:0':'legacy-marker'}
+        previous=backup.config_key(job)
+        pending={'complete':False,'config_key':previous,'spools':{'1':{'digest':'test','size':1}}}
+        job['archive_history']=[pending]
+        self.assertTrue(backup.retire_prechecks(job))
+        self.assertNotIn('archive_sentinels',job)
+        for key in ('fast_check','stable_seconds','skip_unchanged'):
+            self.assertNotIn(key,job['archive_options'])
+        self.assertEqual(pending['config_key'],backup.config_key(job))
+        self.assertEqual(pending['spools'],{'1':{'digest':'test','size':1}})
+        self.assertFalse(backup.retire_prechecks(job))
 
     def test_direct_cleanup_uses_raw_file_digest(self):
         import io

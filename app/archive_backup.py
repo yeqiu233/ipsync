@@ -17,7 +17,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 import time
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import main as core
@@ -176,7 +176,7 @@ def verify_archive(spool,kind,stop=lambda:False,report=None,tar_mode='r:gz'):
         if kind=='tar' and tar_mode=='r:gz':
             spool.seek(0)
             if report:report('校验 GZIP 完整性',0,None)
-            with gzip.GzipFile(fileobj=spool) as gz:
+            with gzip.GzipFile(fileobj=spool,mode='rb') as gz:
                 while True:
                     check()
                     if not gz.read(CHUNK):break
@@ -294,60 +294,6 @@ def target_digest(storage,p,native=False,stop=lambda:False,report=None,total=Non
     else:stream_source(storage,p,add)
     if stop():fail('任务已暂停或取消')
     return h.hexdigest()
-
-class SourceNotStable(core.SyncError):
-    pass
-
-def scan_source(storage,items,options,report=None):
-    """Metadata preflight; returns a stable signature and total regular-file bytes."""
-    rows=[['options',options.get('compression_level',6),options.get('file_mode','compress'),options.get('exclude',[])]];total=0;stable=options.get('stable_seconds',0);patterns=options.get('exclude',[])
-    if storage.kind=='netdisk':storage.client.cache.clear()
-    stop=options.get('_stop',lambda:False)
-    remote=getattr(storage,'remote',None)
-    sftp=storage.kind=='server' and getattr(remote,'sftp',False)
-    if sftp:
-        import archive_scan
-        if getattr(remote,'ssh',None) is not None and getattr(remote,'_archive_scan_native',True):
-            try:
-                digest,total,latest=archive_scan.native_signature(remote,items,rows[0],patterns,stop,report,ssh_command)
-            except Exception:
-                if stop():fail('任务已暂停或取消')
-                # Restricted shell, missing Python, differing SFTP namespace,
-                # or invalid response: fall back to a fresh strict SFTP walk.
-                remote._archive_scan_native=False
-                if report:report('SSH 批量检查不可用，改用 SFTP 批量目录检查',0,None)
-            else:
-                if stable and latest is not None and time.time()-latest<stable:
-                    raise SourceNotStable('源文件尚未达到稳定等待时间')
-                return digest,total
-        entries=archive_scan.sftp_rows(remote,items,excluded,patterns,stop)
-    else:entries=walk(storage,items,patterns,stop)
-    last_report=0
-    for p,member,e in entries:
-        now=time.monotonic()
-        if report and now-last_report>=.5:
-            report(('SFTP 批量目录检查' if sftp else '检查源文件变化')+' · '+str(len(rows))+' 项',total,None);last_report=now
-        modified=e.get('modified');size=e.get('size');directory=e['directory']
-        token=None
-        if storage.kind=='server':
-            token=e.get('native_token') or storage.remote.entry_token(p,directory=directory)
-        elif storage.kind=='netdisk':
-            token=e['id']
-        if not directory:
-            if type(size) is int:total+=size
-            if stable:
-                if isinstance(modified,(int,float)):
-                    modified_time=modified/1e9 if modified>1e15 else modified
-                elif isinstance(modified,str) and re.fullmatch(r'\d{14}(?:\.\d+)?',modified):
-                    modified_time=datetime.strptime(modified[:14],'%Y%m%d%H%M%S').replace(tzinfo=timezone.utc).timestamp()
-                elif storage.kind=='netdisk' and isinstance(modified,str):
-                    try:modified_time=datetime.fromisoformat(modified.replace('Z','+00:00')).timestamp()
-                    except (ValueError,OverflowError):fail('网盘源文件缺少可靠修改时间，已停止稳定性检查')
-                else:fail('源文件缺少可靠修改时间，已停止稳定性检查')
-                if time.time()-modified_time<stable:raise SourceNotStable('源文件尚未达到稳定等待时间：'+p)
-        rows.append([p,directory,size,modified,token])
-    if report:report(('SFTP 批量目录检查' if sftp else '检查源文件变化')+' · '+str(len(rows)-1)+' 项',total,None)
-    return hashlib.sha256(json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode()).hexdigest(),total
 
 ARCHIVE_EXTENSIONS=('.tar.gz','.tgz','.tar.bz2','.tbz2','.tar.xz','.txz','.tar.zst','.zip','.7z','.rar','.gz','.bz2','.xz','.zst','.tar')
 def direct_file(items,options,separate):
@@ -708,15 +654,38 @@ def remove_spool(path):
         with contextlib.suppress(FileNotFoundError):path.unlink()
         with contextlib.suppress(OSError):path.parent.rmdir()
 
+def config_key(job,options=None):
+    if options is None:options=job.get('archive_options',{})
+    return hashlib.sha256(json.dumps([job.get('archive_mode'),job.get('a'),job.get('b'),job.get('extra_targets',[]),job.get('selections'),job.get('directory'),options],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def retire_prechecks(job):
+    """Remove archive-only prechecks without invalidating compatible resumed uploads."""
+    old=job.get('archive_options',{})
+    options={key:value for key,value in old.items() if key not in ('fast_check','stable_seconds','skip_unchanged')}
+    changed=options!=old
+    if changed:
+        previous=config_key(job,old);current=config_key(job,options)
+        for run in job.get('archive_history',[]):
+            if not run.get('complete') and run.get('config_key')==previous:run['config_key']=current
+        job['archive_options']=options
+    # Never delete historical marker files on the source/target; they remain
+    # excluded from archives and no longer participate in execution.
+    if 'archive_sentinels' in job:
+        job.pop('archive_sentinels');changed=True
+    return changed
+
+
 def execute(manager,j,a,b):
     import unified_sync as u
+    retire_prechecks(j)
     options=j.get('archive_options',{})
     policy=options.get('policy','legacy')
     clean_source=options.get('cleanup_source',False) is True
     if clean_source and a.kind!='server':fail('上传后清理目前仅支持 VPS 服务器源端')
     scope=storage_scope(b);source_scope=storage_scope(a)
     history=j.setdefault('archive_history',[])
-    config_key=hashlib.sha256(json.dumps([j.get('archive_mode'),j.get('a'),j.get('b'),j.get('extra_targets',[]),j.get('selections'),j.get('directory'),options],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    config_signature=config_key(j,options)
     stop=j.get('_stop',lambda:False)
     options={**options,'_stop':stop}
     def check():
@@ -729,7 +698,7 @@ def execute(manager,j,a,b):
     check()
 
     # Resume a partially completed run on the same source/destination and policy.
-    pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp') and (x.get('config_key')==config_key or ('config_key' not in x and options.get('file_mode','compress')=='compress' and not options.get('exclude')))),None)
+    pending=next((x for x in reversed(history) if not x.get('complete') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp') and (x.get('config_key')==config_signature or ('config_key' not in x and options.get('file_mode','compress')=='compress' and not options.get('exclude')))),None)
     stamp=pending['stamp'] if pending else datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     bp=j['b']['path'];separate=j.get('archive_mode')=='separate'
     suffix='.tar.gz' if a.kind=='server' else '.zip'
@@ -739,7 +708,7 @@ def execute(manager,j,a,b):
     items=j.get('selections') or [{'path':j['a']['path'],'directory':j['directory']}]
     tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+('' if direct_file([item],options,True) else suffix))) for item in items] if separate else [(items,bp)]
     if len({target.casefold() for _,target in tasks})!=len(tasks):fail('压缩或直传后目标文件名重复，请调整源对象')
-    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled,'config_key':config_key}
+    run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled,'config_key':config_signature}
     # Every successful output is checkpointed. Retention never enumerates or deletes unrelated files.
     if pending is None:history.append(run)
     last_report=0;last_stage=None;last_bytes=0;speed=0
@@ -760,7 +729,7 @@ def execute(manager,j,a,b):
         with manager.lock:
             manager.jobs[j['id']]['archive_history']=copy.deepcopy(history)
             manager.persist()
-    uploaded=skipped=removed=retained=deferred=0
+    uploaded=skipped=removed=retained=0
     spool_path=None;index=0
     run.setdefault('spools',{});run.setdefault('deliveries',{})
     run.setdefault('target_states',{});run.setdefault('hooks',{});run.setdefault('events',[])
@@ -842,25 +811,13 @@ def execute(manager,j,a,b):
                 # A scheduled cleanup job may have consumed all selected files on its previous run.
                 sources=[item for item in sources if a.remote.occupied(item['path'])]
                 if not sources:skipped+=1;continue
-                if not any(not e['directory'] for _,_,e in walk(a,sources,options.get('exclude',[]),stop)):
-                    skipped+=1;continue
-            signature=None;source_bytes=None
-            if not cached and a.kind in ('server','netdisk') and (options.get('fast_check') or options.get('stable_seconds') or direct):
-                report('检查源文件变化及稳定性',force=True)
-                try:signature,source_bytes=scan_source(a,sources,options,report)
-                except SourceNotStable:
-                    deferred+=1;continue
-                if options.get('fast_check') and options.get('skip_unchanged') and not clean_source:
-                    prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('signature')==signature and f.get('direct',False)==direct),None)
-                    if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==prior['digest']:
-                        run['files'].append(dict(prior));checkpoint();skipped+=1;continue
             spool_path=None
             with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
                 valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool,stop=stop)==cached['digest'])
                 if cached and not valid_cache:fail('断点缓存缺失或校验失败，已保留源文件和已有目标备份；请检查中转缓存')
-                check_space(reserve,(source_bytes or 0) if direct and not valid_cache else 0,spool_path.parent if spool_path else None)
+                check_space(reserve,0,spool_path.parent if spool_path else None)
                 if valid_cache:
-                    signature=cached.get('signature');source_bytes=cached.get('source_bytes');report('复用断点压缩包',cached['size'],cached['size'],True)
+                    report('复用断点压缩包',cached['size'],cached['size'],True)
                 for attempt in range(options.get('retries',2)+1):
                     try:
                         check()
@@ -870,7 +827,6 @@ def execute(manager,j,a,b):
                             def write(chunk):check();checked.write(chunk)
                             stream_source(a,sources[0]['path'],write)
                         else:make_archive(a,sources,checked,report,options)
-                        if signature is not None and scan_source(a,sources,options,report)[0]!=signature:fail('源文件在压缩或读取期间发生变化，保留源文件')
                         break
                     except Exception:
                         check()
@@ -883,19 +839,8 @@ def execute(manager,j,a,b):
                     report('验证压缩包内部完整性',force=True);verify_archive(spool,'raw' if direct else 'tar' if suffix=='.tar.gz' else 'zip',stop=stop,report=report);event('归档校验','success',digest)
                 if spool_path:
                     spool.flush();os.fsync(spool.fileno())
-                    run['spools'][str(index)]={'digest':digest,'size':size,'signature':signature,'source_bytes':source_bytes};checkpoint()
+                    run['spools'][str(index)]={'digest':digest,'size':size};checkpoint()
                 hook('after_compress_command',index)
-                if options.get('skip_unchanged') and not run.get('deliveries'):
-                    prior=next((f for old in reversed(history) if old is not run and old.get('scope')==scope and old.get('source_scope')==source_scope and old.get('complete') for f in old['files'] if f.get('slot')==index and f.get('digest')==digest),None)
-                    if prior and existing(b,prior['path']) and target_digest(b,prior['path'])==digest:
-                        record=dict(prior);record['source_cleanup_done']=False;run['files'].append(record);checkpoint()
-                        if clean_source:
-                            if target_digest(b,prior['path'])!=digest:fail('目标校验失败，源文件保留')
-                            if not clean(record,sources,spool,direct):pending_cleanup=True
-                        skipped+=1
-                        run['spools'].pop(str(index),None);checkpoint()
-                        if spool_path:spool.close();remove_spool(spool_path)
-                        continue
                 for attempt in range(options.get('retries',2)+1):
                     try:
                         j.get('_archive_guard',lambda:None)()
@@ -929,7 +874,7 @@ def execute(manager,j,a,b):
                             if f['path']==target and f['digest']==digest:owned_targets.extend(f.get('owned_targets',[]))
                     owned_targets=sorted(set(owned_targets))
                 if outcome=='uploaded' or owned_targets or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
-                    record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'signature':signature,'direct':direct,'source_bytes':source_bytes,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);checkpoint()
+                    record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'direct':direct,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);checkpoint()
                 if outcome=='uploaded':uploaded+=1
                 else:skipped+=1
                 # A same-name skip or unrelated identical file is never a deletion authorization.
@@ -939,7 +884,6 @@ def execute(manager,j,a,b):
                 run['spools'].pop(str(index),None);checkpoint()
             remove_spool(spool_path)
         check()
-        if deferred:fail(str(deferred)+' 个对象未达到稳定等待时间，已保留源文件，等待下次执行')
         if pending_cleanup:fail('备份已校验，等待源端延迟清理时间')
         hook('after_command')
         run['elapsed_seconds']=round(time.monotonic()-started,2);run['uploaded']=uploaded;run['skipped']=skipped;run['source_removed']=removed;run['source_retained']=retained
@@ -989,50 +933,10 @@ def execute(manager,j,a,b):
         with manager.lock:
             manager.jobs[j['id']].pop('archive_progress',None)
 
-def sentinel_locations(job,a,b):
-    import unified_sync as u
-    sources=job.get('selections') or [{'path':job['a']['path'],'directory':job['directory']}]
-    for i,item in enumerate(sources):
-        yield 'source:'+str(i),a,item['path'] if item['directory'] else item['path'].rpartition('/')[0]
-    targets=b.targets if b.kind=='multi' else [(b,job['b']['path'])]
-    for i,(dest,path) in enumerate(targets):
-        yield 'target:'+str(i),dest,path if job.get('archive_mode')=='separate' else path.rpartition('/')[0]
-
-def marker(job,root):
-    import unified_sync as u
-    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',job['id']):fail('任务标识无效')
-    return u.join(root,'.ipsync-archive-guard-'+job['id'])
-
-def guard_sentinels(job,a,b):
-    for key,storage,root in sentinel_locations(job,a,b):
-        expected=job.get('archive_sentinels',{}).get(key)
-        if storage.kind=='netdisk':storage.check_binding()
-        if expected is None or getattr(storage,'_archive_offline',False):continue
-        path=marker(job,root)
-        if not existing(storage,path) or target_digest(storage,path,native=True)!=expected:fail('备份存储哨兵缺失或变化：'+key)
-
-def sentinel_action(manager,obj):
-    import unified_sync as u
-    with manager.console.file_write_lock,manager.lock,contextlib.ExitStack() as stack:
-        job=manager.jobs.get(obj.get('id'))
-        if not job or job['mode']!='archive':fail('备份任务不存在')
-        if obj.get('enroll') is not True:return {'sides':list(job.get('archive_sentinels',{}))}
-        if job['enabled'] or job['id'] in manager.busy or obj.get('confirm') is not True:fail('请暂停任务并确认存储正确')
-        a=stack.enter_context(manager.open(job['a'],True))
-        endpoints=[job['b'],*job.get('extra_targets',[])]
-        targets=[(stack.enter_context(manager.open(ep,True)),ep['path']) for ep in endpoints]
-        b=targets[0][0] if len(targets)==1 else MultiTarget(targets,job.get('archive_mode')=='separate','.tar.gz' if a.kind=='server' else '.zip')
-        guard_sentinels(job,a,b)
-        enrolled=job.setdefault('archive_sentinels',{});created={}
-        for key,storage,root in sentinel_locations(job,a,b):
-            if key in enrolled:continue
-            path=marker(job,root);identity=(storage_scope(storage),path)
-            if identity in created:enrolled[key]=created[identity];manager.persist();continue
-            if root and not (u.entry(storage,root) or {}).get('directory'):fail('哨兵目录不存在，请先确认挂载')
-            if existing(storage,path):fail('哨兵已存在，不覆盖：'+path)
-            raw=secrets.token_hex(32).encode();digest=hashlib.sha256(raw).hexdigest()
-            enrolled[key]=digest;manager.persist()
-            storage.apply(path,raw,None,create=True)
-            if target_digest(storage,path,native=True)!=digest:fail('哨兵校验失败')
-            created[identity]=digest
-        return {'sides':list(enrolled)}
+def check_bindings(a,b):
+    """Pin native cloud accounts without any remote marker reads."""
+    targets=[dest for dest,_ in b.targets] if b.kind=='multi' else [b]
+    seen=set()
+    for storage in [a,*targets]:
+        if storage.kind=='netdisk' and id(storage) not in seen:
+            storage.check_binding();seen.add(id(storage))

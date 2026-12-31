@@ -320,10 +320,7 @@ def history_action(manager,obj):
             with verified_copy(manager,job,run,record,copy_index,lambda *a:None) as (spool,used,routes):
                 dest,path=routes[target]
                 with dest:
-                    endpoint=[job['b'],*job.get('extra_targets',[])][target]
-                    root=endpoint['path'] if job.get('archive_mode')=='separate' else endpoint['path'].rpartition('/')[0]
-                    expected=job.get('archive_sentinels',{}).get('target:'+str(target))
-                    if expected and backup.target_digest(dest,backup.marker(job,root),native=True)!=expected:fail('目标存储哨兵变化')
+                    if dest.kind=='netdisk':dest.check_binding()
                     if backup.existing(dest,path):
                         if backup.target_digest(dest,path)!=record['digest']:fail('目标存在不同内容，禁止覆盖')
                         return {'ok':True,'message':'目标副本已经一致'}

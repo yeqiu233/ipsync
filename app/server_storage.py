@@ -677,7 +677,7 @@ class Remote:
         if len(items)>10000:raise core.SyncError('目录条目超过10000项，请缩小范围')
         return [(name,kind) for name,kind in items if name not in ('.','..')]
 
-    def strict_list(self,p,metadata_tokens=False):
+    def strict_list(self,p):
         # Never silently omit links, special files or invalid names in a cross-storage move.
         self.verify(p,directory=True)
         absolute=self.absolute(p)
@@ -690,18 +690,6 @@ class Remote:
         rows=self._list(p,raw)
         if len(names)!=len(rows) or set(names)!={e['name'] for e in rows}:
             raise core.SyncError('目录包含链接、特殊文件或无法完整读取的项目，已停止操作，未忽略任何项目')
-        if metadata_tokens and self.sftp:
-            if len(names)!=len(set(names)):raise core.SyncError('目录返回重复项目，请重试')
-            by_name={v.filename:v for v in raw}
-            for row in rows:
-                v=by_name[row['name']]
-                fields=[getattr(v,k,None) for k in ('st_mode','st_uid','st_gid','st_size','st_mtime')]
-                if any(type(x) is not int for x in fields):
-                    # Some SFTP servers omit attributes from READDIR. Only
-                    # those entries require the previous LSTAT fallback.
-                    v=self.sftp_attributes(row['path'],directory=row['directory'])
-                    row.update(modified=v.st_mtime,size=None if row['directory'] else v.st_size)
-                row['native_token']=self.sftp_token(v)
         return rows
 
     def ftp_facts(self,p,directory=False):

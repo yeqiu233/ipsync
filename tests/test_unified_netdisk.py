@@ -137,7 +137,7 @@ class UnifiedNetdiskTests(unittest.TestCase):
         self.put('cloud/z.txt',b'from cloud')
         self.put('cloud/IPSync-解压暂存-x',None)
         source=self.add('archive',a=self.cloud,b={**self.local,'path':'cloud.zip'},archive_options={'policy':'overwrite','resume_upload':False,'fast_check':True})
-        self.assertFalse(source['archive_options']['fast_check'])
+        self.assertNotIn('fast_check',source['archive_options'])
         self.run_job(source)
         with zipfile.ZipFile(self.localstore.locate('cloud.zip')) as z:
             self.assertEqual(z.read('cloud/z.txt'),b'from cloud')

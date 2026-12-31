@@ -372,8 +372,11 @@ class Manager:
                     if key in cache:j[key]=cache[key]
                 if not cache:j['last_full']=0
                 else:self.cache_refs[ident]=(generation,tuple(j.get(key) for key in ('index_a','index_b','group_indexes')))
+        migrated_archives=False
         for j in self.jobs.values():
-            if j.get('mode')=='archive' and 'group' not in j:j['enabled']=True;j['group']=''
+            if j.get('mode')=='archive':
+                if archive_backup.retire_prechecks(j):migrated_archives=True
+                if 'group' not in j:j['enabled']=True;j['group']=''
             stopping=j.pop('stopping',False)
             if j.get('state')=='running':
                 j['state']='waiting'
@@ -408,9 +411,8 @@ class Manager:
                         else:baseline[path]=value
                 auto=ident in previously_enabled and sync_journal.signature(job)==sig and self.journal.recovery_safe(ident,run) and not job.get('mirror') and job.get('sync_options',{}).get('smart_recovery',False)
                 job.update(enabled=auto,transfer_paused=not auto,state='waiting',message='上次扫描中断，安全条件满足，重新扫描' if auto else '上次执行异常中断，已恢复已校验基线；请核对后手动执行',index_a={},index_b={},group_indexes=[],last_full=0)
-        if interrupted:
-            self.persist()
-            for ident,run,_,_ in interrupted:self.journal.finish(ident,run)
+        if interrupted or migrated_archives:self.persist()
+        for ident,run,_,_ in interrupted:self.journal.finish(ident,run)
 
     def persist(self):
         rows={}
@@ -670,10 +672,9 @@ class Manager:
             for key,default,upper in (('keep_count',0,10000),('keep_days',0,36500),('retries',2,5)):
                 value=options.get(key,default)
                 if type(value) is not int or not 0<=value<=upper:err('备份保留或重试参数无效')
-            if type(options.get('skip_unchanged',False)) is not bool:err('跳过未变更配置无效')
             if type(options.get('cleanup_source',False)) is not bool:err('源端自动清理配置无效')
             if options.get('cleanup_source') and a['service']!='server':err('上传后自动清理仅支持 VPS 服务器源端')
-            result['archive_options']={'policy':policy,'keep_count':options.get('keep_count',0),'keep_days':options.get('keep_days',0),'retries':options.get('retries',2),'skip_unchanged':options.get('skip_unchanged',False),'cleanup_source':options.get('cleanup_source',False)}
+            result['archive_options']={'policy':policy,'keep_count':options.get('keep_count',0),'keep_days':options.get('keep_days',0),'retries':options.get('retries',2),'cleanup_source':options.get('cleanup_source',False)}
             extra=result['archive_options']
             targets=obj.get('extra_targets',[])
             if not isinstance(targets,list) or len(targets)>4:err('最多配置5个上传目标')
@@ -689,11 +690,11 @@ class Manager:
             if file_mode not in ('compress','smart','direct'):err('文件处理方式无效')
             if file_mode=='direct' and (archive_mode!='separate' or directory or any(x['directory'] for x in selections)):err('直接上传仅支持分别上传的普通文件')
             extra['file_mode']=file_mode
-            for key,default,low,high in (('compression_level',6,1,9),('stable_seconds',0,0,86400),('reserve_mib',256,0,1048576),('upload_kib',0,0,1048576),('hook_timeout',300,1,86400)):
+            for key,default,low,high in (('compression_level',6,1,9),('reserve_mib',256,0,1048576),('upload_kib',0,0,1048576),('hook_timeout',300,1,86400)):
                 value=options.get(key,default)
                 if type(value) is not int or not low<=value<=high:err('压缩、空间、限速或命令超时参数无效')
                 extra[key]=value
-            for key,default in (('fast_check',False),('reconnect',True),('clean_empty_dirs',True),('resume_upload',True)):
+            for key,default in (('reconnect',True),('clean_empty_dirs',True),('resume_upload',True)):
                 value=options.get(key,default)
                 if type(value) is not bool:err('压缩开关配置无效')
                 extra[key]=value
@@ -784,7 +785,6 @@ class Manager:
                 # Same-provider multi-target adapter sessions may rotate credentials;
                 # keep serial, while retaining full streaming archive verification.
                 result['archive_options']['target_workers']=1
-                if a['service']=='netdisk':result['archive_options']['fast_check']=False
                 for path in [x['path'] for x in selections]:
                     if unified_stream.excluded(path,[]):err('不能选择恢复副本或同步内部路径')
             else:
@@ -985,7 +985,8 @@ class Manager:
                     self.parallel_limit=limit;self.wake.set()
                 return {'limit':self.parallel_limit}
         if action=='archive_sentinels':
-            return archive_backup.sentinel_action(self,obj)
+            if obj.get('enroll') is True:err('压缩上传不再使用存储哨兵，请刷新页面')
+            return {'sides':[]}
         if action=='archive_cleanup_approve':
             with self.lock:
                 job=self.jobs.get(obj.get('id'))
@@ -1165,7 +1166,6 @@ class Manager:
                     if j.get('extra_peers'):j['group_indexes']=old.get('group_indexes',[])
                 if j['mode']=='archive' and unchanged and all(old.get(k)==j.get(k) for k in ('selections','archive_mode')) and old.get('extra_targets',[])==j.get('extra_targets',[]):
                     j['archive_history']=old.get('archive_history',[])
-                    j['archive_sentinels']=old.get('archive_sentinels',{})
                 if j['mode']=='oneway':sync_fanout.reconfigure(j,old)
                 self.jobs[ident]=j
                 self.delete_approvals.pop(ident,None)
@@ -1337,9 +1337,8 @@ class Manager:
                         targets.append((dest,ep['path']))
                     b=archive_backup.MultiTarget(targets,j.get('archive_mode')=='separate','.tar.gz' if a.kind=='server' else '.zip')
                 def archive_guard():
-                    check();archive_backup.guard_sentinels(j,a,b);check()
+                    check();archive_backup.check_bindings(a,b);check()
                 j['_archive_guard']=archive_guard
-                self.run_stage(j,'正在检查存储哨兵')
                 j['_archive_guard']()
                 self.run_stage(j,'正在准备压缩')
                 return archive_backup.execute(self,j,a,b)
