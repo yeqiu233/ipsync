@@ -823,6 +823,26 @@ def retire_prechecks(job):
     return changed
 
 
+def retry_record(job,stamp,slot):
+    """Resolve a failed slot from the server-side history, never from a client path."""
+    if job.get('mode')!='archive' or type(slot) is not int or slot<1 or not isinstance(stamp,str) or not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9]{6}',stamp):
+        fail('备份重试参数无效')
+    run=next((r for r in job.get('archive_history',[]) if r.get('stamp')==stamp),None)
+    record=(run or {}).get('slot_results',{}).get(str(slot))
+    if not run or run.get('complete') or not record or record.get('state')!='error':fail('该备份项已变化或不是失败记录，请刷新')
+    options=job.get('archive_options',{})
+    # Upgrades only changed verification/resume settings; accept an exact
+    # older fingerprint with those fields varied, never a changed endpoint.
+    keys={config_key(job)}
+    for mode in ('fast','full','direct'):
+        for resume in (True,False):
+            for verify in (True,False):
+                keys.add(config_key(job,{**options,'verification_mode':mode,'resume_upload':resume,'verify_archive':verify}))
+    if run.get('config_key') not in keys:fail('任务配置已变更，请使用当前配置重新执行任务')
+    if any(v=='running' for v in run.get('hooks',{}).values()):fail('历史 SSH 命令结果不明确，请核对后重新执行任务')
+    return run,record
+
+
 def execute(manager,j,a,b):
     import unified_sync as u
     retire_prechecks(j)
@@ -835,7 +855,12 @@ def execute(manager,j,a,b):
     if clean_source and a.kind!='server':fail('上传后清理目前仅支持 VPS 服务器源端')
     scope=storage_scope(b);source_scope=storage_scope(a)
     history=j.setdefault('archive_history',[])
-    if not clean_source:
+    retry=j.get('_archive_retry')
+    retry_run=retry_row=None
+    if retry:
+        retry_run,retry_row=retry_record(j,retry['stamp'],retry['slot'])
+        if retry_run.get('scope')!=scope or retry_run.get('source_scope')!=source_scope:fail('备份连接已变更，请核对后重新执行任务')
+    if not clean_source and not retry:
         for previous in history:
             if previous.get('complete') or previous.get('direct_run') or not previous.get('stamp'):continue
             for key in list(previous.get('spools',{})):
@@ -857,8 +882,8 @@ def execute(manager,j,a,b):
 
     # Resume a partially completed run on the same source/destination and policy.
     pending=next((x for x in reversed(history) if not x.get('complete') and not x.get('direct_run') and x.get('scope')==scope and x.get('source_scope')==source_scope and x.get('policy')==policy and x.get('stamp') and (x.get('config_key')==config_signature or ('config_key' not in x and options.get('file_mode','compress')=='compress' and not options.get('exclude')))),None)
-    if not clean_source:
-        pending=None
+    if retry:pending=retry_run
+    elif not clean_source:pending=None
     stamp=pending['stamp'] if pending else datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     bp=j['b']['path'];separate=j.get('archive_mode')=='separate'
     suffix='.tar.gz' if a.kind=='server' else '.zip'
@@ -868,9 +893,19 @@ def execute(manager,j,a,b):
     items=j.get('selections') or [{'path':j['a']['path'],'directory':j['directory']}]
     tasks=[([item],u.join(bp,item['path'].rsplit('/',1)[-1]+('' if direct_file([item],options,True) else suffix))) for item in items] if separate else [(items,bp)]
     if len({target.casefold() for _,target in tasks})!=len(tasks):fail('压缩或直传后目标文件名重复，请调整源对象')
+    selected=list(enumerate(tasks,1));retry_number=0
+    if retry:
+        slot=retry['slot']
+        if slot>len(tasks):fail('源文件列表已变更，请重新执行任务')
+        sources,original_target=tasks[slot-1]
+        if retry_row.get('base_path',retry_row.get('path'))!=original_target:fail('备份目标已变更，请重新执行任务')
+        retry_number=int(retry_row.get('retry_count',0))+1
+        selected=[(slot,(sources,original_target))]
+
     run=pending or {'time':int(time.time()),'files':[],'complete':False,'stamp':stamp,'scope':scope,'source_scope':source_scope,'policy':policy,'scheduled':scheduled,'config_key':config_signature,'direct_run':not clean_source}
     # Every successful output is checkpointed. Retention never enumerates or deletes unrelated files.
     if pending is None:history.append(run)
+    original_elapsed=float(run.get('elapsed_seconds') or 0) if retry else 0
     last_report=0;last_stage=None;last_bytes=0;speed=0
     def report(stage,done=0,total=None,force=False):
         nonlocal last_report,last_stage,last_bytes,speed
@@ -899,7 +934,7 @@ def execute(manager,j,a,b):
     def hook(key,slot=0):
         check()
         if not options.get(key,'').strip():return
-        tag=str(slot)+':'+key;state=run['hooks'].get(tag)
+        tag=(('retry:'+str(retry['slot'])+':'+str(retry_number)+':') if retry else '')+str(slot)+':'+key;state=run['hooks'].get(tag)
         if state=='success':return
         if state=='running':fail('SSH 命令执行结果不明确，禁止自动重放：'+key)
         run['hooks'][tag]='running';event(key,'running')
@@ -943,6 +978,9 @@ def execute(manager,j,a,b):
         row=dict(slot=index,source=current_item,path=target,state=state,stage=last_stage or '准备压缩',detail=detail[:500],time=int(time.time()))
         if digest is not None:row['digest']=digest
         elif state=='error' and slots.get(str(index),{}).get('digest'):row['digest']=slots[str(index)]['digest']
+        if retry:
+            row.update(retry_count=retry_number,base_path=original_target,last_retry=int(time.time()))
+            row['previous_error']=retry_row.get('detail','')
         slots[str(index)]=row;checkpoint()
     pending_cleanup=False;prepared_dirs=set()
     def process_item(sources,target,direct):
@@ -967,7 +1005,7 @@ def execute(manager,j,a,b):
                         try:
                             check();j.get('_archive_guard',lambda:None)()
                             spool.seek(0);report('准备上传',0,size,True)
-                            outcome=upload(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024,
+                            outcome=upload(b,target,spool,digest,'legacy' if retry else policy,report,options.get('upload_kib',0)*1024,
                                 guard=j.get('_archive_guard',lambda:None),stop=stop,verification='direct',hashes=known,receipt=receipt,prepared=prepared_dirs)
                             break
                         except Exception as exc:
@@ -1053,7 +1091,7 @@ def execute(manager,j,a,b):
                 try:
                     j.get('_archive_guard',lambda:None)()
                     spool.seek(0);report('准备上传',0,size,True)
-                    args=(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024)
+                    args=(b,target,spool,digest,'legacy' if retry else policy,report,options.get('upload_kib',0)*1024)
                     kw={'guard':j.get('_archive_guard',lambda:None),'stop':stop} if cloud_target or '_stop' in j else {}
                     if fast_target:
                         kw.update(verification='full' if strict else 'fast',hashes=known,receipt=receipt)
@@ -1096,7 +1134,7 @@ def execute(manager,j,a,b):
     try:
         j.get('_archive_guard',lambda:None)()
         hook('before_command')
-        for index,(sources,target) in enumerate(tasks,1):
+        for index,(sources,target) in selected:
             check()
             current_item=sources[0]['path'] if len(sources)==1 else '合并 '+str(len(sources))+' 项'
             spool_path=None;last_stage=None
@@ -1108,6 +1146,24 @@ def execute(manager,j,a,b):
                 if any(manager.same(a,dest,{**j['a'],'path':item['path']},{**j['b'],'path':path}) for dest,path in routes):fail('压缩源与目标重叠')
             j.get('_archive_guard',lambda:None)()
             try:
+                if retry:
+                    completed=next((f for f in run['files'] if f.get('slot')==index),None)
+                    if completed:
+                        if not clean_source:fail('此项已存在成功备份记录，请使用恢复或副本修复')
+                        target=completed['path']
+                        if not existing(b,target):fail('已上传的备份不存在，禁止继续源端清理；请核对备份副本')
+                    else:
+                        # A historical overwrite policy must not replace a newer
+                        # backup or an already committed partial multi-target copy.
+                        routes=b.routes(target) if b.kind=='multi' else [(b,target)]
+                        if any(existing(dest,path) for dest,path in routes):
+                            extension=Path(target).suffix if direct else suffix
+                            stem=target[:-len(extension)] if extension else target
+                            target=stem+'-retry-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')+extension
+                        # No byte-offset resume or persisted spool, even for old runs.
+                        if str(index) in run.get('spools',{}):
+                            remove_spool(spool_location(manager,j,run,index));run['spools'].pop(str(index),None)
+                        slots[str(index)].pop('digest',None)
                 process_item(sources,target,direct)
             except Exception as exc:
                 check()
@@ -1124,6 +1180,20 @@ def execute(manager,j,a,b):
                 if options.get('reconnect',True):
                     with contextlib.suppress(Exception):reconnect(a)
                     with contextlib.suppress(Exception):reconnect(b)
+        if retry:
+            check()
+            if failed:fail(failed[0][2])
+            if pending_cleanup:fail('备份已校验，等待源端延迟清理时间')
+            hook('after_command')
+            run['files'].sort(key=lambda f:f.get('slot',0))
+            done=sum(v.get('state') in ('verified','uploaded') for v in slots.values())
+            ignored=sum(v.get('state')=='skipped' for v in slots.values())
+            errors=sum(v.get('state')=='error' for v in slots.values())
+            run.update(elapsed_seconds=round(original_elapsed+time.monotonic()-started,2),uploaded=done,skipped=ignored,failed=errors,
+                source_removed=run.get('source_removed',0)+removed,source_retained=run.get('source_retained',0)+retained,
+                complete=done+ignored==len(tasks) and not errors,config_key=config_signature)
+            checkpoint()
+            return {},[],uploaded,'第 '+str(index)+' 项重试完成；本轮已完成 '+str(done)+'/'+str(len(tasks))+' 项，失败 '+str(errors)+' 项'
         if failed:
             done=sum(v.get('state') in ('verified','uploaded') for v in slots.values())
             ignored=sum(v.get('state')=='skipped' for v in slots.values())
@@ -1168,6 +1238,10 @@ def execute(manager,j,a,b):
         verified=sum(v.get('state') in ('verified','uploaded') for v in slots.values())
         return {},[],uploaded,'压缩上传完成：已完成 '+str(verified)+'/'+str(len(tasks))+' 项，本次上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
     except Exception as exc:
+        if retry:
+            run['failed']=sum(v.get('state')=='error' for v in slots.values())
+            run['elapsed_seconds']=round(original_elapsed+time.monotonic()-started,2)
+            run['complete']=False
         if spool_path and str(index) not in run.get('spools',{}):
             with contextlib.suppress(OSError):remove_spool(spool_path)
         if not run['files'] and run in history and not run.get('spools') and not run.get('deliveries') and not run.get('hooks') and not run.get('target_states') and not run.get('slot_results'):

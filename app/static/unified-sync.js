@@ -341,7 +341,7 @@
     const c=archiveRunCounts(item);
     return historyRow(historyCell(historyDate(item.time),'unifiedHistoryTime'),historyState(item.complete?'success':c.failed?'error':'partial',item.complete?'已完成':c.failed?(c.ok?'部分失败':'执行失败'):'未完成'),
       historyCell(Number.isFinite(item.elapsed_seconds)?item.elapsed_seconds+' 秒':'—','historyNumber'),historyNum(c.ok),historyNum(c.skipped),historyNum(c.failed),historyCell(historySize(c.size),'historyNumber'),
-      historyActions(button('备份明细',()=>openArchiveRunDetail(j,item,history,d))));
+      historyActions(button('备份明细',()=>openArchiveRunDetail(j,item,history,d,()=>load(page)))));
    });
    scroll.replaceChildren(rows.length?historyTable(['备份时间','结果',['耗时','historyNumber'],['完成','historyNumber'],['跳过','historyNumber'],['失败','historyNumber'],['大小','historyNumber'],'操作'],rows,'unifiedArchiveTable'):el('p','暂无备份记录','empty'));
    pager.update(page,pages,history.length);
@@ -355,11 +355,35 @@
   }
   await load();
  }
- function openArchiveRunDetail(j,item,history,parent){
-  const c=archiveRunCounts(item),shell=historyShell('archive-detail','备份明细',j.name+' · '+historyDate(item.time),
+ function openArchiveRunDetail(j,item,history,parent,refreshParent){
+  const shell=historyShell('archive-detail','备份明细',j.name+' · '+historyDate(item.time),
    '源文件清理 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个。恢复、查看内容与修复副本仍需校验备份。');
-  const {d,scroll}=shell;shell.setBadge(item.complete?'已完成':item.direct_run?'未完成 · 下次重新执行':'未完成');
-  if(!item.complete){const retry=shell.addControl(button('重新执行任务',async()=>{retry.disabled=true;try{await call('run',{id:j.id});d.close();parent.close();await refresh();}finally{if(d.open)retry.disabled=false;}},'primary'));retry.disabled=j.state==='running';}
+  const {d,scroll}=shell;let page=1,working=true,activeSlot=null,timer=null,detailRequest=0,detailLoaded=false;const pager=historyPager(shell,draw),pageSize=12;
+  d.addEventListener('close',()=>clearTimeout(timer),{once:true});
+  const reload=shell.addControl(button('刷新',()=>reloadDetail()));
+  async function reloadDetail(){
+   clearTimeout(timer);const request=++detailRequest;reload.disabled=true;
+   try{
+    const data=await call('archive_history',{id:j.id});if(!d.open||request!==detailRequest)return;
+    const latest=(data.history||[]).find(x=>x.stamp===item.stamp);
+    if(!latest){notice('备份记录已变化，请刷新历史');d.close();if(refreshParent)await refreshParent();return;}
+    const wasWorking=working&&detailLoaded;detailLoaded=true;working=!!data.busy;item=latest;
+    const at=history.findIndex(x=>x.stamp===latest.stamp);if(at>=0)history[at]=latest;
+    if(!working&&activeSlot!==null){const row=item.slot_results?.[String(activeSlot)];notice(row?.state==='error'?'重试失败：'+row.detail:'重试完成');activeSlot=null;}
+    draw(page);
+    if(working)timer=setTimeout(()=>reloadDetail().catch(fail),1200);
+    else if(wasWorking){if(parent.open&&refreshParent)await refreshParent();await refresh();}
+   }finally{if(d.open&&request===detailRequest)reload.disabled=false;}
+  }
+  async function retrySlot(key){
+   if(working)return;
+   working=true;activeSlot=key;reload.disabled=true;draw(page);
+   try{await call('archive_retry_slot',{id:j.id,stamp:item.stamp,slot:key});notice('已加入重试队列');await reloadDetail();}
+   catch(e){working=false;activeSlot=null;reload.disabled=false;draw(page);throw e;}
+  }
+  function draw(p=1){
+   const c=archiveRunCounts(item);shell.setBadge(working?'任务执行中':item.complete?'已完成':item.direct_run?'未完成':'未完成');
+   shell.hint.textContent='源文件清理 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个。失败项可单独重新压缩上传。';
   const records=new Map(c.files.map(f=>[f.slot,f])),slots=new Map(c.slots.map(f=>[f.slot,f]));
   const keys=[...new Set([...records.keys(),...slots.keys()])].sort((a,b)=>a-b);
   const fileRows=keys.map(key=>{
@@ -368,24 +392,27 @@
    for(const path of paths){const line=el('small',path,'muted');line.title=path;pathCell.append(line);}
    const info=historyCell('', 'historyDetail unifiedHistoryDetail'),verification=f?({submitted:'已上传（未回下载校验）',size:'大小确认',provider_hash:'网盘哈希校验',sha256:'SHA-256 校验'}[f.verification]||'SHA-256 校验'):'';
    if(f){info.append(el('div',(f.direct?'直接上传':'压缩上传')+' · '+verification));if(f.digest){const digest=el('small','SHA-256 '+f.digest.slice(0,16)+'…','muted');digest.title=f.digest;info.append(digest);}}
+   if(slot?.retry_count)info.append(el('small','已重试 '+slot.retry_count+' 次','muted'));
    if(slot?.detail&&(!f||!['verified','uploaded'].includes(slot.state)))info.append(el('div',(slot.state==='error'&&slot.stage?slot.stage+'：':'')+slot.detail,slot.state==='error'?'errorText':'muted'));
    const actions=[];
+   if(slot?.state==='error'){
+    const retry=button(activeSlot===key?'重试中…':'重试',()=>retrySlot(key),'primary');retry.disabled=working;actions.push(retry);
+   }
    if(f){
     if(f.cleanup_plan){const plan=f.cleanup_plan,approve=button('清理计划 · '+plan.count+' 项',async()=>{const {d:pd,body:pb,footer:pf}=editorModal('源端清理计划','暂停任务后批准精确路径和内容；重新执行前再次校验。',false,'archiveHistoryDialog');for(const x of plan.items)pb.append(syncRow(x.path,x.digest));const yes=button('批准本次清理',async()=>{if(!await uiConfirm('确认批准 '+plan.count+' 个已备份源文件的删除？',{title:'源文件清理',confirmText:'批准',tone:'danger'}))return;await call('archive_cleanup_approve',{id:j.id,stamp:item.stamp,slot:f.slot,token:plan.token,confirm:true});pd.close();},'danger');yes.disabled=j.enabled||j.state==='running';pf.append(yes,button('关闭',()=>pd.close()));});actions.push(approve);}
-    const restore=button('一键恢复',()=>openRestore(j,item,f),'primary');restore.disabled=j.state==='running';
+    const restore=button('一键恢复',()=>openRestore(j,item,f),'primary');restore.disabled=working||j.state==='running';
     actions.push(button('查看内容',()=>openArchiveCatalog(j,item,f,history)),restore,button('修复副本',()=>openArchiveRepair(j,item,f)));
    }
-   return historyRow(historyNum(key),pathCell,historyState(slot?.state||(f?'uploaded':'partial')),historyCell(historySize(f?.size),'historyNumber'),info,actions.length?historyActions(...actions):'—');
+   return historyRow(historyNum(key),pathCell,historyState(activeSlot===key&&working?'running':slot?.state||(f?'uploaded':'partial'),activeSlot===key&&working?'重试中':undefined),historyCell(historySize(f?.size),'historyNumber'),info,actions.length?historyActions(...actions):'—');
   });
   const targetRows=Object.values(item.target_states||{}).map(x=>historyRow(historyNum(x.target+1),historyCell(x.path,'unifiedHistoryPath'),historyState(x.state),historyNoteCell([x.error,x.retry_at?'下次重试 '+historyDate(x.retry_at):''].filter(Boolean).join(' · '),x.state==='error')));
-  let page=1;const pager=historyPager(shell,draw),pageSize=12;
-  function draw(p=1){
+
    const pages=Math.max(1,Math.ceil(fileRows.length/pageSize));page=Math.max(1,Math.min(p,pages));
    scroll.replaceChildren(fileRows.length?historyTable([['序号','historyNumber'],'源对象 / 备份路径','结果',['大小','historyNumber'],'执行说明','操作'],fileRows.slice((page-1)*pageSize,page*pageSize),'unifiedArchiveFiles'):el('p','暂无文件明细','empty'));
    if(targetRows.length){const targets=el('details',undefined,'unifiedHistoryTargets');targets.append(el('summary','多目标传输明细 · '+targetRows.length+' 条'),historyTable([['目标','historyNumber'],'目标路径','结果','备注'],targetRows,'unifiedArchiveTargetTable'));scroll.append(targets);}
    pager.update(page,pages,fileRows.length);
   }
-  draw();
+  draw();reloadDetail().catch(fail);
  }
  function archiveArgs(j,run,f){return {id:j.id,stamp:run.stamp,slot:f.slot,digest:f.digest};}
  async function openArchiveCatalog(j,run,f,history){

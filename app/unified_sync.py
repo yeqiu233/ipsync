@@ -1034,7 +1034,7 @@ class Manager:
         action=obj.get('action')
         if action=='copy':return self.copy_task(obj)
         if action=='reorder':return self.reorder_tasks(obj)
-        if action in ('run','resolve','fanout_retry','continue_transfer','approve_delete','retry_file','conflict_apply','fanout_conflict_apply','sentinel_enroll','watch_install','sync_history_restore','archive_cleanup_approve','archive_repair','restore_start'):
+        if action in ('run','resolve','fanout_retry','continue_transfer','approve_delete','retry_file','conflict_apply','fanout_conflict_apply','sentinel_enroll','watch_install','sync_history_restore','archive_cleanup_approve','archive_repair','restore_start','archive_retry_slot'):
             ident=obj.get('id')
             if isinstance(ident,str):
                 with self.lock:
@@ -1130,7 +1130,7 @@ class Manager:
             with self.lock:
                 job=self.jobs.get(obj.get('id'))
                 if not job or job.get('mode')!='archive':err('找不到压缩任务')
-                return {'history':copy.deepcopy(job.get('archive_history',[])[-100:])}
+                return {'history':copy.deepcopy(job.get('archive_history',[])[-100:]),'busy':job['id'] in self.busy or job['id'] in self.queued,'message':job.get('message','')}
         if action=='browse':
             ep=self.endpoint(obj.get('endpoint'))
             with self.open(ep) as storage:
@@ -1176,7 +1176,7 @@ class Manager:
                     if op=='group':j['group']=change['group'].strip()
                     elif op=='enabled':
                         self.set_enabled(ident,j,change['enabled'])
-                    elif j.get('enabled',True) and ident not in self.busy:self.delete_approvals.pop(ident,None);self.queued[ident]=None
+                    elif j.get('enabled',True) and ident not in self.busy and not isinstance(self.queued.get(ident),dict):self.delete_approvals.pop(ident,None);self.queued[ident]=None
                 if groups is not None:
                     self.groups[mode]=list(dict.fromkeys(groups))
                     core.atomic_write(self.group_path,json.dumps(self.groups,ensure_ascii=False).encode())
@@ -1256,13 +1256,19 @@ class Manager:
                 guard=j.get('delete_guard') or {}
                 if j['enabled'] or ident in self.busy or obj.get('confirm') is not True or not guard.get('token') or obj.get('token')!=guard['token']:err('任务须暂停且删除计划必须一致，请重新核对')
                 self.delete_approvals[ident]=guard['token'];self.queued[ident]=guard.get('prefer');self.wake.set()
+            elif action=='archive_retry_slot':
+                if ident in self.busy or ident in self.queued:err('任务正在运行或排队，请等待完成')
+                stamp,slot=obj.get('stamp'),obj.get('slot')
+                archive_backup.retry_record(j,stamp,slot)
+                self.queued[ident]={'archive_retry':{'stamp':stamp,'slot':slot}}
+                self.wake.set()
             elif action=='fanout_retry':
                 if j['mode']!='oneway' or not j.get('extra_targets') or ident in self.busy:err('当前不是可操作的多目标任务')
                 key=obj.get('target')
                 if key not in [sync_fanout.key(ep) for ep in sync_group.endpoints(j)[1:]]:err('目标端不存在')
                 self.queued[ident]='fanout-retry:'+key;self.wake.set()
             elif action=='run' or action=='resolve':
-                if ident in self.busy:err('任务执行中')
+                if ident in self.busy or isinstance(self.queued.get(ident),dict):err('任务执行中或已排队')
                 resolution=obj.get('prefer') if action=='resolve' else None
                 if action=='resolve' and (resolution not in list(sync_group.SIDES[:2+len(j.get('extra_peers',[]))]) or (j['mode']=='oneway' and resolution!='a')):err('请选择冲突处理方向')
                 if action=='resolve' and obj.get('confirm') is not True:err('请确认冲突处理')
@@ -1319,6 +1325,7 @@ class Manager:
         return baseline,sorted(conflicts),changed,'文件事件同步完成'
 
     def execute(self,j,resolution):
+        if j['mode']=='archive' and isinstance(resolution,dict) and 'archive_retry' in resolution:j['_archive_retry']=resolution['archive_retry']
         with (nullcontext() if j.get('_archive_parallel') else self.console.file_write_lock), ExitStack() as stack:
             cloud_stores={}
             control=j.get('_stop')
@@ -1678,7 +1685,14 @@ class Manager:
                 result.update(state='waiting',enabled=False,message='任务已停止，已完成及可恢复数据保留')
                 if draft['mode']!='archive':result['transfer_paused']=True
             self.cancel_sync.pop(picked,None)
-            j=self.jobs[picked];j.update(result,last=int(time.time()));j.pop('sync_progress',None);j.pop('archive_progress',None);j.pop('stopping',None)
+            j=self.jobs[picked]
+            if draft.get('mode')=='archive' and isinstance(resolution,dict) and resolution.get('archive_retry') and result['state']!='success':
+                req=resolution['archive_retry']
+                old_run=next((r for r in j.get('archive_history',[]) if r.get('stamp')==req['stamp']),None)
+                slot=(old_run or {}).get('slot_results',{}).get(str(req['slot']))
+                if slot and slot.get('state')=='error':
+                    slot['detail']=result.get('message','')[:500];slot['time']=int(time.time())
+            j.update(result,last=int(time.time()));j.pop('sync_progress',None);j.pop('archive_progress',None);j.pop('stopping',None)
             for key in list(self.sync_speeds):
                 if key[0]==picked:self.sync_speeds.pop(key,None)
             if result['state']!='blocked':j.pop('delete_guard',None)
