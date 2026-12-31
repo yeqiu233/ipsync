@@ -1130,7 +1130,41 @@ class Manager:
             with self.lock:
                 job=self.jobs.get(obj.get('id'))
                 if not job or job.get('mode')!='archive':err('找不到压缩任务')
-                return {'history':copy.deepcopy(job.get('archive_history',[])[-100:]),'busy':job['id'] in self.busy or job['id'] in self.queued,'message':job.get('message','')}
+                history=job.get('archive_history',[])
+                return {'history':copy.deepcopy(history[-100:]),'total':len(history),'busy':job['id'] in self.busy or job['id'] in self.queued,'message':job.get('message','')}
+        if action=='archive_history_clear':
+            ident,days,include_failed=obj.get('id'),obj.get('days'),obj.get('include_failed',False)
+            if obj.get('confirm') is not True or not isinstance(ident,str) or type(days) is not int or days not in (0,7,30,90) or type(include_failed) is not bool:
+                err('请确认备份历史清理范围')
+            with self.lock:
+                job=self.jobs.get(ident)
+                if not job or job.get('mode')!='archive':err('找不到压缩任务')
+                if ident in self.busy or ident in self.queued or any(r.get('job_id')==ident and r.get('state') in ('waiting','running') for r in self.restores.values()):
+                    err('任务正在执行、排队或恢复，请完成后清理')
+                history=job.get('archive_history',[])
+                cutoff=time.time()-days*86400
+                retained=[];protected=0;unfinished=0
+                for run in history:
+                    ts=run.get('time')
+                    if days and (not isinstance(ts,(int,float)) or ts>=cutoff):
+                        retained.append(run);continue
+                    # Recovery of delayed/approved cleanup, uncertain hooks and
+                    # legacy spool ownership depends on these records. Never
+                    # silently discard them, even for explicit "all" cleanup.
+                    pending_cleanup=not run.get('complete') and not run.get('direct_run') and job.get('archive_options',{}).get('cleanup_source') is True
+                    pending_cleanup=pending_cleanup or any(not f.get('source_cleanup_done') and (f.get('cleanup_plan') or f.get('cleanup_after') or f.get('cleanup_approval')) for f in run.get('files',[]))
+                    if pending_cleanup or run.get('spools') or any(v=='running' for v in run.get('hooks',{}).values()):
+                        protected+=1;retained.append(run);continue
+                    if not include_failed and not run.get('complete'):
+                        unfinished+=1;retained.append(run);continue
+                # Only edit the task's catalog. No storage API, file removal,
+                # restore-history clearing or other task metadata is touched.
+                cleared=len(history)-len(retained)
+                if cleared:
+                    job['archive_history']=retained
+                    try:self.persist()
+                    except Exception:job['archive_history']=history;raise
+                return {'cleared':cleared,'remaining':len(retained),'protected':protected,'unfinished':unfinished}
         if action=='browse':
             ep=self.endpoint(obj.get('endpoint'))
             with self.open(ep) as storage:
