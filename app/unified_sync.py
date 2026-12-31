@@ -38,7 +38,7 @@ MAX_ENTRIES = 1000
 MODES = ('archive', 'oneway', 'twoway')
 MODE_LABELS = {'archive':'压缩上传', 'oneway':'单向同步', 'twoway':'双向同步'}
 SERVICES = ('local', 'server', 'github', 'webdav', 'netdisk')
-MIGRATION_FIELDS = {'name','mode','a','b','selections','archive_mode','directory','interval','initial','mirror','enabled','group','plan_source','plan','archive_options','extra_targets','sync_options','extra_peers'}
+MIGRATION_FIELDS = {'name','mode','a','b','selections','archive_mode','directory','interval','initial','mirror','enabled','group','plan_source','plan','archive_options','extra_targets','sync_options','extra_peers','copy_pending'}
 
 
 
@@ -374,6 +374,8 @@ class Manager:
                 else:self.cache_refs[ident]=(generation,tuple(j.get(key) for key in ('index_a','index_b','group_indexes')))
         migrated_archives=False
         for j in self.jobs.values():
+            if j.get('copy_pending'):
+                j.update(enabled=False,state='waiting',message='副本待配置，请调整路径后启用')
             if j.get('mode')=='archive':
                 if archive_backup.retire_prechecks(j):migrated_archives=True
                 if 'group' not in j:j['enabled']=True;j['group']=''
@@ -500,6 +502,10 @@ class Manager:
                 err('万物同源任务配置无效')
             if ident in self.busy:err('万物同源任务正在执行，不能迁移')
             draft=validator.draft(raw)
+            if raw.get('copy_pending') is True:
+                if raw.get('enabled') is not False:err('任务副本必须保持停用')
+                draft['copy_pending']=True
+            elif 'copy_pending' in raw and raw['copy_pending'] is not False:err('任务副本标识无效')
             old=self.jobs.get(ident)
             if old:
                 if any(old.get(k)!=draft.get(k) for k in ('mode','a','b','directory')) or old.get('extra_peers',[])!=draft.get('extra_peers',[]) or old.get('extra_targets',[])!=draft.get('extra_targets',[]) or old.get('selections',[])!=draft.get('selections',[]):
@@ -514,12 +520,14 @@ class Manager:
                 for k in ('archive_progress','sync_progress','delete_guard','next_plan'):item.pop(k,None)
             else:
                 item={**draft,'id':ident,'enabled':False,'group':draft.get('group',''),'state':'waiting','message':'配置已导入，等待手动启用','baseline':{},'last':None,'conflicts':[]}
+            if item.get('copy_pending'):item['message']='副本待配置，请调整路径后启用'
             jobs[ident]=item;affected.append(ident)
         if len(jobs)>50:err('最多50个万物同源任务')
         for ident in affected:
             j=jobs[ident]
+            if j.get('copy_pending'):continue
             for other_id,other in jobs.items():
-                if other_id==ident:continue
+                if other_id==ident or other.get('copy_pending'):continue
                 if any(validator.endpoint_conflict(e,g) for e in validator.job_endpoints(j) for g in validator.job_endpoints(other)):
                     err('迁移任务路径与其他万物同源任务重叠')
         return jobs,merged_groups,limit,affected
@@ -954,6 +962,7 @@ class Manager:
             return {'ok':True,'path':dest}
 
     def set_enabled(self,ident,j,enabled):
+        if enabled and j.get('copy_pending'):err('请先编辑任务副本，调整冲突路径后再启用')
         if enabled and j.get('stopping'):err('任务正在停止，请等待连接释放')
         j['enabled']=enabled;self.next[ident]=0;self.delete_approvals.pop(ident,None)
         if not enabled:
@@ -973,8 +982,62 @@ class Manager:
             live=self.jobs.get(j.get('id'))
             if live and not live.get('stopping'):live['message']=message
 
+    def copy_task(self,obj):
+        ident=obj.get('id')
+        if not isinstance(ident,str):err('请选择任务')
+        with self.lock:
+            original=self.jobs.get(ident)
+            if not original:err('任务不存在')
+            if len(self.jobs)>=50:err('最多50个万物同源任务')
+            names={j['name'] for j in self.jobs.values() if j['mode']==original['mode']}
+            n=1
+            while True:
+                suffix=' 副本 '+str(n);name=original['name'][:100-len(suffix)]+suffix
+                if name not in names:break
+                n+=1
+            new_id=secrets.token_hex(10)
+            draft={k:copy.deepcopy(v) for k,v in original.items() if k in MIGRATION_FIELDS and k!='copy_pending'}
+            draft.update(id=new_id,name=name,enabled=False,copy_pending=True,state='waiting',
+                         message='副本待配置，请调整路径后启用',baseline={},last=None,conflicts=[])
+            before=self.jobs;ordered={}
+            for old_id,job in before.items():
+                ordered[old_id]=job
+                if old_id==ident:ordered[new_id]=draft
+            self.jobs=ordered
+            try:self.persist()
+            except Exception:self.jobs=before;raise
+            return {'job':self.public(draft)}
+
+    def reorder_tasks(self,obj):
+        mode=obj.get('mode');order=obj.get('order');expected=obj.get('expected')
+        if mode not in MODES or not isinstance(order,list) or not isinstance(expected,list) or len(order)>50 or len(expected)>50 or any(not isinstance(x,str) for x in order+expected):
+            err('任务排序参数无效')
+        with self.lock:
+            current=[i for i,j in self.jobs.items() if j['mode']==mode]
+            if expected!=current:err('任务顺序已变化，请刷新后重试')
+            if len(order)!=len(current) or set(order)!=set(current):err('任务排序范围不正确')
+            if order==current:return {'ok':True}
+            before=self.jobs;replacements=iter(order)
+            # Restore the order in the selected mode without affecting any
+            # other mode, task identity, execution state or cached history.
+            new={}
+            for i,j in before.items():
+                key=next(replacements) if j['mode']==mode else i
+                new[key]=before[key]
+            self.jobs=new
+            try:self.persist()
+            except Exception:self.jobs=before;raise
+            return {'ok':True}
+
     def handle(self,obj):
         action=obj.get('action')
+        if action=='copy':return self.copy_task(obj)
+        if action=='reorder':return self.reorder_tasks(obj)
+        if action in ('run','resolve','fanout_retry','continue_transfer','approve_delete','retry_file','conflict_apply','fanout_conflict_apply','sentinel_enroll','watch_install','sync_history_restore','archive_cleanup_approve','archive_repair','restore_start'):
+            ident=obj.get('id')
+            if isinstance(ident,str):
+                with self.lock:
+                    if self.jobs.get(ident,{}).get('copy_pending'):err('请先编辑任务副本，调整冲突路径后再执行')
         if action=='connections':return self.connections()
         if action=='archive_parallel':
             with self.lock:
@@ -1099,6 +1162,7 @@ class Manager:
                     seen.add(ident)
                     if op=='group' and (not isinstance(change.get('group'),str) or len(change['group'])>60 or any(ord(c)<32 for c in change['group'])):err('分组名称无效')
                     if op=='enabled' and type(change.get('enabled')) is not bool:err('启停参数无效')
+                    if op=='enabled' and change['enabled'] and j.get('copy_pending'):err('批量启用包含待配置副本，请先编辑副本')
                     if op=='enabled' and change['enabled'] and j.get('stopping'):err('任务正在停止，请等待连接释放')
                 for change in changes:
                     ident=change['id'];j=self.jobs[ident]
@@ -1144,7 +1208,7 @@ class Manager:
                 if ident in self.busy:err('任务执行中，请稍后修改')
                 old=self.jobs.get(ident)
                 if obj.get('id') and not old:err('任务不存在')
-                if old:
+                if old and not old.get('copy_pending'):
                     # An ordinary edit must never silently redirect an existing
                     # task to a newly authorized account under the same profile ID.
                     previous={ep['profile_id']:ep.get('netdisk_revision') for ep in self.job_endpoints(old) if ep['service']=='netdisk'}
@@ -1152,13 +1216,14 @@ class Manager:
                         if ep['service']=='netdisk' and ep['profile_id'] in previous and previous[ep['profile_id']]!=ep['netdisk_revision']:
                             err('原任务绑定的网盘已变更，请重新核对网盘连接并新建任务')
                 if not old and len(self.jobs)>=50:err('最多50个万物同源任务')
-                for other_id,other in self.jobs.items():
-                    if other_id==ident:continue
-                    for e in self.job_endpoints(j):
-                        for g in self.job_endpoints(other):
-                            if self.endpoint_conflict(e,g):err('任务路径与其他万物同源任务重叠，请避免循环同步')
+                overlap=any(self.endpoint_conflict(e,g) for other_id,other in self.jobs.items()
+                            if other_id!=ident and not other.get('copy_pending')
+                            for e in self.job_endpoints(j) for g in self.job_endpoints(other))
+                if overlap:
+                    if old and old.get('copy_pending') and not j['enabled']:j['copy_pending']=True
+                    else:err('任务路径与其他万物同源任务重叠，请避免循环同步')
                 unchanged=old and all(old.get(k)==j[k] for k in ('mode','a','b','directory')) and old.get('extra_peers',[])==j.get('extra_peers',[])
-                j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
+                j.update(id=ident,group=j.get('group',old.get('group','') if old else ''),state='waiting',message='副本待配置，请调整路径后启用' if j.get('copy_pending') else '等待执行',baseline=old.get('baseline',{}) if unchanged else {},last=old.get('last') if unchanged else None,conflicts=[])
                 if j['mode']!='archive' and unchanged:
                     j['dir_baseline']=old.get('dir_baseline',{})
                     j['root_identities']=old.get('root_identities',{})
@@ -1475,6 +1540,8 @@ class Manager:
                         now=time.monotonic()
                         for ident,j in self.jobs.items():
                             if ident in self.busy or ident in active:continue
+                            if j.get('copy_pending'):
+                                self.queued.pop(ident,None);self.drop_watch(ident);continue
                             try:plan=task_plan.resolve(j,config)
                             except ValueError:plan={'mode':'manual','interval':1800,'times':[]}
                             if plan and j['enabled']:

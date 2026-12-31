@@ -5601,35 +5601,51 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 #filesView #fmDock .fmDockToolTab>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:680px){dialog.windowedDialog[open]>.dialogWindowBar>.dialogWindowMax.fmDockMinimize{display:grid!important}#filesView #fmDock .fmDockToolTab{max-width:150px}}
 
-/* Unified tasks share the compact DNS card hierarchy: identity / endpoints / actions. */
-#unifiedView .unifiedPanel{padding:0;background:transparent;border:0;box-shadow:none}
-#unifiedView .unifiedContent{margin-top:0}
-#unifiedContent>.unifiedCard{display:grid;grid-template-columns:minmax(0,1fr);padding:0;overflow:hidden;border-radius:var(--card-radius,10px);background:var(--surface)}
-#unifiedContent .unifiedCardHead{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;padding:9px 12px;margin:0;gap:6px;min-width:0}
-#unifiedContent .unifiedIdentity{display:flex;align-items:center;gap:8px;min-width:0}
-#unifiedContent .unifiedIdentity .taskIcon{flex:none;width:34px;height:34px;border-radius:9px;background:var(--soft);color:var(--accent)}
-#unifiedContent .unifiedIdentityText{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
-#unifiedContent .unifiedIdentityText strong{font-size:calc(14px * var(--system-font-scale,1));overflow-wrap:anywhere}
-#unifiedContent .unifiedSwitchRow{justify-content:flex-start;margin:0}
-#unifiedContent .unifiedSwitchRow .check{margin:0;white-space:nowrap}
-#unifiedContent .unifiedCardCore{display:grid;align-content:center;gap:7px;min-width:0;padding:8px 12px}
-#unifiedContent .unifiedRoute{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;gap:6px}
-#unifiedContent .unifiedEndpoint{align-content:center;min-width:0;padding:6px 9px;gap:3px;line-height:1.35;font-size:calc(12px * var(--system-font-scale,1))}
-#unifiedContent .unifiedArrow{align-self:center;font-size:17px;text-align:center}
-#unifiedContent .unifiedCardStatus{display:grid;gap:4px;min-width:0}
-#unifiedContent .unifiedTiming{display:flex;gap:5px 16px;flex-wrap:wrap;font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
-#unifiedContent .unifiedCardStatus p{margin:0;line-height:1.4}
-#unifiedContent .unifiedProgress{display:block;width:100%;height:6px;margin-top:5px;accent-color:var(--accent)}
-#unifiedContent .unifiedActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;align-content:center;padding:8px 10px;border-top:1px solid var(--line)}
-#unifiedContent .unifiedActions button{width:100%;min-width:0;min-height:30px;padding:4px 6px;font-size:calc(11px * var(--system-font-scale,1));white-space:normal}
+
+/* Independent, compact unified task cards; no viewport-height stretching. */
+#unifiedView>.unifiedPanel{padding:0;background:transparent!important;border:0!important;box-shadow:none!important}
+#unifiedView .unifiedContent{display:grid;align-content:start;margin-top:0;gap:5px}
+#unifiedContent>.unifiedCard{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:var(--card-radius,10px);background:var(--surface);box-shadow:0 2px 7px #172b4d08}
+#unifiedContent .unifiedCardHead{display:flex;flex-direction:column;align-items:stretch;justify-content:center;padding:4px 8px;margin:0;gap:2px;min-width:0}
+#unifiedContent .unifiedIdentity{display:flex;align-items:center;gap:5px;min-width:0}
+#unifiedContent .unifiedDragHandle{width:22px;height:30px;flex-basis:22px;min-width:22px;margin:0}
+#unifiedContent .unifiedDragHandle svg{width:18px;height:18px}
+#unifiedContent .unifiedIdentity .taskIcon{flex:none;width:28px;height:28px;border-radius:8px;background:var(--soft);color:var(--accent)}
+#unifiedContent .unifiedIdentityText{display:flex;flex-direction:column;align-items:flex-start;gap:2px;flex:1;min-width:0}
+#unifiedContent .unifiedIdentityText strong{font-size:calc(13px * var(--system-font-scale,1));max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+#unifiedContent .unifiedIdentityText .tag{max-width:100%;min-height:0;padding:2px 6px;line-height:1.2;font-size:calc(10px * var(--system-font-scale,1))}
+#unifiedContent .unifiedSwitchRow{justify-content:flex-start;margin:0 0 0 27px}
+#unifiedContent .unifiedSwitchRow .check{margin:0;white-space:nowrap;padding:2px 6px;min-height:22px}
+#unifiedContent .unifiedSwitchRow .check input{padding:0;min-height:0;height:15px}
+#unifiedContent .unifiedCardCore{display:grid;align-content:center;gap:4px;min-width:0;padding:4px 8px}
+#unifiedContent .unifiedRoute{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;gap:6px}
+#unifiedContent .unifiedEndpoint{display:flex;align-items:center;min-width:0;padding:4px 7px;gap:5px;line-height:1.25;font-size:calc(12px * var(--system-font-scale,1))}
+#unifiedContent .unifiedEndpoint>small{flex:none;font-size:calc(10px * var(--system-font-scale,1))}
+#unifiedContent .unifiedEndpoint>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+#unifiedContent .unifiedArrow{align-self:center;font-size:15px;text-align:center}
+#unifiedContent .unifiedCardStatus{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden}
+#unifiedContent .unifiedTiming{display:flex;gap:4px 12px;flex:none;min-width:0;flex-wrap:wrap;font-size:calc(10px * var(--system-font-scale,1));color:var(--muted)}
+#unifiedContent .unifiedMeta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;line-height:1.3;font-size:calc(11px * var(--system-font-scale,1))}
+#unifiedContent .unifiedActions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;align-content:center;padding:4px 7px;border-top:1px solid var(--line)}
+#unifiedContent .unifiedActions .ipHelpTrigger{display:none!important}
+#unifiedContent .unifiedActions button{width:100%;min-width:0;min-height:25px;padding:2px 4px;font-size:calc(11px * var(--system-font-scale,1));white-space:nowrap}
+#unifiedContent>.taskDropBefore{box-shadow:inset 0 3px 0 var(--accent)}
+#unifiedContent>.taskDropAfter{box-shadow:inset 0 -3px 0 var(--accent)}
 @media(min-width:901px){
- #unifiedContent>.unifiedCard{grid-template-columns:minmax(160px,.8fr) minmax(0,3.2fr) minmax(176px,1fr);align-items:stretch}
+ #unifiedContent>.unifiedCard{grid-template-columns:minmax(156px,220px) minmax(0,1fr) minmax(210px,250px);align-items:stretch}
  #unifiedContent .unifiedCardHead{border-right:1px solid var(--line)}
  #unifiedContent .unifiedActions{border-top:0;border-left:1px solid var(--line)}
 }
+@media(min-width:901px) and (max-width:1250px){
+ #unifiedContent .unifiedCardStatus{display:grid;gap:2px}
+}
 @media(max-width:900px){
- #unifiedContent .unifiedCardHead{flex-direction:row;align-items:center;border-bottom:1px solid var(--line)}
+ #unifiedContent .unifiedCardHead{flex-direction:row;align-items:center;border-bottom:1px solid var(--line);padding:6px 8px}
+ #unifiedContent .unifiedDragHandle{width:32px;height:34px;flex-basis:32px}
+ #unifiedContent .unifiedSwitchRow{margin:0;flex:none}
+ #unifiedContent .unifiedSwitchRow .check{min-height:32px}
  #unifiedContent .unifiedRoute{grid-template-columns:minmax(0,1fr);gap:3px}
- #unifiedContent .unifiedArrow{transform:rotate(90deg);line-height:1}
- #unifiedContent .unifiedActions{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #unifiedContent .unifiedArrow{display:none}
+ #unifiedContent .unifiedCardStatus{display:grid;gap:3px}
+ #unifiedContent .unifiedActions button{min-height:32px}
 }

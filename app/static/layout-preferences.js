@@ -212,8 +212,8 @@ function spacingBuiltinSnapshot(mode){
   if(device==='desktop')put('filesView',{headingMinHeight:mode==='compact'?32:42,headingPadY:mode==='compact'?2:0,headingActionHeight:mode==='compact'?26:28});
   put('qualityRank',{rankColumns:device==='mobile'?1:2,rowMinHeight:Math.max(device==='mobile'?46:54,rowHeight)});
   for(const scope of ['unifiedArchiveView','unifiedOnewayView','unifiedTwowayView']){
-   put(scope,{cardColumns:1,cardMinWidth:0});
-   if(mode==='compact')put(scope,{bottom:3,cardY:4,cardPaddingX:8,cardPaddingY:5,modulePadX:0,modulePadY:0});
+   put(scope,{cardColumns:1,cardMinWidth:0,cardY:mode==='relaxed'?8:5,cardPaddingX:0,cardPaddingY:0,modulePadX:0,modulePadY:0,moduleBorderWidth:0});
+   if(mode==='compact')put(scope,{bottom:3,cardY:5});
   }
   for(const scope of ['tasksView','dnsView']){
    put(scope,{cardColumns:1,cardMinWidth:0});
@@ -601,7 +601,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
   if(scope==='terminalHosts'||scope==='terminalCommands')put(' .termHostToolbar','padding','cardPadding');
   put(' .termHostTableWrap td','padding-block','rowPadding');
  }else if(scope.startsWith('unified')){
-  put(' .unifiedContent','margin-top','moduleGap');cards(' .unifiedContent');container(' .unifiedPanel');put(' .unifiedPanel','padding','cardPadding');put(' .unifiedCard','padding','cardPadding');put(' > .taskPageActions','gap','toolbarGap');
+  cards(' .unifiedContent');put(' > .taskPageActions','gap','toolbarGap');
  }else if(scope.startsWith('setting')){
   for(const sel of [' .settingsBody',' #systemPreferences',' #helpPreferences',' #monitorTool',' #layoutPreferences',' .spacingManagementBody',' .spacingProfileCards'])container(sel);
   put(' :is(.settingsBody,#systemPreferences,#helpPreferences,#monitorTool,#layoutPreferences)','gap','moduleGap');
@@ -698,7 +698,7 @@ function spacingCSS(values,device,scope,audit=()=>{}){
    rule(' .fmWindow .fmTable td:nth-child(n+3)','font-size:10px!important');
   }
  }else if(scope.startsWith('terminal')){const panel=scope==='terminalMain'?' #termMain':scope==='terminalHosts'?' #serverPanel':' #termAux';applyFrame(panel,scope);if(scope==='terminalHosts'||scope==='terminalCommands'){applyTableHead(' .termHostTableWrap th');px(' .termHostTableWrap td','padding-inline','rowPadX');px(' .termHostTableWrap td','padding-block','rowPadY');}if(scope==='terminalSettings')applyCard(' .terminalSettingsCard');
- }else if(scope.startsWith('unified')){applyFrame(' > .unifiedPanel',scope);applyCard(' .unifiedContent > .unifiedCard',scope);
+ }else if(scope.startsWith('unified')){applyCard(' .unifiedContent > .unifiedCard',scope);
  }else if(scope.startsWith('setting')){
   const settingsTargets={
    settingWebdav:[' #globals > [data-profile-service=webdav]',' .heading',' .configCard'],
@@ -770,19 +770,25 @@ function spacingCSS(values,device,scope,audit=()=>{}){
  }else if(scope.startsWith('unified')){
   geometry(' > .unifiedPanel');grid(' .unifiedContent',' .unifiedContent > .unifiedCard',scope,300,10,{autoColumns:1});
   const empty=' .unifiedContent > p.muted',x=integrated('emptyPadX',empty,'padding-left'),y=integrated('emptyPadY',empty,'padding-top');rule(empty,'grid-column:1/-1;margin:0!important;padding:'+y+'px '+x+'px!important;line-height:1.5;overflow-wrap:anywhere');
-  countRule(' .unifiedContent','taskPageCount');if(device==='desktop')countRule(' .unifiedContent','taskAutoMinHeight');
+  countRule(' .unifiedContent','taskPageCount');
   const count=layoutValue('cardColumns')||1;
-  if(device==='desktop')rule(' .unifiedContent > .unifiedCard','height:auto!important;min-height:var(--task-page-row-height,0px)!important;box-sizing:border-box!important;align-self:start!important;overflow:hidden!important');
+  if(device==='desktop')rule(' .unifiedContent > .unifiedCard','height:auto!important;box-sizing:border-box!important;align-self:start!important;overflow:hidden!important');
   if(device==='desktop'&&count===1){
    const card=' .unifiedContent > .unifiedCard';
-   rule(card+':not([hidden])','display:grid!important;grid-template-columns:minmax(160px,.8fr) minmax(0,3.2fr) minmax(176px,1fr)!important;align-items:stretch!important;gap:0;min-width:0');
-   rule(card+' .unifiedCardHead','flex-direction:column;align-items:stretch;justify-content:space-between;margin:0;gap:5px;min-width:0;overflow-wrap:anywhere');
+   rule(card+':not([hidden])','display:grid!important;grid-template-columns:minmax(156px,220px) minmax(0,1fr) minmax(210px,250px)!important;align-items:stretch!important;gap:0;min-width:0');
+   rule(card+' .unifiedCardHead','flex-direction:column;align-items:stretch;justify-content:center;margin:0;gap:2px;min-width:0;overflow-wrap:anywhere');
    rule(card+' .unifiedRoute','gap:4px;min-width:0');
-   rule(card+' .unifiedEndpoint','padding:4px 6px;gap:2px;font-size:12px;line-height:1.35');
-   rule(card+' .unifiedCardStatus','display:grid;gap:3px;min-width:0;overflow-wrap:anywhere');
+   rule(card+' .unifiedEndpoint','padding:4px 6px;gap:5px;font-size:12px;line-height:1.25');
+   rule(card+' .unifiedCardStatus','gap:3px;min-width:0;overflow-wrap:anywhere');
    rule(card+' .unifiedCardStatus p','margin:0!important;line-height:1.35');
-   rule(card+' .unifiedActions','display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;align-content:center');
-   rule(card+' .unifiedActions button','min-width:0;min-height:26px;padding:3px 5px;font-size:11px;white-space:normal');
+   rule(card+' .unifiedActions','display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;align-content:center');
+   rule(card+' .unifiedActions button','min-width:0;min-height:25px;padding:2px 5px;font-size:11px;white-space:nowrap');
+  }else if(device==='desktop'){
+   const card=' .unifiedContent > .unifiedCard';
+   rule(card+':not([hidden])','grid-template-columns:minmax(0,1fr)!important;align-items:stretch!important');
+   rule(card+' .unifiedCardHead','flex-direction:row;align-items:center;border-right:0;border-bottom:1px solid var(--line)');
+   rule(card+' .unifiedActions','border-left:0;border-top:1px solid var(--line)');
+   rule(card+' .unifiedCardStatus','display:grid');
   }
  }else if(scope.startsWith('setting')){
   const settingTargets={
@@ -860,6 +866,7 @@ function taskPageRowHeight(availableHeight,gap,columns=1,count=8,minimum=72){
  return Math.max(minimum,Math.floor((availableHeight-Math.max(0,gap)*(rows-1))/rows*100)/100);
 }
 function taskPageResizeRows(root,pager,win){
+ if(root.id==='unifiedContent'){root.style.removeProperty('--task-page-row-height');return;}
  if(win.innerWidth<=900){root.style.removeProperty('--task-page-row-height');return;}
  if(!root.getClientRects().length||!pager?.getClientRects().length)return;
  const cs=win.getComputedStyle(root),tracks=cs.gridTemplateColumns;

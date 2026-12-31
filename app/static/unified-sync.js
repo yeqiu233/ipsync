@@ -14,14 +14,60 @@
  }
  const states={waiting:'等待执行',running:'运行中',success:'已完成',conflict:'存在冲突',error:'执行失败',blocked:'删除保护'};
  let tab=unifiedViewRoutes[activeView]||'archive',jobs=[],loading=null,connections=null,groupCatalog={};
- const groupFilters={};
+ const groupFilters={};let dragMode=null,reordering=false;
  try{const saved=sessionRead('unifiedTab');if(!unifiedViewRoutes[activeView]&&Object.hasOwn(labels,saved))tab=saved;}catch(_){}
  function endpointText(e){const c=connections?.[e.service]?.find(x=>x.id===e.profile_id),category=fmDisplayService(e.service,c),choice=fmSpaceOptions(connections,category).find(x=>x.service===e.service&&x.c.id===e.profile_id);return kinds[category]+' · '+(choice?.label||c?.label||e.profile_id)+(e.service==='github'?' · '+e.owner+'/'+e.repo+' @ '+e.branch:'')+' / '+e.path;}
  function taskPanel(expanded,remember=false){
   setModuleExpanded('unifiedTaskManage','unifiedActionsBar',expanded);
   if(remember)uiRemember('panel.tasks.unified.'+tab,expanded);
  }
+ function taskOrder(mode){return jobs.filter(j=>j.mode===mode).map(j=>j.id);}
+ function showTaskOnPage(mode,id,focus=false){
+  if(tab!==mode)return;
+  const root=$('unifiedContent'),cards=[...root.querySelectorAll('.unifiedCard')],index=cards.findIndex(x=>x.dataset.taskId===id);
+  if(index<0)return;const state=getSharedPageState(root.dataset.pageKey);state.page=Math.floor(index/state.size)+1;paginateRendered(root);
+  if(focus)cards[index].querySelector('.taskDragHandle')?.focus({preventScroll:true});
+ }
+ async function moveUnifiedTask(mode,id,target,before,expected,focus=false){
+  if(reordering||id===target||!expected.includes(id)||!expected.includes(target))return;
+  const order=expected.filter(x=>x!==id),pos=order.indexOf(target);order.splice(pos+(before?0:1),0,id);
+  if(order.every((x,i)=>x===expected[i]))return;
+  reordering=true;
+  try{await call('reorder',{mode,order,expected});if(loading)await loading;connections=connections||await call('connections');const result=await call('list');jobs=result.jobs||[];groupCatalog=result.groups||groupCatalog;}
+  catch(e){fail(e);try{const result=await call('list');jobs=result.jobs||[];}catch(_){}}
+  finally{reordering=false;render();}
+  if(focus)showTaskOnPage(mode,id,true);
+ }
+ function unifiedDragHandle(root,card,j,rows){
+  const handle=el('button',undefined,'taskDragHandle unifiedDragHandle');handle.type='button';handle.title='拖动排序，或按上下方向键移动';handle.setAttribute('aria-label','排序：'+j.name);handle.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown');handle.disabled=rows.length<2;
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');for(const x of [9,15])for(const y of [5,12,19]){const dot=document.createElementNS(svg.namespaceURI,'circle');dot.setAttribute('cx',x);dot.setAttribute('cy',y);dot.setAttribute('r','1.7');svg.append(dot);}handle.append(svg);
+  let drag=null;
+  function clear(){for(const row of root.children)row.classList.remove('taskDropBefore','taskDropAfter');card.classList.remove('taskDragging');}
+  function mark(x,y){
+   if(!drag)return;clear();card.classList.add('taskDragging');
+   const others=[...root.querySelectorAll('.unifiedCard:not([hidden])')].filter(row=>row!==card);
+   if(!others.length)return;
+   let target=document.elementFromPoint(x,y)?.closest('.unifiedCard');if(!others.includes(target)){
+    const distance=row=>{const r=row.getBoundingClientRect();return Math.hypot(Math.max(r.left-x,0,x-r.right),Math.max(r.top-y,0,y-r.bottom));};
+    target=others.sort((a,b)=>distance(a)-distance(b))[0];
+   }
+   const r=target.getBoundingClientRect(),columns=getComputedStyle(root).gridTemplateColumns.trim().split(/\s+/).length;
+   const before=columns>1&&y>=r.top&&y<=r.bottom?x<r.left+r.width/2:y<r.top+r.height/2;
+   drag.target=target.dataset.taskId;drag.before=before;target.classList.add(before?'taskDropBefore':'taskDropAfter');
+  }
+  function finish(e,apply){if(!drag||e.pointerId!==drag.pointer)return;const d=drag;if(apply&&d.started)mark(e.clientX,e.clientY);drag=null;dragMode=null;clear();handle.removeAttribute('aria-pressed');if(handle.hasPointerCapture(e.pointerId))handle.releasePointerCapture(e.pointerId);if(apply&&d.started&&d.target&&card.isConnected)moveUnifiedTask(j.mode,j.id,d.target,d.before,d.expected);else render();}
+  handle.onpointerdown=e=>{if(handle.disabled||reordering||drag||e.button!==0||!e.isPrimary)return;e.preventDefault();drag={pointer:e.pointerId,x:e.clientX,y:e.clientY,expected:taskOrder(j.mode),started:false};dragMode=j.mode;handle.setPointerCapture(e.pointerId);};
+  handle.onpointermove=e=>{if(!drag||e.pointerId!==drag.pointer)return;if(!drag.started&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;drag.started=true;handle.setAttribute('aria-pressed','true');mark(e.clientX,e.clientY);};
+  handle.onpointerup=e=>finish(e,true);handle.onpointercancel=e=>finish(e,false);handle.onlostpointercapture=e=>finish(e,false);
+  handle.onkeydown=e=>{if(!['ArrowUp','ArrowDown'].includes(e.key)||reordering)return;e.preventDefault();const visible=rows.map(x=>x.id),idx=visible.indexOf(j.id),target=visible[idx+(e.key==='ArrowUp'?-1:1)];if(target)moveUnifiedTask(j.mode,j.id,target,e.key==='ArrowUp',taskOrder(j.mode),true);};
+  return handle;
+ }
+ async function copyUnifiedTask(j){
+  const result=await call('copy',{id:j.id});if(loading)await loading;await refresh();showTaskOnPage(j.mode,result.job.id);
+  notice('已复制 '+result.job.name+'；副本保持停用，请编辑路径后启用');
+ }
  function render(){
+  if(dragMode===tab||reordering)return;
   $('unifiedTaskOverview').title='刷新'+labels[tab]+'任务配置与状态';
   $('unifiedAdd').textContent='＋ 添加'+labels[tab]+'任务';
   taskPanel(uiPreference('panel.tasks.unified.'+tab,false)===true);
@@ -32,30 +78,39 @@
   groupFilters[tab]=groupFilter;mount.dataset.pageKey='unifiedContent.'+tab;mount.replaceChildren();
   if(!rows.length){mount.append(el('p','暂无任务，展开「任务管理」后点击「添加'+labels[tab]+'任务」开始。','muted'));paginateRendered(mount);return;}
   for(const j of rows){
-   const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),presentation=unifiedTaskPresentation(j,states),running=j.state==='running',badgeClass='tag taskStatusBadge '+({success:'good',error:'bad',conflict:'warn',blocked:'warn',running:'busy'}[j.state]||''),badge=presentation.failed?button(presentation.label,()=>openTaskError(j),badgeClass+' taskErrorBadge'):el('span',j.stopping?'停止中':presentation.label,badgeClass);if(presentation.failed){badge.title='查看最近错误详情';badge.setAttribute('aria-label',presentation.label+'，查看最近错误详情');}
-   const identity=el('div',undefined,'taskIdentity unifiedIdentity'),icon=el('span',tab==='archive'?'⇧':tab==='oneway'?'→':'⇄','taskIcon'),caption=el('div',undefined,'unifiedIdentityText');caption.append(title,badge);identity.append(icon,caption);head.append(identity);
-   const switchRow=el('div',undefined,'actions taskCardHeadActions unifiedSwitchRow'),toggle=el('label',undefined,'check unifiedTaskSwitch'),enabled=el('input');enabled.type='checkbox';enabled.setAttribute('role','switch');enabled.setAttribute('aria-label',j.name+' 启用任务');enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping;toggle.append(enabled,el('span',j.stopping?'停止中':j.enabled?'已启用':running?'临时执行':'已停用'));switchRow.append(toggle);head.append(switchRow);
-   enabled.onchange=async()=>{enabled.disabled=true;try{await call('toggle',{id:j.id,enabled:enabled.checked});if(loading)await loading;await refresh();}catch(e){enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping;fail(e);}};
+   const card=el('article',undefined,'unifiedCard'),head=el('div',undefined,'unifiedCardHead'),title=el('strong',j.name),presentation=unifiedTaskPresentation(j,states),running=j.state==='running',pending=!!j.copy_pending;
+   card.dataset.taskId=j.id;title.title=j.name;
+   const badgeClass='tag taskStatusBadge '+(pending?'warn':({success:'good',error:'bad',conflict:'warn',blocked:'warn',running:'busy'}[j.state]||'')),badge=presentation.failed&&!pending?button(presentation.label,()=>openTaskError(j),badgeClass+' taskErrorBadge'):el('span',pending?'待配置':j.stopping?'停止中':presentation.label,badgeClass);
+   if(presentation.failed&&!pending){badge.title='查看最近错误详情';badge.setAttribute('aria-label',presentation.label+'，查看最近错误详情');}
+   const identity=el('div',undefined,'taskIdentity unifiedIdentity'),caption=el('div',undefined,'unifiedIdentityText'),icon=el('span',tab==='archive'?'⇧':tab==='oneway'?'→':'⇄','taskIcon');
+   caption.append(title,badge);identity.append(unifiedDragHandle(mount,card,j,rows),icon,caption);head.append(identity);
+   const switchRow=el('div',undefined,'actions taskCardHeadActions unifiedSwitchRow'),toggle=el('label',undefined,'check unifiedTaskSwitch'),enabled=el('input');enabled.type='checkbox';enabled.setAttribute('role','switch');enabled.setAttribute('aria-label',j.name+' 启用任务');enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping||pending;toggle.append(enabled,el('span',j.stopping?'停止中':j.enabled?'已启用':running?'临时执行':'已停用'));switchRow.append(toggle);head.append(switchRow);
+   enabled.onchange=async()=>{enabled.disabled=true;try{await call('toggle',{id:j.id,enabled:enabled.checked});if(loading)await loading;await refresh();}catch(e){enabled.checked=j.enabled||running;enabled.disabled=!!j.stopping||pending;fail(e);}};
    const route=el('div',undefined,'unifiedRoute'),a=el('div',undefined,'unifiedEndpoint'),b=el('div',undefined,'unifiedEndpoint');
-   a.append(el('small',tab==='twoway'?'端 A':'源端','muted'),el('span',endpointText(j.a)+(j.selections?.length>1?' 等 '+j.selections.length+' 项':'')));b.append(el('small',tab==='twoway'?'端 B':'目标端','muted'),el('span',endpointText(j.b)));for(const e of j.extra_targets||[])b.append(el('span',endpointText(e)));for(const [i,e] of (j.extra_peers||[]).entries())b.append(el('span','端 '+String.fromCharCode(67+i)+' · '+endpointText(e)));route.append(a,el('strong',tab==='twoway'?'⇄':'→','unifiedArrow'),b);
-   const timing=el('div',undefined,'unifiedTiming'),last=el('span','最近 '+(j.last?new Date(j.last*1000).toLocaleString():'—')),next=el('span','下次 '+(j.next_plan?new Date(j.next_plan*1000).toLocaleString():'—'));timing.append(last,next);
-   const meta=el('p',(tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩'):(tab==='oneway'?(j.mirror?'同步删除':'增量同步')+' · ':'')+(j.monitor_mode||'智能增量')+' · 远程间隔 '+j.interval+' 秒')+(presentation.message?' · '+presentation.message:'')+(Number.isInteger(j.changed)?' · '+j.changed+' 个变更':''),'muted');
-   if(tab==='archive'&&j.archive_progress&&!j.stopping){const p=j.archive_progress,progress=el('progress');if(p.average_bps>0)meta.append(document.createTextNode(' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s'));if(p.total>0){progress.max=p.total;progress.value=Math.min(p.bytes,p.total);}progress.setAttribute('aria-label','当前归档处理进度');progress.className='unifiedProgress';meta.append(progress);}
-   const actions=el('div',undefined,'actions unifiedActions'),run=button(j.transfer_paused&&!j.delete_guard?'继续本轮同步':'立即执行',async()=>{await call(j.transfer_paused&&!j.delete_guard?'continue_transfer':'run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
-   for(const x of [run,edit,del])x.disabled=j.state==='running';actions.append(run,edit);
-   if(running){const stop=button(j.stopping?'停止中':'停止',async()=>{await call('toggle',{id:j.id,enabled:false});if(loading)await loading;await refresh();},'danger');stop.disabled=!!j.stopping;actions.append(stop);}
-   if(j.mode==='oneway'&&j.extra_targets?.length&&j.target_stats){card.append(el('p',j.target_stats.map(x=>x.side.toUpperCase()+' 端 '+(states[x.state]||x.state)).join(' · '),'muted'));}
-   if(j.conflicts?.length){
-    const conflict=el('p','冲突：'+j.conflicts.slice(0,8).join('、')+(j.conflicts.length>8?' 等 '+j.conflicts.length+' 项':''),'errorText');card.append(head,route,meta,conflict);
-   }else card.append(head,route,meta);
-   if(tab==='archive')actions.append(button('备份历史',()=>openHistory(j)));else{
-    if(j.watch_status)card.append(el('p',Object.entries(j.watch_status).map(([k,v])=>k.toUpperCase()+' 端：'+v).join(' · '),'muted'));
-    if(j.sync_progress&&!j.stopping){const p=j.sync_progress;card.append(el('p',p.stage+(p.path?' · '+p.path:'')+(p.total>0?' · '+(100*p.done/p.total).toFixed(1)+'%':'')+(p.average_bps>0?' · '+(p.average_bps/1048576).toFixed(2)+' MiB/s':''),'muted'));}
-    if(j.delete_guard){const g=j.delete_guard;card.append(el('p','删除保护：'+g.count+' 项 · '+Object.entries(g.sides||{a:g.a,b:g.b}).map(([side,count])=>side.toUpperCase()+' '+count).join(' / ')+' · '+(g.bytes/1048576).toFixed(2)+' MiB','errorText'));actions.append(button('删除计划',()=>openDeletePlan(j)));}
-    actions.append(button('传输队列',()=>openSyncQueue(j)),button('同步管理',()=>openSyncManagement(j)),button('保护历史',()=>openSyncHistory(j)));if((j.mode==='oneway'?[j.a]:[j.a,j.b,...(j.extra_peers||[]),...(j.mode==='oneway'?j.extra_targets||[]:[])]).some(x=>x.service==='server'&&connections?.server?.find(c=>c.id===x.profile_id)?.protocol==='sftp'))actions.append(button('监听诊断',()=>openWatchTools(j)));
-   }actions.append(del);
-   const status=el('div',undefined,'unifiedCardStatus');for(const node of [...card.children])if(node!==head&&node!==route)status.append(node);
-   const core=el('div',undefined,'unifiedCardCore');status.prepend(timing);core.append(route,status);card.append(head,core,actions);mount.append(card);
+   function endpoint(box,label,value,full=value){const caption=el('small',label,'muted'),text=el('span',value);text.title=full;box.append(caption,text);}
+   const source=endpointText(j.a)+(j.selections?.length>1?' 等 '+j.selections.length+' 项':'');
+   const extra=[...(j.extra_targets||[]),...(j.extra_peers||[])],targets=[endpointText(j.b),...extra.map(endpointText)];
+   endpoint(a,tab==='twoway'?'端 A':'源端',source);
+   endpoint(b,tab==='twoway'?'端 B':'目标端',targets[0]+(extra.length?' 等 '+targets.length+' 端':''),targets.join('\n'));
+   route.append(a,el('strong',tab==='twoway'?'⇄':'→','unifiedArrow'),b);
+   const timing=el('div',undefined,'unifiedTiming');timing.append(el('span','最近 '+(j.last?new Date(j.last*1000).toLocaleString():'—')),el('span','下次 '+(j.next_plan?new Date(j.next_plan*1000).toLocaleString():'—')));
+   const summary=[tab==='archive'?(j.archive_mode==='separate'?'分别压缩':'合并压缩'):tab==='oneway'?(j.mirror?'同步删除':'增量同步'):'双向同步'];
+   if(pending)summary.push('编辑副本，调整重叠路径后启用');
+   else if(j.stopping)summary.push('正在停止');
+   else if(j.delete_guard)summary.push('删除保护 '+j.delete_guard.count+' 项待确认');
+   else if(j.conflicts?.length)summary.push(j.conflicts.length+' 项冲突');
+   else if(running&&j.archive_progress){const p=j.archive_progress;summary.push(p.stage+' '+p.index+'/'+p.count);if(p.average_bps>0&&p.stage.includes('上传'))summary.push((p.average_bps/1048576).toFixed(2)+' MiB/s');}
+   else if(running&&j.sync_progress){const p=j.sync_progress;summary.push(p.stage+(p.total>0?' '+Math.min(100,100*p.done/p.total).toFixed(0)+'%':''));}
+   else if(presentation.message)summary.push(presentation.message);
+   else if(Number.isInteger(j.changed))summary.push(j.changed+' 个变更');
+   const meta=el('p',summary.join(' · '),'muted unifiedMeta');meta.title=[j.message, j.conflicts?.length?'冲突：'+j.conflicts.join('、'):'',j.watch_status?Object.entries(j.watch_status).map(([k,v])=>k.toUpperCase()+' 端：'+v).join(' · '):''].filter(Boolean).join('\n')||meta.textContent;
+   const core=el('div',undefined,'unifiedCardCore'),status=el('div',undefined,'unifiedCardStatus');status.append(timing,meta);core.append(route,status);
+   const actions=el('div',undefined,'actions unifiedActions'),run=running?button(j.stopping?'停止中':'停止',async()=>{await call('toggle',{id:j.id,enabled:false});if(loading)await loading;await refresh();},'danger'):button(j.transfer_paused&&!j.delete_guard?'继续本轮同步':'立即执行',async()=>{await call(j.transfer_paused&&!j.delete_guard?'continue_transfer':'run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),copy=button('复制',()=>copyUnifiedTask(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
+   actions.setAttribute('data-no-help','');run.disabled=pending||!!j.stopping;edit.disabled=del.disabled=running;actions.append(run,edit,copy);
+   if(tab==='archive')actions.append(button('备份历史',()=>openHistory(j)),button('执行记录',()=>openExecutionHistory(j)));
+   else{actions.append(j.delete_guard?button('删除计划',()=>openDeletePlan(j)):button('传输队列',()=>openSyncQueue(j)),button('同步管理',()=>openSyncManagement(j)));}
+   if(pending)for(const btn of [...actions.children].slice(3))btn.disabled=true;
+   actions.append(del);card.append(head,core,actions);mount.append(card);
   }
   paginateRendered(mount);
  }
@@ -88,6 +143,8 @@
   const items=[['冲突管理中心',(j.conflicts?.length||0)+' 项待处理',()=>openConflictCenter(j),'↔'],['文件级同步明细','查询持久化记录及失败文件',()=>openFileDetails(j),'≡'],['同步健康检测','只读检查端点及保护空间',()=>openSyncHealth(j),'✓']];
   if(j.mode==='oneway'){if(j.extra_targets?.length)items.splice(0,1);items.unshift(['单向同步运行统计','各目标独立进度、成功率和重试',()=>openOnewayStats(j),'≡']);}
   items.push(['存储哨兵检测',(j.sentinel_sides?.length||0)+' 个已配置端',()=>openSentinels(j),'✓']);
+  items.push(['传输队列','当前或最近一轮传输',()=>openSyncQueue(j),'≡'],['保护历史','查看与恢复备份副本',()=>openSyncHistory(j),'≡'],['执行历史','查看任务运行记录',()=>openExecutionHistory(j),'◷']);
+  if((j.mode==='oneway'?[j.a]:[j.a,j.b,...(j.extra_peers||[]),...(j.mode==='oneway'?j.extra_targets||[]:[])]).some(x=>x.service==='server'&&connections?.server?.find(c=>c.id===x.profile_id)?.protocol==='sftp'))items.push(['监听诊断','SSH 监听组件及连接状态',()=>openWatchTools(j),'✓']);
   if(j.delete_guard)items.push(['删除计划',j.delete_guard.count+' 项待确认',()=>openDeletePlan(j),'!']);
   if(j.state==='running')items.push(['暂停本轮传输','安全结束并暂停后续调度',()=>stopTransfer(j,null),'■']);
   for(const [title,desc,open,icon] of items)menu.append(taskSettingButton(title,desc,()=>{d.close();return open();},icon));
@@ -310,7 +367,7 @@
  async function openEditor(existing=null){
   const requestedMode=tab;
   connections=await call('connections');const listing=await call('list');groupCatalog=listing.groups||groupCatalog;jobs=listing.jobs||jobs;
-  const mode=existing?.mode||requestedMode,{d,body,footer}=editorModal(existing?'编辑'+labels[mode]:'新建'+labels[mode],'配置数据来源、目标位置与运行方式。',false,mode==='twoway'?'unifiedDialog modernUnifiedDialog unifiedTwoWayDialog':'unifiedDialog modernUnifiedDialog');
+  const mode=existing?.mode||requestedMode,{d,body,footer}=editorModal(existing?'编辑'+labels[mode]:'新建'+labels[mode],existing?.copy_pending?'任务副本默认停用，调整与其他任务重叠的路径后即可启用。':'配置数据来源、目标位置与运行方式。',false,mode==='twoway'?'unifiedDialog modernUnifiedDialog unifiedTwoWayDialog':'unifiedDialog modernUnifiedDialog');
   const name=editorField('任务名称','text',existing?.name||''),type=selectField('对象类型',[['file','文件'],['directory','文件夹']],existing?(existing.directory?'directory':'file'):'directory');
   const groupNames=[...new Set([...(Array.isArray(groupCatalog[mode])?groupCatalog[mode]:[]),existing?.group||''].filter(Boolean))].sort((a,b)=>a.localeCompare(b));const group=selectField('任务分组',[['','未分组'],...groupNames.map(x=>[x,x])],existing?.group||'');
   const archiveMode=selectField('压缩方式',[['merge','合并压缩上传'],['separate','分别压缩上传']],existing?(existing.archive_mode||'merge'):'separate');const top=el('div',undefined,'unifiedFormGrid unifiedBasicsGrid');top.append(name.w,type.w,group.w);if(mode==='archive'){top.append(archiveMode.w);top.classList.add('unifiedArchiveBasics');}body.append(taskConfigCard('基础配置',top));
@@ -525,16 +582,16 @@
  on('unifiedRestores',()=>showRestores());
  on('unifiedParallel',async()=>{const current=await call('archive_parallel'),{d,body,footer}=editorModal('万物同源并行设置','三个模块共用，默认2个，同时最多4个；可能冲突的任务自动串行。');const limit=selectField('最大并行任务数',[['1','1（串行）'],['2','2'],['3','3'],['4','4']],String(current.limit));body.append(limit.w,el('p','压缩上传、单向同步及双向同步共用并行额度；当前仅允许不同源 VPS、路径无冲突的远程任务并行，含本地端点的任务继续串行。','muted'));footer.append(button('保存',async()=>{await call('archive_parallel',{limit:Number(limit.i.value)});d.close();notice('并行设置已保存');},'primary'));});
  async function unifiedBatch(action){
-   const mode=tab;await refresh();const items=jobs.filter(j=>j.mode===mode).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||''}));
+   const mode=tab;await refresh();const items=jobs.filter(j=>j.mode===mode&&(action!=='Selective'||!j.copy_pending)).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||'',copy_pending:!!j.copy_pending}));
    const apply=async(operation,changes,groups)=>{await call('batch',{mode,operation,changes,groups});await refresh();notice(operation==='run'?'已加入执行队列':'任务设置已保存');};
    if(action==='Group'||action==='Selective')return taskBatchDialog(action==='Group'?'任务分组':'按需启停',items,action==='Group'?'group':'enabled',(changes,groups)=>apply(action==='Group'?'group':'enabled',changes,groups),groupCatalog[mode]||[]);
    if(!items.length){notice('暂无任务');return;}
-   const run=action==='RunAll',enable=action==='EnableAll',label=run?'全部执行':enable?'全部启用':'全部停止',targets=run?items.filter(x=>x.enabled):items;
+   const run=action==='RunAll',enable=action==='EnableAll',label=run?'全部执行':enable?'全部启用':'全部停止',targets=run?items.filter(x=>x.enabled):enable?items.filter(x=>!x.copy_pending):items;
    if(!targets.length){notice('没有启用的任务');return;}
    if(await uiConfirm(label+' '+targets.length+' 项任务？'+(!run&&!enable?'正在运行的任务将关闭本任务连接并停止，已完成及可恢复的数据会保留。':''),{title:label,confirmText:label,tone:'warning'}))await apply(run?'run':'enabled',targets.map(x=>({id:x.id,enabled:enable})));
  }
  for(const action of ['Group','Selective','EnableAll','StopAll','RunAll'])on('unified'+action,()=>unifiedBatch(action));
- window.ipUnified={show:async(mode=tab)=>{if(!Object.hasOwn(labels,mode))return;if(tab!==mode){const filter=$('unifiedGroupFilter');if(filter)groupFilters[tab]=filter.value;tab=mode;if(filter){filter.replaceChildren(new Option('全部分组',''),new Option(groupFilters[tab]||'',groupFilters[tab]||''));filter.value=groupFilters[tab]||'';}}render();try{connections=await call('connections');await refresh();}catch(e){fail(e);}}};
+ window.ipUnified={show:async(mode=tab)=>{if(!Object.hasOwn(labels,mode))return;if(tab!==mode){dragMode=null;const filter=$('unifiedGroupFilter');if(filter)groupFilters[tab]=filter.value;tab=mode;if(filter){filter.replaceChildren(new Option('全部分组',''),new Option(groupFilters[tab]||'',groupFilters[tab]||''));filter.value=groupFilters[tab]||'';}}render();try{connections=await call('connections');await refresh();}catch(e){fail(e);}}};
  function scheduleUnifiedRefresh(){setTimeout(()=>{if(Object.hasOwn(unifiedViewRoutes,activeView))refresh().catch(()=>{});scheduleUnifiedRefresh();},readSystemPreferences().unifiedRefreshSeconds*1000);}scheduleUnifiedRefresh();
  render();
 })();

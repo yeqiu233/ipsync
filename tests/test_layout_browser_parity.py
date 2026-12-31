@@ -240,10 +240,10 @@ def check_unified_task_rows(page):
       const root=document.querySelector('#unifiedContent'),panel=root.closest('.unifiedPanel'),results=[];
       for(const mode of ['Archive','Oneway','Twoway']){
        window.activeView='unified'+mode+'View';root.dataset.pageKey='unifiedContent.'+mode;
-       root.innerHTML=Array.from({length:30},(_,i)=>'<article class="unifiedCard"><div class="unifiedCardHead"><strong>任务 '+(i+1)+'</strong><span class="tag">已完成</span></div><div class="unifiedRoute"><div class="unifiedEndpoint"><small>源端</small><span>服务器 · /opt/backup</span></div><strong class="unifiedArrow">→</strong><div class="unifiedEndpoint"><small>目标端</small><span>WebDAV · /backup</span></div></div><div class="unifiedCardStatus"><p>最近执行 · 12 个变更</p><p>同步完成</p></div><div class="actions unifiedActions"><button>立即执行</button><button>编辑</button><button>暂停</button><button>历史记录</button><button>删除</button></div></article>').join('');
+       root.innerHTML=Array.from({length:30},(_,i)=>'<article class="unifiedCard"><div class="unifiedCardHead"><div class="unifiedIdentity"><div class="unifiedIdentityText"><strong>任务 '+(i+1)+'</strong><span class="tag">已完成</span></div></div><div class="unifiedSwitchRow">已启用</div></div><div class="unifiedCardCore"><div class="unifiedRoute"><div class="unifiedEndpoint"><small>源端</small><span>服务器 · /opt/backup</span></div><strong class="unifiedArrow">→</strong><div class="unifiedEndpoint"><small>目标端</small><span>WebDAV · /backup</span></div></div><div class="unifiedCardStatus"><div class="unifiedTiming">最近执行 · 12 个变更</div><p class="unifiedMeta">同步完成</p></div></div><div class="actions unifiedActions" data-no-help><button>立即执行</button><button>编辑</button><button>复制</button><button>历史记录</button><button>删除</button></div></article>').join('');
        spacingRefresh();paginateRendered(root);
        const visible=()=>[...root.querySelectorAll('.unifiedCard:not([hidden])')],first=visible(),pager=root.nextElementSibling,capacity=Number(pager.querySelector('select').value);
-       const before={mode,capacity,count:first.length,columns:getComputedStyle(root).gridTemplateColumns.split(' ').length,display:getComputedStyle(first[0]).display,panelBottom:panel.getBoundingClientRect().bottom,hidden:getComputedStyle(root.querySelector('.unifiedCard[hidden]')).display};
+       const before={mode,capacity,count:first.length,columns:getComputedStyle(root).gridTemplateColumns.split(' ').length,display:getComputedStyle(first[0]).display,height:first[0].getBoundingClientRect().height,panelBottom:panel.getBoundingClientRect().bottom,hidden:getComputedStyle(root.querySelector('.unifiedCard[hidden]')).display};
        [...pager.querySelectorAll('button')].find(n=>n.textContent==='›').click();
        results.push({...before,next:visible()[0].querySelector('strong').textContent,secondCount:visible().length});
       }
@@ -252,6 +252,7 @@ def check_unified_task_rows(page):
     for item in result:
         assert item["capacity"] == 8 and item["count"] == 8, item
         assert item["columns"] == 1 and item["display"] == "grid" and item["hidden"] == "none", item
+        assert item["height"] < 95, item
         assert item["next"] == "任务 "+str(item["capacity"]+1),item
         assert item["secondCount"] == min(item["capacity"],30-item["capacity"]), item
         assert abs(item["panelBottom"]-1047) <= 0.75,item
