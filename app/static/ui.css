@@ -5035,3 +5035,18 @@ dialog.windowedDialog.externalEditorDialog.serverConnectionEditor[open] .serverC
 @media(max-width:680px){
  dialog.windowedDialog.externalEditorDialog.serverConnectionEditor[open] .serverConnectionCard .field :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select){height:38px;min-height:38px}
 }
+
+
+/* Storage type and connection are distinct selectors; GitHub repo/branch use the second row. */
+.fmExchangeFields{grid-template-columns:minmax(100px,.75fr) minmax(0,1.25fr);align-items:end}
+.fmExchangeFields .fmExchangeSelectField{gap:3px;min-width:0;margin:0}
+.fmExchangeSelectField>span{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+.fmExchangeFields select{min-width:0;width:100%;text-overflow:ellipsis}
+.fmUploadDialog .fmUploadZone{flex:0 0 auto}
+.fmUploadZoneGrip{height:12px;flex:0 0 12px;display:grid;place-items:center;cursor:ns-resize;touch-action:none;margin:-4px 0}
+.fmUploadZoneGrip::after{content:'';width:28px;height:3px;border-radius:3px;background:var(--muted);opacity:.55}
+.fmUploadZoneGrip:hover::after,.fmUploadZoneGrip:focus-visible::after{background:var(--accent);opacity:1}
+.fmUploadDialog.dialogSized .fmTransferBody{flex:1 1 auto}
+.fmUploadDialog.dialogSized .fmTransferList{flex:1 0 64px;max-height:none}
+.fmUploadDialog .fmTransferFoot{padding-right:24px!important}
+@media(max-width:360px){.fmExchangeFields{grid-template-columns:1fr}}

@@ -1,4 +1,5 @@
 """Exercise production file-controller rendering with mocked storage responses."""
+import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 STATIC=Path(__file__).resolve().parents[1]/'app/static'
@@ -22,7 +23,7 @@ let localDrag=null;const fmDirectMedia=async()=>null;
 window.fetch=async()=>new Response(new Uint8Array(),{status:400});
 """
 with sync_playwright() as p:
-    browser=p.chromium.launch()
+    browser=p.chromium.launch(executable_path=os.environ.get('IPSYNC_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
     page=browser.new_page(viewport={'width':1000,'height':700})
     page.set_content('<div class="fmWorkspace"><div class="fmMain"><button id="fmView">查看</button><div class="fmTableWrap"><table class="fmTable"><thead><tr><th><input id="fmSelectAll" type="checkbox"></th><th><button data-fm-sort="name">名称</button></th></tr></thead><tbody id="fmRows"></tbody></table><div id="fmEmpty"></div></div><div class="fmFooter"></div></div></div>')
     page.add_style_tag(path=str(STATIC/'ui.css'))
@@ -95,7 +96,7 @@ with sync_playwright() as p:
         assert last['action']==('workspace_delete_permanent' if permanent else 'workspace_recycle')
         assert last['token']==('permanent' if permanent else 'recycle')
     # The production delete dialog exposes rm -rf only for the currently
-    # attached SSH host. It neither pre-scans nor changes the default radio.
+    # attached SSH host. The fast command is selected by default, with preflight only.
     page.evaluate('''() => {
       operations.length=0;
       fmState.scope={service:'server',profile_id:'host'};
@@ -106,9 +107,7 @@ with sync_playwright() as p:
       window.task=fmDelete();
     }''')
     dlg=page.locator('dialog[open].fmDeleteDialog')
-    assert dlg.locator('input').count()==3 and dlg.locator('input').first.is_checked()
-    assert page.evaluate('operations.length')==0
-    dlg.locator('[data-rmrf] input').check()
+    assert dlg.locator('input').count()==3 and dlg.locator('[data-rmrf] input').is_checked()
     dlg.get_by_text('/srv/a.png',exact=False).wait_for()
     assert page.evaluate('operations.map(x=>x.action)')==['rmrf_plan']
     dlg.get_by_role('button',name='rm -rf 删除',exact=True).click()
@@ -123,15 +122,14 @@ with sync_playwright() as p:
     dlg.get_by_role('button',name='rm -rf 删除',exact=True).click()
     page.evaluate('window.task')
     assert page.evaluate('operations.map(x=>x.action)')==['rmrf_plan']
-    # Ordinary recycle remains the default, with an explicit preflight to
-    # avoid locking the server before the user can select the command mode.
+    # Ordinary recycle remains selectable, with an explicit preflight.
     page.evaluate('()=>{operations.length=0;window.task=fmDelete()}')
     dlg=page.locator('dialog[open].fmDeleteDialog')
-    assert dlg.locator('input').first.is_checked()
+    dlg.locator('input').first.check()
     dlg.get_by_role('button',name='检查所选项目',exact=True).click()
     dlg.get_by_role('button',name='移入回收站',exact=True).click()
     page.evaluate('window.task')
-    assert page.evaluate('operations.map(x=>x.action)')==['workspace_delete_plan','workspace_recycle']
+    assert page.evaluate('operations.map(x=>x.action)')==['rmrf_plan','workspace_delete_plan','workspace_recycle']
     # A different server scope cannot invoke the current SSH session.
     page.evaluate("()=>{fmState.scope.profile_id='other';window.task=fmDelete()}")
     dlg=page.locator('dialog[open].fmDeleteDialog')
