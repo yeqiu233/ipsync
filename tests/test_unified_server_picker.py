@@ -15,7 +15,7 @@ import unified_sync as unified
 
 
 @contextlib.contextmanager
-def sftp_fixture(root,blocked=None):
+def sftp_fixture(root,blocked=None,exec_handler=None):
     paramiko = pytest.importorskip('paramiko')
     key = paramiko.RSAKey.generate(2048)
     class Login(paramiko.ServerInterface):
@@ -23,6 +23,8 @@ def sftp_fixture(root,blocked=None):
             return paramiko.AUTH_SUCCESSFUL if (user,password)==('fixture','fixture-password') else paramiko.AUTH_FAILED
         def check_channel_request(self, kind, chanid):
             return paramiko.OPEN_SUCCEEDED if kind=='session' else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        def check_channel_exec_request(self,channel,command):
+            return exec_handler(channel,command) if exec_handler else False
     class Files(paramiko.SFTPServerInterface):
         def canonicalize(self, path):
             return str(Path(path).resolve())

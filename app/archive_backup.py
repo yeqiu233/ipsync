@@ -66,7 +66,11 @@ def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None,s
     channel=remote.ssh.get_transport().open_session(timeout=remote.cfg['timeout'])
     last=time.monotonic(); started=last; errors=bytearray(); total=0
     try:
-        channel.exec_command(command)
+        import ssh_deadline
+        watch=ssh_deadline.Watch(channel,remote.cfg['timeout'],stop or (lambda:False))
+        try:channel.exec_command(command)
+        finally:watch.finish()
+        if watch.expired.is_set():fail(stage+' SSH 命令启动超时或已取消')
         while True:
             if stop and stop():fail('服务正在停止')
             moved=False
@@ -299,12 +303,34 @@ def scan_source(storage,items,options,report=None):
     rows=[['options',options.get('compression_level',6),options.get('file_mode','compress'),options.get('exclude',[])]];total=0;stable=options.get('stable_seconds',0);patterns=options.get('exclude',[])
     if storage.kind=='netdisk':storage.client.cache.clear()
     stop=options.get('_stop',lambda:False)
-    for p,member,e in walk(storage,items,patterns,stop):
-        if report:report('检查源文件变化 · '+str(len(rows))+' 项',total,None)
+    remote=getattr(storage,'remote',None)
+    sftp=storage.kind=='server' and getattr(remote,'sftp',False)
+    if sftp:
+        import archive_scan
+        if getattr(remote,'ssh',None) is not None and getattr(remote,'_archive_scan_native',True):
+            try:
+                digest,total,latest=archive_scan.native_signature(remote,items,rows[0],patterns,stop,report,ssh_command)
+            except Exception:
+                if stop():fail('任务已暂停或取消')
+                # Restricted shell, missing Python, differing SFTP namespace,
+                # or invalid response: fall back to a fresh strict SFTP walk.
+                remote._archive_scan_native=False
+                if report:report('SSH 批量检查不可用，改用 SFTP 批量目录检查',0,None)
+            else:
+                if stable and latest is not None and time.time()-latest<stable:
+                    raise SourceNotStable('源文件尚未达到稳定等待时间')
+                return digest,total
+        entries=archive_scan.sftp_rows(remote,items,excluded,patterns,stop)
+    else:entries=walk(storage,items,patterns,stop)
+    last_report=0
+    for p,member,e in entries:
+        now=time.monotonic()
+        if report and now-last_report>=.5:
+            report(('SFTP 批量目录检查' if sftp else '检查源文件变化')+' · '+str(len(rows))+' 项',total,None);last_report=now
         modified=e.get('modified');size=e.get('size');directory=e['directory']
         token=None
         if storage.kind=='server':
-            token=storage.remote.entry_token(p,directory=directory)
+            token=e.get('native_token') or storage.remote.entry_token(p,directory=directory)
         elif storage.kind=='netdisk':
             token=e['id']
         if not directory:
@@ -320,6 +346,7 @@ def scan_source(storage,items,options,report=None):
                 else:fail('源文件缺少可靠修改时间，已停止稳定性检查')
                 if time.time()-modified_time<stable:raise SourceNotStable('源文件尚未达到稳定等待时间：'+p)
         rows.append([p,directory,size,modified,token])
+    if report:report(('SFTP 批量目录检查' if sftp else '检查源文件变化')+' · '+str(len(rows)-1)+' 项',total,None)
     return hashlib.sha256(json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode()).hexdigest(),total
 
 ARCHIVE_EXTENSIONS=('.tar.gz','.tgz','.tar.bz2','.tbz2','.tar.xz','.txz','.tar.zst','.zip','.7z','.rar','.gz','.bz2','.xz','.zst','.tar')
