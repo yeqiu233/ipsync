@@ -204,15 +204,65 @@ function setupClipboard(s){
 }
 function terminalSettings(){let v={idle:600,transport:'auto',limit:8};try{Object.assign(v,JSON.parse(localStorage.getItem('ipsync.terminalConnection')||'{}'));}catch(_){}v.limit=Math.max(1,Math.min(12,Math.floor(Number(v.limit)||8)));return v;}
 function terminalDownload(name,value){const url=URL.createObjectURL(new Blob([value],{type:'text/plain;charset=utf-8'})),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+/* Shared compact tool surfaces: clear actions, scroll locally, and retain dialog resizing. */
+function tuDialog(title,subtitle,kind,badge=''){
+ const result=editorModal(title,subtitle,false,'terminalToolDialog tu-'+kind),{d,body}=result;
+ const caption=d.querySelector('.dialogWindowCaption');if(caption)caption.textContent=title;
+ const header=el('section',undefined,'tuHero'),copy=el('div',undefined,'tuHeroCopy');
+ copy.append(el('h3',title),el('small',subtitle,'muted'));header.append(copy);
+ const meta=el('span',badge,'tuBadge');meta.hidden=!badge;header.append(meta);body.append(header);
+ return {...result,meta,header};
+}
+function tuCard(title,note=''){const card=el('section',undefined,'tuCard'),head=el('div',undefined,'tuCardHead');head.append(el('h4',title));if(note)head.append(el('small',note,'muted'));card.append(head);return card;}
+function tuField(label,control){const w=el('label',undefined,'field tuField');w.append(el('span',label),control);control.setAttribute('aria-label',label);return w;}
+function tuSelect(options,value){const s=el('select');for(const [v,n] of options){const o=el('option',n);o.value=v;s.append(o);}if(value!=null)s.value=value;return s;}
+function tuSwitch(label,note,checked){const w=el('label',undefined,'tuSwitch'),text=el('span'),i=el('input');i.type='checkbox';i.className='switchControl';i.setAttribute('role','switch');i.setAttribute('aria-label',label);i.checked=!!checked;text.append(el('strong',label));if(note)text.append(el('small',note,'muted'));w.append(text,i);return {w,i};}
+function tuEmpty(title,note='',action=null){const box=el('div',undefined,'tuEmpty');box.append(el('span','—','tuEmptyMark'),el('strong',title));if(note)box.append(el('small',note,'muted'));if(action)box.append(action);return box;}
+function tuTabs(items,initial,onChange=()=>{}){
+ const nav=el('div',undefined,'tuTabs');nav.setAttribute('role','tablist');const tabs=new Map();
+ for(const [key,title,panel] of items){const b=button(title,()=>select(key),'tuTab');b.setAttribute('role','tab');panel.setAttribute('role','tabpanel');tabs.set(key,{b,panel});nav.append(b);}
+ function select(key){if(!tabs.has(key))return;for(const [id,{b,panel}] of tabs){b.setAttribute('aria-selected',String(id===key));b.classList.toggle('active',id===key);panel.hidden=id!==key;}onChange(key);}
+ select(initial);return {nav,select};
+}
+function tuActions(...nodes){const row=el('div',undefined,'tuActions');row.append(...nodes);return row;}
+function tuDate(value){const n=new Date(value);return Number.isFinite(n.getTime())?n.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—';}
 function terminalTools(s){
- if(!s)return;
- const {d,body,footer}=editorModal('终端辅助功能',s.host.label,false,'terminalTextDialog');
- const search=el('input');search.placeholder='在当前输出缓冲区搜索';const re=el('input');re.type='checkbox';const label=el('label',undefined,'check');label.append(re,el('span','安全正则（字符类、锚点、简单量词；不支持复杂分组）'));const results=el('div');let matches=[],matchAt=-1;const jump=step=>{if(!matches.length)return;matchAt=matchAt<0?(step<0?matches.length-1:0):(matchAt+step+matches.length)%matches.length;const m=matches[matchAt];if(s.term.buffer.active.getLine(m.row)?.translateToString(true)!==m.text){notice('终端输出已变化，请重新搜索',true);return;}s.term.scrollToLine(m.row);s.term.select(m.col,m.row,m.len);results.querySelectorAll('p[data-match]').forEach((n,i)=>n.classList.toggle('termSearchActive',i===matchAt));};
- const find=()=>{results.replaceChildren();matches=[];matchAt=-1;const q=search.value;if(!q||q.length>100)return;let regex=null;if(re.checked){if(/[(){}|\\]/.test(q)||(q.match(/[*+?]/g)||[]).length>1){results.append(el('p','正则过于复杂'));return;}try{regex=new RegExp(q,'i');}catch(e){results.append(el('p',e.message));return;}}let count=0;for(let row=Math.max(0,s.term.buffer.active.length-10000);row<s.term.buffer.active.length;row++){const line=s.term.buffer.active.getLine(row)?.translateToString(true)||'';const match=regex?regex.exec(line.slice(0,2000)):null;const index=regex?(match?.index??-1):line.toLowerCase().indexOf(q.toLowerCase());if(index<0)continue;const p=el('p');p.style.whiteSpace='pre-wrap';const length=regex?match[0].length:q.length;const cellLine=s.term.buffer.active.getLine(row);let col=0,chars=0,endCol=0;for(let i=0;i<cellLine.length;i++){const cell=cellLine.getCell(i);if(!cell||cell.getWidth()===0)continue;const n=(cell.getChars()||' ').length;if(chars<=index&&index<chars+n)col=i;if(chars<index+length)endCol=i+Math.max(1,cell.getWidth());chars+=n;}matches.push({row,col,len:Math.max(1,endCol-col),text:line});p.dataset.match=String(matches.length-1);p.append(document.createTextNode(line.slice(0,index)),el('mark',line.slice(index,index+length)),document.createTextNode(line.slice(index+length)));p.onclick=()=>{matchAt=Number(p.dataset.match)-1;jump(1);};results.append(p);if(++count>=200)break;}results.prepend(el('p','显示 '+count+' 条匹配行（最多200条）','muted'));};
- body.append(search,label,button('搜索',()=>{find();jump(1);}),button('上一个',()=>jump(-1)),button('下一个',()=>jump(1)),button('定位并返回终端',()=>{if(matches.length){d.close();s.term.focus();}}),button('错误关键词',()=>{search.value='ERROR';re.checked=false;find();jump(1);}),results);
- const buttons=el('div',undefined,'actions');
- buttons.append(button('返回最新输出',()=>{s.term.scrollToBottom();d.close();}),button('导出当前输出',()=>terminalDownload('terminal-'+Date.now()+'.txt',terminalBufferText(s.term))),button(s.recording?'停止录制并导出':'开始录制',()=>{if(s.recording){terminalDownload('terminal-recording-'+Date.now()+'.log',new TextDecoder().decode(concatBytes(s.recording.chunks)));s.recording=null;d.close();}else{s.recording={chunks:[],bytes:0};notice('开始录制输出，最多4MiB；可能包含敏感信息');d.close();}}),button(s.paused?'继续显示':'暂停显示',()=>{pauseDisplay(s);d.close();}),button('清除滚动缓冲',async()=>{if(await uiConfirm('清除当前终端的本地滚动缓冲？',{title:'清理缓冲',confirmText:'清除'})){s.term.clear();d.close();}}),button('清屏（本地）',()=>{s.term.write('\x1b[2J\x1b[H');d.close();}));
- body.append(buttons);footer.append(button('关闭',()=>d.close(),'primary'));
+ if(!s){notice('请先打开一个 SSH 终端会话',true);return;}
+ const {d,body,footer,meta}=tuDialog('搜索与日志',s.host.label+' · 当前终端输出缓冲区','search',s.connected?'已连接':'历史输出');
+ const searchPanel=el('section',undefined,'tuTabPanel'),logsPanel=el('section',undefined,'tuTabPanel'),tabs=tuTabs([['search','输出搜索',searchPanel],['logs','日志与输出',logsPanel]],'search');
+ body.append(tabs.nav,searchPanel,logsPanel);
+ const search=el('input');search.type='search';search.placeholder='输入要查找的文本';search.setAttribute('aria-label','搜索终端输出');search.maxLength=100;
+ const re=tuSwitch('正则搜索','仅支持简单量词、字符类和锚点。',false),results=el('div',undefined,'tuList tuSearchResults'),count=el('span','未搜索','muted'),query=el('div',undefined,'tuSearchQuery');
+ let matches=[],matchAt=-1;
+ const prev=button('↑ 上一个',()=>jump(-1)),next=button('↓ 下一个',()=>jump(1)),locate=button('定位并返回终端',()=>{if(matchAt>=0&&jump(0)){d.close();s.term.focus();}},'primary');
+ function update(){prev.disabled=next.disabled=!matches.length;locate.disabled=matchAt<0;count.textContent=matches.length?(matchAt>=0?(matchAt+1)+' / ':'')+matches.length+' 条匹配行（最多 200 条）':'没有匹配结果';}
+ function jump(step){if(!matches.length)return false;const at=matchAt<0?(step<0?matches.length-1:0):(matchAt+step+matches.length)%matches.length,m=matches[at];
+  if(s.term.buffer.active.getLine(m.row)?.translateToString(true)!==m.text){count.textContent='终端输出已变化，请重新搜索';matches=[];matchAt=-1;prev.disabled=next.disabled=locate.disabled=true;return false;}
+  matchAt=at;s.term.scrollToLine(m.row);s.term.select(m.col,m.row,m.len);for(const [i,n] of [...results.querySelectorAll('[data-match]')].entries())n.classList.toggle('active',i===matchAt);results.querySelector('[data-match="'+matchAt+'"]')?.scrollIntoView({block:'nearest'});update();return true;
+ }
+ function find(){
+  results.replaceChildren();matches=[];matchAt=-1;update();const q=search.value;if(!q){results.append(tuEmpty('输入关键词开始搜索','仅搜索当前缓冲区最近 10000 行。'));count.textContent='未搜索';return;}
+  let regex=null;if(re.i.checked){if(/[(){}|\\]/.test(q)||(q.match(/[*+?]/g)||[]).length>1){results.append(tuEmpty('正则过于复杂','请使用字符类、锚点或简单量词。'));return;}try{regex=new RegExp(q,'i');}catch(e){results.append(tuEmpty('正则表达式无效',e.message));return;}}
+  for(let row=Math.max(0,s.term.buffer.active.length-10000);row<s.term.buffer.active.length;row++){
+   const cellLine=s.term.buffer.active.getLine(row),line=cellLine?.translateToString(true)||'',match=regex?regex.exec(line.slice(0,2000)):null,index=regex?(match?.index??-1):line.toLowerCase().indexOf(q.toLowerCase());if(index<0)continue;
+   const length=regex?match[0].length:q.length;let col=0,chars=0,endCol=0;
+   for(let i=0;i<cellLine.length;i++){const cell=cellLine.getCell(i);if(!cell||cell.getWidth()===0)continue;const n=(cell.getChars()||' ').length;if(chars<=index&&index<chars+n)col=i;if(chars<index+length)endCol=i+Math.max(1,cell.getWidth());chars+=n;}
+   const at=matches.length;matches.push({row,col,len:Math.max(1,endCol-col),text:line});const result=button('',()=>{matchAt=at;jump(0);},'tuSearchResult');result.dataset.match=String(at);
+   const text=el('code');text.append(document.createTextNode(line.slice(0,index)),el('mark',line.slice(index,index+length)),document.createTextNode(line.slice(index+length)));result.append(el('small','行 '+(row+1),'muted'),text);results.append(result);if(matches.length>=200)break;
+  }
+  if(!matches.length)results.append(tuEmpty('没有匹配结果','尝试其他关键词或关闭正则搜索。'));else jump(1);update();
+ }
+ query.append(search,button('搜索',find,'primary'));search.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();find();}};
+ const searchBar=el('div',undefined,'tuSearchBar');searchBar.append(re.w,button('错误关键词',()=>{search.value='ERROR';re.i.checked=false;find();}));const nav=el('div',undefined,'tuResultNav');nav.append(count,tuActions(prev,next,locate));
+ searchPanel.append(query,searchBar,nav,results);results.append(tuEmpty('输入关键词开始搜索','可定位匹配行并回到终端查看上下文。'));prev.disabled=next.disabled=locate.disabled=true;
+ const record=tuCard('输出录制','录制之后收到的输出，最多 4 MiB。'),recordState=el('div',undefined,'tuRecordState'),recordButton=button('开始录制',()=>{if(s.recording){terminalDownload('terminal-recording-'+Date.now()+'.log',new TextDecoder().decode(concatBytes(s.recording.chunks)));s.recording=null;}else{s.recording={chunks:[],bytes:0};notice('开始录制输出，可能包含敏感信息');}drawStatus();},'primary');record.append(recordState,recordButton);
+ const output=tuCard('输出查看'),pause=button('暂停显示',()=>{pauseDisplay(s);drawStatus();}),latest=button('返回最新输出',()=>{s.term.scrollToBottom();d.close();});
+ output.append(tuActions(button('导出当前输出',()=>terminalDownload('terminal-'+Date.now()+'.txt',terminalBufferText(s.term))),pause,latest));
+ const cleanup=tuCard('本地显示清理','仅清除当前浏览器的显示内容，不会执行远程命令。');
+ cleanup.append(tuActions(button('清除滚动缓冲',async()=>{if(await uiConfirm('清除当前终端的本地滚动缓冲？',{title:'清理缓冲',confirmText:'清除',tone:'warning'})){s.term.clear();matches=[];matchAt=-1;results.replaceChildren(tuEmpty('缓冲区已清除'));update();}} ,'danger'),button('清屏（本地）',()=>{s.term.write('\x1b[2J\x1b[H');matches=[];matchAt=-1;results.replaceChildren(tuEmpty('显示已清空'));update();})));
+ logsPanel.append(record,output,cleanup);
+ function drawStatus(){recordState.replaceChildren(el('span',s.recording?'录制中':'未录制','tuBadge'),el('small',s.recording?fmFormatSize(s.recording.bytes)+' / 4 MiB':'可开始录制后续输出','muted'));recordButton.textContent=s.recording?'停止录制并导出':'开始录制';recordButton.disabled=!s.connected&&!s.recording;pause.textContent=s.paused?'继续显示':'暂停显示';pause.disabled=!s.connected;meta.textContent=s.connected?(s.paused?'已暂停显示':'已连接'):'历史输出';}
+ drawStatus();const timer=setInterval(drawStatus,1000);d.addEventListener('close',()=>clearInterval(timer),{once:true});footer.append(button('关闭',()=>d.close(),'primary'));search.focus();
 }
 function concatBytes(chunks){const out=new Uint8Array(chunks.reduce((n,x)=>n+x.length,0));let p=0;for(const x of chunks){out.set(x,p);p+=x.length;}return out;}
 async function receiveOutput(s,r){
@@ -388,7 +438,20 @@ function drawSettings(){const m=$('termAux');m.replaceChildren();const original=
 async function drawHosts(){await loadServers();await loadHosts();}
 let terminalPageRestored=false;function tab(name){layoutPreviewCaptureCurrent();terminalPageRestored=true;if(!['main','hosts','commands','settings'].includes(name))name='main';page=name;uiRemember('terminal.page',name);$('termAux').classList.toggle('terminalCommandsPage',name==='commands');for(const [k,id] of [['main','termMainTab'],['hosts','termHostsTab'],['commands','termCommandsTab'],['settings','termSettingsTab']])$(id).classList.toggle('active',name===k);$('termMain').hidden=name!=='main';$('termAux').hidden=name==='main'||name==='hosts';$('serverPanel').hidden=name!=='hosts';spacingRefresh();if(name==='hosts')drawHosts().catch(fail);if(name==='commands')drawCommands();if(name==='settings')drawSettings();if(name==='main')requestAnimationFrame(fit);}
 for(const [id,k] of [['termMainTab','main'],['termHostsTab','hosts'],['termCommandsTab','commands'],['termSettingsTab','settings']])on(id,()=>tab(k));
-on('termSyncCwd',()=>{const s=sessions.get(active);if(!s?.connected)return;s.followEnabled=!s.followEnabled;s.lastFollow=null;s.nextFollow=0;updateFollowButton();if(s.followEnabled){readPromptDirectory(s);followDirectory(s);}});on('termRecover',async()=>{await loadHosts();const {d,body,footer}=editorModal('后台会话管理','仅显示当前登录的 SSH 会话；关闭普通 SSH 会话可能终止远端进程，Tmux 会话仍可在远端保留。');async function refresh(){const r=await call('list');body.replaceChildren();for(const x of r.sessions){const host=hosts.find(h=>h.id===x.profile_id),live=[...sessions.values()].find(s=>s.id===x.id);const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',live?terminalName(live):host?.label||x.profile_id),el('small',(x.ended?'已结束':live?'当前窗口':'后台运行')+(x.tmux?' · Tmux '+x.tmux:'')+' · 已运行 '+Math.floor(x.age||0)+' 秒 · 最后活动 '+Math.floor(x.inactive||0)+' 秒前','muted'));row.append(info);if(!x.ended&&!live&&host?.host_trusted)row.append(button('恢复',async()=>{d.close();await connect(x);}));row.append(button('关闭',async()=>{if(!await uiConfirm('关闭此 SSH 会话？',{title:'关闭会话',confirmText:'关闭',tone:'warning'}))return;if(live)await close(live.key);else await call('close',{id:x.id});await refresh();}));body.append(row);}if(!body.children.length)body.append(el('p','暂无会话','muted'));}footer.append(button('刷新',refresh),button('关闭',()=>d.close()));await refresh();});on('termSessionTools',()=>terminalTools(sessions.get(active)));on('termConnectionOptions',async()=>{const {d,body,footer}=editorModal('连接与会话','后台保留时间在新连接时生效。'),input=el('input');input.type='number';input.min=90;input.max=3600;input.value=terminalSettings().idle;const transport=el('select');for(const [v,n] of [['auto','WebSocket 优先，失败自动回退'],['http','HTTP 智能轮询']]){const o=el('option',n);o.value=v;transport.append(o);}transport.value=terminalSettings().transport;const limit=el('input');limit.type='number';limit.min=1;limit.max=12;limit.value=terminalSettings().limit;body.append(el('p','每个登录的会话上限（1–12，服务端总上限16）'),limit,el('p','无客户端活动后的保留秒数（90–3600）'),input,el('p','通信方式（新连接生效）'),transport);footer.append(button('保存',()=>{const idle=Number(input.value);if(!Number.isInteger(idle)||idle<90||idle>3600)throw Error('保留秒数无效');const max=Number(limit.value);if(!Number.isInteger(max)||max<1||max>12)throw Error('会话数量必须为1–12');localStorage.setItem('ipsync.terminalConnection',JSON.stringify({idle,transport:transport.value,limit:max}));d.close();},'primary'));});on('termConnect',async()=>{await loadHosts();const {d,body,footer}=editorModal('连接服务器','选择已验证的 SSH 主机',false,'termConnectDialog');for(const h of hosts){const b=button(h.label+' · '+h.host+':'+h.port,()=>{d.close();$('termHost').value=h.id;return connect();});b.disabled=!h.host_trusted;body.append(b);}if(!hosts.length)body.append(el('p','请先在主机管理添加服务器','muted'));footer.append(button('Tmux 持久会话',()=>{d.close();return tmuxDialog();}));});on('termActionsToggle',()=>{const panel=$('termActions'),b=$('termActionsToggle');if(page!=='main')tab('main');panel.hidden=!panel.hidden;uiRemember('terminal.actions',!panel.hidden);b.setAttribute('aria-expanded',String(!panel.hidden));b.classList.toggle('active',!panel.hidden);b.textContent='终端功能 '+(panel.hidden?'▾':'▴');fit();});on('termColumns',()=>{const s=sessions.get(active);if(!s)return;const enabled=s.controller.toggleColumns();$('termColumns').setAttribute('aria-pressed',String(enabled));if(enabled){$('termSplit').classList.toggle('termFilesHidden',false);uiRemember('terminal.filesHidden.'+(false?'mobile':'desktop'),false);}fit();});on('termFilesToggle',()=>{const hidden=$('termSplit').classList.toggle('termFilesHidden');uiRemember('terminal.filesHidden.'+(false?'mobile':'desktop'),hidden);requestAnimationFrame(fit);});on('termFull',()=>document.fullscreenElement?document.exitFullscreen():$('terminalView').requestFullscreen());
+on('termSyncCwd',()=>{const s=sessions.get(active);if(!s?.connected)return;s.followEnabled=!s.followEnabled;s.lastFollow=null;s.nextFollow=0;updateFollowButton();if(s.followEnabled){readPromptDirectory(s);followDirectory(s);}});on('termRecover',async()=>{await loadHosts();const {d,body,footer}=editorModal('后台会话管理','仅显示当前登录的 SSH 会话；关闭普通 SSH 会话可能终止远端进程，Tmux 会话仍可在远端保留。');async function refresh(){const r=await call('list');body.replaceChildren();for(const x of r.sessions){const host=hosts.find(h=>h.id===x.profile_id),live=[...sessions.values()].find(s=>s.id===x.id);const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',live?terminalName(live):host?.label||x.profile_id),el('small',(x.ended?'已结束':live?'当前窗口':'后台运行')+(x.tmux?' · Tmux '+x.tmux:'')+' · 已运行 '+Math.floor(x.age||0)+' 秒 · 最后活动 '+Math.floor(x.inactive||0)+' 秒前','muted'));row.append(info);if(!x.ended&&!live&&host?.host_trusted)row.append(button('恢复',async()=>{d.close();await connect(x);}));row.append(button('关闭',async()=>{if(!await uiConfirm('关闭此 SSH 会话？',{title:'关闭会话',confirmText:'关闭',tone:'warning'}))return;if(live)await close(live.key);else await call('close',{id:x.id});await refresh();}));body.append(row);}if(!body.children.length)body.append(el('p','暂无会话','muted'));}footer.append(button('刷新',refresh),button('关闭',()=>d.close()));await refresh();});on('termSessionTools',()=>terminalTools(sessions.get(active)));on('termConnectionOptions',connectionOptionsDialog);on('termConnect',async()=>{await loadHosts();const {d,body,footer}=editorModal('连接服务器','选择已验证的 SSH 主机',false,'termConnectDialog');for(const h of hosts){const b=button(h.label+' · '+h.host+':'+h.port,()=>{d.close();$('termHost').value=h.id;return connect();});b.disabled=!h.host_trusted;body.append(b);}if(!hosts.length)body.append(el('p','请先在主机管理添加服务器','muted'));footer.append(button('Tmux 持久会话',()=>{d.close();return tmuxDialog();}));});on('termActionsToggle',()=>{const panel=$('termActions'),b=$('termActionsToggle');if(page!=='main')tab('main');panel.hidden=!panel.hidden;uiRemember('terminal.actions',!panel.hidden);b.setAttribute('aria-expanded',String(!panel.hidden));b.classList.toggle('active',!panel.hidden);b.textContent='终端功能 '+(panel.hidden?'▾':'▴');fit();});on('termColumns',()=>{const s=sessions.get(active);if(!s)return;const enabled=s.controller.toggleColumns();$('termColumns').setAttribute('aria-pressed',String(enabled));if(enabled){$('termSplit').classList.toggle('termFilesHidden',false);uiRemember('terminal.filesHidden.'+(false?'mobile':'desktop'),false);}fit();});on('termFilesToggle',()=>{const hidden=$('termSplit').classList.toggle('termFilesHidden');uiRemember('terminal.filesHidden.'+(false?'mobile':'desktop'),hidden);requestAnimationFrame(fit);});on('termFull',()=>document.fullscreenElement?document.exitFullscreen():$('terminalView').requestFullscreen());
+function connectionOptionsDialog(){
+ const previous=terminalSettings(),{d,body,footer,meta}=tuDialog('连接设置','管理会话数量、后台保留时间及新连接的通信方式。','connection',sessions.size+' 个当前窗口');
+ const session=tuCard('会话管理'),grid=el('div',undefined,'tuTwoCols'),limit=el('input'),idle=el('input');limit.type=idle.type='number';
+ Object.assign(limit,{min:'1',max:'12',step:'1',value:String(previous.limit)});Object.assign(idle,{min:'90',max:'3600',step:'1',value:String(previous.idle)});
+ const l=tuField('同时连接上限',limit),i=tuField('后台保留时间（秒）',idle),hint=el('small','','muted');l.append(el('small','每个登录 1–12；服务端总上限 16。','muted'));i.append(hint);grid.append(l,i);session.append(grid);
+ const presets=tuActions(...[90,300,600,900,1800,3600].map(n=>button(n===90?'90 秒':(n/60)+' 分钟',()=>{idle.value=String(n);update();})));presets.classList.add('tuPresets');session.append(presets);
+ const transport=tuCard('通信方式','设置在新建连接或重新连接时使用。'),routes=el('div',undefined,'tuRouteChoices');let value=previous.transport==='http'?'http':'auto';
+ for(const [id,title,desc] of [['auto','智能连接（推荐）','优先 WebSocket；不可用时自动切换 HTTP 轮询。'],['http','HTTP 兼容模式','使用智能轮询，适合不支持 WebSocket 的代理环境。']]){const row=el('label',undefined,'tuRoute'),r=el('input'),text=el('span');r.type='radio';r.name='tuTransport';r.value=id;r.checked=id===value;r.onchange=()=>{value=id;update();};text.append(el('strong',title),el('small',desc,'muted'));row.append(r,text);routes.append(row);}transport.append(routes);body.append(session,transport);
+ const note=el('small','不会关闭现有终端或重新发送命令。','muted tuNote');body.append(note);
+ function update(){const n=Number(idle.value);hint.textContent=Number.isFinite(n)&&n>=90&&n<=3600?'约 '+Math.floor(n/60)+' 分 '+(n%60)+' 秒':'允许 90–3600 秒';for(const row of routes.children)row.classList.toggle('active',row.querySelector('input').checked);}
+ idle.oninput=update;const restore=button('恢复默认',()=>{limit.value='8';idle.value='600';value='auto';routes.querySelector('input[value="auto"]').checked=true;update();});
+ footer.append(restore,button('保存',()=>{const n=Number(idle.value),max=Number(limit.value);if(!Number.isInteger(n)||n<90||n>3600){idle.reportValidity();return;}if(!Number.isInteger(max)||max<1||max>12){limit.reportValidity();return;}localStorage.setItem('ipsync.terminalConnection',JSON.stringify({idle:n,transport:value,limit:max}));d.close();notice('连接设置已保存');},'primary'));update();
+}
 function fillTemplate(c){
  const value=c.command,names=[...new Set([...value.matchAll(/\{\{([a-zA-Z_][a-zA-Z0-9_]{0,39})\}\}/g)].map(x=>x[1]))];
  function fill(text){$('termCommand').value=text;c.uses=(c.uses||0)+1;c.last_used=Date.now();storeCommands();}
@@ -408,33 +471,169 @@ function fillTemplate(c){
 $('termQuick').addEventListener('change',()=>{const v=$('termQuick').value;if(v!==''&&commands[Number(v)])fillTemplate(commands[Number(v)]);});
 async function execute(){const command=$('termCommand').value;if(!command.trim())return;if(/\{\{[a-zA-Z_][a-zA-Z0-9_]*\}\}/.test(command))throw Error('请先填写命令模板参数');const targets=$('termBatch').checked?[...sessions.values()].filter(s=>s.connected):[sessions.get(active)].filter(s=>s?.connected);if(!targets.length)return;if(targets.length>1&&!(await uiConfirm('向 '+targets.length+' 个终端发送命令？',{title:'批量输入',confirmText:'发送',tone:'warning'})))return;for(const s of targets)if(s.connected&&!s.recovering)rememberCommand(s,command);await Promise.all(targets.map(s=>send(s,command+'\r')));refreshHistorySuggestions();}
 async function batchDialog(initialKind=null,initialHost=null){
- await loadHosts();const {d,body,footer}=editorModal('批量运维','独立 SSH 命令通道；每台主机记录退出码。取消或超时不保证远程进程停止。',false,'archiveHistoryDialog');
- const selected=new Set(initialHost?[initialHost]:[]),command=el('textarea'),group=el('select'),list=el('div'),mode=el('select'),timeout=el('input'),history=el('div'),schedule=el('input'),persistent=el('input');schedule.type='datetime-local';persistent.type='checkbox';
- for(const [v,n] of [['1','串行'],['2','并行2台'],['4','并行4台']]){const o=el('option',n);o.value=v;mode.append(o);}timeout.type='number';timeout.min=5;timeout.max=600;timeout.value=60;command.placeholder='输入完整命令或脚本';
- const groups=['',...new Set(hosts.map(x=>x.group||'').filter(Boolean))];for(const g of groups){const o=el('option',g||'所有分组');o.value=g;group.append(o);}
- function drawHosts(){list.replaceChildren();for(const x of hosts.filter(x=>x.host_trusted&&(!group.value||x.group===group.value))){const c=el('input');c.type='checkbox';c.checked=selected.has(x.id);c.onchange=()=>c.checked?selected.add(x.id):selected.delete(x.id);const l=el('label',undefined,'check');l.append(c,el('span',x.label));list.append(l);}}
- group.onchange=drawHosts;drawHosts();
- const inspect=el('select');for(const [k,v] of [['system','系统资源快照'],['processes','进程'],['services','系统服务'],['docker','Docker 容器'],['ports','监听端口'],['logs','系统日志'],['network','网络连接']]){const o=el('option',v);o.value=k;inspect.append(o);}
- if(initialKind)inspect.value=initialKind;
- async function submit(kind=null){const ids=[...selected];if(!ids.length)throw Error('请选择主机');const description=kind?inspect.selectedOptions[0].textContent:command.value;if(!description.trim())return;if(!await uiConfirm('向以下主机执行：'+hosts.filter(x=>selected.has(x.id)).map(x=>x.label).join('、')+'\n'+description.slice(0,2000)+(schedule.value?'\n计划执行时间：'+schedule.value:'')+(persistent.checked?'\n退出登录或服务重启后仍允许未启动任务执行（超时5分钟跳过），已启动任务不会自动重放。':''),{title:'确认批量执行',confirmText:'执行',tone:'warning'}))return;await call(kind?'inspect_create':'batch_create',{hosts:ids,command:command.value,kind,workers:Number(mode.value),timeout:Number(timeout.value),...(schedule.value?{run_at:new Date(schedule.value).getTime()/1000}:{}),persistent:persistent.checked,persistent_confirm:persistent.checked,confirm:true});await refresh();}
- async function refresh(){const r=await call('batch_list');history.replaceChildren();for(const j of r.jobs){const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('strong',j.command.slice(0,100)),el('p','成功 '+j.targets.filter(t=>t.state==='success').length+' / '+j.targets.length+' 台','muted'),el('p',j.state+(j.persistent?' · 持久化':'')+' · '+(j.run_at?new Date(j.run_at*1000).toLocaleString()+' · ':'')+j.targets.map(t=>t.label+': '+t.state).join(' / '),'muted'));row.append(info,button('详情',async()=>{const job=await call('batch_detail',{id:j.id}),{d:dd,body:bb,footer:ff}=editorModal('批量执行结果',j.command,false,'terminalTextDialog');for(const t of job.targets){bb.append(el('strong',t.label+' · '+t.state+' · 退出码 '+(t.exit_code??'未知')),el('pre',(t.stdout||'')+'\n'+(t.stderr||''),'taskErrorDetail'),el('p',t.message||''));if(['finished','interrupted'].includes(j.state)&&t.state!=='success')bb.append(button('单独重试',async()=>{if(!await uiConfirm('上次命令可能已经执行，确认重新执行 '+t.label+'？',{title:'重试',confirmText:'执行',tone:'warning'}))return;await call('batch_retry',{id:j.id,host:t.profile_id,confirm:true});dd.close();await refresh();}));}ff.append(button('关闭',()=>dd.close()));}));if(['queued','running'].includes(j.state))row.append(button('取消',async()=>{await call('batch_cancel',{id:j.id});await refresh();}));history.append(row);}}
- body.append(group,button('选择当前分组',()=>{for(const x of hosts.filter(x=>x.host_trusted&&(!group.value||x.group===group.value)))selected.add(x.id);drawHosts();}),list,command,mode,el('p','超时秒数'),timeout,el('p','一次性计划执行（选填，24小时内）'),schedule,persistent,el('span','允许退出登录/重启后继续未启动任务（默认关闭）'),button('提交执行',()=>submit(),'primary'),inspect,button('执行只读巡检',()=>submit(inspect.value)),el('h3','执行记录'),history);footer.append(button('刷新',refresh),button('关闭',()=>d.close()));await refresh();
+ await loadHosts();
+ const {d,body,footer,meta}=tuDialog('批量运维','先选主机，再设置任务；所有执行均需核对目标及命令。','batch','已选 0 台');
+ const selected=new Set(initialHost&&hosts.some(x=>x.id===initialHost&&x.host_trusted)?[initialHost]:[]),form=el('section',undefined,'tuTabPanel'),history=el('section',undefined,'tuTabPanel'),layout=el('div',undefined,'tuBatchLayout');
+ let view='create',busy=false,loading=false,running=false,timer=0,jobs=[];
+ const hostCard=tuCard('01  选择主机','最多 16 台已验证主机'),group=tuSelect([['','全部分组'],...[...new Set(hosts.map(x=>x.group||'').filter(Boolean))].map(x=>[x,x])],'');
+ group.setAttribute('aria-label','主机分组筛选');const search=el('input');search.type='search';search.placeholder='搜索主机名称 / 地址';search.setAttribute('aria-label','搜索批量主机');
+ const list=el('div',undefined,'tuHostList'),hostCount=el('small','','muted'),selectGroup=button('选择筛选结果',()=>{for(const x of filtered().filter(x=>x.host_trusted)){if(selected.size>=16)break;selected.add(x.id);}drawHosts();}),clearHosts=button('取消全部',()=>{selected.clear();drawHosts();});
+ hostCard.append(el('div',undefined,'tuHostFilters'),tuActions(selectGroup,clearHosts),hostCount,list);hostCard.querySelector('.tuHostFilters').append(group,search);
+ function filtered(){const q=search.value.trim().toLowerCase();return hosts.filter(x=>(!group.value||x.group===group.value)&&[x.label,x.host,x.group].some(v=>String(v||'').toLowerCase().includes(q)));}
+ function drawHosts(){
+  list.replaceChildren();for(const x of filtered()){
+   const row=el('label',undefined,'tuHostRow'),c=el('input'),text=el('span',undefined,'tuRowInfo');c.type='checkbox';c.checked=selected.has(x.id);c.disabled=!x.host_trusted||(!c.checked&&selected.size>=16);c.setAttribute('aria-label','选择主机 '+x.label);
+   c.onchange=()=>{if(c.checked&&selected.size<16)selected.add(x.id);else selected.delete(x.id);drawHosts();};
+   text.append(el('strong',x.label),el('small',(x.host||'')+(x.port?':'+x.port:'')+(x.group?' · '+x.group:'')+(!x.host_trusted?' · 未验证指纹':''),'muted'));row.classList.toggle('active',c.checked);row.append(c,text);list.append(row);
+  }
+  if(!list.children.length)list.append(tuEmpty('没有匹配主机',hosts.length?'调整分组或搜索词。':'请在主机管理添加 SSH 连接并验证指纹。'));
+  hostCount.textContent='已选 '+selected.size+' / 16 台'+(selected.size>=16?' · 已达上限':'');meta.textContent='已选 '+selected.size+' 台';clearHosts.disabled=!selected.size;selectGroup.disabled=selected.size>=16||!filtered().some(x=>x.host_trusted&&!selected.has(x.id));updateSubmit();
+ }
+ group.onchange=search.oninput=drawHosts;
+ const task=tuCard('02  配置任务'),kind=tuSelect([['command','命令 / 脚本'],['inspect','只读巡检']],initialKind?'inspect':'command'),command=el('textarea'),inspect=tuSelect([['system','系统资源快照'],['processes','进程'],['services','系统服务'],['docker','Docker 容器'],['ports','监听端口'],['logs','系统日志'],['network','网络连接']],initialKind||'system');
+ command.placeholder='输入完整命令或脚本';command.rows=5;command.spellcheck=false;const commandField=tuField('执行命令',command),inspectField=tuField('巡检项目',inspect);
+ const workers=tuSelect([['1','串行 · 1 台'],['2','并行 · 2 台'],['3','并行 · 3 台'],['4','并行 · 4 台']],'1'),timeout=el('input');timeout.type='number';timeout.min='5';timeout.max='600';timeout.step='1';timeout.value='60';const params=el('div',undefined,'tuTwoCols');params.append(tuField('并行度',workers),tuField('超时（秒）',timeout));
+ const inspectNote=el('p','只读巡检固定串行，单台超时 30 秒。','muted tuNote');
+ task.append(tuField('任务类型',kind),commandField,inspectField,params,inspectNote);
+ const plan=tuCard('03  执行时机'),timeMode=tuSelect([['now','立即执行'],['later','计划执行']],'now'),schedule=el('input');schedule.type='datetime-local';
+ function localDate(t){const date=new Date(t-dateOffset(t));return date.toISOString().slice(0,16);}function dateOffset(t){return new Date(t).getTimezoneOffset()*60000;}
+ schedule.min=localDate(Date.now());schedule.max=localDate(Date.now()+86400000);
+ const scheduleField=tuField('执行时间（未来 24 小时内）',schedule),persistent=tuSwitch('允许后台持久任务','退出登录或服务重启后可执行尚未启动的任务；不会重放已经启动的命令。',false);
+ plan.append(tuField('执行方式',timeMode),scheduleField,persistent.w);
+ const right=el('div',undefined,'tuBatchRight');right.append(task,plan);layout.append(hostCard,right);const formStatus=el('p','','tuStatus muted');formStatus.setAttribute('role','status');form.append(layout,formStatus);
+ const recordHeader=el('div',undefined,'tuResultNav'),recordCount=el('small','尚未读取记录','muted'),stateFilter=tuSelect([['','全部状态'],['active','进行中'],['success','全部成功'],['other','其他结果']],'');stateFilter.setAttribute('aria-label','执行状态筛选');recordHeader.append(recordCount,stateFilter);
+ const records=el('div',undefined,'tuList tuJobList');history.append(recordHeader,records);
+ const submitBtn=button('提交执行',submit,'primary'),refreshBtn=button('刷新记录',()=>refresh(), 'secondary'),closeBtn=button('关闭',()=>d.close());
+ footer.append(refreshBtn,closeBtn,submitBtn);
+ function updateSubmit(){
+  const readonly=kind.value==='inspect',planned=timeMode.value==='later';commandField.hidden=readonly;inspectField.hidden=!readonly;params.hidden=readonly;inspectNote.hidden=!readonly;scheduleField.hidden=!planned;
+  submitBtn.textContent=planned?'提交计划':readonly?'开始巡检':'提交执行';
+  submitBtn.disabled=busy||!selected.size||(!readonly&&!command.value.trim())||(planned&&!schedule.value);
+ }
+ function changeView(key){
+  view=key;submitBtn.hidden=key!=='create';refreshBtn.hidden=key!=='history';if(key==='history')void refresh();
+ }
+ const tabs=tuTabs([['create','新建任务',form],['history','执行记录',history]],'create',changeView);body.append(tabs.nav,form,history);
+ kind.onchange=timeMode.onchange=command.oninput=schedule.oninput=updateSubmit;
+ const stateLabel={queued:'等待执行',running:'执行中',success:'全部成功',finished:'执行结束',interrupted:'已中断',cancelled:'已取消',error:'失败',failed:'失败',timeout:'超时',unknown:'结果未知'};
+ function badge(state){const n=el('span',stateLabel[state]||state||'未知','tuBadge');n.dataset.state=state==='success'?'ok':['queued','running'].includes(state)?'active':['finished','muted'].includes(state)?'muted':'warning';return n;}
+ function counts(job){return [job.targets.filter(t=>t.state==='success').length,job.targets.filter(t=>['running','queued'].includes(t.state)).length,job.targets.length];}
+ async function submit(){
+  if(busy)return;const ids=[...selected],readonly=kind.value==='inspect',cmd=command.value,description=readonly?inspect.selectedOptions[0]?.textContent:cmd,planned=timeMode.value==='later',runAt=planned?new Date(schedule.value).getTime()/1000:null,seconds=Number(timeout.value);
+  if(!ids.length||ids.length>16||!description?.trim())return;
+  if(!readonly&&(!Number.isInteger(seconds)||seconds<5||seconds>600)){timeout.reportValidity();return;}
+  if(planned&&(!Number.isFinite(runAt)||runAt<Date.now()/1000||runAt>Date.now()/1000+86400)){formStatus.textContent='请选择未来 24 小时内的时间。';formStatus.classList.add('errorText');return;}
+  const keep=persistent.i.checked,payload={hosts:ids,workers:readonly?1:Number(workers.value),timeout:readonly?30:seconds,...(planned?{run_at:runAt}:{}),persistent:keep,persistent_confirm:keep,confirm:true,...(readonly?{kind:inspect.value}:{command:cmd})};
+  busy=true;updateSubmit();formStatus.textContent='';formStatus.classList.remove('errorText');
+  try{
+   if(!await uiConfirm('向以下主机执行：'+hosts.filter(x=>ids.includes(x.id)).map(x=>x.label).join('、')+'\n'+description.slice(0,2000)+(planned?'\n计划执行时间：'+schedule.value:'')+(keep?'\n退出登录或重启后仍允许未启动任务执行；已启动任务不会自动重放。':''),{title:readonly?'确认只读巡检':'确认批量执行',confirmText:'执行',tone:'warning'}))return;
+   if(!d.open)return;
+   await call(readonly?'inspect_create':'batch_create',payload);notice('任务已提交');tabs.select('history');
+  }catch(e){formStatus.textContent=e.message||'提交失败，未自动重试';formStatus.classList.add('errorText');}
+  finally{busy=false;updateSubmit();}
+ }
+ function renderJobs(){
+  records.replaceChildren();const filter=stateFilter.value,n=jobs.filter(x=>!filter||filter==='active'&&['queued','running'].includes(x.state)||filter==='success'&&x.state==='success'||filter==='other'&&!['queued','running','success'].includes(x.state));
+  recordCount.textContent='显示 '+n.length+' / '+jobs.length+' 条';
+  for(const j of n){const row=el('article',undefined,'tuJobRow'),head=el('div',undefined,'tuJobHead'),title=el('div',undefined,'tuRowInfo'),code=el('code',j.command.slice(0,150),'tuCode'),[success,pending,total]=counts(j);
+   title.append(code,el('small',tuDate((j.run_at||j.created||0)*1000)+(j.persistent?' · 持久任务':''),'muted'));head.append(title,badge(j.state));row.append(head);
+   const bar=el('progress');bar.max=Math.max(1,total);bar.value=total-pending;bar.setAttribute('aria-label','已处理主机数量');row.append(bar);
+   const details=el('div',undefined,'tuJobMeta');details.append(el('span','成功 '+success+'/'+total+' 台'),el('span','待处理 '+pending+' 台'));
+   const actions=tuActions(button('详情',()=>openResult(j)));if(['queued','running'].includes(j.state))actions.append(button('取消',async()=>{if(!await uiConfirm('取消此任务？已启动的远程进程不保证立即停止。',{title:'取消批量任务',confirmText:'取消任务',tone:'warning'}))return;await call('batch_cancel',{id:j.id});await refresh();},'danger'));details.append(actions);row.append(details);records.append(row);
+  }
+  if(!n.length)records.append(tuEmpty(jobs.length?'没有匹配记录':'暂无执行记录',jobs.length?'切换状态筛选。':'提交批量任务或只读巡检后，在这里查看进度及结果。',jobs.length?null:button('新建任务',()=>tabs.select('create'),'primary')));
+ }
+ stateFilter.onchange=renderJobs;
+ async function refresh(){if(loading||!d.open)return;loading=true;refreshBtn.disabled=true;try{const r=await call('batch_list');if(!d.open)return;jobs=r.jobs||[];running=jobs.some(j=>['queued','running'].includes(j.state));renderJobs();}catch(e){if(d.open){if(jobs.length){recordCount.textContent='刷新失败 · 保留上次记录';}else records.replaceChildren(tuEmpty('读取记录失败',e.message,button('重试',refresh)));}}finally{loading=false;refreshBtn.disabled=false;}}
+ async function openResult(j){
+  const data=await call('batch_detail',{id:j.id}),{d:dd,body:bb,footer:ff}=tuDialog('执行结果',j.command.slice(0,120),'result',stateLabel[data.state]||data.state);
+  for(const t of data.targets){const card=tuCard(t.label),head=el('div',undefined,'tuResultNav');head.append(badge(t.state),el('small','退出码 '+(t.exit_code??'未知'),'muted'));card.append(head);
+   for(const [label,value] of [['标准输出',t.stdout],['错误输出',t.stderr]])if(value){const section=el('details',undefined,'tuOutput');section.open=label==='标准输出'||t.state!=='success';section.append(el('summary',label),el('pre',value));card.append(section);}
+   if(t.message)card.append(el('small',t.message,'muted'));if(['finished','interrupted'].includes(data.state)&&t.state!=='success')card.append(button('单独重试',async()=>{if(!await uiConfirm('上次命令可能已经执行，确认重新执行 '+t.label+'？',{title:'重试',confirmText:'执行',tone:'warning'}))return;await call('batch_retry',{id:j.id,host:t.profile_id,confirm:true});dd.close();await refresh();}));bb.append(card);
+  }ff.append(button('关闭',()=>dd.close(),'primary'));
+ }
+ drawHosts();timer=setInterval(()=>{if(view==='history'&&running&&!document.hidden)void refresh();},3000);d.addEventListener('close',()=>clearInterval(timer),{once:true});
 }
 async function sharedCommands(){
- const r=await call('commands_get'),{d,body,footer}=editorModal('服务端命令库','可启用自动同步；版本冲突时保留本地修改，不覆盖服务器。不要保存密码和密钥。');
- body.append(el('p','服务器 '+r.commands.length+' 条 · 本地 '+commands.length+' 条'));
- const download=button('使用服务端命令',async()=>{if(!await uiConfirm('用服务器命令替换本地命令？'))return;const latest=await call('commands_get');commands=latest.commands;commandSelected.clear();commandSync.revision=latest.revision;commandSync.dirty=false;saveCommandSync();cacheCommands();d.close();if(page==='commands')drawCommands();});
- const upload=button('上传本地命令',async()=>{if(!await uiConfirm('将本地命令保存为服务器新版本？'))return;const saved=await call('commands_save',{commands,revision:r.revision,confirm:true});commands=saved.commands;cacheCommands();commandSync.revision=saved.revision;commandSync.dirty=false;saveCommandSync();d.close();if(page==='commands')drawCommands();notice('服务端命令已保存');});
- const built=button('加入内置运维命令',()=>{for(const c of r.builtins)if(!commands.some(x=>x.name===c.name&&x.command===c.command))commands.push(c);storeCommands();d.close();if(page==='commands')drawCommands();});
- const versions=await call('commands_versions');for(const x of versions.versions)body.append(button(new Date(x.time*1000).toLocaleString()+' · 载入历史到本地',async()=>{if(!await uiConfirm('替换本地命令库为所选历史版本？'))return;commands=(await call('commands_version',{revision:x.revision})).commands;commandSelected.clear();storeCommands();d.close();if(page==='commands')drawCommands();}));
- const auto=button(commandSync.enabled?'关闭自动同步':'启用自动同步',async()=>{
-  if(commandSync.enabled){commandSync.enabled=false;saveCommandSync();d.close();return;}
-  const latest=await call('commands_get');
-  if(JSON.stringify(commands)!==JSON.stringify(latest.commands)){notice('请先使用服务端命令或上传本地命令，确认一致后再启用自动同步',true);return;}
-  if(!await uiConfirm('启用后，本地命令修改将保存到服务器，其他浏览器可同步；不要保存敏感信息。'))return;
-  commandSync={enabled:true,revision:latest.revision,dirty:false};saveCommandSync();d.close();notice('自动同步已启用');
- });
- footer.append(download,upload,built,auto,button('关闭',()=>d.close()));
+ let [remote,versionData]=await Promise.all([call('commands_get'),call('commands_versions')]);
+ const {d,body,footer,meta}=tuDialog('共享命令库','管理本地与服务器命令；按方向同步，不会自动执行命令。','shared',commandSync.enabled?'自动同步已开启':'自动同步已关闭');
+ const syncPanel=el('section',undefined,'tuTabPanel'),builtinPanel=el('section',undefined,'tuTabPanel'),versionPanel=el('section',undefined,'tuTabPanel'),tabs=tuTabs([['sync','同步管理',syncPanel],['builtin','内置命令',builtinPanel],['versions','版本历史',versionPanel]],'sync');body.append(tabs.nav,syncPanel,builtinPanel,versionPanel);
+ let busy=false;const localCount=el('strong','0'),serverCount=el('strong','0'),relation=el('p','','tuStatus muted'),summary=el('div',undefined,'tuSyncSummary');
+ function metric(title,value,description){const card=el('section',undefined,'tuMetric');card.append(el('small',title,'muted'),value,el('small',description,'muted'));return card;}
+ summary.append(metric('本地命令',localCount,'当前浏览器'),el('span','⇄','tuSyncArrow'),metric('服务端命令',serverCount,'跨客户端共享'));
+ const auto=tuSwitch('自动同步','命令库一致时才能开启；遇到版本冲突保留本地修改。',commandSync.enabled),autoCard=tuCard('同步状态');autoCard.append(auto.w,relation);
+ const operations=el('div',undefined,'tuTwoCols'),pullCard=tuCard('从服务器获取','替换本地命令库，不影响服务器。'),pushCard=tuCard('上传到服务器','使用当前本地命令生成服务器新版本。');
+ const pull=button('服务器 → 本地',()=>replaceLocal(),'secondary'),push=button('本地 → 服务器',()=>upload(),'primary');
+ pullCard.append(pull);pushCard.append(push);operations.append(pullCard,pushCard);
+ const compare=el('details',undefined,'tuCompare'),compareSearch=el('input'),compareGrid=el('div',undefined,'tuTwoCols');compareSearch.type='search';compareSearch.placeholder='搜索两端命令';compareSearch.setAttribute('aria-label','核对两端命令');
+ compare.append(el('summary','核对两端命令内容'),compareSearch,compareGrid);syncPanel.append(summary,compare,autoCard,operations,el('p','不要将密码、私钥或令牌保存在命令库中。','muted tuNote'));
+ function drawCompare(){
+  compareGrid.replaceChildren();const q=compareSearch.value.trim().toLowerCase(),key=c=>[c.name,c.command,c.group||''].join('\0');
+  for(const [title,items,other] of [['本地',commands,remote.commands],['服务端',remote.commands,commands]]){
+   const all=new Set(other.map(key)),rows=items.filter(c=>[c.name,c.command,c.group].some(v=>String(v||'').toLowerCase().includes(q))),col=tuCard(title+' · '+rows.length+' 条'),list=el('div',undefined,'tuCompareList');
+   for(const c of rows.slice(0,60)){const row=el('div',undefined,'tuCompareRow'),head=el('div',undefined,'tuResultNav');head.append(el('strong',c.name),el('small',all.has(key(c))?'两端均有':'此端独有','muted'));row.append(head,el('code',c.command,'tuCode'));list.append(row);}
+   if(!rows.length)list.append(el('small','暂无匹配命令','muted'));if(rows.length>60)list.append(el('small','另有 '+(rows.length-60)+' 条，请搜索定位','muted'));col.append(list);compareGrid.append(col);
+  }
+ }
+ compareSearch.oninput=drawCompare;compare.addEventListener('toggle',()=>{if(compare.open)drawCompare();});
+ const builtinSearch=el('input');builtinSearch.type='search';builtinSearch.placeholder='搜索名称、分组或命令';builtinSearch.setAttribute('aria-label','搜索内置命令');
+ const builtList=el('div',undefined,'tuList tuBuiltinList'),chosen=new Set(),builtCount=el('small','','muted'),addBuilt=button('加入所选命令',addBuiltins,'primary'),selectBuilt=button('选择全部可添加',()=>{for(const [i,c] of builtinRows())if(!exists(c))chosen.add(i);drawBuiltins();}),clearBuilt=button('取消选择',()=>{chosen.clear();drawBuiltins();});
+ builtinPanel.append(builtinSearch,tuActions(builtCount,selectBuilt,clearBuilt,addBuilt),builtList);
+ const versionList=el('div',undefined,'tuList tuVersionList');versionPanel.append(el('p','服务器每次保存会保留上一版本，最多 20 份。载入历史只替换本地，自动同步会暂停。','muted tuNote'),versionList);
+ const refreshBtn=button('刷新',refresh);footer.append(refreshBtn,button('关闭',()=>d.close(),'primary'));
+ function same(){return JSON.stringify(commands)===JSON.stringify(remote.commands);}
+ function exists(c){return commands.some(x=>x.name===c.name&&x.command===c.command);}
+ function builtinRows(){const query=builtinSearch.value.trim().toLowerCase();return (remote.builtins||[]).map((c,i)=>[i,c]).filter(([,c])=>[c.name,c.group,c.command].some(v=>String(v||'').toLowerCase().includes(query)));}
+ function update(){
+  localCount.textContent=commands.length;serverCount.textContent=(remote.commands||[]).length;auto.i.checked=!!commandSync.enabled;auto.i.disabled=busy;
+  meta.textContent=commandSync.enabled?'自动同步已开启':'自动同步已关闭';meta.dataset.state=commandSync.enabled?'ok':'muted';
+  relation.textContent=same()?'两端命令库一致。':commandSync.dirty?'本地存在修改，请先核对同步方向。':'两端命令库不同，请选择正确的同步方向。';
+  relation.classList.toggle('tuWarning',!same());pull.disabled=push.disabled=refreshBtn.disabled=busy;if(compare.open)drawCompare();
+ }
+ function drawBuiltins(){
+  builtList.replaceChildren();for(const [i,c] of builtinRows()){const added=exists(c),row=el('label',undefined,'tuListRow tuBuiltinRow'),check=el('input'),info=el('div',undefined,'tuRowInfo');check.type='checkbox';check.checked=!added&&chosen.has(i);check.disabled=added||busy;check.onchange=()=>{if(check.checked)chosen.add(i);else chosen.delete(i);drawBuiltins();};info.append(el('strong',c.name),el('code',c.command,'tuCode'),el('small',c.group||'未分组','muted'));row.append(check,info,el('span',added?'已添加':'可添加','tuBadge'));builtList.append(row);}
+  if(!builtList.children.length)builtList.append(tuEmpty('暂无匹配的内置命令'));const n=[...chosen].filter(i=>remote.builtins[i]&&!exists(remote.builtins[i])).length;builtCount.textContent='已选 '+n+' 条';addBuilt.disabled=busy||!n;clearBuilt.disabled=busy||!chosen.size;selectBuilt.disabled=busy||!builtinRows().some(([i,c])=>!chosen.has(i)&&!exists(c));
+ }
+ builtinSearch.oninput=drawBuiltins;
+ function drawVersions(){
+  versionList.replaceChildren();for(const [i,x] of (versionData.versions||[]).entries()){const row=el('article',undefined,'tuListRow'),info=el('div',undefined,'tuRowInfo');info.append(el('strong',tuDate(x.time*1000)),el('small',i===0?'最近一次历史版本':'历史版本 '+(i+1),'muted'));const load=button('载入本地',()=>restore(x));load.disabled=busy;row.append(info,load);versionList.append(row);}if(!versionList.children.length)versionList.append(tuEmpty('暂无版本历史','第一次上传之后，后续保存会保留之前的版本。'));
+ }
+ async function refresh(){if(busy)return;busy=true;update();try{[remote,versionData]=await Promise.all([call('commands_get'),call('commands_versions')]);if(d.open){chosen.clear();drawBuiltins();drawVersions();}}finally{busy=false;update();if(d.open){drawBuiltins();drawVersions();}}}
+ async function lock(fn){
+  if(busy||commandSyncBusy){notice('命令同步正在进行，请稍后再试',true);return;}
+  busy=true;commandSyncBusy=true;update();drawBuiltins();drawVersions();
+  try{await fn();}finally{commandSyncBusy=false;busy=false;if(d.open){update();drawBuiltins();drawVersions();}}
+ }
+ function adopt(items,revision,{pause=false}={}){
+  commands=items;commandSelected.clear();if(pause){commandSync.enabled=false;clearTimeout(commandSyncTimer);}
+  commandSync.revision=revision;commandSync.dirty=pause;saveCommandSync();cacheCommands();if(page==='commands')drawCommands();
+ }
+ async function replaceLocal(){
+  const expected=remote.revision;
+  if(!await uiConfirm('将服务器的 '+remote.commands.length+' 条命令替换本地 '+commands.length+' 条命令？本地独有命令将被移除。',{title:'从服务器获取',confirmText:'替换本地',tone:'warning'}))return;
+  await lock(async()=>{const latest=await call('commands_get');if(latest.revision!==expected){remote=latest;throw Error('服务器命令库已变化，请重新核对后再执行');}remote=latest;adopt(latest.commands,latest.revision);notice('已更新本地命令库');});
+ }
+ async function upload(){
+  const expected=remote.revision,snapshot=JSON.stringify(commands);
+  if(!await uiConfirm('将本地 '+commands.length+' 条命令保存为服务器新版本？原服务器版本进入历史记录。',{title:'上传本地命令',confirmText:'上传',tone:'warning'}))return;
+  await lock(async()=>{if(JSON.stringify(commands)!==snapshot)throw Error('本地命令已变化，请重新确认');const saved=await call('commands_save',{commands:JSON.parse(snapshot),revision:expected,confirm:true});remote={...remote,...saved};adopt(saved.commands,saved.revision);notice('服务端命令已保存');try{versionData=await call('commands_versions');}catch(_){notice('命令已保存，历史列表暂未刷新',true);}});
+ }
+ async function restore(x){
+  if(!await uiConfirm('将此历史版本载入本地并替换当前命令库？自动同步将暂停，不会覆盖服务器。',{title:'载入历史版本',confirmText:'载入本地',tone:'warning'}))return;
+  await lock(async()=>{const data=await call('commands_version',{revision:x.revision});adopt(data.commands,remote.revision,{pause:true});notice('历史版本已载入本地，自动同步已暂停');});
+ }
+ async function addBuiltins(){
+  const additions=[...chosen].map(i=>remote.builtins[i]).filter(c=>c&&!exists(c));if(!additions.length)return;if(commands.length+additions.length>5000)throw Error('本地命令库最多 5000 条');
+  for(const c of additions)commands.push({...c});chosen.clear();storeCommands();if(page==='commands')drawCommands();update();drawBuiltins();notice('已加入 '+additions.length+' 条命令');
+ }
+ auto.i.onchange=async()=>{
+  const enable=auto.i.checked;auto.i.checked=!!commandSync.enabled;
+  if(!enable){commandSync.enabled=false;clearTimeout(commandSyncTimer);saveCommandSync();update();notice('自动同步已关闭');return;}
+  try{await lock(async()=>{const latest=await call('commands_get');remote=latest;if(!same()){notice('请先核对并选择同步方向，确保两端一致。',true);return;}
+   if(!await uiConfirm('启用自动同步后，本地命令修改将保存到服务器，其他浏览器可同步；请勿保存敏感信息。',{title:'启用自动同步',confirmText:'启用'}))return;
+   commandSync={enabled:true,revision:latest.revision,dirty:false};saveCommandSync();notice('自动同步已开启');});}catch(e){fail(e);update();}
+ };
+ update();drawBuiltins();drawVersions();
 }
 // Direct, read-only inspection of the dashboard's captured SSH session.
 async function overviewInspect(s,kind,label){
@@ -685,9 +884,58 @@ function layoutKeys(){
 moreKeys.addEventListener('click',()=>{keyMode=keyMode==='hidden'?'compact':compactKeysOverflow()?'expanded':'hidden';termSave('keyMode',keyMode);layoutKeys();fit();});
 if(typeof ResizeObserver==='function'){const keyObserver=new ResizeObserver(()=>{updateKeyToggle();fit();});keyObserver.observe(keyBar.parentElement);keyObserver.observe(keyBar);}
 window.addEventListener('resize',updateKeyToggle);
-function keyConfigDialog(){const {d,body,footer}=editorModal('自定义快捷键栏','按需选择按键；通过上移、下移改变顺序。Ctrl / Alt 可临时启用或锁定。');let draft=[...customKeys];function draw(){body.replaceChildren();for(const k of [...draft,...defaultKeys.filter(x=>!draft.includes(x)),...Object.keys(keyValues).filter(x=>!draft.includes(x)&&!defaultKeys.includes(x))]){const row=el('div',undefined,'fmShareRow'),c=el('input');c.type='checkbox';c.checked=draft.includes(k);const label=el('label');label.append(c,el('span',k));c.onchange=()=>{draft=c.checked?[...draft,k]:draft.filter(x=>x!==k);draw();};row.append(label);if(c.checked){const i=draft.indexOf(k);const move=delta=>{const n=i+delta;if(n<0||n>=draft.length)return;[draft[i],draft[n]]=[draft[n],draft[i]];draw();};row.append(button('上移',()=>move(-1)),button('下移',()=>move(1)));}body.append(row);}}draw();footer.append(button('恢复默认',()=>{draft=[...defaultKeys];draw();}),button('保存',()=>{customKeys=[...new Set(draft)];termSave('keys',customKeys);buildKeys();d.close();},'primary'));}
+function keyConfigDialog(){
+ const {d,body,footer,meta}=tuDialog('快捷键设置','配置终端按键栏；拖动已选按键排序，也可用箭头精确调整。','keys');
+ let draft=[...customKeys],draftMode=keyMode,drag=null;
+ const current=tuCard('已选按键','按显示顺序排列'),selected=el('div',undefined,'tuSelectedKeys'),available=tuCard('可选按键','点击添加或移除'),library=el('div',undefined,'tuKeyLibrary');
+ const mode=tuSelect([['compact','紧凑显示'],['expanded','展开全部'],['hidden','隐藏按键栏']],draftMode);mode.onchange=()=>draftMode=mode.value;
+ const display=el('div',undefined,'tuKeyMode');display.append(tuField('按键栏显示',mode),el('small','Ctrl / Alt 可单次启用或锁定。','muted'));current.append(display,selected);available.append(library);const layout=el('div',undefined,'tuKeysLayout');layout.append(current,available);body.append(layout);
+ const groups=[['常用控制',['Ctrl+C','Ctrl+D','Ctrl+Z','Esc','Tab','Ctrl','Alt','Enter','Backspace']],['导航按键',['←','↑','↓','→','Home','End','PgUp','PgDn']],['输入符号',['/','-','|','~']]];
+ const move=(k,to)=>{const i=draft.indexOf(k);if(i<0||to<0||to>=draft.length||i===to)return;draft.splice(i,1);draft.splice(to,0,k);draw();};
+ function draw(){
+  meta.hidden=false;meta.textContent='已选 '+draft.length+' 个';selected.replaceChildren();library.replaceChildren();
+  for(const [i,k] of draft.entries()){
+   const row=el('div',undefined,'tuKeyRow');row.draggable=true;row.dataset.key=k;
+   const order=el('span',String(i+1).padStart(2,'0'),'tuKeyIndex'),key=el('kbd',k),up=button('↑',()=>move(k,i-1)),down=button('↓',()=>move(k,i+1)),remove=button('×',()=>{draft=draft.filter(x=>x!==k);draw();});
+   up.disabled=i===0;down.disabled=i===draft.length-1;for(const [b,n] of [[up,'上移 '+k],[down,'下移 '+k],[remove,'移除 '+k]]){b.title=n;b.setAttribute('aria-label',n);}
+   row.append(el('span','⠿','tuKeyDrag'),order,key,tuActions(up,down,remove));
+   row.addEventListener('dragstart',e=>{drag=k;e.dataTransfer.setData('text/plain',k);e.dataTransfer.effectAllowed='move';row.classList.add('dragging');});row.addEventListener('dragover',e=>{if(drag&&drag!==k){e.preventDefault();row.classList.add('dragTarget');}});row.addEventListener('dragleave',()=>row.classList.remove('dragTarget'));row.addEventListener('drop',e=>{if(!drag)return;e.preventDefault();const from=drag;drag=null;move(from,i);});row.addEventListener('dragend',()=>{drag=null;for(const n of selected.children)n.classList.remove('dragging','dragTarget');});
+   selected.append(row);
+  }
+  if(!draft.length)selected.append(tuEmpty('尚未添加按键','从下方选择需要显示的按键。'));
+  for(const [title,keys] of groups){const g=el('section',undefined,'tuKeyGroup'),row=el('div',undefined,'tuKeyChoices');g.append(el('small',title,'muted'),row);for(const k of keys){const on=draft.includes(k),b=button(k,()=>{draft=on?draft.filter(x=>x!==k):[...draft,k];draw();},'tuKeyChoice');b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));row.append(b);}library.append(g);}
+ }
+ footer.append(button('恢复默认',()=>{draft=[...defaultKeys];draftMode='compact';mode.value=draftMode;draw();}),button('保存',()=>{customKeys=[...new Set(draft)];keyMode=draftMode;termSave('keys',customKeys);termSave('keyMode',keyMode);buildKeys();layoutKeys();fit();d.close();},'primary'));draw();
+}
 function ansiDialog(){const {d,body,footer}=editorModal('ANSI 终端配色','16 种基础颜色；未自定义时使用 xterm 默认配色。');const inputs=new Map();for(const [i,name] of ansiNames.entries()){const label=el('label',undefined,'terminalSettingRow'),input=el('input');input.type='color';input.value=/^#[0-9a-f]{6}$/i.test(ansiColors?.[name]||'')?ansiColors[name]:ansiDefaults[i];label.append(el('span',name),input);body.append(label);inputs.set(name,input);}footer.append(button('恢复默认',()=>{ansiColors={};termSave('ansi',ansiColors);applyPrefs();d.close();}),button('保存',()=>{ansiColors=Object.fromEntries([...inputs].map(([k,v])=>[k,v.value]));termSave('ansi',ansiColors);applyPrefs();d.close();},'primary'));}
-function historyDialog(s){const {d,body,footer}=editorModal('命令执行历史','仅记录显式命令栏及命令编辑器发送的单行命令，不记录 SSH 原始按键、密码输入或多行脚本。历史保存在本浏览器，敏感识别并非绝对可靠。');const enable=el('input');enable.type='checkbox';enable.checked=historyEnabled;const label=el('label');label.append(enable,el('span','启用本地命令历史'));enable.onchange=()=>{historyEnabled=enable.checked;termSave('historyEnabled',historyEnabled);};const search=el('input');search.type='search';search.placeholder='搜索命令、主机';const list=el('div');function render(){list.replaceChildren();const q=search.value.toLowerCase();for(const x of commandHistory.filter(x=>typeof x.command==='string'&&(x.command+' '+x.label).toLowerCase().includes(q)).slice(0,200)){const row=el('div',undefined,'fmShareRow'),info=el('div');info.append(el('code',x.command),el('small',x.label+' · '+new Date(x.time).toLocaleString()+' · 已提交输入（不代表远端执行成功）','muted'));row.append(info,button('填入',()=>{if(s&&sessions.has(s.key))activate(s.key);$('termCommand').value=x.command;refreshHistorySuggestions();d.close();}));list.append(row);}if(!list.children.length)list.append(el('p','暂无匹配历史','muted'));}search.oninput=render;body.append(label,search,list);render();footer.append(button('清空历史',async()=>{if(await uiConfirm('清空本浏览器的命令历史？',{title:'清空历史',tone:'warning'})){commandHistory=[];termSave('history',[]);render();refreshHistorySuggestions();}}),button('关闭',()=>d.close()));}
+function historyDialog(s){
+ const {d,body,footer,meta}=tuDialog('命令历史','仅记录显式提交的单行命令；填入命令栏后仍需手动发送。','history','本机浏览器');
+ const recording=tuSwitch('记录命令历史','默认关闭；不记录原始按键及已识别的敏感命令。',historyEnabled),policy=el('div',undefined,'tuPolicy');policy.append(recording.w);body.append(policy);
+ const search=el('input');search.type='search';search.placeholder='搜索命令、主机';search.setAttribute('aria-label','搜索命令历史');
+ const names=new Map(commandHistory.filter(x=>typeof x.host==='string').map(x=>[x.host,x.label||x.host]));
+ const host=tuSelect([['','全部主机'],...names],s&&names.has(s.host.id)?s.host.id:'');host.setAttribute('aria-label','按主机筛选');
+ const period=tuSelect([['0','全部时间'],['1','最近24小时'],['7','最近7天'],['30','最近30天']],'0');period.setAttribute('aria-label','按时间筛选');
+ const filter=el('div',undefined,'tuFilter tuHistoryFilter'),list=el('div',undefined,'tuList tuHistoryList'),count=el('small','','muted');filter.append(search,host,period);body.append(filter,count,list);
+ const clear=button('清空历史',async()=>{if(!commandHistory.length||!await uiConfirm('清空本浏览器全部命令历史？',{title:'清空历史',confirmText:'清空',tone:'warning'}))return;commandHistory=[];termSave('history',[]);render();refreshHistorySuggestions();},'danger');
+ function changeRecording(value){historyEnabled=!!value;recording.i.checked=historyEnabled;termSave('historyEnabled',historyEnabled);render();}
+ function render(){
+  list.replaceChildren();const q=search.value.trim().toLowerCase(),days=Number(period.value),since=days?Date.now()-days*86400000:0;
+  const filtered=commandHistory.filter(x=>typeof x.command==='string'&&(!host.value||x.host===host.value)&&(!since||x.time>=since)&&(x.command+' '+x.label).toLowerCase().includes(q));
+  count.textContent='显示 '+Math.min(200,filtered.length)+' / '+filtered.length+' 条 · 共 '+commandHistory.length+' 条';clear.disabled=!commandHistory.length;meta.textContent=historyEnabled?'记录已开启':'记录已关闭';meta.dataset.state=historyEnabled?'ok':'muted';
+  let lastDay='';
+  for(const x of filtered.slice(0,200)){
+   const day=new Date(x.time).toLocaleDateString('zh-CN');if(day!==lastDay){list.append(el('h4',day,'tuDay'));lastDay=day;}
+   const row=el('article',undefined,'tuListRow tuHistoryRow'),info=el('div',undefined,'tuRowInfo'),code=el('code',x.command,'tuCode'),detail=el('small',(x.label||'未知主机')+' · '+tuDate(x.time),'muted');
+   code.title=x.command;info.append(code,detail);
+   const fill=button('填入',()=>{if(s&&sessions.has(s.key))activate(s.key);$('termCommand').value=x.command;refreshHistorySuggestions();d.close();},'primary');
+   const remove=button('×',()=>{commandHistory=commandHistory.filter(y=>y!==x);termSave('history',commandHistory);render();refreshHistorySuggestions();});remove.title='删除此条历史';remove.setAttribute('aria-label','删除此条历史');
+   row.append(info,tuActions(button('复制',()=>copy(x.command)),fill,remove));list.append(row);
+  }
+  if(!filtered.length)list.append(tuEmpty(commandHistory.length?'没有匹配的命令':historyEnabled?'暂无命令历史':'命令历史未开启',commandHistory.length?'调整主机、时间或关键词后重试。':historyEnabled?'在命令栏发送命令后，此处会显示提交记录。':'开启后，新提交的符合条件的命令将显示在这里。',!historyEnabled&&!commandHistory.length?button('开启记录',()=>changeRecording(true),'primary'):null));
+ }
+ recording.i.onchange=()=>changeRecording(recording.i.checked);search.oninput=host.onchange=period.onchange=render;
+ footer.append(clear,button('关闭',()=>d.close(),'primary'));render();
+}
 const historyList=el('div',undefined,'termHistorySuggestions');historyList.hidden=true;$('termCommand').after(historyList);
 function refreshHistorySuggestions(){if(!historyList)return;const input=$('termCommand'),items=commandSuggestions(sessions.get(active),input.value);historyList.replaceChildren();historyList.hidden=document.activeElement!==input||!items.length;for(const cmd of items){const b=button(cmd,()=>{input.value=cmd;historyList.hidden=true;input.focus();},'secondary');b.addEventListener('pointerdown',e=>e.preventDefault());historyList.append(b);}}
 $('termCommand').addEventListener('input',e=>{if(!e.isComposing)refreshHistorySuggestions();});$('termCommand').addEventListener('compositionend',refreshHistorySuggestions);$('termCommand').addEventListener('focus',refreshHistorySuggestions);$('termCommand').addEventListener('blur',()=>{setTimeout(()=>historyList.hidden=true,150);});$('termCommand').addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Escape')historyList.hidden=true;if(e.key==='ArrowDown'&&!historyList.hidden){e.preventDefault();historyList.querySelector('button')?.focus();}});

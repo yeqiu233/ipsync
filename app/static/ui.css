@@ -5127,3 +5127,153 @@ dialog.sshPermissionsDialog.windowedDialog[open]:not(.dialogSized){height:auto;m
 .sshPermMark svg{stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .sshPermissionsDialog .sshPermStatus[hidden]{display:none!important}
 .sshPermissionsDialog .dialogWindowCaption{font-size:calc(12px * var(--system-font-scale,1));font-weight:650;color:var(--text)}
+
+/* Terminal tools share one compact, responsive visual language. */
+.terminalToolDialog{--tu-width:740px;--tu-height:520px;--dialog-default-width:min(var(--tu-width),calc(100vw - 24px));--dialog-default-height:min(var(--tu-height),calc(100dvh - 24px))}
+.terminalToolDialog.tu-history{--tu-width:760px;--tu-height:480px}
+.terminalToolDialog.tu-keys{--tu-width:790px;--tu-height:620px}
+.terminalToolDialog.tu-search{--tu-width:820px;--tu-height:540px}
+.terminalToolDialog.tu-connection{--tu-width:620px;--tu-height:490px}
+.terminalToolDialog.tu-batch{--tu-width:990px;--tu-height:690px}
+.terminalToolDialog.tu-shared{--tu-width:790px;--tu-height:540px}
+.terminalToolDialog.tu-result{--tu-width:850px;--tu-height:620px}
+dialog.terminalToolDialog.windowedDialog[open]:not(.dialogSized):not(.fileWorkspace){
+ --system-window-width:var(--system-dialog-normal-width-custom,min(var(--tu-width),calc(100vw - 24px)));
+ --system-window-height:var(--system-dialog-normal-height-custom,min(var(--tu-height),calc(100dvh - 24px)));
+ --dialog-comfort-width:min(var(--tu-width),calc(100vw - 24px));
+}
+.terminalToolDialog .dialogWindowCaption{color:var(--text);font-size:calc(12px * var(--system-font-scale,1));font-weight:650}
+.terminalToolDialog .externalEditorBody{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0;padding:10px 12px;overflow:auto;container-type:inline-size}
+.terminalToolDialog .externalEditorFoot{gap:6px;padding:7px 12px}
+.terminalToolDialog :is(.tuHero,.tuCard,.tuPolicy,.tuMetric,.tuJobRow){border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.terminalToolDialog .tuHero{display:flex;gap:10px;align-items:center;padding:10px 12px;background:linear-gradient(115deg,var(--soft),var(--surface2));flex:none}
+.tuHeroCopy{display:grid;gap:4px;min-width:0;flex:1}
+.tuHero h3,.tuCard h4{margin:0;color:var(--text);font-size:calc(14px * var(--system-font-scale,1))}
+.tuHero h3{font-size:calc(16px * var(--system-font-scale,1))}
+.tuHero small,.tuCardHead small,.tuSwitch small,.tuNote,.tuStatus,.tuRowInfo small{font-size:calc(11px * var(--system-font-scale,1));line-height:1.4;color:var(--muted)}
+.tuBadge{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;gap:3px;font-size:calc(11px * var(--system-font-scale,1));font-weight:600;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface2);color:var(--muted);flex:none}
+.tuBadge[data-state=ok]{color:var(--good);background:color-mix(in srgb,var(--good) 10%,var(--surface));border-color:color-mix(in srgb,var(--good) 30%,var(--line))}
+.tuBadge[data-state=active]{color:var(--accent);background:var(--soft);border-color:var(--accent)}
+.tuBadge[data-state=warning]{color:var(--bad);background:color-mix(in srgb,var(--bad) 9%,var(--surface));border-color:color-mix(in srgb,var(--bad) 25%,var(--line))}
+.terminalToolDialog .tuCard{display:flex;flex-direction:column;gap:8px;padding:10px;min-width:0}
+.tuCardHead{display:grid;gap:3px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.tuCard h4{font-size:calc(13px * var(--system-font-scale,1))}
+.tuField{min-width:0;margin:0;gap:4px}
+.tuField>span{font-size:calc(12px * var(--system-font-scale,1));font-weight:600}
+.terminalToolDialog :is(.tuField input,.tuField select,.tuField textarea,.tuFilter input,.tuFilter select,.tuHostFilters input,.tuHostFilters select,.tuSearchQuery input,.tuTabPanel>input[type=search]){width:100%;min-width:0;box-sizing:border-box}
+.terminalToolDialog :is(input:not([type=checkbox]):not([type=radio]),select){min-height:32px;padding:6px 8px;font-size:calc(12px * var(--system-font-scale,1));border-radius:6px}
+.terminalToolDialog :is(button:not(.dialogWindowMax),.tuRoute){font-size:calc(12px * var(--system-font-scale,1))}
+.terminalToolDialog button:not(.dialogWindowMax){padding:5px 9px;min-height:31px;border-radius:6px}
+.tuSwitch{display:flex;align-items:center;justify-content:space-between;gap:9px;min-width:0;cursor:pointer}
+.tuSwitch>span{display:grid;gap:3px;min-width:0}
+.tuSwitch strong{font-size:calc(12px * var(--system-font-scale,1))}
+.tuSwitch input{flex:none}
+.tuPolicy{padding:9px 10px}
+.tuActions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.tuActions>button{white-space:nowrap}
+.tuTwoCols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tuTabs{display:flex;gap:5px;align-items:center;padding:3px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;flex:none}
+.terminalToolDialog .tuTab{flex:1;min-width:0;background:transparent;border:1px solid transparent;box-shadow:none;color:var(--muted);white-space:nowrap;font-weight:600}
+.terminalToolDialog .tuTab.active{color:var(--accent);border-color:var(--line);background:var(--surface);box-shadow:0 1px 4px #0000000b}
+.tuTabPanel{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
+.terminalToolDialog [hidden]{display:none!important}
+.tuFilter{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(110px,1fr) minmax(94px,.7fr);gap:6px}
+.tuList{display:flex;flex-direction:column;gap:5px;min-width:0;max-height:min(43dvh,360px);overflow:auto;overscroll-behavior:contain}
+.tuEmpty{min-height:104px;padding:16px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:1px dashed var(--line);border-radius:8px;text-align:center;background:var(--surface2);color:var(--muted)}
+.tuEmpty strong{color:var(--text);font-size:calc(13px * var(--system-font-scale,1))}
+.tuEmpty small{font-size:calc(11px * var(--system-font-scale,1));line-height:1.4}
+.tuEmptyMark{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--soft);color:var(--accent);font-weight:700}
+.tuDay{margin:4px 2px 0;font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+.tuListRow{display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--surface);min-width:0;flex:none}
+.tuRowInfo{flex:1;min-width:0;display:grid;gap:4px}
+.tuRowInfo>strong{font-size:calc(12px * var(--system-font-scale,1));overflow-wrap:anywhere}
+.tuCode{font:calc(12px * var(--system-font-scale,1))/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap;display:block;color:var(--text);max-height:4.4em;overflow:hidden}
+.tuHistoryRow .tuActions{justify-content:flex-end;flex:none}
+.tuKeyMode{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.tuKeyMode>.tuField{min-width:160px;flex:0 1 220px}
+.tuKeyMode>small{font-size:calc(11px * var(--system-font-scale,1));padding-bottom:6px}
+.tuSelectedKeys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.tuKeyRow{display:flex;align-items:center;gap:4px;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--surface2);padding:4px 5px;cursor:grab}
+.tuKeyRow.dragging{opacity:.5}.tuKeyRow.dragTarget{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.tuKeyDrag,.tuKeyIndex{font-size:10px;color:var(--muted);flex:none}
+.tuKeyRow kbd{font:600 calc(11px * var(--system-font-scale,1))/1.25 ui-monospace,Consolas,monospace;color:var(--text);white-space:nowrap;flex:1;overflow:hidden;text-overflow:ellipsis}
+.tuKeyRow .tuActions{flex:none;flex-wrap:nowrap;gap:2px}
+.terminalToolDialog .tuKeyRow button{padding:2px 3px;min-height:24px;min-width:23px}
+.tuSelectedKeys>.tuEmpty{grid-column:1/-1}
+.tuKeyLibrary,.tuKeyGroup{display:grid;gap:5px;min-width:0}
+.tuKeyGroup>small{font-size:calc(11px * var(--system-font-scale,1))}
+.tuKeyChoices{display:flex;flex-wrap:wrap;gap:5px}
+.terminalToolDialog .tuKeyChoice{font-family:ui-monospace,Consolas,monospace;min-width:40px;background:var(--surface2);color:var(--muted)}
+.terminalToolDialog .tuKeyChoice.active{color:var(--accent);background:var(--soft);border-color:var(--accent);font-weight:650}
+.tuRouteChoices{display:grid;gap:6px}
+.tuRoute{display:flex;align-items:center;gap:9px;padding:8px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.tuRoute.active{border-color:var(--accent);background:var(--soft)}
+.tuRoute>span{display:grid;gap:4px;min-width:0}
+.tuRoute small{color:var(--muted);font-size:calc(11px * var(--system-font-scale,1))}
+.tuPresets button{min-width:64px}
+.tuSearchQuery{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.tuSearchBar,.tuResultNav,.tuJobMeta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;min-width:0}
+.tuSearchBar>.tuSwitch{flex:1;max-width:430px}
+.tuSearchResults{min-height:90px;max-height:min(36dvh,300px);padding:2px}
+button.tuSearchResult{display:flex;align-items:flex-start;gap:8px;text-align:left;background:var(--surface);border:1px solid var(--line);color:var(--text);width:100%;box-shadow:none;white-space:normal}
+.tuSearchResult.active{border-color:var(--accent);background:var(--soft)}
+.tuSearchResult>small{white-space:nowrap;min-width:50px}
+.tuSearchResult code{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:calc(12px * var(--system-font-scale,1))}
+.tuSearchResult mark{background:color-mix(in srgb,var(--accent) 24%,var(--surface));color:var(--text);border-radius:2px}
+.tuRecordState{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tuRecordState small{font-size:calc(11px * var(--system-font-scale,1))}
+.tu-batch .tuBatchLayout{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:8px;align-items:start}
+.tuBatchRight{display:flex;flex-direction:column;gap:8px;min-width:0}
+.tuHostFilters{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
+.tuHostList{display:flex;flex-direction:column;gap:4px;max-height:min(43dvh,340px);overflow:auto;min-height:80px;overscroll-behavior:contain}
+.tuHostRow{display:flex;gap:8px;align-items:center;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--surface2);cursor:pointer}
+.tuHostRow.active{border-color:var(--accent);background:var(--soft)}
+.tuHostRow input,.tuBuiltinRow input{width:15px;height:15px;flex:none;accent-color:var(--accent)}
+.tu-batch .tuField textarea{min-height:92px;resize:vertical;max-height:240px;white-space:pre;font:calc(12px * var(--system-font-scale,1))/1.5 ui-monospace,Consolas,monospace}
+.tuJobList{max-height:min(52dvh,470px)}
+.tuJobRow{display:grid;gap:7px;padding:9px}
+.tuJobHead{display:flex;align-items:center;gap:8px}
+.tuJobRow progress{width:100%;height:6px;accent-color:var(--accent)}
+.tuJobMeta{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+.tuJobMeta .tuActions{margin-left:auto}
+.tuOutput{border:1px solid var(--line);background:var(--surface2);border-radius:6px;padding:7px;cursor:pointer}
+.tuOutput pre{max-height:220px;overflow:auto;margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:calc(12px * var(--system-font-scale,1))/1.4 ui-monospace,Consolas,monospace;cursor:text}
+.tuSyncSummary{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center}
+.tuMetric{display:grid;gap:4px;padding:11px 12px;text-align:center}
+.tuMetric strong{font-size:calc(24px * var(--system-font-scale,1));color:var(--accent)}
+.tuMetric small{font-size:calc(11px * var(--system-font-scale,1))}
+.tuSyncArrow{font-size:20px;color:var(--accent)}
+.tuWarning{color:var(--bad)!important}
+.tuStatus,.tuNote{margin:0;overflow-wrap:anywhere}
+.tuBuiltinList,.tuVersionList{max-height:min(44dvh,390px)}
+.tuBuiltinRow{cursor:pointer}
+.tuWarning,.tuStatus.errorText{color:var(--bad)}
+@container (max-width:650px){.tuSelectedKeys{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:570px){.tu-batch .tuBatchLayout{grid-template-columns:1fr}.tuHostList{max-height:210px}.tuFilter{grid-template-columns:repeat(2,minmax(0,1fr))}.tuFilter>input{grid-column:1/-1}.tuHistoryRow{align-items:start;flex-wrap:wrap}.tuHistoryRow .tuRowInfo{flex:1 1 100%}.tuHistoryRow .tuActions{justify-content:flex-start}.tuResultNav>.tuActions{flex-wrap:wrap}}
+@container (max-width:400px){.tuSelectedKeys{grid-template-columns:1fr}.tuTwoCols{grid-template-columns:1fr}.tuSearchBar>.tuSwitch{flex-basis:100%}.tuKeyRow button{min-width:30px}.tuHero{align-items:start}.tuHero .tuBadge{max-width:42%;white-space:normal;text-align:center}.tuSyncSummary{gap:4px}.tuMetric{padding:8px 5px}.tuMetric strong{font-size:20px}}
+@media(max-width:900px){.terminalToolDialog .externalEditorBody{padding:8px;gap:7px}.terminalToolDialog .tuCard{padding:8px;gap:6px}.terminalToolDialog button:not(.dialogWindowMax){min-height:33px}.terminalToolDialog .tuKeyRow button{min-height:30px}}
+
+.terminalToolDialog .dialogWindowCaption{padding-inline:10px}
+.tuKeysLayout{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:8px;align-items:start}
+.tuKeysLayout .tuSelectedKeys{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tuKeysLayout .tuKeyMode{gap:5px}
+.tuKeyLibrary .tuKeyChoice{min-width:36px;padding-inline:6px}
+.tuRoute>input[type=radio]{width:16px!important;height:16px!important;min-width:16px!important;flex:0 0 16px;margin:0;accent-color:var(--accent)}
+.tuRoute>span{flex:1}
+@container (max-width:610px){.tuKeysLayout{grid-template-columns:1fr}.tuKeysLayout .tuSelectedKeys{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:400px){.tuKeysLayout .tuSelectedKeys{grid-template-columns:1fr}}
+
+.terminalToolDialog.tu-keys{--tu-height:640px}
+.terminalToolDialog.tu-connection{--tu-height:535px}
+.terminalToolDialog .tuKeyChoice{border:1px solid var(--line);box-shadow:none}
+.terminalToolDialog .tuKeyChoice.active{border:1px solid var(--accent)}
+.tuKeyRow{padding:3px 5px}.tuSelectedKeys{gap:4px}
+.tuCompare{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--surface2)}
+.tuCompare summary{font-size:calc(12px * var(--system-font-scale,1));font-weight:600;cursor:pointer}
+.tuCompare>input{width:100%;margin:8px 0;min-width:0}
+.tuCompareList{max-height:170px;overflow:auto;display:grid;gap:4px}
+.tuCompareRow{padding:4px 6px;border-bottom:1px solid var(--line);min-width:0}
+.tuCompareRow strong,.tuCompareRow small{font-size:calc(11px * var(--system-font-scale,1))}
+
+.terminalToolDialog.tu-shared{--tu-height:600px}
+.tuMetric{padding:8px 10px}
