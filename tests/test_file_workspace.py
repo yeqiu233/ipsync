@@ -24,6 +24,19 @@ class WorkspaceTests(unittest.TestCase):
         self.manager.run(internal)
         return self.manager.handle({'action':'workspace_task','id':job['id']})
 
+    def test_transfer_elapsed_active_and_history(self):
+        self.assertIsNone(ws.transfer_elapsed({'state':'queued','created':1},now=100))
+        self.assertEqual(ws.transfer_elapsed({'state':'receiving','created':10},now=15),5)
+        self.assertEqual(ws.transfer_elapsed({'state':'running','started':100,'elapsed_base':4,'elapsed_seconds':6},now=109),13)
+        self.assertEqual(ws.transfer_elapsed({'state':'paused','started':100,'elapsed_seconds':13},now=1000),13)
+        self.assertEqual(ws.transfer_elapsed({'state':'success','started':100,'ended':113},now=1000),13)
+        self.assertEqual(ws.transfer_elapsed({'state':'queued','started':100,'ended':113,'elapsed_seconds':13},now=1000),13)
+        self.storage.locate('elapsed.txt').write_bytes(b'abc')
+        job=self.run_task('hash',path='elapsed.txt')
+        self.assertEqual(job['state'],'success');self.assertFalse(job['rapid'])
+        self.assertIsInstance(job['elapsed_seconds'],(int,float))
+        self.assertGreaterEqual(job['elapsed_seconds'],0)
+
     def test_copy_explicit_overwrite_and_stale_conflict(self):
         self.console.stop.clear()
         src=self.storage.locate('source.txt');dst=self.storage.locate('target.txt')

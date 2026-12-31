@@ -72,8 +72,9 @@ def _proof(file,start,length):
     finally:file.seek(pos)
 
 def _rapid(file,progress,size):
-    # This flag is not a user input and does not change the public upload API.
-    if hasattr(file,'rapid_hashes'):file.rapid_used=True
+    # A confirmed provider deduplication result, never inferred from elapsed time.
+    try:file.rapid_used=size>0
+    except (AttributeError,TypeError):pass
     progress(size)
 
 
@@ -618,6 +619,8 @@ def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
     The caller must validate visible destination after commit (and before a
     copy/move source deletion). Underlying APIs can be eventually consistent.
     """
+    try:file.rapid_used=False
+    except (AttributeError,TypeError):pass
     if type(size) is not int or size<0:_fail('上传文件大小无效')
     _check(stop)
     try:

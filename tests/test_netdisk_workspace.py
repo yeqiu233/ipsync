@@ -105,6 +105,29 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         with self.assertRaises(nd.core.SyncError):ws.cloud_copy_file(src,'from.txt',dst,'to.txt',expected_digest='0'*64,on_digest=record.append)
         self.assertEqual(record,[]);self.assertIsNone(dst.raw)
 
+    def test_transfer_center_rapid_and_duration_persisted(self):
+        data=b'abc'
+        (self.root/'unified-files'/'source.txt').write_bytes(data)
+        def provider_rapid(client,path,file,size,**kwargs):
+            file.seek(0);raw=file.read();self.assertEqual(raw,data)
+            self.put(path,raw)
+            netdisk_upload._rapid(file,kwargs.get('progress',lambda n:None),size)
+            return {'submitted':True}
+        with patch.object(netdisk_upload,'upload',side_effect=provider_rapid):
+            copied=self.call('workspace_enqueue','rapid-copy.txt',kind='copy',source={**self.local,'path':'source.txt'},confirm=True)
+            self.wait(copied)
+            uploaded=self.call('workspace_enqueue','rapid-upload.txt',kind='upload',size=len(data),confirm=True)
+            self.call('workspace_upload_chunk',id=uploaded['id'],offset=0,content=base64.b64encode(data).decode())
+            self.call('workspace_upload_finish',id=uploaded['id']);self.wait(uploaded)
+        ordinary=self.call('workspace_enqueue','ordinary.txt',kind='copy',source={**self.local,'path':'source.txt'},confirm=True)
+        self.wait(ordinary)
+        tasks={j['id']:j for j in self.call('workspace_tasks')['tasks']}
+        for job in (copied,uploaded):
+            row=tasks[job['id']]
+            self.assertTrue(row['rapid']);self.assertGreaterEqual(row['elapsed_seconds'],0)
+        self.assertFalse(tasks[ordinary['id']]['rapid'])
+        self.assertGreaterEqual(tasks[ordinary['id']]['elapsed_seconds'],0)
+
     def test_tianyi_native_copy_move_no_upload(self):
         self.ident=nd.manage(self.console,{'action':'save','config':{'provider':'tianyi','root':'0','label':'Tianyi','credential':'session=fixture'}})['entry']['id']
         self.scope={'service':'netdisk','profile_id':self.ident}

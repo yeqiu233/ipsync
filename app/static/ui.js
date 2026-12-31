@@ -4267,6 +4267,14 @@ function fmTransferDateBounds(mode,from='',to='',now=new Date()){
  const before=new Date(last);before.setDate(before.getDate()+1);
  return {created_from:start.getTime()/1000,created_before:before.getTime()/1000};
 }
+function fmTransferDuration(x){
+ if(x.state==='success'&&x.rapid===true)return '秒传';
+ if(!Number.isFinite(x.elapsed_seconds)||x.elapsed_seconds<0)return '用时 —';
+ const t=x.elapsed_seconds;
+ if(t<1)return '用时 '+(t===0?'0 秒':'<1 秒');
+ let n=Math.floor(t),parts=[];for(const [unit,size] of [['天',86400],['小时',3600],['分',60],['秒',1]]){const count=Math.floor(n/size);n%=size;if(count||unit==='秒'&&!parts.length)parts.push(count+' '+unit);}
+ return '用时 '+parts.join(' ');
+}
 async function fmTransferCenter(){
  const {d,body,footer}=editorModal('全局传输中心','服务端独立执行；关闭窗口不影响已入队任务。中断或目标已存在时须人工核对。',false,'archiveHistoryDialog fmTransferCenterDialog');
  let busy=false,page=1,revision=0,pending=false,searchTimer;
@@ -4307,6 +4315,7 @@ async function fmTransferCenter(){
  if(x.scope?.service)meta.append(el('small','目标：'+(services[x.scope.service]||x.scope.service),'muted'));
  if(x.source_path&&x.source_path!==x.path)meta.append(el('small','来源：'+(x.source?.service?(services[x.source.service]||x.source.service)+' / ':'')+x.source_path,'muted'));
  if(Number.isFinite(x.created))meta.append(el('small','创建：'+new Date(x.created*1000).toLocaleString('zh-CN',{hour12:false}),'muted'));
+ const duration=el('small',fmTransferDuration(x),'fmTransferDuration'+(x.state==='success'&&x.rapid===true?' rapid':' muted'));duration.title=x.state==='success'&&x.rapid===true?'网盘已确认秒传命中':'实际执行用时，不含排队及暂停时间';meta.append(duration);
  if(meta.children.length)row.append(meta);
  row.append(fmTaskProgress(x));
  const act=(label,action)=>button(label,async()=>{if(action==='workspace_retry'&&x.kind!=='hash'&&!await uiConfirm('请先确认目标路径不存在。重新执行不会覆盖既有文件。',{title:'重试任务',confirmText:'重试'}))return;await fmStorageCall(action,{}, {id:x.id,confirm:true});await draw(true);});

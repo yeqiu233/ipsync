@@ -637,7 +637,7 @@ class CloudTransferSource:
         if len(raw)!=length:fail('秒传校验范围响应不完整')
         return raw
 
-def cloud_copy_file(source,p,dest,q,*,previous=None,expected_digest=None,item_id=None,stop=lambda:False,guard=lambda:None,report=lambda *args:None,on_digest=lambda h:None,require_digest=False):
+def cloud_copy_file(source,p,dest,q,*,previous=None,expected_digest=None,item_id=None,stop=lambda:False,guard=lambda:None,report=lambda *args:None,on_digest=lambda h:None,on_rapid=lambda:None,require_digest=False):
     """A new destination on a cloud drive: provider rapid check first, normal
     upload on miss. For deletion or overwritten targets insist on SHA256
     verification of actual bytes, irrespective of the rapid-hit metadata.
@@ -673,11 +673,13 @@ def cloud_copy_file(source,p,dest,q,*,previous=None,expected_digest=None,item_id
             same=[k for k in ('sha1','md5') if k in body.rapid_hashes and isinstance(published.get(k),str)]
             if same and all(published[k].lower()==body.rapid_hashes[k].lower() for k in same):
                 report('网盘秒传成功（源目标哈希一致）',body.size,body.size)
+                on_rapid()
                 return None
         body.materialize()
         report('校验目标内容',body.size,body.size)
         stream.expected(dest,q,body.sha256,stop);body.check()
         report('网盘秒传成功' if body.rapid_used else '网盘文件传输完成',body.size,body.size)
+        if body.rapid_used:on_rapid()
         return body.sha256
 
 
@@ -791,6 +793,26 @@ def native_netdisk_operation(console,ep,storage,p,q,directory,action,*,item_id=N
         fail(core.safe_error(exc)+('；请核对暂存目录 /'+stage if stage_attempted else '')+('；原目标恢复位置 /'+backup if backup_attempted else '')+'；请刷新源与目标后再操作')
 
 
+def transfer_elapsed(job,now=None):
+    """Active transfer seconds: receiving + executing, excluding queue/pause.
+    Legacy finished tasks use their original start/end timestamps when present.
+    """
+    def seconds(value):
+        return float(value) if type(value) in (int,float) and 0<=value<float('inf') else None
+    now=time.time() if now is None else now
+    saved=seconds(job.get('elapsed_seconds'))
+    started=seconds(job.get('started'));ended=seconds(job.get('ended'))
+    state=job.get('state')
+    if state=='receiving':
+        created=seconds(job.get('created'))
+        if created is not None:return max(saved or 0,now-created,0)
+    if state in ('running','pausing','cancelling') and started is not None:
+        return max(saved or 0,(seconds(job.get('elapsed_base')) or 0)+max(0,now-started))
+    if 'elapsed_seconds' in job:return saved
+    if started is not None and ended is not None:return max(0,ended-started)
+    return None
+
+
 class Workspace:
     def __init__(self,console):
         self.console=console;self.root=Path(console.data)/'workspace-private'
@@ -826,7 +848,9 @@ class Workspace:
         if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):fail('任务标识无效')
         return self.root/(ident+'.upload')
     def public(self,job):
-        return {k:v for k,v in job.items() if k not in ('seal','source_seal','digest','directory_snapshot','checks','stage','directory_paths','replace')}
+        out={k:v for k,v in job.items() if k not in ('seal','source_seal','digest','directory_snapshot','checks','stage','directory_paths','replace','elapsed_base')}
+        elapsed=transfer_elapsed(job);out['elapsed_seconds']=round(elapsed,2) if elapsed is not None else None
+        return out
     def new(self,obj,action):
         ep=scope(obj);p=path(obj.get('path',''))
         j=dict(id=secrets.token_hex(16),kind=action,scope=ep,path=p,seal=seal(self.console,ep),created=time.time(),state='queued',done=0,total=0,speed=0,message='等待执行')
@@ -961,18 +985,21 @@ class Workspace:
                 p=self.receiving_spool(j)
                 if p.stat().st_size!=j['total']:fail('暂存大小异常')
                 with p.open('rb') as f:j['digest']=backup.digest_stream(f)
+                j['elapsed_seconds']=transfer_elapsed(j)
                 j.update(state='queued',message='文件已接收，等待校验上传')
             elif action=='workspace_pause':
                 if j['state'] not in ('queued','running'):fail('当前任务无法暂停')
                 j.update(state='pausing' if j['state']=='running' else 'paused',message='请求暂停')
             elif action=='workspace_cancel':
                 if j['state'] not in ('queued','running','receiving','paused','interrupted','error'):fail('当前任务无法取消')
+                if j['state']!='running':j['elapsed_seconds']=transfer_elapsed(j)
                 j.update(state='cancelling' if j['state']=='running' else 'cancelled',message='请求取消')
                 if j['state']=='cancelled' and j['kind']=='upload':self.spool(ident).unlink(missing_ok=True)
             elif action=='workspace_retry':
                 if j['state'] not in ('error','paused','interrupted'):fail('当前任务无法重试')
                 # No blind replay of uncertain publications: user must inspect existing target.
                 if obj.get('confirm') is not True:fail('请确认重试')
+                j['elapsed_seconds']=transfer_elapsed(j);j.pop('rapid',None)
                 j.update(state='queued',message='重新执行',done=0,speed=0);j.pop('hashes',None)
                 if j['kind']!='upload':j['total']=0
                 if j['kind'] in ('compress','extract'):j['archive_step']=0;j.pop('archive_members',None)
@@ -1013,7 +1040,8 @@ class Workspace:
                                         try:endpoints.add('provider:'+configuration(self.console,ep)['provider'])
                                         except core.SyncError:pass # The worker reports invalid/removed saved connection.
                                 if occupied & endpoints:continue
-                                job.update(state='running',started=time.time(),message='正在检查源和目标');self.save(job,db);self.event(job,db)
+                                base=transfer_elapsed(job) or 0
+                                job.update(state='running',started=time.time(),elapsed_base=base,elapsed_seconds=base,message='正在检查源和目标');job.pop('ended',None);job.pop('rapid',None);self.save(job,db);self.event(job,db)
                                 # Workers wait for the database transaction to commit.
                                 running[pool.submit(self.run,job)]=(job['id'],endpoints);occupied.update(endpoints)
                     self.wake.wait(.25);self.wake.clear()
@@ -1024,12 +1052,18 @@ class Workspace:
         import archive_backup as backup
         import archive_restore as restore
         import unified_sync as u
-        ident=job['id'];last=0.;start=time.monotonic();phase=None;previous=None;baseline=0
+        ident=job['id'];last=0.;execution_start=time.monotonic();start=execution_start;phase=None;previous=None;baseline=0
+        elapsed_base=job.get('elapsed_base') or 0;rapid_hits=0;rapid_expected=0
+        def mark_rapid():
+            nonlocal rapid_hits
+            rapid_hits+=1
         archive_step=1 if job['kind'] in ('compress','extract') else None;archive_members=None
         signal=threading.Event()
         with self.lock,self.db() as db:
             self.signals[ident]=signal
             live=self.get(ident,db)
+            if live.get('started') is None:
+                live['started']=time.time();live['elapsed_base']=elapsed_base;self.save(live,db)
             if live['state'] in ('pausing','cancelling'):signal.set()
         def stop():return self.console.stop.is_set() or signal.is_set()
         def report(stage,done=0,total=None,*args):
@@ -1046,7 +1080,7 @@ class Workspace:
             with self.lock,self.db() as db:
                 live=self.get(ident,db)
                 if live['state'] in ('pausing','cancelling'):fail('任务已暂停或取消')
-                live.update(message=stage,done=done or 0,speed=round(max(0,(done or 0)-baseline)/max(.1,now-start)))
+                live.update(message=stage,done=done or 0,speed=round(max(0,(done or 0)-baseline)/max(.1,now-start)),elapsed_seconds=elapsed_base+max(0,now-execution_start))
                 if archive_step is not None:live['archive_step']=archive_step
                 if archive_members is not None:live['archive_members']=archive_members
                 if live['kind']!='upload' or total is not None:live['total']=total
@@ -1093,6 +1127,9 @@ class Workspace:
                     with spool.open('rb') as body:
                         if backup.digest_stream(body,stop,report)!=job['digest']:fail('上传暂存哈希不一致')
                         write_checked(dest,p);backup.upload(dest,p,body,job['digest'],'timestamp',report,resume_key=ident,guard=lambda:write_checked(dest,p),stop=stop)
+                        if dest.kind=='netdisk':
+                            rapid_expected=1
+                            if getattr(body,'rapid_used',False):mark_rapid()
                 elif job['kind']=='copy':
                     src=dest if job['source']==job['scope'] else stack.enter_context(self.open(job['source'],job['source_seal']))
                     sp=guarded_path(src,job['source_path'])
@@ -1106,10 +1143,11 @@ class Workspace:
                         if job.get('directory_snapshot') and fingerprint(rows(src,sp,True,stop))!=job['directory_snapshot']:fail('源目录已变化，禁止续传原任务')
                         native_netdisk_operation(self.console,job['scope'],dest,sp,p,job['directory'],'copy',item_id=job.get('source_id'),replacement=replacement,stop=stop,guard=lambda:write_checked(dest,p),report=report,ident=ident)
                     elif not job['directory'] and dest.kind=='netdisk':
+                        rapid_expected=1
                         def save_digest(h):
                             with self.lock,self.db() as db:
                                 live=self.get(ident,db);live['digest']=h;self.save(live,db)
-                        cloud_copy_file(src,sp,dest,p,previous=previous,expected_digest=job.get('digest'),item_id=job.get('source_id'),stop=stop,guard=lambda:write_checked(dest,p),report=report,on_digest=save_digest)
+                        cloud_copy_file(src,sp,dest,p,previous=previous,expected_digest=job.get('digest'),item_id=job.get('source_id'),stop=stop,guard=lambda:write_checked(dest,p),report=report,on_digest=save_digest,on_rapid=mark_rapid)
                     elif not job['directory']:
                         h=hash_file(src,sp,stop)
                         if job.get('digest') and job['digest']!=h:fail('源文件已变化，禁止续传原任务')
@@ -1126,6 +1164,7 @@ class Workspace:
                         import sync_safety
                         sync_safety.validate_names([(set(x['path'] for x in snapshot if not x['directory']),set(x['path'] for x in snapshot if x['directory']))])
                         total=sum(x.get('size') or 0 for x in snapshot if not x['directory'])
+                        if dest.kind=='netdisk':rapid_expected=sum(not x['directory'] for x in snapshot)
                         stage=job.get('stage') or u.join(p.rpartition('/')[0],PREFIX+'copy-'+secrets.token_hex(16))
                         if stage.rpartition('/')[0]!=p.rpartition('/')[0] or not re.fullmatch(re.escape(PREFIX)+'copy-[0-9a-f]{32}',stage.rsplit('/',1)[-1]):fail('暂存目录标识异常')
                         if not job.get('stage') and stream.entry(dest,stage):fail('暂存目录已存在')
@@ -1147,7 +1186,7 @@ class Workspace:
                                 options['_report']=lambda phase,name,n,maximum:report(phase+' · '+rel,base+min(n or 0,e.get('size') or 0),total)
                                 found=stream.entry(dest,q)
                                 if dest.kind=='netdisk' and not found:
-                                    h=cloud_copy_file(src,e['path'],dest,q,item_id=e.get('id') if src.kind=='netdisk' else None,stop=stop,guard=lambda:write_checked(dest,p),report=lambda phase,n,t:report(phase+' · '+rel,base+min(n or 0,e.get('size') or 0),total),require_digest=True)
+                                    h=cloud_copy_file(src,e['path'],dest,q,item_id=e.get('id') if src.kind=='netdisk' else None,stop=stop,guard=lambda:write_checked(dest,p),report=lambda phase,n,t:report(phase+' · '+rel,base+min(n or 0,e.get('size') or 0),total),on_rapid=mark_rapid,require_digest=True)
                                 else:
                                     h=hash_file(src,e['path'],stop)
                                     if found:
@@ -1212,7 +1251,7 @@ class Workspace:
                 elif live['state']=='cancelling':state='cancelled'
                 elif self.console.stop.is_set():state='interrupted'
             self.signals.pop(ident,None)
-            live.update(state=state,message=message,ended=time.time(),speed=0)
+            live.update(state=state,message=message,ended=time.time(),speed=0,elapsed_seconds=elapsed_base+max(0,time.monotonic()-execution_start),rapid=state=='success' and rapid_expected>0 and rapid_hits==rapid_expected)
             if archive_members is not None:live['archive_members']=archive_members
             if state=='success':
                 if job['kind']=='hash':live['hashes']=result
@@ -1246,7 +1285,8 @@ class Workspace:
             with self.lock,self.db() as db:
                 live=self.get(ident,db)
                 if live['state']!=job['state']:fail('任务状态已变化')
-                live.update(state='success',message='目标内容已核对一致（不判定文件创建者）',done=live['total'],speed=0,ended=time.time());self.save(live,db);self.event(live,db)
+                elapsed=transfer_elapsed(live)
+                live.update(state='success',message='目标内容已核对一致（不判定文件创建者）',done=live['total'],speed=0,ended=time.time(),elapsed_seconds=elapsed,rapid=False);self.save(live,db);self.event(live,db)
             if live['kind']=='upload':
                 with contextlib.suppress(OSError):self.spool(ident).unlink(missing_ok=True)
             return self.public(live)

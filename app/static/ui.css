@@ -5547,3 +5547,6 @@ dialog.windowedDialog.fmLocalMoveDialog[open] .fmExchangeList{flex:1 1 0;height:
 
 /* The title is already real text; suppress the duplicate mobile pseudo-caption. */
 dialog.windowedDialog.fmLocalMoveDialog[open]>.dialogWindowBar>.dialogWindowCaption::before{content:none!important;display:none!important}
+
+.fmTransferTaskMeta .fmTransferDuration{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}
+.fmTransferTaskMeta .fmTransferDuration.rapid{color:var(--good);background:var(--goodBg);padding:2px 7px;border-radius:6px}
