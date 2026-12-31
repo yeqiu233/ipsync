@@ -19,6 +19,13 @@ def main():
             if i==1:
                 job.update(scope={'service':'netdisk','profile_id':target_id},source={'service':'netdisk','profile_id':source_id},source_path='很长的目录/另一个文件目录/normal.txt',message='传输完成并校验')
             manager.save(job,db)
+        manager.save(dict(id='5'.zfill(32),scope={'service':'netdisk','profile_id':target_id},
+            source={'service':'netdisk','profile_id':source_id},source_path='source/moved.txt',
+            kind='move',inline=True,path='moved.txt',state='success',created=now-90,
+            started=now-7,ended=now,elapsed_seconds=7,done=0,total=None,message='移动完成'),db)
+        manager.save(dict(id='6'.zfill(32),scope={'service':'local','profile_id':'unified-files'},
+            kind='upload',path='uploaded.txt',state='error',created=now-90,elapsed_seconds=2,
+            done=0,total=5,message='test error'),db)
     def route(r):
         u=urlsplit(r.request.url);path=u.path+('?' +u.query if u.query else '')
         obj=r.request.post_data_json if r.request.method=='POST' else None
@@ -40,6 +47,24 @@ def main():
             expect(duration('failed.txt')).to_have_text('用时 2 秒')
             initial=duration('active.txt').inner_text()
             page.wait_for_function("initial=>[...document.querySelectorAll('.fmShareRow')].find(x=>x.textContent.includes('active.txt'))?.querySelector('.fmTransferDuration').textContent!==initial",arg=initial)
+            category=dialog.get_by_label('任务类型',exact=True)
+            state=dialog.get_by_label('任务状态',exact=True)
+            search=dialog.get_by_label('搜索传输任务',exact=True)
+            category.select_option('move')
+            expect(dialog.locator('article.fmShareRow')).to_have_count(1)
+            expect(duration('moved.txt')).to_have_text('用时 7 秒')
+            expect(dialog.locator('[data-task-kind=move] .fmTransferTaskActions')).to_have_count(0)
+            expect(dialog.locator('.fmTransferSummary')).to_contain_text('成功 1')
+            search.fill('移动')
+            expect(dialog.locator('[data-task-kind=move]')).to_have_count(1)
+            state.select_option('error')
+            expect(dialog.locator('article.fmShareRow')).to_have_count(0)
+            expect(dialog.locator('.fmTransferEmpty')).to_be_visible()
+            search.fill('');category.select_option('upload')
+            expect(dialog.locator('[data-task-kind=upload]')).to_have_count(1)
+            expect(dialog.locator('article.fmShareRow')).to_have_count(1)
+            state.select_option('');category.select_option('')
+            expect(dialog.locator('article.fmShareRow')).to_have_count(6)
             if os.environ.get('IPSYNC_TRANSFER_SHOT'):dialog.screenshot(path=os.environ['IPSYNC_TRANSFER_SHOT']+'.desktop.png')
             dialog.evaluate("d=>{d.classList.add('dialogSized');d.style.setProperty('width','546px','important')}")
             assert normal.bounding_box()['height']<100,normal.bounding_box()
@@ -47,6 +72,10 @@ def main():
             page.set_viewport_size({'width':390,'height':844})
             expect(duration('instant.txt')).to_have_text('秒传')
             assert dialog.locator('.fmTransferResults').evaluate('e=>e.scrollWidth<=e.clientWidth+2')
+            assert dialog.locator('.fmTransferFilterRow').evaluate('e=>e.scrollWidth<=e.clientWidth+2')
+            category.select_option('move')
+            expect(dialog.locator('article.fmShareRow')).to_have_count(1)
+            expect(duration('moved.txt')).to_have_text('用时 7 秒')
             if os.environ.get('IPSYNC_TRANSFER_SHOT'):dialog.screenshot(path=os.environ['IPSYNC_TRANSFER_SHOT']+'.mobile.png')
             browser.close()
     finally:

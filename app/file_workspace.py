@@ -23,12 +23,14 @@ RESERVE=128*CHUNK
 PREFIX='.ipsync-sync-workspace-'
 MAX_ITEMS=20000
 TASK_CREATED_SQL="CAST(json_extract(payload,'$.created') AS REAL)"
+TASK_KIND_SQL="json_extract(payload,'$.kind')"
+TASK_KINDS=('upload','copy','move','compress','extract','hash')
 TASK_SEARCH_SQL=(
     "workspace_fold(COALESCE(json_extract(payload,'$.path'),'') || char(10) || "
     "COALESCE(json_extract(payload,'$.source_path'),'') || char(10) || "
     "COALESCE(json_extract(payload,'$.kind'),'') || char(10) || "
     "CASE json_extract(payload,'$.kind') WHEN 'upload' THEN '上传' WHEN 'copy' THEN '复制' "
-    "WHEN 'compress' THEN '压缩' WHEN 'extract' THEN '解压' WHEN 'hash' THEN '文件哈希' ELSE '' END)"
+    "WHEN 'move' THEN '移动' WHEN 'compress' THEN '压缩' WHEN 'extract' THEN '解压' WHEN 'hash' THEN '文件哈希' ELSE '' END)"
 )
 TASK_STATES=('receiving','queued','running','success','paused','error','interrupted','cancelled','pausing','cancelling')
 def task_filters(obj):
@@ -39,6 +41,9 @@ def task_filters(obj):
     if state:
         if state not in TASK_STATES:fail('任务状态无效')
         filters.append('state=?');args.append(state)
+    kind=obj.get('kind','')
+    if not isinstance(kind,str) or kind and kind not in TASK_KINDS:fail('任务类型无效')
+    if kind:filters.append(TASK_KIND_SQL+'=?');args.append(kind)
     query=obj.get('query','')
     if not isinstance(query,str) or len(query)>512:fail('搜索关键词无效或过长')
     query=query.strip().casefold()
@@ -871,8 +876,11 @@ class Workspace:
             db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_created_idx ON tasks('+TASK_CREATED_SQL+')')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_state_idx ON tasks(state)')
+            db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_kind_idx ON tasks('+TASK_KIND_SQL+')')
             for ident,raw in db.execute("SELECT id,payload FROM tasks WHERE state IN ('running','pausing','cancelling')").fetchall():
-                job=json.loads(raw);job.update(state='interrupted',message='上次传输中断，请核对目标后重试')
+                job=json.loads(raw)
+                if job.get('inline'):job.update(state='interrupted',message='上次原窗口传输中断，请核对源和目标后手动处理')
+                else:job.update(state='interrupted',message='上次传输中断，请核对目标后重试')
                 self.save(job,db)
         self.worker=threading.Thread(target=self.loop,daemon=True,name='workspace-transfer');self.worker.start()
     @contextlib.contextmanager
@@ -903,6 +911,39 @@ class Workspace:
             out['source_label']=job.get('source_label') or transfer_scope_label(self.console,job.get('source') or job.get('scope'),label_cache)
         elif job.get('kind')=='upload':out['source_label']='本机上传'
         return out
+    def record_inline_transfer(self,obj,run):
+        # Manual moves and a few direct copies are intentionally synchronous.
+        # Record their real result without placing a destructive operation in
+        # the retryable queue or changing its original locking/verification.
+        source=scope(obj);dest=source if obj['action']=='workspace_netdisk_move' else scope(obj['destination'])
+        p=path(obj.get('path',''));q=path(obj.get('target',''))
+        kind='copy' if obj['action']=='copy' else 'move'
+        # Resolve both saved configurations before writing any history entry.
+        configuration(self.console,source)
+        if dest!=source:configuration(self.console,dest)
+        labels={};now=time.time();started=time.monotonic()
+        job=dict(id=secrets.token_hex(16),kind=kind,inline=True,source=source,scope=dest,
+            source_path=p,path=q,source_label=transfer_scope_label(self.console,source,labels),
+            target_label=transfer_scope_label(self.console,dest,labels),directory=obj.get('directory') is True,
+            created=now,started=now,elapsed_seconds=0,state='running',done=0,total=None,speed=0,
+            message='正在'+('移动' if kind=='move' else '复制'))
+        with self.lock,self.db() as db:self.save(job,db);self.event(job,db)
+        def finish(state,message):
+            job.update(state=state,message=message,ended=time.time(),elapsed_seconds=max(0,time.monotonic()-started))
+            try:
+                with self.lock,self.db() as db:self.save(job,db);self.event(job,db)
+            except Exception as exc:
+                # A history write failure must not turn a completed move into a
+                # reported move failure, or encourage replaying it.
+                core.LOG.warning('传输记录保存失败：%s',core.safe_error(exc))
+        try:result=run()
+        except Exception as exc:
+            finish('error',core.safe_error(exc));raise
+        message=('移动' if kind=='move' else '复制')+'完成'
+        if isinstance(result,dict) and result.get('recovery_path'):message+='；源端恢复备份：/'+result['recovery_path']
+        finish('success',message)
+        return result
+
     def new(self,obj,action):
         ep=scope(obj);p=path(obj.get('path',''))
         j=dict(id=secrets.token_hex(16),kind=action,scope=ep,path=p,seal=seal(self.console,ep),created=time.time(),state='queued',done=0,total=0,speed=0,message='等待执行')
@@ -939,7 +980,7 @@ class Workspace:
             if not isinstance(j['selection'],list) or len(j['selection'])>1000 or any(not isinstance(x,str) for x in j['selection']):fail('恢复选择无效')
         else:fail('任务类型无效')
         with self.lock,self.db() as db:
-            if db.execute("SELECT count(*) FROM tasks WHERE state IN ('queued','running','receiving','paused','interrupted','error')").fetchone()[0]>=500:fail('未完成任务过多')
+            if db.execute("SELECT count(*) FROM tasks WHERE state IN ('queued','running','receiving','paused','interrupted','error') AND COALESCE(json_extract(payload,'$.inline'),0)=0").fetchone()[0]>=500:fail('未完成任务过多')
             if action=='upload':
                 with self.spool(j['id']).open('xb'):pass
             self.save(j,db);self.event(j,db)
@@ -1033,6 +1074,7 @@ class Workspace:
         action=obj['action'];ident=obj.get('id')
         with self.lock,self.db() as db:
             j=self.get(ident,db)
+            if j.get('inline'):fail('该记录由原窗口执行，不支持队列暂停、取消或重试')
             if action=='workspace_upload_finish':
                 if j['kind']!='upload' or j['state']!='receiving' or j['received']!=j['total']:fail('文件尚未完整接收')
                 p=self.receiving_spool(j)
@@ -1319,6 +1361,7 @@ class Workspace:
         ident=obj.get('id')
         with self.lock,self.db() as db:
             job=self.get(ident,db)
+            if job.get('inline'):fail('请在原存储核对源与目标，禁止自动重试移动')
             if job['state'] not in ('error','interrupted','paused'):fail('当前任务无法核对')
         with scope_lock(self.console,job['scope']),self.open(job['scope'],job['seal']) as storage:
             p=guarded_path(storage,path(job['path']))

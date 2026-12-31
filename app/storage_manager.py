@@ -1208,6 +1208,9 @@ def handle(console,obj,stream_download=False):
             result=_handle(console,obj,stream_download,stop=stop)
             if stop():raise core.SyncError('读取已取消')
             return result
+    if obj.get('confirm') is True and (action=='workspace_netdisk_move' or action in ('copy','move') and isinstance(obj.get('destination'),dict)):
+        import file_workspace as ws
+        return ws.instance(console).record_inline_transfer(obj,lambda:_handle(console,obj,stream_download))
     return _handle(console,obj,stream_download)
 
 

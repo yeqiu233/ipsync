@@ -61,6 +61,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_verified_move_conflict_policy(self):
         import storage_manager as sm
+        self.console.file_workspace=self.manager
         self.console.stop.clear()
         a=self.storage.locate('source.txt');b=self.storage.locate('target.txt')
         a.write_bytes(b'new');b.write_bytes(b'old')
@@ -79,6 +80,16 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(sm.handle(self.console,{**obj,'target':'target - 副本.txt'})['ok'])
         self.assertFalse(a.exists());self.assertEqual(b.read_bytes(),b'new')
         self.assertEqual(self.storage.locate('target - 副本.txt').read_bytes(),b'keep me')
+        history=self.manager.handle({'action':'workspace_tasks','kind':'move'})
+        self.assertEqual(history['total'],4)
+        self.assertEqual(history['stats'],{'success':2,'error':2})
+        self.assertTrue(all(x['inline'] and x['elapsed_seconds']>=0 for x in history['tasks']))
+        self.assertEqual(history['tasks'][0]['path'],'target - 副本.txt')
+        self.assertEqual(history['tasks'][0]['source_path'],'source.txt')
+        self.assertEqual(self.manager.handle({'action':'workspace_tasks','kind':'copy'})['total'],0)
+        failed=next(x for x in history['tasks'] if x['state']=='error')
+        for action in ('workspace_retry','workspace_cancel','workspace_pause','workspace_reconcile'):
+            with self.assertRaises(ws.core.SyncError):self.manager.handle({'action':action,'id':failed['id'],'confirm':True})
 
     def test_hash_job_is_read_only_and_returns_all_digests(self):
         import hashlib
@@ -276,13 +287,18 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(query(query='%_')['tasks'][0]['id'],jobs[2]['id'])
         self.assertEqual(query(query="x' OR 1=1 --")['total'],0)
         self.assertEqual(query(query='压缩')['total'],2)
+        self.assertEqual(query(kind='compress',page_size=1)['total'],2)
+        self.assertEqual(query(kind='compress',page_size=1)['stats'],{'success':2})
+        self.assertEqual(query(kind='copy',state='error',created_from=base,created_before=base+86400,query='%_')['total'],1)
+        self.assertEqual(query(kind='upload',state='error')['total'],0)
+        self.assertEqual(query(kind='move')['total'],0)
         self.assertEqual(query(query='特殊.zip',page=100,page_size=1)['page'],1,'search applies before pagination')
         self.assertEqual(query(query='历史/',page=2,page_size=30)['total'],71)
         page1=query(query='历史/',page=1,page_size=30)
         page2=query(query='历史/',page=2,page_size=30)
         self.assertEqual(len(page1['tasks']),30);self.assertEqual(len(page2['tasks']),30)
         self.assertFalse({t['id'] for t in page1['tasks']}&{t['id'] for t in page2['tasks']})
-        for criteria in ({'query':None},{'query':'x'*513},{'created_from':True},{'created_before':float('nan')},{'created_from':base,'created_before':base},{'created_before':'tomorrow'}):
+        for criteria in ({'kind':None},{'kind':'invalid'},{'query':None},{'query':'x'*513},{'created_from':True},{'created_before':float('nan')},{'created_from':base,'created_before':base},{'created_before':'tomorrow'}):
             with self.subTest(criteria=criteria),self.assertRaises(ws.core.SyncError):query(**criteria)
         # Index creation does not require adding or migrating task columns.
         with self.manager.db() as db:
