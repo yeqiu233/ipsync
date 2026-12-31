@@ -73,8 +73,7 @@
   $('unifiedAdd').textContent='＋ 添加'+labels[tab]+'任务';
   taskPanel(uiPreference('panel.tasks.unified.'+tab,false)===true);
   $('unifiedParallel').hidden=false;
-  $('unifiedRestores').hidden=tab!=='archive';
-  $('unifiedHint').textContent=tab==='archive'?'SFTP/SSH 源端直接压缩 TAR.GZ；FTP 流式 TAR.GZ；其他源端流式 ZIP。压缩后直接上传并校验。':tab==='oneway'?'智能监听与按需检查；开启增量同步时保留目标端已删除的源文件。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
+  $('unifiedHint').textContent=tab==='archive'?'SFTP/SSH 源端直接压缩 TAR.GZ；FTP 流式 TAR.GZ；其他源端流式 ZIP。压缩后直接中转上传。':tab==='oneway'?'智能监听与按需检查；开启增量同步时保留目标端已删除的源文件。':'根据双端内容基线判断变化方向；同时修改时保留两端并提示冲突。';
   const allJobs=jobs.filter(j=>j.mode===tab),groupFilter=taskGroupFilter('unified',allJobs,render),rows=allJobs.filter(j=>taskGroupMatches(j,groupFilter)),mount=$('unifiedContent');
   groupFilters[tab]=groupFilter;mount.dataset.pageKey='unifiedContent.'+tab;mount.replaceChildren();
   if(!rows.length){mount.append(el('p','暂无任务，展开「任务管理」后点击「添加'+labels[tab]+'任务」开始。','muted'));paginateRendered(mount);return;}
@@ -330,13 +329,13 @@
    warnings:item.warning_count??(slots.length?slots.filter(x=>!!x.warning).length:files.filter(f=>!!f.warning).length),size:files.reduce((total,f)=>total+(Number(f.size)||0),0)};
  }
  async function openHistory(j){
-  const shell=historyShell('archive','备份历史',j.name+' · 压缩上传','最近100次仍有记录的备份，已按保留规则清除的记录不再显示。点击备份明细查看各文件及恢复操作。');
+  const shell=historyShell('archive','备份历史',j.name+' · 压缩上传','最近100次仍有记录的备份，已按保留规则清除的记录不再显示。点击备份明细查看各文件的上传结果。');
   const {d,scroll}=shell;let history=[],page=1,serial=0;const pageSize=10;
   const pager=historyPager(shell,draw),reload=shell.addControl(button('刷新',()=>load(page)));
   let total=0,busy=false;
   const clear=shell.addControl(button('清理历史',()=>openArchiveHistoryClear(j,total,async()=>load(1)),'danger'));clear.disabled=true;
   shell.addControl(button('执行记录',()=>{d.close();return openExecutionHistory(j);}));
-  shell.addControl(button('恢复记录',()=>{d.close();return showRestores();}));shell.setBadge('最近 100 次');
+  shell.setBadge('最近 100 次');
   function draw(p=1){
    const pages=Math.max(1,Math.ceil(history.length/pageSize));page=Math.max(1,Math.min(p,pages));
    const rows=history.slice((page-1)*pageSize,page*pageSize).map(item=>{
@@ -364,7 +363,7 @@
   const include=el('input');include.type='checkbox';const check=el('label',undefined,'check');check.append(include,el('span','同时清理失败及未完成记录'));
   const grid=el('div',undefined,'unifiedFormGrid');grid.append(range.w,check);
   const card=taskConfigCard('清理范围',grid);card.append(el('p','仅删除历史记录，不删除任何实际压缩包或源文件。默认保留失败记录，待清理源文件、旧中转缓存或未确认 SSH 命令的记录始终保留。','muted'));
-  body.append(card,el('p','清理后无法再从已移除的记录一键恢复、重试或按历史保留规则删除对应备份；仍可在存储空间手动打开压缩包。此操作不可撤销。','errorText'));
+  body.append(card,el('p','清理后无法再从已移除的记录重试或按历史保留规则删除对应备份；仍可在存储空间手动打开压缩包。此操作不可撤销。','errorText'));
   const clear=button('确认清理',async()=>{
    clear.disabled=true;
    try{
@@ -377,7 +376,7 @@
  }
  function openArchiveRunDetail(j,item,history,parent,refreshParent){
   const shell=historyShell('archive-detail','备份明细',j.name+' · '+historyDate(item.time),
-   '源文件清理 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个。恢复、查看内容与修复副本仍需校验备份。');
+   '源文件清理 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个。失败项可单独重新压缩上传。');
   const {d,scroll}=shell;let page=1,working=true,activeSlot=null,timer=null,detailRequest=0,detailLoaded=false;const pager=historyPager(shell,draw),pageSize=12;
   d.addEventListener('close',()=>clearTimeout(timer),{once:true});
   const reload=shell.addControl(button('刷新',()=>reloadDetail()));
@@ -410,96 +409,32 @@
    const f=records.get(key),slot=slots.get(key),name=slot?.source||f?.path||'—',paths=f?.targets?.length?f.targets:[f?.path||slot?.path||'—'],pathCell=historyCell('', 'unifiedHistoryPath');
    const src=el('strong',name);src.title=name;pathCell.append(src);
    for(const path of paths){const line=el('small',path,'muted');line.title=path;pathCell.append(line);}
-   const info=historyCell('', 'historyDetail unifiedHistoryDetail'),verification=f?({submitted:'已上传（未回下载校验）',size:'大小确认',provider_hash:'网盘哈希校验',sha256:'SHA-256 校验'}[f.verification]||'SHA-256 校验'):'';
-   if(f){info.append(el('div',(f.direct?'直接上传':'压缩上传')+' · '+verification));if(f.digest){const digest=el('small','SHA-256 '+f.digest.slice(0,16)+'…','muted');digest.title=f.digest;info.append(digest);}}
+   const info=historyCell('', 'historyDetail unifiedHistoryDetail');
+   if(f)info.append(el('div',f.direct?'直接上传':'压缩上传'));
    const warning=slot?.warning||f?.warning;
    if(warning)info.append(el('p',warning,'unifiedBackupWarning'));
    if(slot?.compression_retry)info.append(el('small','重新压缩后上传成功','muted'));
    if(slot?.retry_count)info.append(el('small','已重试 '+slot.retry_count+' 次','muted'));
    if(slot?.detail&&(!f||!['verified','uploaded'].includes(slot.state)))info.append(el('div',(slot.state==='error'&&slot.stage?slot.stage+'：':'')+slot.detail,slot.state==='error'?'errorText':'muted'));
-   const actions=[];
+   const actions=el('div',undefined,'unifiedDetailInlineActions');actions.setAttribute('data-no-help','');
    if(slot?.state==='error'){
-    const retry=button(activeSlot===key?'重试中…':'重试',()=>retrySlot(key),'primary');retry.disabled=working;actions.push(retry);
+    const retry=button(activeSlot===key?'重试中…':'重试',()=>retrySlot(key),'primary');retry.disabled=working;actions.append(retry);
    }
    if(f){
-    if(f.cleanup_plan){const plan=f.cleanup_plan,approve=button('清理计划 · '+plan.count+' 项',async()=>{const {d:pd,body:pb,footer:pf}=editorModal('源端清理计划','暂停任务后批准精确路径和内容；重新执行前再次校验。',false,'archiveHistoryDialog');for(const x of plan.items)pb.append(syncRow(x.path,x.digest));const yes=button('批准本次清理',async()=>{if(!await uiConfirm('确认批准 '+plan.count+' 个已备份源文件的删除？',{title:'源文件清理',confirmText:'批准',tone:'danger'}))return;await call('archive_cleanup_approve',{id:j.id,stamp:item.stamp,slot:f.slot,token:plan.token,confirm:true});pd.close();},'danger');yes.disabled=j.enabled||j.state==='running';pf.append(yes,button('关闭',()=>pd.close()));});actions.push(approve);}
-    const restore=button('一键恢复',()=>openRestore(j,item,f),'primary');restore.disabled=working||j.state==='running';
-    actions.push(button('查看内容',()=>openArchiveCatalog(j,item,f,history)),restore,button('修复副本',()=>openArchiveRepair(j,item,f)));
+    if(f.cleanup_plan){const plan=f.cleanup_plan,approve=button('清理计划 · '+plan.count+' 项',async()=>{const {d:pd,body:pb,footer:pf}=editorModal('源端清理计划','暂停任务后批准精确路径和内容；重新执行前再次校验。',false,'archiveHistoryDialog');for(const x of plan.items)pb.append(syncRow(x.path,x.digest));const yes=button('批准本次清理',async()=>{if(!await uiConfirm('确认批准 '+plan.count+' 个已备份源文件的删除？',{title:'源文件清理',confirmText:'批准',tone:'danger'}))return;await call('archive_cleanup_approve',{id:j.id,stamp:item.stamp,slot:f.slot,token:plan.token,confirm:true});pd.close();},'danger');yes.disabled=j.enabled||j.state==='running';pf.append(yes,button('关闭',()=>pd.close()));});actions.append(approve);}
    }
-   return historyRow(historyNum(key),pathCell,historyState(activeSlot===key&&working?'running':warning?'warning':slot?.state||(f?'uploaded':'partial'),activeSlot===key&&working?'重试中':warning?'已上传（有警告）':undefined),historyCell(historySize(f?.size),'historyNumber'),info,actions.length?historyActions(...actions):'—');
+   if(actions.childElementCount)info.append(actions);
+   if(!info.childElementCount)info.append(el('span','—','muted'));
+   return historyRow(historyNum(key),pathCell,historyState(activeSlot===key&&working?'running':warning?'warning':slot?.state||(f?'uploaded':'partial'),activeSlot===key&&working?'重试中':warning?'已上传（有警告）':undefined),historyCell(historySize(f?.size),'historyNumber'),info);
   });
   const targetRows=Object.values(item.target_states||{}).map(x=>historyRow(historyNum(x.target+1),historyCell(x.path,'unifiedHistoryPath'),historyState(x.state),historyNoteCell([x.error,x.retry_at?'下次重试 '+historyDate(x.retry_at):''].filter(Boolean).join(' · '),x.state==='error')));
 
    const pages=Math.max(1,Math.ceil(fileRows.length/pageSize));page=Math.max(1,Math.min(p,pages));
-   scroll.replaceChildren(fileRows.length?historyTable([['序号','historyNumber'],'源对象 / 备份路径','结果',['大小','historyNumber'],'执行说明','操作'],fileRows.slice((page-1)*pageSize,page*pageSize),'unifiedArchiveFiles'):el('p','暂无文件明细','empty'));
+   scroll.replaceChildren(fileRows.length?historyTable([['序号','historyNumber'],'源对象 / 备份路径','结果',['大小','historyNumber'],'执行说明'],fileRows.slice((page-1)*pageSize,page*pageSize),'unifiedArchiveFiles'):el('p','暂无文件明细','empty'));
    if(targetRows.length){const targets=el('details',undefined,'unifiedHistoryTargets');targets.append(el('summary','多目标传输明细 · '+targetRows.length+' 条'),historyTable([['目标','historyNumber'],'目标路径','结果','备注'],targetRows,'unifiedArchiveTargetTable'));scroll.append(targets);}
    pager.update(page,pages,fileRows.length);
   }
   draw();reloadDetail().catch(fail);
- }
- function archiveArgs(j,run,f){return {id:j.id,stamp:run.stamp,slot:f.slot,digest:f.digest};}
- async function openArchiveCatalog(j,run,f,history){
-  const {d,body,footer}=editorModal('压缩包内容 · '+f.path,'从通过SHA256校验的副本读取目录清单；选择文件或目录后恢复。',false,'archiveHistoryDialog');
-  const selected=new Set(),base=archiveArgs(j,run,f);
-  let previous=null;
-  const options=history.flatMap(r=>(r.files||[]).filter(x=>r.stamp!==run.stamp||x.slot!==f.slot).map(x=>({r,x})));
-  const compare=selectField('版本内容对比',[['','浏览当前版本'],...options.map((o,i)=>[String(i),new Date(o.r.time*1000).toLocaleString()+' · '+o.x.path])],'');
-  async function draw(page=1){const idx=compare.i.value,other=idx===''?null:options[Number(idx)],r=await call(other?'archive_compare':'archive_catalog',{...base,page,...(other?{other:archiveArgs(j,other.r,other.x)}:{})});body.replaceChildren(compare.w);
-   for(const x of r.items){const row=syncRow(x.name,(x.state?({added:'新增',removed:'删除',changed:'内容或属性变化'}[x.state]||x.state)+' · ':'')+x.type+' · '+x.size+' 字节');if(!other){const check=el('input');check.type='checkbox';check.checked=selected.has(x.name);check.addEventListener('change',()=>{if(check.checked)selected.add(x.name);else selected.delete(x.name);restore.disabled=!selected.size;});row.prepend(check);}body.append(row);}update(r);restore.disabled=!!other||!selected.size;if(!r.total)body.append(el('p','暂无匹配内容','muted'));}
-  const update=syncPager(footer,draw),restore=button('恢复选中对象',()=>{d.close();return openRestore(j,run,f,[...selected]);},'primary');restore.disabled=true;compare.i.addEventListener('change',()=>draw(1));footer.append(restore,button('关闭',()=>d.close()));await draw();
- }
- async function openArchiveRepair(j,run,f){
-  const {d,body,footer}=editorModal('修复备份副本','仅补齐缺失的备份副本，不覆盖不同内容；从任意有效历史副本读取。',false,'archiveHistoryDialog');
-  const targets=[j.b,...(j.extra_targets||[])],target=selectField('待修复目标',targets.map((x,i)=>[String(i),endpointText(x)]),'0');body.append(target.w);
-  const repair=button('检查并修复',async()=>{if(!await uiConfirm('确认补齐缺失的历史备份副本？',{title:'备份副本修复',confirmText:'修复',tone:'warning'}))return;repair.disabled=true;try{const r=await call('archive_repair',{...archiveArgs(j,run,f),target:Number(target.i.value),confirm:true});notice(r.message);d.close();}finally{repair.disabled=false;}},'primary');repair.disabled=j.enabled||j.state==='running';footer.append(repair,button('关闭',()=>d.close()));
- }
- async function openRestore(j,run,f,selection=[]){
-  connections=await call('connections');
-  const available=[...(connections.local||[]).map(x=>({...x,service:'local'})),...(connections.server||[]).filter(x=>x.protocol==='sftp').map(x=>({...x,service:'server'}))];
-  if(!available.length){notice('请先配置本地或 SFTP/SSH 存储');return;}
-  const {d,body,footer}=editorModal('一键恢复','先校验历史副本，再恢复到本地或 VPS 的新目录。不会覆盖原文件。',false,'unifiedDialog modernUnifiedDialog');
-  const targets=[j.b,...(j.extra_targets||[])],paths=f.targets||[f.path];
-  const copy=selectField('首选备份副本',targets.map((ep,i)=>[String(i),endpointText({...ep,path:paths[i]||f.path})]),'0');
-  const preferred=available.findIndex(x=>x.id===j.a.profile_id&&x.service===j.a.service);
-  const target=selectField('恢复目标',available.map((x,i)=>[String(i),(x.service==='local'?'本地 · ':'VPS · ')+x.label]),String(Math.max(0,preferred)));
-  const path=editorField('恢复目录（必须不存在）','text','restore-'+String(run.stamp).replace(/[^0-9-]/g,'')+'-'+f.slot);
-  const strip=el('input');strip.type='checkbox';strip.disabled=!!f.direct||!!selection.length;const stripLabel=el('label',undefined,'check');stripLabel.append(strip,el('span','将单一顶层文件夹直接还原到指定目录'));
-  const auto=el('input');auto.type='checkbox';auto.checked=true;const autoLabel=el('label',undefined,'check');autoLabel.append(auto,el('span','首选副本异常时自动切换其他副本'));
-  const hint=el('p','','muted');function showRoot(){const dest=available[Number(target.i.value)];hint.textContent='路径相对于存储根目录：'+(dest?.root||'/')+'，请选择已有父目录下的新目录。';}target.i.addEventListener('change',showRoot);showRoot();
-  const grid=el('div',undefined,'unifiedFormGrid');grid.append(copy.w,target.w,path.w,stripLabel,autoLabel);body.append(grid,hint);
-  if(selection.length)body.append(el('p','指定恢复 '+selection.length+' 项：'+selection.join('、'),'muted'));
-  const submit=button('开始恢复',async()=>{const dest=path.i.value.trim(),ep=available[Number(target.i.value)];if(!dest){notice('请输入恢复目录');return;}
-   if(!await uiConfirm('将备份恢复到 '+ep.label+' / '+dest+'。目标必须不存在，确认恢复？',{title:'确认一键恢复',confirmText:'开始恢复',tone:'warning'}))return;
-   submit.disabled=true;try{const result=await call('restore_start',{...archiveArgs(j,run,f),copy_index:Number(copy.i.value),target:{service:ep.service,profile_id:ep.id,path:dest},strip_root:strip.checked,selection,auto_copy:auto.checked,confirm:true});d.close();await showRestores(result.restore.id);}finally{submit.disabled=false;}
-  },'primary');footer.append(submit);
- }
- async function showRestores(focus){
-  const shell=historyShell('restores','备份恢复记录','全部恢复任务 · 最新记录优先','恢复任务独占执行；关闭窗口不会中断恢复。正在运行的任务自动刷新。');
-  const {d,scroll}=shell;let closed=false,timer=null,serial=0,rows=[],page=1;const pageSize=10;
-  const pager=historyPager(shell,draw),reload=shell.addControl(button('刷新',()=>load()));
-  d.addEventListener('close',()=>{closed=true;clearTimeout(timer);},{once:true});
-  function draw(p=1){
-   const pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.max(1,Math.min(p,pages));
-   const display=rows.slice((page-1)*pageSize,page*pageSize).map(r=>{
-    const progress=historyCell('—','historyNumber');if(r.total>0){progress.replaceChildren(el('span',historySize(r.bytes||0)+' / '+historySize(r.total)));if(r.state==='running'){const bar=el('progress');bar.max=r.total;bar.value=Math.min(r.bytes||0,r.total);bar.className='unifiedRestoreProgress';progress.append(bar);}}
-    const info=historyNoteCell(r.message,r.state==='error');if(r.result)info.append(el('small','已校验 '+r.result.files+' 个文件、'+r.result.directories+' 个目录、'+r.result.links+' 个链接','muted'));
-    if(r.state==='error'&&r.staging_path)info.append(el('small','请检查暂存目录：'+r.staging_path,'muted'));
-    const dest=historyCell('', 'unifiedHistoryPath');dest.append(el('strong',r.name),el('small',r.path,'muted'));
-    return historyRow(historyCell(historyDate(r.time),'unifiedHistoryTime'),dest,historyState(r.state),progress,info);
-   });
-   scroll.replaceChildren(display.length?historyTable(['开始时间','任务 / 恢复目录','结果',['进度','historyNumber'],'说明'],display,'unifiedRestoreTable'):el('p','暂无恢复记录','empty'));pager.update(page,pages,rows.length);
-  }
-  async function load(){
-   clearTimeout(timer);const request=++serial;reload.disabled=true;
-   if(!scroll.children.length)scroll.append(el('p','正在读取恢复记录…','empty'));
-   try{const result=await call('restore_status');if(closed||!d.open||request!==serial)return;rows=result.restores||[];
-    if(focus){const index=rows.findIndex(x=>x.id===focus);if(index>=0)page=Math.floor(index/pageSize)+1;focus=null;}
-    draw(page);shell.setBadge('共 '+rows.length+' 条');
-    if(rows.some(r=>r.state==='waiting'||r.state==='running'))timer=setTimeout(()=>load(),1500);
-   }catch(e){if(!closed&&request===serial)scroll.replaceChildren(el('p','恢复记录读取失败：'+e.message,'errorText empty'));}
-   finally{if(!closed&&request===serial)reload.disabled=false;}
-  }
-  await load();
  }
  function refresh(){
   if(loading)return loading;
@@ -590,7 +525,7 @@
    const backupGrid=el('div',undefined,'unifiedFormGrid');const cleanup=el('label',undefined,'check');cleanup.append(cleanupSource,el('span','上传成功并校验后自动清理 VPS 源文件（慎用）'));backupGrid.append(policy.w,keepCount.w,keepDays.w,retries.w,cleanup,cleanupLimit.w,cleanupDelay.w);
    const backupPanel=taskConfigCard('策略设置',backupGrid);backupPanel.append(el('p','保留规则仅清理本任务记录且校验一致的历史备份；同时设置份数和天数时，任一超限即清理。默认永久保留。FTP/FTPS 不支持安全覆盖；GitHub 单文件上限 100 MiB。源端清理仅支持 VPS，删除已打包且内容校验一致的普通文件，保留文件夹；不要对正在运行的应用或数据库目录启用。','muted'));
    const compressionGrid=el('div',undefined,'unifiedFormGrid');compressionGrid.append(fileMode.w,level.w,uploadWorkers.w,reserve.w,rate.w,reconnect.w,empty.w,parallelCompress.w,smartLevel.w,allowLive.w,targetWorkers.w,excludes.w);
-   const compressionPanel=taskConfigCard('压缩与传输参数',compressionGrid);compressionPanel.append(el('p','压缩后直接中转上传，不再额外检查归档或回下载校验，也不保留断点。网盘大文件按线程并行上传，遇限速自动降速。失败后可单项重试。允许源文件变化时，仅 tar 明确的变化警告可继续上传，并保留旧备份；权限、文件缺失及压缩器异常仍失败。启用源端自动清理时不允许此行为。','muted'));
+   const compressionPanel=taskConfigCard('压缩与传输参数',compressionGrid);compressionPanel.append(el('p','压缩后直接中转上传，不额外检查归档，也不保留断点。网盘大文件按线程并行上传，遇限速自动降速。失败后可单项重试。允许源文件变化时，仅 tar 明确的变化警告可继续上传，并保留旧备份；权限、文件缺失及压缩器异常仍失败。启用源端自动清理时不允许此行为。','muted'));
    const commandGrid=el('div',undefined,'unifiedFormGrid');commandGrid.append(before.w,afterCompress.w,after.w,failure.w,hookTimeout.w);
    const commandPanel=taskConfigCard('SSH 执行命令',commandGrid);commandPanel.append(el('p','命令以已配置 SSH 用户权限在源服务器执行；默认留空，不自动停止服务。失败后命令可用于恢复服务，命令须自行验证且不要写入密码或令牌。','muted'));
    function openArchiveSettingsDialog(title,subtitle,content){
@@ -728,7 +663,6 @@
  on('unifiedTaskOverview',async()=>{const b=$('unifiedTaskOverview');b.disabled=true;try{await ensureSaved();connections=await call('connections');if(loading)await loading;await refresh();notice('任务概览已刷新。');}finally{b.disabled=false;}});
  on('unifiedTaskManage',()=>taskPanel($('unifiedActionsBar').hidden,true));
  on('unifiedAdd',()=>openEditor());
- on('unifiedRestores',()=>showRestores());
  on('unifiedParallel',async()=>{const current=await call('archive_parallel'),{d,body,footer}=editorModal('万物同源并行设置','三个模块共用，默认2个，同时最多4个；可能冲突的任务自动串行。');const limit=selectField('最大并行任务数',[['1','1（串行）'],['2','2'],['3','3'],['4','4']],String(current.limit));body.append(limit.w,el('p','压缩上传、单向同步及双向同步共用并行额度；当前仅允许不同源 VPS、路径无冲突的远程任务并行，含本地端点的任务继续串行。','muted'));footer.append(button('保存',async()=>{await call('archive_parallel',{limit:Number(limit.i.value)});d.close();notice('并行设置已保存');},'primary'));});
  async function unifiedBatch(action){
    const mode=tab;await refresh();const items=jobs.filter(j=>j.mode===mode&&(action!=='Selective'||!j.copy_pending)).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||'',copy_pending:!!j.copy_pending}));
