@@ -338,7 +338,7 @@ class Terminals:
             if s['closed'] or not valid():raise core.SyncError('会话已关闭')
             ch=s['channel']
             if not ch:raise core.SyncError('终端尚未连接')
-            if action in ('permissions_batch','permissions','chmod','properties','rmrf_plan','rmrf_delete'):
+            if action in ('permissions_inspect','permissions_batch','permissions','chmod','properties','rmrf_plan','rmrf_delete'):
                 # File permissions use a separate SFTP transport, never the PTY.
                 return self.file_operation(s,obj,valid)
             if s['ended']:raise core.SyncError('SSH 会话已结束')
@@ -365,6 +365,8 @@ class Terminals:
             if action in ('rmrf_plan','rmrf_delete'):
                 import terminal_rmrf
                 return terminal_rmrf.handle(s,obj,remote,lambda:s['closed'] or s['ended'] or not valid() or self.console.stop.is_set())
+            if action=='permissions_inspect':
+                return self.permissions_inspect(s,obj,valid,remote)
             if action=='permissions_batch':
                 return self.permissions_batch(s,obj,valid,remote)
             if action in ('permissions','chmod','properties'):
@@ -397,31 +399,68 @@ class Terminals:
                     remote.conn.chmod(absolute,value);mode=stat.S_IMODE(remote.conn.lstat(absolute).st_mode)
                 return {'mode':mode,'uid':info.st_uid,'gid':info.st_gid}
 
+    @staticmethod
+    def permission_item(remote,item):
+        import file_workspace as ws
+        if not isinstance(item,dict) or not isinstance(item.get('path'),str) or not item['path']:raise core.SyncError('文件路径无效')
+        p=ws.path(item['path'])
+        remote.verify(p,directory=item.get('directory') is True);absolute=remote.absolute(p)
+        now=remote.conn.lstat(absolute)
+        if not (stat.S_ISREG(now.st_mode) or stat.S_ISDIR(now.st_mode)) or stat.S_ISDIR(now.st_mode)!=(item.get('directory') is True) or remote.conn.normalize(absolute)!=absolute:raise core.SyncError('路径类型已变化或包含链接、特殊文件')
+        return p,absolute,now
+
+    def permissions_inspect(self,s,obj,valid,remote):
+        items=obj.get('items')
+        if not isinstance(items,list) or not 1<=len(items)<=200:raise core.SyncError('请选择1至200个权限修改对象')
+        values=[];seen=set()
+        for item in items:
+            if s['closed'] or not valid():raise core.SyncError('会话已关闭')
+            p,absolute,now=self.permission_item(remote,item)
+            if absolute in seen:raise core.SyncError('重复路径')
+            seen.add(absolute)
+            values.append({'path':p,'directory':stat.S_ISDIR(now.st_mode),'mode':stat.S_IMODE(now.st_mode),'uid':now.st_uid,'gid':now.st_gid})
+        return {'items':values}
+
     def permissions_batch(self,s,obj,valid,remote):
-        items=obj.get('items');mode=obj.get('mode');uid=obj.get('uid');gid=obj.get('gid')
+        items=obj.get('items');mode=obj.get('mode');uid=obj.get('uid');gid=obj.get('gid');recursive=obj.get('recursive',False)
         if obj.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=200:raise core.SyncError('请确认1至200个权限修改对象')
         if mode is None and uid is None and gid is None:raise core.SyncError('没有修改项目')
         if mode is not None and (type(mode) is not int or not 0<=mode<=0o7777):raise core.SyncError('八进制权限无效')
         if (uid is None)!=(gid is None) or uid is not None and any(type(x) is not int or not 0<=x<=2147483647 for x in (uid,gid)):raise core.SyncError('UID/GID无效')
-        import file_workspace as ws
+        if type(recursive) is not bool or recursive and (len(items)!=1 or mode is None or not isinstance(items[0],dict) or items[0].get('directory') is not True):
+            raise core.SyncError('递归仅支持单个目录的权限修改')
         plans=[];seen=set()
         def inspect(item):
-            if not isinstance(item,dict) or not isinstance(item.get('path'),str) or not item['path']:raise core.SyncError('文件路径无效')
-            p=ws.path(item['path'])
-            remote.verify(p,directory=item.get('directory') is True);absolute=remote.absolute(p)
-            now=remote.conn.lstat(absolute)
-            if not (stat.S_ISREG(now.st_mode) or stat.S_ISDIR(now.st_mode)) or remote.conn.normalize(absolute)!=absolute:raise core.SyncError('路径包含链接或特殊文件')
+            p,absolute,now=self.permission_item(remote,item)
             if [stat.S_IMODE(now.st_mode),now.st_uid,now.st_gid]!=item.get('previous'):raise core.SyncError('权限或属主已变化')
-            return absolute
+            return p,absolute
         for item in items:
-            absolute=inspect(item)
+            if s['closed'] or not valid():raise core.SyncError('会话已关闭')
+            p,absolute=inspect(item)
             if absolute in seen:raise core.SyncError('重复路径')
             seen.add(absolute);plans.append(item)
+        if recursive:
+            item=plans[0];p,root=inspect(item)
+            targets,skipped=permission_targets(remote,p)
+            inspect(item)  # Recheck the root after the recursive preflight.
+            changed=0
+            for absolute,old in reversed(targets):
+                try:
+                    if s['closed'] or not valid():raise core.SyncError('会话已关闭')
+                    now=remote.conn.lstat(absolute)
+                    if now.st_mode!=old.st_mode or remote.conn.normalize(absolute)!=absolute:raise core.SyncError('路径已变化')
+                    if absolute==root:
+                        inspect(item)
+                        # Ownership applies to the selected directory only, not descendants.
+                        if uid is not None:remote.conn.chown(absolute,uid,gid)
+                    remote.conn.chmod(absolute,mode);changed+=1
+                except Exception as exc:raise core.SyncError('递归修改部分完成 '+str(changed)+' 项；当前项可能已修改：'+core.safe_error(exc)) from None
+            return {'changed':changed,'skipped':skipped,'items':[item['path']]}
         changed=[]
         for item in plans:
             if s['closed'] or not valid():raise core.SyncError('会话已结束，已完成 '+str(len(changed))+' 项')
             try:
-                absolute=inspect(item)
+                _,absolute=inspect(item)
                 if uid is not None:remote.conn.chown(absolute,uid,gid)
                 if mode is not None:remote.conn.chmod(absolute,mode)
                 changed.append(item['path'])

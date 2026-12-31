@@ -4817,29 +4817,85 @@ async function fmArchive(item,extract){
     notice((extract?'解压':'压缩')+'任务已加入传输中心');await fmArchiveProgressDialog(job);
 
 }
-async function fmBatchPermissions(items){
- if(!ssh?.batchPermissions||!items.length||items.length>200)throw Error('请选择1至200个文件或目录');
- const {d,body,footer}=editorModal('批量权限及属主','仅修改选中对象，不递归；执行前核对现有权限。'),mode=el('input'),uid=el('input'),gid=el('input'),list=el('div');
- mode.placeholder='八进制权限，例如 0644；留空不修改';uid.placeholder='数字 UID；留空不修改';gid.placeholder='数字 GID；留空不修改';
- body.append(mode,uid,gid,list);const values=[];const apply=button('确认修改',async()=>{
-  const m=mode.value.trim(),a=uid.value.trim(),b=gid.value.trim();if(!m&&!a&&!b)throw Error('请填写修改内容');if(m&&!/^[0-7]{3,4}$/.test(m)||Boolean(a)!==Boolean(b)||a&&(!/^\d+$/.test(a)||!/^\d+$/.test(b)))throw Error('权限或UID/GID无效');
-  if(!await uiConfirm('确认修改 '+values.length+' 项？权限 '+(m||'不变')+'；UID/GID '+(a?a+'/'+b:'不变')+'。操作可能影响服务，部分完成时不会自动回滚。',{title:'批量权限确认',confirmText:'修改',tone:'warning'}))return;
-  apply.disabled=true;try{const r=await ssh.batchPermissions(values,m?parseInt(m,8):null,a?Number(a):null,b?Number(b):null);d.close();notice('已修改 '+r.changed+' 项');await fmReload();}finally{apply.disabled=false;}
- },'primary');apply.disabled=true;footer.append(button('关闭',()=>d.close()),apply);
- for(const item of items){const info=await ssh.permissions(item);if(!d.open)return;values.push({path:item.path,directory:!!item.directory,previous:[info.mode,info.uid,info.gid]});list.append(el('p',item.path+' · '+info.mode.toString(8)+' · '+info.uid+'/'+info.gid,'muted'));}
- apply.disabled=false;
-}
-async function fmPermissions(item){
-    const info=await ssh.permissions(item),{d,body,footer}=editorModal('修改文件权限',item.name),grid=el('div',undefined,'sshPermGrid'),inputs=[],oct=el('input');
-    oct.type='text';oct.inputMode='numeric';oct.maxLength=4;oct.value=info.mode.toString(8).padStart(4,'0');
-    function fromOct(){if(!/^[0-7]{3,4}$/.test(oct.value))return;const mode=parseInt(oct.value,8);for(const [c,b] of inputs)c.checked=!!(mode&b);}
-    function fromChecks(){let mode=/^[0-7]{3,4}$/.test(oct.value)?parseInt(oct.value,8)&0o7000:info.mode&0o7000;for(const [c,b] of inputs)if(c.checked)mode|=b;oct.value=mode.toString(8).padStart(4,'0');}
-    for(const [label,shift] of [['所有者',6],['用户组',3],['其他用户',0]]){const row=el('div',undefined,'sshPermRow');row.append(el('strong',label));for(const [name,bit] of [['读取',4],['写入',2],['执行',1]]){const l=el('label'),c=el('input');c.type='checkbox';inputs.push([c,bit<<shift]);c.onchange=fromChecks;l.append(c,el('span',name));row.append(l);}grid.append(row);}
-    oct.oninput=fromOct;fromOct();const field=el('label',undefined,'field');field.append(el('span','八进制权限'),oct);
-    const recursive=el('input');recursive.type='checkbox';const option=el('label',undefined,'check');option.append(recursive,el('span','同时修改所有子文件及子文件夹权限'));option.hidden=!item.directory;
-    const note=el('p','UID '+info.uid+' · GID '+info.gid,'muted'),warning=el('p','递归时所有普通文件和目录使用相同权限，跳过链接及特殊文件；最多2000项。','muted');warning.hidden=!item.directory;body.append(note,grid,field,option,warning);
-    const save=button('确定',async()=>{if(!/^[0-7]{3,4}$/.test(oct.value)){notice('请输入3或4位八进制权限',true);return;}const mode=parseInt(oct.value,8);if(recursive.checked&&!await uiConfirm('确认将此目录及所有子项权限统一设为 '+oct.value+'？可能影响服务及文件访问。',{title:'递归修改权限',confirmText:'确认修改',tone:'warning'}))return;save.disabled=true;try{const r=await ssh.chmod(item,mode,info.mode,recursive.checked);d.close();notice('权限已修改'+(r.changed!=null?' · '+r.changed+' 项，跳过 '+r.skipped+' 项':''));}finally{save.disabled=false;}},'primary');
-    footer.append(save);
+async function fmPermissions(items){
+ if(!ssh?.batchPermissions||!Array.isArray(items)||!items.length||items.length>200)throw Error('请选择1至200个文件或目录');
+ const targets=items.map(x=>({path:x.path,directory:!!x.directory,name:x.name})),single=targets.length===1,canRecursive=single&&targets[0].directory;
+ const {d,body,footer}=editorModal('文件权限',single?targets[0].name:'已选 '+targets.length+' 项',false,'sshPermissionsDialog');
+ const windowCaption=d.querySelector('.dialogWindowCaption');if(windowCaption)windowCaption.textContent='权限设置';
+ const summary=el('section',undefined,'sshPermSelection'),identity=el('div',undefined,'sshPermIdentity'),name=el('strong',single?targets[0].name:'已选择 '+targets.length+' 个项目'),caption=el('small',single?(targets[0].path===targets[0].name?(canRecursive?'文件夹':'文件'):targets[0].path):'批量修改所选文件及目录','muted');
+ name.title=single?targets[0].path:'';caption.title=caption.textContent;identity.append(name,caption);
+ const current=el('span','读取中…','sshPermCurrent'),mark=el('span',undefined,'sshPermMark');mark.append(fileIcon(canRecursive));summary.append(mark,identity,current);
+ const selection=el('details',undefined,'sshPermDetails'),selectedList=el('div',undefined,'sshPermSelectedList');selection.append(el('summary','查看所选项目的当前权限'),selectedList);selection.hidden=single;
+ const form=el('div',undefined,'sshPermForm'),permissions=el('section',undefined,'sshPermCard'),ownership=el('section',undefined,'sshPermCard'),checks=[],oct=el('input'),uid=el('input'),gid=el('input');
+ const changeMode=el('input'),changeOwner=el('input'),recursive=el('input');
+ for(const c of [changeMode,changeOwner,recursive]){c.type='checkbox';c.className='switchControl';c.setAttribute('role','switch');}
+ changeMode.setAttribute('aria-label','修改权限');changeOwner.setAttribute('aria-label','修改属主属组');recursive.setAttribute('aria-label','递归修改子项权限');
+ function heading(title,c){const label=el('label',undefined,'sshPermCardHead');label.append(el('strong',title),c);return label;}
+ permissions.append(heading('文件权限',changeMode));ownership.append(heading('属主 / 属组',changeOwner));
+ const octRow=el('div',undefined,'sshPermOctRow'),octField=el('label',undefined,'field'),presets=el('div',undefined,'sshPermPresets');
+ oct.type='text';oct.inputMode='numeric';oct.maxLength=4;oct.placeholder='如 0755';oct.setAttribute('aria-label','八进制权限');octField.append(el('span','八进制权限'),oct);octRow.append(octField,presets);permissions.append(octRow);
+ const presetButtons=[];for(const n of ['0644','0755']){const b=button(n,()=>{oct.value=n;fromOct();refresh();},'secondary');b.title='设置统一权限 '+n;presetButtons.push(b);presets.append(b);}
+ const matrix=el('div',undefined,'sshPermMatrix');matrix.append(el('span','身份','sshPermMatrixHead'),...['读取','写入','执行'].map(x=>el('span',x,'sshPermMatrixHead')));
+ function checkbox(label,bit,container){const wrap=el('label',undefined,'sshPermCell'),c=el('input');c.type='checkbox';c.setAttribute('aria-label',label);c.title=label;checks.push([c,bit]);c.onchange=fromChecks;wrap.append(c);container.append(wrap);return wrap;}
+ for(const [label,shift] of [['所有者',6],['用户组',3],['其他用户',0]]){matrix.append(el('strong',label,'sshPermRole'));for(const [n,bit] of [['读取',4],['写入',2],['执行',1]])checkbox(label+' '+n,bit<<shift,matrix);}
+ permissions.append(matrix);
+ const special=el('div',undefined,'sshPermSpecial');special.append(el('small','特殊权限','muted'));for(const [label,bit] of [['SUID',0o4000],['SGID',0o2000],['Sticky',0o1000]]){const group=el('div',undefined,'sshPermSpecialItem');checkbox(label,bit,group).append(el('small',label));special.append(group);}permissions.append(special);
+ const modeNote=el('small','','muted sshPermNote');permissions.append(modeNote);
+ for(const [field,label] of [[uid,'属主 UID'],[gid,'属组 GID']]){field.type='text';field.inputMode='numeric';field.maxLength=10;field.setAttribute('aria-label',label);const wrap=el('label',undefined,'field');wrap.append(el('span',label),field);ownership.append(wrap);field.oninput=refresh;}
+ ownership.append(el('small','填写数字 ID，关闭开关则保留原属主和属组。','muted sshPermNote'));
+ const recurseRow=el('label',undefined,'sshPermRecursive'),recurseText=el('span');recurseText.append(el('strong','同时修改子文件及子文件夹权限'),el('small','仅递归权限；属主属组只修改所选目录。跳过链接及特殊文件，最多 2000 项。','muted'));recurseRow.append(recurseText,recursive);recurseRow.hidden=!canRecursive;
+ const status=el('p','正在读取所选项目的权限…','muted sshPermStatus');status.setAttribute('role','status');form.append(permissions,ownership);body.append(summary,selection,form,recurseRow,status);
+ let values=[],ready=false,busy=false,reading=false,mixedMode=false;
+ const validOct=()=>/^[0-7]{3,4}$/.test(oct.value.trim()),formatMode=value=>value.toString(8).padStart(4,'0');
+ function fromOct(){if(validOct()){const m=parseInt(oct.value,8);for(const [c,b] of checks){c.indeterminate=false;c.checked=!!(m&b);}}else if(mixedMode){for(const [c,b] of checks){const n=values.filter(x=>x.previous[0]&b).length;c.checked=n===values.length;c.indeterminate=n>0&&n<values.length;}}}
+ function fromChecks(){let m=0;for(const [c,b] of checks)if(c.checked)m|=b;oct.value=formatMode(m);fromOct();refresh();}
+ function validId(input){return /^\d{1,10}$/.test(input.value.trim())&&Number(input.value)<=2147483647;}
+ function changes(){
+  if(!ready)return null;
+  if(changeMode.checked&&!validOct()||changeOwner.checked&&(!validId(uid)||!validId(gid)))return null;
+  const r=canRecursive&&changeMode.checked&&recursive.checked,m=changeMode.checked?parseInt(oct.value,8):null,a=changeOwner.checked?Number(uid.value):null,b=changeOwner.checked?Number(gid.value):null;
+  return {mode:m!==null&&(r||values.some(x=>x.previous[0]!==m))?m:null,uid:a!==null&&values.some(x=>x.previous[1]!==a||x.previous[2]!==b)?a:null,gid:a!==null&&values.some(x=>x.previous[1]!==a||x.previous[2]!==b)?b:null,recursive:r};
+ }
+ function refresh(){
+  changeMode.disabled=changeOwner.disabled=!ready||busy||reading;
+  oct.disabled=!ready||busy||!changeMode.checked;for(const b of presetButtons)b.disabled=oct.disabled;
+  for(const [c] of checks)c.disabled=oct.disabled||!validOct();
+  uid.disabled=gid.disabled=!ready||busy||!changeOwner.checked;
+  if(!changeMode.checked)recursive.checked=false;recursive.disabled=oct.disabled||!validOct()||!canRecursive;
+  modeNote.textContent=mixedMode&&!validOct()?'所选权限不同。先输入八进制权限或选择预设，再勾选权限。':'勾选与八进制数值同步；关闭开关则保留原权限。';
+  const next=changes();save.disabled=busy||reading||!next||next.mode===null&&next.uid===null;
+  reread.disabled=busy||reading;status.hidden=ready&&single;
+ }
+ oct.oninput=()=>{fromOct();refresh();};changeMode.onchange=changeOwner.onchange=recursive.onchange=refresh;
+ const reread=button('重新读取',()=>read(),'secondary'),save=button('应用修改',apply,'primary');footer.append(reread,save);
+ async function read(){
+  if(reading||busy||!d.open)return;reading=true;ready=false;status.textContent='正在读取所选项目的当前权限…';status.classList.remove('errorText');current.textContent='读取中…';refresh();
+  try{
+   const rows=ssh.inspectPermissions?(await ssh.inspectPermissions(targets.map(({path,directory})=>({path,directory})))).items:await Promise.all(targets.map(async x=>({...x,...await ssh.permissions(x)})));
+   if(!d.open)return;
+   if(!Array.isArray(rows)||rows.length!==targets.length||rows.some((r,i)=>r.path!==targets[i].path||r.directory!==targets[i].directory||!Number.isInteger(r.mode)||r.mode<0||r.mode>0o7777||r.uid!==null&&!Number.isInteger(r.uid)||r.gid!==null&&!Number.isInteger(r.gid)))throw Error('权限信息不完整，请刷新目录');
+   values=rows.map(r=>({path:r.path,directory:r.directory,previous:[r.mode,r.uid,r.gid]}));
+   const first=values[0].previous,modes=values.every(x=>x.previous[0]===first[0]),uids=values.every(x=>x.previous[1]===first[1]),gids=values.every(x=>x.previous[2]===first[2]);
+   mixedMode=!modes;changeMode.checked=modes;changeOwner.checked=recursive.checked=false;
+   oct.value=modes?formatMode(first[0]):'';uid.value=uids&&first[1]!==null?String(first[1]):'';gid.value=gids&&first[2]!==null?String(first[2]):'';uid.placeholder=uids?'数字 UID':'不一致';gid.placeholder=gids?'数字 GID':'不一致';
+   current.textContent=modes?formatMode(first[0]):'权限不一致';selectedList.replaceChildren();
+   for(const [i,x] of values.entries()){const row=el('div',undefined,'sshPermSelectedRow'),n=el('span',targets[i].name||x.path);n.title=x.path;row.append(n,el('code',formatMode(x.previous[0])),el('small',(x.previous[1]??'—')+'/'+(x.previous[2]??'—'),'muted'));selectedList.append(row);}
+   fromOct();ready=true;status.textContent=single?'当前 UID '+(first[1]??'—')+' · GID '+(first[2]??'—'):'批量仅修改所选项目，不递归。';
+  }catch(e){if(d.open){status.textContent=e.message||'读取权限失败';status.classList.add('errorText');current.textContent='读取失败';}}
+  finally{reading=false;if(d.open)refresh();}
+ }
+ async function apply(){
+  const next=changes();if(busy||!next||next.mode===null&&next.uid===null)return;
+  busy=true;refresh();
+  try{
+   if((!single||next.recursive||next.uid!==null)&&!await uiConfirm('确认修改 '+targets.length+' 项？\n权限：'+(next.mode===null?'保持不变':formatMode(next.mode))+' · UID/GID：'+(next.uid===null?'保持不变':next.uid+'/'+next.gid)+(next.recursive?'\n同时修改目录内所有普通文件和目录权限，属主属组仅修改所选目录。':'')+'\n操作可能影响服务；部分完成时不会自动回滚。',{title:'确认修改文件权限',confirmText:'修改',tone:'warning'}))return;
+   if(!d.open)return;
+   const r=await ssh.batchPermissions(values,next.mode,next.uid,next.gid,next.recursive);d.close();notice('权限设置已应用 · '+r.changed+' 项'+(r.skipped?'，跳过 '+r.skipped+' 项':''));await fmReload();
+  }catch(e){if(d.open){ready=false;status.textContent=(e.message||'修改未完成')+'；请重新读取后核对结果。';status.classList.add('errorText');}}
+  finally{busy=false;if(d.open)refresh();}
+ }
+ d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});d.querySelector('.dialogWindowClose')?.addEventListener('click',e=>{if(busy){e.stopImmediatePropagation();e.preventDefault();}},true);
+ refresh();await read();
 }
 
 function sshMenu(x,y,item){
@@ -4878,7 +4934,7 @@ function sshMenu(x,y,item){
   if(chosen.length===2&&chosen.every(x=>!x.directory))add('比较所选文件哈希',async()=>{const r=await fmCall('workspace_compare',fmState.scope,{path:chosen[0].path,other:{...fmState.scope,path:chosen[1].path}});notice(r.equal?'两个文件内容一致':'文件内容不同');});
   if(chosen.length>1&&!mount&&(fmSupportsRecycle()||fmState.scope?.service==='netdisk'))add('批量重命名（添加前缀）',async()=>{const prefix=await uiPrompt('为所选项目添加前缀','',{title:'批量重命名',confirmText:'下一步'});if(!prefix)return;const items=chosen.map(x=>({path:x.path,target:fmJoin(fmParent(x.path),prefix+x.name)}));if(!await uiConfirm(items.map(x=>x.path+' → '+x.target).join('\n'),{title:'确认批量重命名',confirmText:'重命名'}))return;await fmWorking(async()=>{await fmCall('workspace_rename_batch',fmState.scope,{items,confirm:true});await fmLoad(fmState.folder);});});
   if(!item.directory&&/\.(zip|tar|tar\.gz|tgz|tar\.bz2|tbz2|tar\.xz|txz)$/i.test(item.name))add('解压',onItem(()=>fmArchive(item,true)));
-  if(ssh){add('文件权限',onItem(()=>fmPermissions(item)));add('批量权限 / 属主属组',()=>fmBatchPermissions(chosen));}
+  if(ssh)add('文件权限',()=>fmPermissions(chosen),false,mount||chosen.length>200);
   divider();
  }
  if(!item){add('查看 ▸',()=>showViewMenu(x,y));divider();add('粘贴',()=>fmPasteSelection(fmState.folder),false,!fmClipboard||fmState.searchResults!==null||virtualRoot);divider();}
