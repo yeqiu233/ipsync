@@ -1040,9 +1040,16 @@ class Manager:
         if action=='browse':
             ep=self.endpoint(obj.get('endpoint'))
             with self.open(ep) as storage:
-                rows=storage.list(ep['path']) if storage.kind=='local' else children(storage,ep['path'])
+                # Interactive discovery must not fail just because a Linux root
+                # contains symlinks (e.g. /bin, /lib), sockets or device nodes.
+                # Remote.list verifies the selected path and exposes only ordinary
+                # files/directories; strict children() remains mandatory for sync,
+                # archive scans and destructive folder operations.
+                if storage.kind=='server':rows=storage.remote.list(ep['path'])
+                elif storage.kind=='local':rows=storage.list(ep['path'])
+                else:rows=children(storage,ep['path'])
                 if storage.kind=='netdisk':rows=[e for e in rows if not unified_stream.excluded(e['path'],[])]
-                return {'entries':rows}
+                return {'path':ep['path'],'entries':rows}
         if action=='file':
             ep=self.endpoint(obj.get('endpoint'))
             operation=obj.get('operation')
