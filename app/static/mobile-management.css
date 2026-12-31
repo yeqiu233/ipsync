@@ -14,7 +14,7 @@
  #unifiedView .unifiedCardHead{margin-bottom:0;gap:4px}
  #unifiedView .unifiedCard p{margin-block:3px;line-height:1.4;overflow-wrap:anywhere}
  #unifiedView .unifiedRoute{gap:3px}
- #unifiedView .unifiedEndpoint{padding:5px 7px;gap:3px;font-size:12px;line-height:1.35}
+ #unifiedView .unifiedEndpoint{padding:5px var(--unified-endpoint-inset,7px);gap:3px;font-size:12px;line-height:1.35}
  #unifiedView .unifiedArrow{font-size:16px;line-height:1}
  #unifiedView .unifiedActions{gap:4px;flex-wrap:wrap}
  #unifiedView .unifiedActions button:not(.ipHelpTrigger){min-height:32px;padding:3px 7px;white-space:normal}
@@ -93,12 +93,8 @@
  #settings :is(.profileTabs,.profileTools,.settingsBodyActions,.systemPrefActions) button{min-height:32px;white-space:normal}
 }
 @media(max-width:650px){
- #unifiedView .unifiedRoute{grid-template-columns:20px minmax(0,1fr);gap:3px}
- #unifiedView .unifiedRoute>.unifiedEndpoint:first-child{grid-column:2;grid-row:1}
- #unifiedView .unifiedRoute>.unifiedEndpoint:last-child{grid-column:2;grid-row:2}
- #unifiedView .unifiedArrow{grid-column:1;grid-row:1/3;justify-self:center}
- #unifiedView .unifiedEndpoint{grid-template-columns:max-content minmax(0,1fr);align-items:start}
- #unifiedView .unifiedEndpoint span{grid-column:2}
+ #unifiedView .unifiedRoute{grid-template-columns:minmax(0,1fr);gap:3px}
+ #unifiedView .unifiedEndpoint{grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:900px){
  /* The original auxiliary panel selectors use three class/id components.

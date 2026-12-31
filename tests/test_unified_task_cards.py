@@ -96,6 +96,10 @@ def test_compact_cards_eight_per_page_drag_and_copy():
             expect(cards.first.locator('.unifiedCardHead').get_by_role('button',name='复制',exact=True)).to_be_visible()
             expect(cards.first.locator('.unifiedCardHead').get_by_role('button',name='删除',exact=True)).to_be_visible()
             expect(cards.first.locator('.unifiedActions button')).to_have_count(4)
+            def assert_left_alignment():
+                positions=cards.first.evaluate("""e=>{const start=s=>{const n=e.querySelector(s),r=document.createRange();r.selectNodeContents(n);return r.getBoundingClientRect().left};return ['.unifiedEndpointLabel small','.unifiedEndpointPath','.unifiedTimeItem small'].map(start)}""")
+                assert max(positions)-min(positions)<1,positions
+            assert_left_alignment()
             geometry=cards.first.evaluate("""e=>{const box=s=>e.querySelector(s).getBoundingClientRect();return {grip:box('.unifiedDragHandle').bottom,copy:box('.unifiedCopyDelete').top,source:box('.unifiedEndpointLabel').bottom,path:box('.unifiedEndpointPath').top,left:box('.unifiedCardHead').width,right:box('.unifiedActions').width}}""")
             assert geometry['grip']<=geometry['copy'] and geometry['source']<=geometry['path'] and geometry['left']>246 and geometry['right']>174,geometry
             page.set_viewport_size({'width':1440,'height':1080})
@@ -127,6 +131,7 @@ def test_compact_cards_eight_per_page_drag_and_copy():
             expect(cards.first).to_be_visible()
             page.wait_for_function("""()=>{const e=document.querySelector('#unifiedContent>.unifiedCard:not([hidden])');return e&&getComputedStyle(e).gridTemplateColumns.split(' ').length===1&&e.scrollWidth<=e.clientWidth+2}""")
             assert cards.first.evaluate('e=>e.scrollWidth<=e.clientWidth+2')
+            assert_left_alignment()
             expect(cards.first.locator('.unifiedCardHead').get_by_role('button',name='复制',exact=True)).to_be_visible()
             assert not errors,errors
             browser.close()
