@@ -358,16 +358,31 @@
   await load();
  }
  function openArchiveHistoryClear(j,total,onDone){
-  const {d,body,footer}=editorModal('清理备份历史',j.name+' · 当前共 '+total+' 次备份记录',false,'taskOptionDialog modernUnifiedDialog');
-  const range=selectField('清理范围',[['30','30 天以前'],['7','7 天以前'],['90','90 天以前'],['0','全部记录']],'30');
-  const include=el('input');include.type='checkbox';const check=el('label',undefined,'check');check.append(include,el('span','同时清理失败及未完成记录'));
-  const grid=el('div',undefined,'unifiedFormGrid');grid.append(range.w,check);
-  const card=taskConfigCard('清理范围',grid);card.append(el('p','仅删除历史记录，不删除任何实际压缩包或源文件。默认保留失败记录，待清理源文件、旧中转缓存或未确认 SSH 命令的记录始终保留。','muted'));
-  body.append(card,el('p','清理后无法再从已移除的记录重试或按历史保留规则删除对应备份；仍可在存储空间手动打开压缩包。此操作不可撤销。','errorText'));
+  const {d,body,footer}=editorModal('清理备份历史','',false,'taskOptionDialog archiveHistoryClearDialog');
+  const summary=el('section',undefined,'archiveClearSummary'),identity=el('div',undefined,'archiveClearIdentity'),count=el('div',undefined,'archiveClearCount');
+  identity.append(el('small','当前备份任务'),el('strong',j.name));identity.lastChild.title=j.name;
+  count.append(el('strong',Number(total).toLocaleString('zh-CN')),el('small','条历史记录'));
+  summary.append(identity,count);
+  const scope=el('section',undefined,'archiveClearScope'),heading=el('h3','清理范围'),choices=el('div',undefined,'archiveClearChoices');
+  choices.setAttribute('role','radiogroup');choices.setAttribute('aria-label','清理范围');
+  let days=30;
+  for(const [value,label,sub] of [[7,'7 天','以前'],[30,'30 天','以前'],[90,'90 天','以前'],[0,'全部','历史记录']]){
+   const tile=el('label',undefined,'archiveClearChoice'),radio=el('input');radio.type='radio';radio.name='archive-clear-days';radio.value=String(value);radio.checked=value===days;
+   const text=el('span',undefined,'archiveClearChoiceText');text.append(el('strong',label),el('small',sub));tile.append(radio,text);
+   radio.addEventListener('change',()=>{if(radio.checked)days=value;});choices.append(tile);
+  }
+  scope.append(heading,choices);
+  const include=el('input');include.type='checkbox';const check=el('label',undefined,'archiveClearCheck'),checkText=el('span',undefined,'archiveClearCheckText');
+  checkText.append(el('strong','同时清理失败及未完成记录'),el('small','默认保留，方便后续重试。'));check.append(checkText,include);
+  const protection=el('div',undefined,'archiveClearProtection'),protectionText=el('div');
+  protection.append(el('span','✓','archiveClearProtectionIcon'),protectionText);
+  protectionText.append(el('strong','仅删除历史记录'),el('p','实际备份和源文件不会删除；待处理的保护记录始终保留。'));
+  const caution=el('p','清理不可撤销，已移除记录将无法重试或自动清理对应备份。','archiveClearCaution');
+  body.append(summary,scope,check,protection,caution);
   const clear=button('确认清理',async()=>{
    clear.disabled=true;
    try{
-    const r=await call('archive_history_clear',{id:j.id,days:Number(range.i.value),include_failed:include.checked,confirm:true});
+    const r=await call('archive_history_clear',{id:j.id,days,include_failed:include.checked,confirm:true});
     d.close();notice('已清理 '+r.cleared+' 条，保留 '+r.remaining+' 条'+(r.protected?'（含 '+r.protected+' 条待处理保护记录）':''));
     await onDone();
    }finally{if(d.open)clear.disabled=false;}

@@ -72,13 +72,23 @@ def test_clear_history_dialog_refreshes_records_without_removing_failed():
             expect(hist.locator('tbody tr')).to_have_count(2)
             hist.get_by_role('button',name='清理历史',exact=True).click()
             modal=page.locator('dialog.externalEditorDialog.taskOptionDialog[open]')
-            expect(modal.locator('select')).to_have_value('30')
+            expect(modal.locator('input[type=radio][value="30"]')).to_be_checked()
+            expect(modal.locator('.archiveClearChoice')).to_have_count(4)
+            assert modal.bounding_box()['width']<=515
+            widths=modal.locator('.archiveClearChoice').evaluate_all("xs=>xs.map(x=>x.getBoundingClientRect().width)")
+            assert max(widths)-min(widths)<2,widths
+            if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-clear164.png')
             expect(modal.get_by_text('仅删除历史记录',exact=False)).to_be_visible()
             modal.get_by_role('button',name='确认清理',exact=True).click()
             expect(hist.locator('tbody tr')).to_have_count(1)
             expect(hist.get_by_text('执行失败',exact=True)).to_be_visible()
             hist.get_by_role('button',name='清理历史',exact=True).click()
-            modal.locator('select').select_option('0')
+            page.set_viewport_size({'width':390,'height':844})
+            modal.locator('input[type=radio][value="0"]').check()
+            expect(modal.locator('input[type=radio][value="0"]')).to_be_checked()
+            assert modal.locator('.dialogWindowCaption').evaluate("e=>getComputedStyle(e,'::before').content")=='none'
+            box=modal.bounding_box();assert box['x']>=0 and box['x']+box['width']<=391,box
+            if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-clear164-mobile.png')
             modal.locator('input[type=checkbox]').check()
             modal.get_by_role('button',name='确认清理',exact=True).click()
             expect(hist.get_by_text('暂无备份记录',exact=True)).to_be_visible()

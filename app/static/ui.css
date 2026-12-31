@@ -5731,7 +5731,7 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 .unifiedHistoryResult .heading>.actions>button{min-height:30px;padding:5px 10px;white-space:nowrap}
 .unifiedHistoryResult .unifiedHistoryScroll{min-width:0;min-height:96px;margin:8px 14px 0;max-width:calc(100% - 28px);background:var(--surface);overscroll-behavior:contain;border-radius:8px}
 .unifiedHistoryResult .unifiedHistoryTable{width:100%;min-width:calc(660px * var(--system-font-scale,1));table-layout:fixed;border-collapse:separate;border-spacing:0}
-.unifiedHistoryResult .unifiedHistoryTable th,.unifiedHistoryResult .unifiedHistoryTable td{padding:7px 10px;vertical-align:middle;line-height:1.5;text-align:center}
+.unifiedHistoryResult .unifiedHistoryTable th,.unifiedHistoryResult .unifiedHistoryTable td{padding:7px 8px;vertical-align:middle;line-height:1.5;text-align:center}
 .unifiedHistoryResult .unifiedHistoryTable th:nth-child(n+4):nth-child(-n+7){text-align:center}
 .unifiedHistoryResult .unifiedHistoryTable th{font-weight:650;background:var(--surface2);border-bottom:1px solid var(--line);white-space:nowrap}
 .unifiedHistoryResult .unifiedHistoryTable td{border-top:0;border-bottom:1px solid var(--line)}
@@ -5739,7 +5739,7 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 .unifiedHistoryTable tbody tr:hover{background:var(--surface2)}
 .unifiedHistoryResult .unifiedHistoryTable :is(.unifiedHistoryTime,.historyNumber){font-variant-numeric:tabular-nums;white-space:nowrap}
 .unifiedHistoryTable .tag{white-space:nowrap}
-.unifiedHistoryResult .unifiedHistoryTable :is(.unifiedHistoryDetail,.unifiedHistoryPath){min-width:0;max-width:none;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
+.unifiedHistoryResult .unifiedHistoryTable :is(.unifiedHistoryDetail,.unifiedHistoryPath){min-width:0;max-width:none;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
 .unifiedHistoryTable .unifiedHistoryDetail>div{line-height:1.5;overflow-wrap:anywhere}
 .unifiedHistoryTable .unifiedHistoryDetail small{display:block;margin-top:3px;overflow-wrap:anywhere}
 .unifiedHistoryPath strong,.unifiedHistoryPath small{display:block;overflow-wrap:anywhere}
@@ -5752,29 +5752,24 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 .unifiedExecutionTable col:nth-child(2){width:calc(86px * var(--system-font-scale,1))}
 .unifiedExecutionTable col:nth-child(3){width:calc(142px * var(--system-font-scale,1))}
 .unifiedExecutionTable col:nth-child(4){width:calc(88px * var(--system-font-scale,1))}
-.unifiedHistoryResult .unifiedExecutionTable :is(th,td):first-child,
-.unifiedHistoryResult .unifiedExecutionTable th:nth-child(5):last-child{text-align:left}
 .unifiedHistoryResult .unifiedArchiveTable{min-width:calc(850px * var(--system-font-scale,1))}
-.unifiedArchiveTable col:nth-child(1){width:21%}
-.unifiedArchiveTable col:nth-child(2){width:17%}
+.unifiedArchiveTable col:nth-child(1){width:20%}
+.unifiedArchiveTable col:nth-child(2){width:16%}
 .unifiedArchiveTable col:nth-child(3){width:10%}
 .unifiedArchiveTable col:nth-child(4),.unifiedArchiveTable col:nth-child(5),.unifiedArchiveTable col:nth-child(6){width:9%}
 .unifiedArchiveTable col:nth-child(7){width:12%}
-.unifiedArchiveTable col:nth-child(8){width:13%}
-.unifiedHistoryResult .unifiedArchiveTable :is(th,td):first-child{text-align:left}
+.unifiedArchiveTable col:nth-child(8){width:15%}
 .unifiedHistoryResult .unifiedArchiveFiles{min-width:calc(740px * var(--system-font-scale,1))}
 .unifiedArchiveFiles col:nth-child(1){width:7%}
-.unifiedArchiveFiles col:nth-child(2){width:36%}
+.unifiedArchiveFiles col:nth-child(2){width:35%}
 .unifiedArchiveFiles col:nth-child(3){width:18%}
 .unifiedArchiveFiles col:nth-child(4){width:12%}
-.unifiedArchiveFiles col:nth-child(5){width:27%}
-.unifiedHistoryResult .unifiedArchiveFiles th:is(:nth-child(2),:nth-child(5):last-child),
-.unifiedHistoryResult .unifiedArchiveTargetTable th:is(:nth-child(2),:nth-child(4):last-child){text-align:left}
+.unifiedArchiveFiles col:nth-child(5){width:28%}
 .unifiedArchiveTargetTable col:nth-child(1){width:10%}
 .unifiedArchiveTargetTable col:nth-child(2){width:44%}
 .unifiedArchiveTargetTable col:nth-child(3){width:18%}
 .unifiedArchiveTargetTable col:nth-child(4){width:28%}
-.unifiedDetailInlineActions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:5px}
+.unifiedDetailInlineActions{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap;margin-top:4px}
 .unifiedDetailInlineActions button{min-height:28px;padding:3px 8px;font-size:calc(12px * var(--system-font-scale,1))}
 .unifiedHistoryTargets{border-top:1px solid var(--line);min-width:calc(660px * var(--system-font-scale,1))}
 .unifiedHistoryTargets summary{padding:9px 12px;color:var(--muted);cursor:pointer;background:var(--surface2)}
@@ -5801,3 +5796,51 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
  .unifiedHistoryResult .unifiedHistoryTable th,.unifiedHistoryResult .unifiedHistoryTable td{padding:7px 8px}
 }
 .unifiedBackupWarning{color:var(--warn);margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+
+/* Archive-history cleanup is a compact, self-contained confirmation form. */
+dialog.windowedDialog.archiveHistoryClearDialog[open]:not(.dialogSized),
+:root[data-system-dialog-mode] dialog.windowedDialog.archiveHistoryClearDialog[open]:not(.dialogSized){
+ --dialog-default-width:min(510px,calc(100vw - 20px));--dialog-default-height:420px;--dialog-default-max-height:calc(100dvh - 20px);
+ width:min(510px,calc(100vw - 20px))!important;height:auto!important;min-height:0!important;max-height:calc(100dvh - 20px)!important;
+}
+dialog.archiveHistoryClearDialog[open]>.externalEditorHead:not(.dialogWindowBar){display:none}
+dialog.archiveHistoryClearDialog[open]>.externalEditorBody{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:10px;padding:12px 14px;min-width:0;min-height:0;overflow:auto;background:var(--surface)}
+dialog.archiveHistoryClearDialog[open]>.externalEditorBody>*{flex:none;min-width:0}
+.archiveClearSummary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;border:1px solid var(--line);border-radius:9px;background:var(--surface2)}
+.archiveClearIdentity,.archiveClearCount{display:flex;flex-direction:column;gap:3px;min-width:0}
+.archiveClearIdentity small,.archiveClearCount small{color:var(--muted);font-size:calc(11px * var(--system-font-scale,1))}
+.archiveClearIdentity strong{font-size:calc(14px * var(--system-font-scale,1));overflow-wrap:anywhere}
+.archiveClearCount{flex:0 0 auto;text-align:right;align-items:flex-end}
+.archiveClearCount strong{color:var(--accent);font-size:calc(22px * var(--system-font-scale,1));line-height:1.15;letter-spacing:-.4px;font-variant-numeric:tabular-nums}
+.archiveClearScope h3{margin:0 0 6px;font-size:calc(13px * var(--system-font-scale,1));font-weight:650}
+.archiveClearChoices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.archiveClearChoice{position:relative;display:flex;align-items:center;justify-content:center;gap:5px;min-height:62px;padding:7px 5px;border:1px solid var(--line);border-radius:8px;background:var(--surface);cursor:pointer;text-align:center}
+.archiveClearChoice:hover{border-color:var(--accent)}
+.archiveClearChoice:has(input:checked){border-color:var(--accent);background:var(--soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.archiveClearChoice:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.archiveClearChoice input[type=radio]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.archiveClearChoiceText{display:flex;flex-direction:column;gap:3px;pointer-events:none}
+.archiveClearChoiceText strong{font-size:calc(14px * var(--system-font-scale,1));line-height:1.2}
+.archiveClearChoiceText small{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+.archiveClearChoice:has(input:checked) strong{color:var(--accent)}
+.archiveClearCheck{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:9px 11px;cursor:pointer}
+.archiveClearCheckText{display:flex;flex-direction:column;gap:3px;min-width:0}
+.archiveClearCheckText strong{font-size:calc(12px * var(--system-font-scale,1));font-weight:650}
+.archiveClearCheckText small{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+.archiveClearCheck input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px;margin:0;flex:none}
+.archiveClearProtection{display:flex;align-items:flex-start;gap:8px;background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+.archiveClearProtectionIcon{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--soft);color:var(--accent);font-weight:700;flex:none}
+.archiveClearProtection strong{font-size:calc(12px * var(--system-font-scale,1))}
+.archiveClearProtection p{margin:2px 0 0;font-size:calc(11px * var(--system-font-scale,1));color:var(--muted);line-height:1.55}
+.archiveClearCaution{margin:0;color:var(--warn);font-size:calc(11px * var(--system-font-scale,1));line-height:1.55}
+dialog.archiveHistoryClearDialog>.externalEditorFoot{display:flex;justify-content:flex-end;align-items:center;gap:6px;padding:9px 14px;border-top:1px solid var(--line);background:var(--surface)}
+dialog.archiveHistoryClearDialog>.externalEditorFoot>button{flex:0 0 112px;min-height:32px;padding:5px 10px}
+@media(max-width:680px){
+ dialog.archiveHistoryClearDialog[open]>.externalEditorBody{padding:10px;gap:8px}
+ .archiveClearChoice{min-height:58px;padding:6px 3px}
+ dialog.archiveHistoryClearDialog>.externalEditorFoot{padding:8px 10px}
+ dialog.archiveHistoryClearDialog>.externalEditorFoot>button{flex:1 1 0}
+}
+
+/* These dialogs already render their window caption as text. */
+:is(.archiveHistoryClearDialog,.unifiedHistoryResult).windowedDialog>.dialogWindowBar>.dialogWindowCaption::before{content:none!important;display:none!important}
