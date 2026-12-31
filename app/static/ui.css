@@ -5590,3 +5590,6 @@ dialog.windowedDialog.fmLocalMoveDialog[open]>.dialogWindowBar>.dialogWindowCapt
 
 /* The desktop caption already contains the title; mobile should not repeat it. */
 dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindowCaption::before{content:none!important;display:none!important}
+
+/* Prevent touch double-tap zoom; file names still support native mouse/keyboard activation. */
+.fmFileName,.fmCard,[data-ssh-path]{touch-action:manipulation}

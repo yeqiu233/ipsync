@@ -196,7 +196,7 @@ def main():
                     yield SimpleNamespace(status_code=206 if range_header else 200,headers=headers,iter_content=lambda n:iter([raw])),'https://drive.quark.cn/object'
                 with patch.object(netdisk.Client,'browser_download_url',return_value=None),patch.object(netdisk.Client,'open_download_response',native_range):
                     win.locator('[data-fm-id=fmReload]').click()
-                    win.get_by_text('测试视频.webm',exact=True).click()
+                    win.get_by_text('测试视频.webm',exact=True).dblclick()
                     viewer=page.locator('dialog[open].fmMediaDialog')
                     player=viewer.locator('video')
                     page.wait_for_function("()=>{const v=document.querySelector('dialog[open].fmMediaDialog video');return v&&v.readyState>=1&&v.duration>1.5}",timeout=20000)
@@ -237,7 +237,7 @@ def main():
                 page.evaluate("localStorage.setItem('ipsync.mediaPlaybackMode','relay')")
                 with patch.object(netdisk.Client,'open_download_response',large_range),patch.object(media_compat,'executable',return_value=binary):
                     win.locator('[data-fm-id=fmReload]').click()
-                    win.get_by_text('大文件.mp4',exact=True).click()
+                    win.get_by_text('大文件.mp4',exact=True).dblclick()
                     viewer=page.locator('dialog[open].fmMediaDialog')
                     viewer.get_by_role('button',name='兼容播放',exact=True).click()
                     page.wait_for_function("()=>document.querySelector('dialog[open].fmMediaDialog video')?.getAttribute('src')?.startsWith('/api/storage/compatible/')",timeout=20000)
@@ -272,13 +272,13 @@ def main():
                     yield SimpleNamespace(status_code=206 if range_header else 200,headers=headers,iter_content=lambda n:iter([data_slice])),'https://drive.quark.cn/file'
                 with patch.object(netdisk.Client,'browser_download_url',return_value=None),patch.object(netdisk.Client,'open_download_response',audio_range),patch.object(media_compat,'executable',return_value=binary):
                     win.locator('[data-fm-id=fmReload]').click()
-                    win.get_by_text('测试图片.png',exact=True).click()
+                    win.get_by_text('测试图片.png',exact=True).dblclick()
                     photo=page.locator('dialog[open].fmImageDialog')
                     page.wait_for_function("()=>document.querySelector('dialog[open].fmImageDialog img')?.naturalWidth===1",timeout=10000)
                     photo.locator('.fmMediaStatus').filter(has_text='IP Sync 中转').wait_for()
                     photo.evaluate('d=>d.close()')
                     page.evaluate("localStorage.setItem('ipsync.mediaPlaybackMode','relay')")
-                    win.get_by_text('测试音频.wav',exact=True).click()
+                    win.get_by_text('测试音频.wav',exact=True).dblclick()
                     music=page.locator('dialog[open].fmAudioQueueDialog');audio=music.locator('audio')
                     page.wait_for_function("()=>document.querySelector('dialog[open].fmAudioQueueDialog audio')?.readyState>=1",timeout=15000)
                     assert music.locator('option[value=direct]').is_enabled()
@@ -286,7 +286,7 @@ def main():
                     audio.evaluate('a=>{a.currentTime=1}')
                     page.wait_for_function("()=>{const a=document.querySelector('dialog[open].fmAudioQueueDialog audio');return a&&!a.seeking&&Math.abs(a.currentTime-1)<.1}")
                     music.evaluate('d=>d.close()')
-                    win.get_by_text('兼容音频.wma',exact=True).click()
+                    win.get_by_text('兼容音频.wma',exact=True).dblclick()
                     music=page.locator('dialog[open].fmAudioQueueDialog')
                     music.get_by_role('button',name='兼容播放',exact=True).click()
                     page.wait_for_function("()=>document.querySelector('dialog[open].fmAudioQueueDialog audio')?.getAttribute('src')?.startsWith('/api/storage/compatible/')",timeout=20000)
@@ -313,7 +313,7 @@ def main():
                 files.extend(doc_rows)
                 win.locator('[data-fm-id=fmReload]').click()
                 for name in ('测试表格.csv','测试工作簿.xlsx'):
-                    win.get_by_text(name,exact=True).click()
+                    win.get_by_text(name,exact=True).dblclick()
                     table=page.locator('dialog[open].fileEditorDialog')
                     table.locator('input[data-cell][aria-label="A1"]').wait_for()
                     assert table.locator('input[data-cell][aria-label="A1"]').input_value()=='名称'
@@ -326,7 +326,7 @@ def main():
                 result=ctx.request.post(url+'/api/storage/files',data={**scope,'action':'preview_download','path':'测试PDF.pdf','item_id':'908'},headers={'X-Sync-Console':'1'})
                 assert result.ok and result.body()==fixture_bytes['908']
                 with page.expect_popup() as pdf:
-                    win.get_by_text('测试PDF.pdf',exact=True).click()
+                    win.get_by_text('测试PDF.pdf',exact=True).dblclick()
                 pop=pdf.value;pop.wait_for_url('**/editor/preview#**')
                 assert json.loads(unquote(pop.url.split('#',1)[1]))['item_id']=='908'
                 pop.close()
@@ -364,7 +364,7 @@ def main():
                 move.get_by_role('button',name='移动到此处',exact=True).click()
                 page.locator('dialog[open].fmWindowTransferDialog').get_by_role('button',name='移动',exact=True).click()
                 win.get_by_text('新名字',exact=True).wait_for(state='hidden')
-                win.get_by_text('新目录',exact=True).click()
+                win.get_by_text('新目录',exact=True).dblclick()
                 win.get_by_text('新名字',exact=True).wait_for()
                 win.get_by_label('选择 新名字',exact=True).check()
                 with page.expect_download() as got:

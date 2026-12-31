@@ -4958,9 +4958,40 @@ function fmShowFavorites(){
  }
  draw();
 }
+// Selection changes must not destroy the first-click DOM node. Updating the
+// row state in place lets a real double-click reach the same item and keeps
+// drag selection, file thumbnails and paging stable.
+let fmLastClick=null,fmLastOpen=null;
+function fmRefreshSelection(){
+ const s=fmState,all=fmVisible(),visible=pageSlice(all,fmPagerState),checked=visible.filter(x=>s.selected.has(x.path)).length;
+ for(const row of [...$('fmRows').querySelectorAll('[data-ssh-path]'),...cards.querySelectorAll('[data-ssh-path]')]){
+  const selected=s.selected.has(row.dataset.sshPath);row.classList.toggle('fmSelected',selected);
+  const check=row.querySelector('input[type=checkbox]');if(check)check.checked=selected;
+ }
+ for(const allCheck of [$('fmSelectAll'),cardAll]){
+  allCheck.checked=!!visible.length&&checked===visible.length;allCheck.indeterminate=checked>0&&checked<visible.length;
+  allCheck.disabled=s.busy||s.searchResults===null&&s.browsePartial||!visible.length;
+ }
+ drawViewPane();fmButtons();
+ if(!s.busy&&s.ready&&!s.readNotice)fmMessage(s.searchResults!==null?`搜索结果 ${all.length} 项 · 已选择 ${s.selected.size} 项${s.searchWarning?' · '+s.searchWarning:''}`:`${all.length} 项${s.entries.length!==all.length?' / '+s.entries.length+' 项':''} · 已选择 ${s.selected.size} 项${fmAtSmbRoot()?' · NAS 共享列表，进入共享后可新建和删除文件':s.warning?' · '+s.warning:''}`);
+}
+function fmActivateFileItem(item){
+ const s=fmState;if(s.busy||!s.ready)return;
+ if(item.directory)return fmNavigate(item.path);
+ if(fmMediaKind(item.name)&&s.scope?.service!=='local')return fmMediaPreview(item,{...s.scope},fmVisible());
+ if(fmEditSupported(item.name))return fmOpenEditor(item);
+ return fmDownload(item);
+}
+function fmFileClickKey(item){return JSON.stringify([fmState.scope,fmState.folder,item.path,item.id||'']);}
+function fmOpenFileOnce(item){
+ const key=fmFileClickKey(item),now=performance.now();
+ if(fmLastOpen?.key===key&&now-fmLastOpen.time<600)return;
+ fmLastClick=null;fmLastOpen={key,time:now};
+ return Promise.resolve().then(()=>fmActivateFileItem(item)).catch(fail);
+}
 function fmRenderRows(){const s=fmState,all=fmVisible(),visible=pageSlice(all,fmPagerState),body=$('fmRows');const next=listPager(all.length,fmPagerState,fmRenderRows,false);if(fmPagerNode)fmPagerNode.replaceWith(next);else root.querySelector('.fmFooter').append(next);fmPagerNode=next;stopThumbnails();thumbsAbort=new AbortController();viewWrap.dataset.view=viewMode;viewButton.title='查看：'+fmViewModes[viewMode];viewButton.setAttribute('aria-label','查看：'+fmViewModes[viewMode]);body.replaceChildren();cards.replaceChildren();const detail=viewMode==='details';detailsTable.hidden=!detail;cardTools.hidden=cards.hidden=detail;cards.dataset.mode=viewMode;const checked=visible.filter(e=>s.selected.has(e.path)).length;for(const allCheck of [$('fmSelectAll'),cardAll]){allCheck.checked=!!visible.length&&checked===visible.length;allCheck.indeterminate=checked>0&&checked<visible.length;allCheck.disabled=s.busy||s.searchResults===null&&s.browsePartial||!visible.length;}
  for(const b of cardTools.querySelectorAll('[data-card-sort]'))b.textContent=uiSortLabel({name:'名称',modified:'修改时间',type:'类型',size:'大小'}[b.dataset.cardSort],s.sort===b.dataset.cardSort,s.asc);
-  const savedStars=fmSavedFavorites();for(const item of visible){const tr=el(detail?'tr':'div',undefined,detail?'':'fmCard');tr.classList.toggle('fmSelected',s.selected.has(item.path));const check=el('input');check.type='checkbox';check.checked=s.selected.has(item.path);check.disabled=s.busy;check.setAttribute('aria-label','选择 '+item.name);const td=el(detail?'td':'label',undefined,detail?'':'fmCardCheck');td.append(check);const nameTd=el(detail?'td':'div',undefined,detail?'':'fmCardMain'),name=button('',()=>{if(s.busy)return;if(item.directory)return fmNavigate(item.path);if(fmMediaKind(item.name)&&fmState.scope?.service!=='local')return fmMediaPreview(item,{...fmState.scope},fmVisible());if(fmEditSupported(item.name))return fmOpenEditor(item);return fmDownload(item);},'fmFileName');name.title=item.path;const fileLabel=el('span',undefined,'fmNameLabel'),fileText=el('span',item.name,'fmNameText');fileText.title=item.name;fileLabel.append(fileText);if(s.searchResults!==null){const pathLabel=el('small',item.path.split('/').slice(0,-1).join('/')||'根目录','fmSearchPath');fileLabel.append(pathLabel);}const icon=fmColoredIcon(item);name.append(icon,fileLabel);name.disabled=s.busy;nameTd.append(name);const modified=fmModifiedLabel(item.modified),type=fmType(item),size=item.directory?'—':fmFormatSize(item.size);
+  const savedStars=fmSavedFavorites();for(const item of visible){const tr=el(detail?'tr':'div',undefined,detail?'':'fmCard');tr.classList.toggle('fmSelected',s.selected.has(item.path));const check=el('input');check.type='checkbox';check.checked=s.selected.has(item.path);check.disabled=s.busy;check.setAttribute('aria-label','选择 '+item.name);const td=el(detail?'td':'label',undefined,detail?'':'fmCardCheck');td.append(check);const nameTd=el(detail?'td':'div',undefined,detail?'':'fmCardMain'),name=el('button',undefined,'fmFileName');name.type='button';name.title=item.path+' · 单击选择，双击打开';name.setAttribute('aria-label',item.name);name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();fmOpenFileOnce(item);}});const fileLabel=el('span',undefined,'fmNameLabel'),fileText=el('span',item.name,'fmNameText');fileText.title=item.name;fileLabel.append(fileText);if(s.searchResults!==null){const pathLabel=el('small',item.path.split('/').slice(0,-1).join('/')||'根目录','fmSearchPath');fileLabel.append(pathLabel);}const icon=fmColoredIcon(item);name.append(icon,fileLabel);name.disabled=s.busy;nameTd.append(name);const modified=fmModifiedLabel(item.modified),type=fmType(item),size=item.directory?'—':fmFormatSize(item.size);
  if(detail){const favorite=el('td',undefined,'fmFavoriteCell'),star=fmFavoriteStar(item,null,savedStars);favorite.append(star);
     td.addEventListener('click',e=>{if(matchMedia('(max-width:900px)').matches&&e.target===td&&!check.disabled){e.stopPropagation();check.click();}});
     favorite.addEventListener('click',e=>{if(matchMedia('(max-width:900px)').matches&&e.target===favorite&&!star.disabled){e.stopPropagation();star.click();}});
@@ -4979,7 +5010,17 @@ function fmRenderRows(){const s=fmState,all=fmVisible(),visible=pageSlice(all,fm
     if(!item.directory&&Number.isFinite(item.size)){sizeCell.title=item.size.toLocaleString('zh-CN')+' B';sizeCell.setAttribute('aria-label',sizeCell.title);}
     if(ssh)tr.append(td,nameTd,sizeCell,typeCell,dateCell,el('td',item.permissions||'—','fmPermissions'),favorite);else tr.append(td,nameTd,dateCell,typeCell,sizeCell,favorite);}
  else{tr.append(td,nameTd,fmFavoriteStar(item,null,savedStars));if(viewMode==='tiles'||viewMode==='content'){const meta=el('small',undefined,'fmCardMeta');meta.append(el('span',type),el('span',item.directory?'':size));if(ssh)meta.append(el('span',item.permissions||'—','fmPermissions'));fileLabel.append(meta);if(viewMode==='content')tr.append(el('span',modified,'fmCardDate muted'));}}
-    {tr.dataset.sshPath=item.path;tr.draggable=!s.busy&&!item.share_root&&matchMedia('(any-pointer: fine)').matches;tr.addEventListener('dragstart',e=>{if(s.busy||(s.selected.has(item.path)&&fmChosen().some(e=>e.share_root))||tr.dataset.fmDragPointer==='touch'||tr.dataset.fmDragPointer==='pen'||!tr.draggable){e.preventDefault();return;}fmWindowDrag={root,scope:{...s.scope},label:fmScopeLabel(s.scope),items:fmTopItems(s.selected.has(item.path)?fmChosen():[item]).map(x=>({...x}))};e.dataTransfer.effectAllowed='copyMove';e.dataTransfer.setData('application/x-ipsync-window-drag','1');});tr.addEventListener('dragend',()=>fmClearWindowDrag());if(item.directory)fmBindMoveTarget(tr,item.path);}check.addEventListener('change',()=>{if(check.checked)s.selected.add(item.path);else s.selected.delete(item.path);fmRenderRows();});tr.addEventListener('click',e=>{if(s.busy||e.target.closest('button,input,label'))return;if(e.ctrlKey||e.metaKey){if(s.selected.has(item.path))s.selected.delete(item.path);else s.selected.add(item.path);}else{s.selected=new Set([item.path]);}fmRenderRows();});(detail?body:cards).append(tr);if(['xl','large','medium','tiles','content'].includes(viewMode))requestThumb(icon,item);}
+    {tr.dataset.sshPath=item.path;tr.draggable=!s.busy&&!item.share_root&&matchMedia('(any-pointer: fine)').matches;tr.addEventListener('dragstart',e=>{if(s.busy||(s.selected.has(item.path)&&fmChosen().some(e=>e.share_root))||tr.dataset.fmDragPointer==='touch'||tr.dataset.fmDragPointer==='pen'||!tr.draggable){e.preventDefault();return;}fmWindowDrag={root,scope:{...s.scope},label:fmScopeLabel(s.scope),items:fmTopItems(s.selected.has(item.path)?fmChosen():[item]).map(x=>({...x}))};e.dataTransfer.effectAllowed='copyMove';e.dataTransfer.setData('application/x-ipsync-window-drag','1');});tr.addEventListener('dragend',()=>fmClearWindowDrag());if(item.directory)fmBindMoveTarget(tr,item.path);}check.addEventListener('change',()=>{fmLastClick=null;if(check.checked)s.selected.add(item.path);else s.selected.delete(item.path);fmRefreshSelection();});
+    function itemSurface(e){return name.contains(e.target)||!e.target.closest('button,input,label');}
+    tr.addEventListener('click',e=>{
+     if(s.busy||!itemSurface(e))return;
+     if(e.ctrlKey||e.metaKey){fmLastClick=null;if(s.selected.has(item.path))s.selected.delete(item.path);else s.selected.add(item.path);fmRefreshSelection();return;}
+     const now=performance.now(),key=fmFileClickKey(item),last=fmLastClick,second=e.detail>0&&(e.detail===2||last?.key===key&&now-last.time<=450&&Math.hypot(e.clientX-last.x,e.clientY-last.y)<=18);
+     s.selected=new Set([item.path]);fmRefreshSelection();
+     if(second){fmOpenFileOnce(item);return;}
+     fmLastClick=e.detail>0?{key,time:now,x:e.clientX,y:e.clientY}:null;
+    });
+    tr.addEventListener('dblclick',e=>{if(!s.busy&&!e.ctrlKey&&!e.metaKey&&itemSurface(e)){e.preventDefault();fmOpenFileOnce(item);}});(detail?body:cards).append(tr);if(['xl','large','medium','tiles','content'].includes(viewMode))requestThumb(icon,item);}
   drawViewPane();
   $('fmEmpty').hidden=visible.length>0;$('fmEmpty').textContent=s.busy?'正在处理…':s.ready?(s.searchResults!==null?'没有匹配的文件':s.browsePartial?'目录尚未加载完毕':s.entries.length?'没有匹配的文件':'此目录为空'):(s.readNotice||s.last||'选择左侧连接以浏览文件。');
   root.querySelectorAll('[data-fm-sort]').forEach(b=>{const label={name:'名称',type:'类型',size:'大小',modified:'修改时间'}[b.dataset.fmSort];b.textContent=uiSortLabel(label,s.sort===b.dataset.fmSort,s.asc);b.closest('th').setAttribute('aria-sort',s.sort===b.dataset.fmSort?(s.asc?'ascending':'descending'):'none');});
@@ -5318,7 +5359,7 @@ $('fmManageConnections').addEventListener('click',()=>{const service=fmState.con
 document.addEventListener('pointerdown',e=>{if(!storagePanel.contains(e.target))fmSetConnectionMenu(false);},true);
 function fmSetSide(expanded,persist=true){root.classList.toggle('fmSideCollapsed',!expanded);if(persist&&!ssh)uiRemember(fmLayoutKey+'.expanded',expanded);fmSyncStoragePanel();}
 function fmClearSearch(){const s=fmState;s.searchResults=null;s.searchTerm='';s.searchWarning='';s.readNotice='';s.selected.clear();$('fmSearch').value='';}
-function fmReset(){fmCancelBackground();fmBrowseCache.clear();fmState.browsePartial=false;sshTreeGeneration++;sshTreeCache.clear();sshTreeReads.clear();sshTree?.replaceChildren();sshExpanded.clear();sshExpanded.add('');fmClearSearch();const s=fmState;s.ready=false;s.entries=[];s.selected.clear();s.folder='';s.history=[''];s.index=0;s.cap=0;s.warning='';s.last='';$('fmSearch').value='';$('fmLimit').textContent='';fmCrumbs();fmRenderRows();}
+function fmReset(){fmLastClick=null;fmLastOpen=null;fmCancelBackground();fmBrowseCache.clear();fmState.browsePartial=false;sshTreeGeneration++;sshTreeCache.clear();sshTreeReads.clear();sshTree?.replaceChildren();sshExpanded.clear();sshExpanded.add('');fmClearSearch();const s=fmState;s.ready=false;s.entries=[];s.selected.clear();s.folder='';s.history=[''];s.index=0;s.cap=0;s.warning='';s.last='';$('fmSearch').value='';$('fmLimit').textContent='';fmCrumbs();fmRenderRows();}
 function fmRememberStorage(){if(!ssh&&fmState.scope)uiRemember('fm.lastStorage',{...fmState.scope});}
 function fmCancelRead(reason){
  const read=fmPendingRead;if(!read||read.controller.signal.aborted)return false;

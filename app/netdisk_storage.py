@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import secrets
 import time
 import main as core
@@ -193,6 +194,86 @@ class NetdiskStorage:
         copied=self.wait_entry(q,lambda r:r is not None and r['directory']==directory and r['id']!=row['id'] and (directory or r.get('size')==row.get('size')),stop)
         if not self._matches_expected(self.entry(p,stop=stop),row):nd.fail('原生复制期间源项目已变化')
         return copied
+
+    def tianyi_copy_named(self,p,q,source,stage,*,stop=lambda:False,guard=lambda:None,light_guard=lambda:None,report=lambda *args:None):
+        """Copy a regular file under a new name, using a validated directory ID.
+
+        For deep paths, repeatedly traversing ancestors after each of the five
+        provider mutations dominates transfer times. Resolve the parent once,
+        poll its exact ID and the owned staging folder directly, then re-resolve
+        both parents before publication. Never download/re-upload the file.
+        """
+        if self.client.provider!='tianyi' or source['directory'] or p==q or p.rsplit('/',1)[-1]==q.rsplit('/',1)[-1]:
+            nd.fail('原生副本操作参数无效')
+        c=self.client;parent=q.rpartition('/')[0];src_parent=p.rpartition('/')[0]
+        stage_name=stage.rsplit('/',1)[-1];src_name=p.rsplit('/',1)[-1];dst_name=q.rsplit('/',1)[-1]
+        if stage.rpartition('/')[0]!=parent or not re.fullmatch(r'IPSync-传输暂存-[0-9a-f]{32}',stage_name):
+            nd.fail('暂存目录无效')
+        guard();c.cache.clear()
+        with self._listing_stop(stop):
+            parent_id=c.directory(parent)
+            source_parent_id=parent_id if src_parent==parent else c.directory(src_parent)
+        def check():
+            self._check_stop(stop);light_guard()
+        def listing(folder,ident):
+            check()
+            with self._listing_stop(stop):
+                return c._list(folder,ident)
+        def get(rows,name):
+            matched=[r for r in rows if r['name'].casefold()==name.casefold()]
+            if len(matched)>1 or matched and matched[0]['name']!=name:nd.fail('网盘同名或大小写冲突：'+name)
+            return matched[0] if matched else None
+        def wait(folder,ident,name,condition):
+            for attempt in range(8):
+                values=listing(folder,ident);row=get(values,name)
+                if condition(row):return row,values
+                if attempt<7:time.sleep(.18+.24*attempt)
+            nd.fail('网盘操作已提交但暂未确认：'+nd.join(folder,name))
+        def batch(action,row,target=''):
+            check()
+            items=[{'fileId':row['id'],'fileName':row['name'],'isFolder':int(row['directory'])}]
+            c.tianyi('POST','batch/createBatchTask',data={'type':action,'targetFolderId':target,'taskInfos':json.dumps(items,ensure_ascii=False,separators=(',',':'))})
+        values=listing(parent,parent_id)
+        original=get(values,src_name) if src_parent==parent else get(listing(src_parent,source_parent_id),src_name)
+        if not self._matches_expected(original,source):nd.fail('源文件已变化，请刷新')
+        if get(values,stage_name) or get(values,dst_name):nd.fail('副本目标或暂存目录已存在，禁止覆盖')
+        report('创建网盘副本暂存目录',0,source['size'])
+        check();c.tianyi('POST','file/createFolder',data={'parentFolderId':parent_id,'folderName':stage_name})
+        owned,_=wait(parent,parent_id,stage_name,lambda r:bool(r and r['directory']))
+        stage_id=owned['id']
+        report('天翼云盘原生复制',0,source['size'])
+        batch('COPY',original,stage_id)
+        copied,_=wait(stage,stage_id,src_name,lambda r:bool(r and not r['directory'] and r['id']!=source['id'] and r['size']==source['size']))
+        report('命名网盘副本',0,source['size'])
+        check();c.tianyi('POST','file/renameFile',data={'fileId':copied['id'],'destFileName':dst_name})
+        renamed,items=wait(stage,stage_id,dst_name,lambda r:bool(r and not r['directory'] and r['id']==copied['id'] and r['size']==source['size']))
+        if len(items)!=1:nd.fail('暂存目录内容已变化，禁止发布')
+        # Re-resolve the real paths just before MOVE. Do not publish into an
+        # identically named replacement directory, or overwrite an entry that
+        # appeared during the copy.
+        guard();c.cache.clear()
+        with self._listing_stop(stop):
+            current_parent=c.directory(parent);current_source_parent=current_parent if src_parent==parent else c.directory(src_parent)
+            if current_parent!=parent_id or current_source_parent!=source_parent_id:nd.fail('源或目标目录已变化')
+        values=listing(parent,parent_id)
+        current_source=get(values,src_name) if src_parent==parent else get(listing(src_parent,source_parent_id),src_name)
+        current_stage=get(values,stage_name)
+        if not self._matches_expected(current_source,source) or not current_stage or current_stage['id']!=stage_id or get(values,dst_name):
+            nd.fail('源或目标已变化，禁止发布')
+        final_items=listing(stage,stage_id)
+        if len(final_items)!=1 or not self._matches_expected(get(final_items,dst_name),renamed):nd.fail('暂存副本已变化，未发布')
+        report('发布网盘副本',0,source['size'])
+        batch('MOVE',renamed,parent_id)
+        published,values=wait(parent,parent_id,dst_name,lambda r:bool(r and not r['directory'] and r['id']==renamed['id'] and r['size']==source['size']))
+        current_source=get(values,src_name) if src_parent==parent else get(listing(src_parent,source_parent_id),src_name)
+        if not self._matches_expected(current_source,source):nd.fail('复制期间源文件已变化，请核对')
+        current_stage=get(values,stage_name)
+        if not current_stage or current_stage['id']!=stage_id or listing(stage,stage_id):nd.fail('副本已发布，暂存目录已改变或非空，未清理')
+        # Only the exact owned, empty directory may be removed.
+        batch('DELETE',current_stage)
+        wait(parent,parent_id,stage_name,lambda r:r is None)
+        c.cache.clear()
+        return published
 
     def remove_entry(self,p,ident=None,expected=None):
         row=self.entry(p)

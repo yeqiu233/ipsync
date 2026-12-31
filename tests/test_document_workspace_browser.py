@@ -40,7 +40,11 @@ def main():
             page.locator('[data-view=filesView]').first.click()
             page.locator('[data-fm-id="fmConnectionTypes"] .fmConnectionType').filter(has_text='本地').first.click()
             page.locator('[data-fm-id="fmConnectionList"] .fmConnectionPick').filter(has_text='本地表格').first.click()
-            page.locator('.fmFileName').filter(has_text='hello.txt').first.click()
+            name=page.locator('.fmFileName').filter(has_text='hello.txt').first
+            name.click()
+            assert page.locator('.fileTabWorkspace[open]').count()==0
+            page.wait_for_timeout(500)
+            name.dblclick()
             workspace = page.locator('.fileTabWorkspace[open]')
             page.locator('.fileTabNativeEditor .CodeMirror').wait_for(state='visible')
             box = workspace.bounding_box()
@@ -52,7 +56,7 @@ def main():
             assert page.locator('.fileTabWindowPath').text_content() == 'hello.txt'
             assert page.locator('.fileTabNativeEditor .fileWorkspaceFooter .fileWorkspaceBadge').is_visible()
             page.locator('.fileTabMinimize').click()
-            page.locator('.fmFileName').filter(has_text='.env').first.click()
+            page.locator('.fmFileName').filter(has_text='.env').first.dblclick()
             page.locator('.fileTab.active').get_by_text('.env', exact=True).wait_for()
             assert page.locator('.fileTab').count() == 2
             assert page.locator('.fileTabWindowPath').text_content() == '.env'
@@ -72,7 +76,7 @@ def main():
             page.locator('.fileTab').nth(1).wait_for(state='detached')
             assert (local / 'hello.txt').read_bytes() == b'updated synthetic\r\nupdated synthetic'
             page.locator('.fileTabMinimize').click()
-            page.locator('.fmFileName').filter(has_text='sheet.csv').first.click()
+            page.locator('.fmFileName').filter(has_text='sheet.csv').first.dblclick()
             pane = page.locator('.fileTabPane:not([hidden])')
             pane.get_by_role('button', name='替换', exact=True).click()
             search = page.locator('.fileSearchDialog[open]')

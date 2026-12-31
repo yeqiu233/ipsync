@@ -738,10 +738,11 @@ def native_netdisk_operation(console,ep,storage,p,q,directory,action,*,item_id=N
     stage=nd.join(parent,'IPSync-传输暂存-'+(ident or secrets.token_hex(16)))
     backup=nd.join(parent,'IPSync-恢复-'+secrets.token_hex(12))
     bound=seal(console,ep)
-    def check():
+    def light_check():
         if stop():fail('任务已暂停或取消')
         if seal(console,ep)!=bound:fail('网盘连接已变化')
-        guard()
+    def check():
+        light_check();guard()
     check();verify_namespace(storage,q)
     source=storage.entry(p,stop=stop)
     if not source or source['directory']!=directory or item_id is not None and source['id']!=item_id:fail('源项目已变化，请刷新')
@@ -772,6 +773,12 @@ def native_netdisk_operation(console,ep,storage,p,q,directory,action,*,item_id=N
                     if attempt==5:fail('网盘目录复制尚未完整确认，请刷新目标')
                     time.sleep(.4*(attempt+1))
                 if inventory(p)!=before:fail('复制期间源目录已变化')
+            nd._browse_clear(console,ep['profile_id'])
+            report('网盘原生复制完成',total,total)
+            return {'ok':True,'native':True}
+        if action=='copy' and not directory and replacement is None and storage.client.provider=='tianyi':
+            stage_attempted=True
+            storage.tianyi_copy_named(p,q,source,stage,stop=stop,guard=check,light_guard=light_check,report=report)
             nd._browse_clear(console,ep['profile_id'])
             report('网盘原生复制完成',total,total)
             return {'ok':True,'native':True}

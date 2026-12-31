@@ -150,11 +150,38 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         original=self.entries['folder/a.txt']['id']
         def queued(p,q,directory=False,replace=None):
             return self.wait(self.call('workspace_enqueue',q,kind='copy',source={**self.scope,'path':p,'item_id':self.entries[p]['id']},directory=directory,confirm=True,**({'replace':replace} if replace else {})))
-        with patch.object(netdisk_upload,'upload',side_effect=AssertionError('same cloud must never upload')),patch.object(nd.Client,'stream_download',side_effect=AssertionError('native non-conflict copy must not download')):
+        def path_by_id(ident):
+            if ident=='0':return ''
+            return next(p for p,e in self.entries.items() if e['id']==ident)
+        def direct_list(client,parent,remote):
+            self.assertEqual(path_by_id(remote),parent)
+            return client.list(parent)
+        def tianyi(client,method,action,**kw):
+            self.assertEqual(method,'POST')
+            d=kw['data']
+            if action=='file/createFolder':
+                parent=path_by_id(d['parentFolderId'])
+                self.put(nd.join(parent,d['folderName']),None);return {}
+            if action=='file/renameFile':
+                p=path_by_id(d['fileId']);return client.mutate('rename',p,d['fileId'],nd.join(p.rpartition('/')[0],d['destFileName']))
+            self.assertEqual(action,'batch/createBatchTask')
+            item=__import__('json').loads(d['taskInfos'])[0]
+            p=path_by_id(item['fileId']);target=nd.join(path_by_id(d['targetFolderId']),item['fileName']) if d['type']!='DELETE' else None
+            return client.mutate(d['type'].lower(),p,item['fileId'],target)
+        with patch.object(netdisk_upload,'upload',side_effect=AssertionError('same cloud must never upload')),patch.object(nd.Client,'stream_download',side_effect=AssertionError('native non-conflict copy must not download')),patch.object(nd.Client,'_list',direct_list),patch.object(nd.Client,'tianyi',tianyi):
             self.mutation_calls.clear()
             queued('folder/a.txt','destination/a.txt')
             self.assertEqual(self.mutation_calls,[('copy','folder/a.txt',original,'destination/a.txt')])
             queued('folder/a.txt','folder/a - 副本.txt')
+            # Resolve a deep parent only at the initial and publication
+            # checkpoints; all intermediate checks address its folder ID.
+            self.put('folder/nested',None);self.put('folder/nested/deeper',None);self.put('folder/nested/deeper/deep.txt',b'deep')
+            with ws.adapter(self.console,self.scope) as storage:
+                original_row=storage.entry('folder/nested/deeper/deep.txt')
+                self.list_calls.clear()
+                storage.tianyi_copy_named('folder/nested/deeper/deep.txt','folder/nested/deeper/deep - 副本.txt',original_row,'folder/nested/deeper/IPSync-传输暂存-'+'a'*32)
+                self.assertLessEqual(self.list_calls.count(''),2,self.list_calls)
+            self.assertEqual(self.entries['folder/nested/deeper/deep - 副本.txt']['raw'],b'deep')
             queued('folder','destination/copied',True)
             self.assertEqual(self.entries['destination/copied/a.txt']['raw'],b'abc')
             self.assertEqual(self.entries['folder/a - 副本.txt']['raw'],b'abc')
