@@ -4393,34 +4393,71 @@ function fmUniqueCopyName(item,folder,entries,source,dest){
  for(let i=1;i<=1000;i++){const candidate=stem+' - 副本'+(i===1?'':' ('+i+')')+ext;if(!occupied.has(candidate))return candidate;}
  throw Error('副本名称过多，请先清理或选择其他目录');
 }
-function fmDropConflictDialog(conflicts,normalCount,destLabel,folder){
- const {d,body,footer}=editorModal('同名文件处理','目标：'+destLabel+' /'+folder,false,'fmDropConflictDialog');
- const list=el('div',undefined,'fmDropConflictList'),normal=conflicts.filter(x=>x.replace).length;
- body.append(el('p',normalCount+' 项可直接复制，'+conflicts.length+' 项同名。覆盖仅适用于已核对的普通文件，文件夹及类型冲突将跳过。','muted'),list);
- for(const c of conflicts){const row=el('div',undefined,'fmDropConflictRow'),info=el('div');info.append(el('strong',c.item.name),el('small',c.target,'muted'));row.append(info,el('span',c.replace?'可覆盖':c.reason||'仅跳过','muted'));list.append(row);}
+// A single intentional confirmation for all transfers (including drag/drop).
+// The source and destination are frozen before this window opens; closing it
+// or pressing Escape never queues a write.
+function fmTransferConfirmDialog({action,plans,conflicts=[],sourceLabel,destLabel,folder,notes=[],drop=false}){
+ const moving=action==='move',verb=moving?'移动':'复制',all=[...plans,...conflicts],count=all.length,sourceDirs=[...new Set(all.map(x=>fmParent(x.item.path)))],sourcePath=sourceDirs.length===1?'/'+sourceDirs[0]:'多个目录',title=conflicts.length?'同名文件处理':'确认'+verb;
+ const {d,body,footer}=editorModal(title,'',false,'fmTransferConfirmDialog'+(conflicts.length?' fmDropConflictDialog':''));
+ d.style.setProperty('--ftc-height',Math.min(580,370+Math.min(4,Math.max(0,count-1))*54+(conflicts.length?12:0))+'px');
+ const header=el('div',undefined,'fmTransferConfirmSummary'),intro=el('div'),badge=el('span',moving?'移动':'复制','fmTransferConfirmBadge'+(moving?' move':'')),total=all.reduce((n,x)=>n+(Number.isFinite(x.item.size)&&!x.item.directory?x.item.size:0),0);
+ intro.append(el('h3',verb+' '+count+' 项'),el('small',(drop?'窗口拖放 · ':'')+(total?fmFormatSize(total)+' · ':'')+(moving?'核对后执行移动':'保留源文件'),'muted'));header.append(badge,intro);
+ const route=el('div',undefined,'fmTransferConfirmRoute');
+ function endpoint(tag,label,path){const card=el('section',undefined,'fmTransferConfirmEndpoint'),caption=el('small',tag,'muted'),name=el('strong',label),where=el('span',path||'/','fmTransferConfirmPath');name.title=label;where.title=path;card.append(caption,name,where);return card;}
+ const direction=el('span','→','fmTransferConfirmArrow');direction.setAttribute('aria-hidden','true');route.append(endpoint('来源',sourceLabel,sourcePath),direction,endpoint('目标',destLabel,'/'+folder));
+ const list=el('div',undefined,'fmTransferConfirmItems'),head=el('div',undefined,'fmTransferConfirmListHead');head.append(el('strong','传输项目'),el('small',count+' 项','muted'));
+ for(const x of all){const row=el('div',undefined,'fmTransferConfirmItem'),info=el('div',undefined,'fmTransferConfirmFile'),name=el('strong',x.item.name),detail=el('small','/'+x.item.path,'muted');name.title=x.item.name;detail.title=x.item.path;const renamed=x.target!==fmJoin(folder,x.item.name);if(renamed)detail.textContent='目标名称：'+x.target.split('/').pop();else if(x.keepTarget)detail.title='来源：/'+x.item.path+'；保留两者时：/'+x.keepTarget;info.append(name,detail);row.append(fmColoredIcon(x.item),info);
+  if(conflicts.includes(x)){const state=el('span',x.replace?'同名 · 可覆盖':x.keepTarget?'同名':'仅跳过','fmTransferConfirmConflict');state.title=x.reason||x.target;row.append(state);}else row.append(el('small',x.item.directory?'文件夹':fmFormatSize(x.item.size),'muted fmTransferConfirmSize'));
+  list.append(row);
+ }
+ const section=el('section',undefined,'fmTransferConfirmCard');section.append(head,list);
+ const hint=el('div',undefined,'fmTransferConfirmHint'+(moving||conflicts.length?' warning':''));
+ hint.textContent=conflicts.length?(conflicts.length+' 项同名。跳过仅处理其他项目；'+(!moving?'保留两者会为新副本添加“副本”后缀。仅已核对的普通文件可覆盖。':'移动不覆盖同名项目。')+(notes.length?' 另有 '+notes.length+' 项无法传输，将跳过。':'')):(moving?'移动会变更源位置；跨存储移动先核对目标内容，不会删除未校验的源文件。':'复制会保留源文件；目标已有同名项目时不会自动覆盖。');if(!conflicts.length&&notes.length)hint.textContent+=' 另有 '+notes.length+' 项无法传输，将跳过。';
+ body.append(header,route,section,hint);
  let result='cancel';const finish=value=>{result=value;d.close();};
- footer.append(button('取消',()=>finish('cancel')),button('跳过同名',()=>finish('skip'),'primary'));if(normal)footer.append(button('覆盖同名文件',()=>finish('overwrite'),'danger'));
+ const cancel=button('取消',()=>finish('cancel'));footer.append(cancel);
+ if(conflicts.length){
+  footer.append(button('跳过同名',()=>finish('skip'),'primary'));
+  if(conflicts.some(x=>x.keepTarget))footer.append(button('保留两者',()=>finish('keep'),'secondary'));
+  if(conflicts.some(x=>x.replace))footer.append(button('覆盖同名文件',()=>finish('overwrite'),'danger'));
+ }else footer.append(button(verb,()=>finish('confirm'),'primary'));
+ cancel.focus();
  return new Promise(resolve=>d.addEventListener('close',()=>resolve(result),{once:true}));
+}
+function fmConflictCopyName(item,folder,occupied){
+ const dot=item.directory?-1:item.name.lastIndexOf('.'),stem=dot>0?item.name.slice(0,dot):item.name,ext=dot>0?item.name.slice(dot):'';
+ for(let i=1;i<=1000;i++){const suffix=' - 副本'+(i===1?'':' ('+i+')')+ext;let base=stem;while(base&&new TextEncoder().encode(base+suffix).length>255)base=Array.from(base).slice(0,-1).join('');if(!base)return null;const name=base+suffix,key=name.toLocaleLowerCase();if(!occupied.has(key)){occupied.add(key);return fmJoin(folder,name);}}
+ return null;
 }
 async function fmRunTransfer(action,source,items,dest,folder,{duplicate=false,drop=false,progress=()=>{},sourceLabel='',destLabel=''}={}){
  const targets=fmTopItems(items);if(!targets.length)return {done:0,errors:[],notes:[]};
  const listing=await fmStorageCall('list',dest,{path:folder}),entries=[...(listing.entries||[])],plans=[],conflicts=[],notes=[],reserved=new Set();
+ // Reserve source names before generating alternate targets, so a batch can
+ // never choose the same destination for two items.
+ const occupied=new Set([...entries.map(e=>e.name),...targets.map(e=>e.name)].map(n=>n.toLocaleLowerCase()));
  for(const item of targets){
   const name=duplicate&&action==='copy'?fmUniqueCopyName(item,folder,entries,source,dest):item.name,target=fmJoin(folder,name);
-  if(fmSameScope(source,dest)&&(target===item.path||item.directory&&target.startsWith(item.path+'/'))){if(drop){notes.push(item.name+'：源与目标重叠，已跳过');continue;}throw Error('不能传输到自身或子目录：'+item.name);}
-  const existing=entries.find(e=>e.name===name);
-  if(drop&&reserved.has(name)){notes.push(item.name+'：与本批其他目标同名，已跳过');continue;}
+  if(fmSameScope(source,dest)&&(target===item.path||item.directory&&target.startsWith(item.path+'/'))){notes.push(item.name+'：源与目标重叠，已跳过');continue;}
+  const key=name.toLocaleLowerCase(),existing=entries.find(e=>e.name.toLocaleLowerCase()===key);
+  if(reserved.has(key)){notes.push(item.name+'：与本批其他目标同名，已跳过');continue;}reserved.add(key);occupied.add(key);
   if(existing){
-   if(!drop)throw Error('目标已存在，不允许覆盖：'+name);
-   const conflict={item,target,reason:item.directory||existing.directory?'文件夹或类型冲突，仅跳过':''};reserved.add(name);
-   if(!conflict.reason){try{progress('核对同名目标：'+name);conflict.replace=await fmStorageCall('workspace_copy_conflict',dest,{path:target});}catch(e){conflict.reason='无法安全覆盖：'+e.message;}}
+   const conflict={item,target,reason:item.directory||existing.directory?'文件夹或类型冲突':existing.name!==name?'名称大小写冲突':''};
+   if(action==='copy'){
+    conflict.keepTarget=fmConflictCopyName(item,folder,occupied);
+    if(!conflict.reason){try{progress('核对同名目标：'+name);conflict.replace=await fmStorageCall('workspace_copy_conflict',dest,{path:target});}catch(e){conflict.reason='无法安全覆盖：'+e.message;}}
+   }
    conflicts.push(conflict);continue;
   }
-  plans.push({item,target});reserved.add(name);entries.push({name});
+  plans.push({item,target});entries.push({name});
  }
- if(drop&&conflicts.length){const choice=await fmDropConflictDialog(conflicts,plans.length,destLabel||dest.service,folder);if(choice==='cancel')return {done:0,errors:[],notes:[],cancelled:true};for(const conflict of conflicts){if(choice==='overwrite'&&conflict.replace)plans.push(conflict);else notes.push(conflict.item.name+'：同名目标已跳过');}}
  const scopeText=x=>x.service+' · '+x.profile_id+(x.service==='github'?' · '+x.owner+'/'+x.repo+' @ '+x.branch:'');
- if(!drop&&!await uiConfirm((action==='copy'?'复制':'移动')+' '+plans.length+' 项\n源：'+(sourceLabel||scopeText(source))+'\n目标：'+(destLabel||scopeText(dest))+' /'+folder+'\n'+plans.slice(0,8).map(x=>x.item.path+' → '+x.target).join('\n')+(plans.length>8?'\n…':'')+'\n同名文件不会覆盖。'+(action==='move'?'移动可能删除原文件，跨存储移动会核对目标内容。':''),{title:action==='copy'?'确认复制':'确认移动',confirmText:action==='copy'?'复制':'移动',tone:action==='copy'?'info':'warning'}))return {done:0,errors:[],notes:[],cancelled:true};
+ // All actual transfer plans, even clean cross-window drags, require a
+ // deliberate confirmation. A conflict policy also confirms that operation.
+ if(plans.length||conflicts.length){
+  const choice=await fmTransferConfirmDialog({action,plans,conflicts,sourceLabel:sourceLabel||scopeText(source),destLabel:destLabel||scopeText(dest),folder,notes,drop});
+  if(choice==='cancel')return {done:0,errors:[],notes:[],cancelled:true};
+  for(const conflict of conflicts){if(choice==='overwrite'&&conflict.replace)plans.push(conflict);else if(choice==='keep'&&conflict.keepTarget)plans.push({item:conflict.item,target:conflict.keepTarget});else notes.push(conflict.item.name+'：同名目标已跳过');}
+ }
  let done=0;const errors=[],jobs=[];
  for(const {item,target,replace} of plans){progress('正在'+(action==='copy'?'复制':'移动')+' '+(done+errors.length+1)+'/'+plans.length+'：'+item.name);try{
    const native=action==='move'&&source.service==='server'&&dest.service==='server'&&source.profile_id===dest.profile_id;
@@ -5435,17 +5472,8 @@ function fmScopeLabel(scope){const c=(fmState.connections?.[scope.service]||[]).
 
 function fmCopySelection(){if(!fmState.ready||fmState.busy)return;const items=fmChosen();if(items.length)fmClipboardSet(fmState.scope,items);fmButtons();}
 async function fmPasteSelection(folder=fmState.folder){if(!fmClipboard||fmState.busy||!fmState.ready)return;const clip={scope:{...fmClipboard.scope},items:fmClipboard.items.map(x=>({...x}))},dest={...fmState.scope};await fmWorking(async()=>{const r=await fmRunTransfer('copy',clip.scope,clip.items,dest,folder,{duplicate:true,progress:fmMessage,sourceLabel:fmScopeLabel(clip.scope),destLabel:fmScopeLabel(dest)});if(!r.cancelled){await fmLoad(fmState.folder);notice(fmTransferReport(r),!!r.errors.length);}});}
-async function fmNetdiskMove(items,folder,scope){
- const plans=fmTopItems(items).map(item=>({item,target:fmJoin(folder,item.name)})).filter(x=>x.target!==x.item.path);
- if(!plans.length)return;
- if(plans.some(x=>x.target.startsWith(x.item.path+'/')))throw Error('不能移动到自身或子目录');
- if(!await uiConfirm(plans.map(x=>x.item.path+' → '+x.target).join('\n')+'\n同名目标不会覆盖。',{title:'确认网盘移动',confirmText:'移动',tone:'warning'}))return;
- let done=0;const errors=[];
- for(const {item,target} of plans){try{await fmCall('move',scope,{path:item.path,item_id:item.id,target,confirm:true});done++;}catch(e){errors.push(item.name+'：'+e.message);}}
- await fmLoad(fmState.folder);notice('网盘已提交移动 '+done+'/'+plans.length+' 项'+(errors.length?'；'+errors.join('；'):''),!!errors.length);
-}
-async function fmMoveItems(items,folder){if(!items.length||fmState.busy||!fmState.ready)return;const scope={...fmState.scope};await fmWorking(async()=>{if(scope.service==='netdisk')return fmNetdiskMove(items,folder,scope);const r=await fmRunTransfer('move',scope,items,scope,folder,{progress:fmMessage,sourceLabel:fmScopeLabel(scope),destLabel:fmScopeLabel(scope)});if(!r.cancelled){await fmLoad(fmState.folder);notice(fmTransferReport(r),!!r.errors.length);}});}
-async function fmLocalMove(){const items=fmTopItems(fmChosen());if(!items.length||fmState.busy||!fmState.ready)return;const scope={...fmState.scope};await fmWorking(async()=>{const folder=await fmLocalMovePicker(fmState.connections,scope,fmState.folder,items);if(folder===null)return;if(scope.service==='netdisk')return fmNetdiskMove(items,folder,scope);const r=await fmRunTransfer('move',scope,items,scope,folder,{progress:fmMessage,sourceLabel:fmScopeLabel(scope),destLabel:fmScopeLabel(scope)});if(!r.cancelled){await fmLoad(fmState.folder);notice(fmTransferReport(r),!!r.errors.length);}});}
+async function fmMoveItems(items,folder){if(!items.length||fmState.busy||!fmState.ready)return;const scope={...fmState.scope};await fmWorking(async()=>{const r=await fmRunTransfer('move',scope,items,scope,folder,{progress:fmMessage,sourceLabel:fmScopeLabel(scope),destLabel:fmScopeLabel(scope)});if(!r.cancelled){await fmLoad(fmState.folder);notice(fmTransferReport(r),!!r.errors.length);}});}
+async function fmLocalMove(){const items=fmTopItems(fmChosen());if(!items.length||fmState.busy||!fmState.ready)return;const scope={...fmState.scope};await fmWorking(async()=>{const folder=await fmLocalMovePicker(fmState.connections,scope,fmState.folder,items);if(folder===null)return;const r=await fmRunTransfer('move',scope,items,scope,folder,{progress:fmMessage,sourceLabel:fmScopeLabel(scope),destLabel:fmScopeLabel(scope)});if(!r.cancelled){await fmLoad(fmState.folder);notice(fmTransferReport(r),!!r.errors.length);}});}
 async function fmTransfer(action){const item=fmChosen()[0];if(!item||fmState.busy||action!=='rename')return;const source={...fmState.scope};await fmWorking(async()=>{const name=await uiPrompt('新名称（同目录）',item.name,{title:'重命名',confirmText:'继续',tone:'info'});if(name===null)return;const valid=fmNamePath(name).split('/').pop(),target=fmJoin(fmParent(item.path),valid);if(target===item.path)return;if(source.service==='netdisk'){if(!await uiConfirm(item.path+' → '+target+'\n同名目标不会覆盖。',{title:'确认网盘重命名',confirmText:'重命名',tone:'warning'}))return;await fmCall('rename',source,{path:item.path,item_id:item.id,target,confirm:true});await fmLoad(fmState.folder);notice('网盘已提交重命名');return;}if(source.service==='local'){if(!await uiConfirm(item.path+' → '+target,{title:'确认重命名',confirmText:'重命名'}))return;await fmCall('workspace_rename_batch',source,{items:[{path:item.path,target}],confirm:true});await fmLoad(fmState.folder);return;}const stat=await fmMoveStat('move',item,source,source);if(!await uiConfirm(fmScopeLabel(source)+' / '+item.path+'\n→ '+target+'\n同名目标不会覆盖。'+fmMoveDescription('move',item,source,source),{title:'确认重命名',confirmText:'重命名',tone:'warning'}))return;const result=await fmCall('move',source,{path:item.path,target,version:stat.version,directory:!!item.directory,confirm:true});await fmLoad(fmState.folder);notice(fmMoveMessage(result,'操作成功'));});}
 async function fmDelete(){
  const selected=fmChosen();if(!selected.length||fmState.busy||!fmState.ready)return;if(selected.some(e=>e.share_root)){notice('共享入口不可删除，请进入具体共享目录操作',true);return;}

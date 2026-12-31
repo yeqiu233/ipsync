@@ -106,10 +106,14 @@ def _signed_part(send,stop):
             if attempt or exc.status not in (401,403):raise
 
 
-def _transport(method,url,*,domains,headers=None,params=None,data=None,files=None,want_json=False,stop=lambda:False):
+def _transport(method,url,*,domains,exact=(),headers=None,params=None,data=None,files=None,want_json=False,stop=lambda:False):
     """Isolated transport: no implicit account cookies or redirect forwarding."""
     _check(stop)
-    url=nd.check_url(url,domains)
+    try:url=nd.check_url(url,domains,exact)
+    except nd.core.SyncError as exc:
+        # This validation is shared with downloads; distinguish signed upload
+        # URL failures without exposing the signed query or account headers.
+        _fail(str(exc).replace('下载地址','上传地址').replace('初始下载服务','上传服务'))
     if urlsplit(url).fragment:_fail('网盘上传地址无效')
     headers=dict(headers or {})
     if method=='PUT' and data==b'' and files is None:headers['Content-Length']='0'
@@ -338,7 +342,10 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
                 upload=_dict(_dict(response.get('uploadUrls'),'天翼分片地址').get('partNumber_'+str(i)),'天翼分片')
                 url=_string(upload.get('requestURL'),'天翼分片地址',16384)
                 headers=_tianyi_upload_headers(upload.get('requestHeader'))
-                return _transport('PUT',url,domains=('189.cn','ctyun.cn','ctyuncdn.cn'),headers=headers,data=payload,stop=stop)
+                # The Cloud189 API also issues exact regional CloudCube object
+                # storage hosts. Allow only the documented hosts for signed
+                # parts; never trust the whole wuxi.cn/telecomjs.com zones.
+                return _transport('PUT',url,domains=('189.cn','ctyun.cn','ctyuncdn.cn'),exact=nd.DOWNLOAD_EXACT['tianyi'],headers=headers,data=payload,stop=stop)
             _signed_part(send,stop)
             progress(min(i*part,size))
     _check(stop)

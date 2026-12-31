@@ -116,7 +116,9 @@ class UploadTests(unittest.TestCase):
             if url.endswith('generateRsaKey.action'):
                 return {'pubKey':public,'pkId':'pk-ID'}
             if method=='PUT':
-                self.assertEqual(url,'https://hb.upload.cloud.189.cn/obj')
+                self.assertEqual(url,'https://cloudcube.wuxi.cn/obj?Signature=part-signature')
+                self.assertIn('cloudcube.wuxi.cn',kw['exact'])
+                self.assertNotIn('Cookie',kw['headers'])
                 self.assertEqual(kw['headers'],{'Content-MD5':'abcd==','Date':'Mon, 01 Jan 2024 00:00:00 GMT'})
                 self.assertEqual(kw['data'],self.data)
                 return {}
@@ -139,7 +141,7 @@ class UploadTests(unittest.TestCase):
                 return {'code':'SUCCESS','data':{'uploadFileId':'upload-ID','fileDataExists':0}}
             if uri.endswith('getMultiUploadUrls'):
                 self.assertEqual(raw,{'partInfo':'1-'+base64.b64encode(bytes.fromhex(digest)).decode(),'uploadFileId':'upload-ID'})
-                return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://hb.upload.cloud.189.cn/obj','requestHeader':quote('Content-MD5=abcd==&Date=Mon, 01 Jan 2024 00:00:00 GMT')}}}
+                return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://cloudcube.wuxi.cn/obj?Signature=part-signature','requestHeader':quote('Content-MD5=abcd==&Date=Mon, 01 Jan 2024 00:00:00 GMT')}}}
             self.assertEqual(raw,{'uploadFileId':'upload-ID','fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1','opertype':'1'})
             self.assertTrue(uri.endswith('commitMultiUploadFile'))
             return {'code':'SUCCESS'}
@@ -252,6 +254,26 @@ class UploadTests(unittest.TestCase):
         send=Mock(side_effect=upload.UploadHTTPError(500))
         with self.assertRaises(upload.UploadHTTPError):upload._signed_part(send,lambda:False)
         send.assert_called_once_with(0)
+
+    def test_tianyi_signed_cloudcube_upload_exact_only(self):
+        session=Mock();response=Mock(status_code=200,headers={'ETag':'fixture'})
+        response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+        session.__enter__=Mock(return_value=session);session.__exit__=Mock(return_value=False)
+        session.request.return_value=response
+        domains=('189.cn','ctyun.cn','ctyuncdn.cn')
+        with patch.object(upload.requests,'Session',return_value=session):
+            for host in nd.DOWNLOAD_EXACT['tianyi']:
+                url='https://'+host+'/signed?Signature=part-signature'
+                upload._transport('PUT',url,domains=domains,exact=nd.DOWNLOAD_EXACT['tianyi'],headers={'Content-MD5':'fixture'},data=self.data)
+                self.assertEqual(session.request.call_args.args,('PUT',url))
+                self.assertFalse(session.request.call_args.kwargs['allow_redirects'])
+                self.assertNotIn('Cookie',session.request.call_args.kwargs['headers'])
+            for url in ('https://other.wuxi.cn/key','https://sub.cloudcube.wuxi.cn/key','https://cloudcube.wuxi.cn.evil.example/key','http://cloudcube.wuxi.cn/key'):
+                with self.assertRaisesRegex(nd.core.SyncError,'上传地址'):
+                    upload._transport('PUT',url,domains=domains,exact=nd.DOWNLOAD_EXACT['tianyi'],data=self.data)
+            with self.assertRaisesRegex(nd.core.SyncError,'上传地址'):
+                upload._transport('PUT','https://cloudcube.wuxi.cn/key',domains=('aliyuncs.com',),data=self.data)
+            self.assertEqual(session.request.call_count,2)
 
     def test_transport_no_redirect_or_untrusted_host(self):
         session=Mock();response=Mock(status_code=302)

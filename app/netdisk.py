@@ -340,11 +340,11 @@ def entry(parent,name,ident,directory,size,modified):
     if not directory and (type(size) is not int or size<0):fail('网盘返回无效文件大小')
     return {'path':join(parent,name),'name':name,'id':ident,'directory':directory,'size':None if directory else size,'modified':modified}
 
-def check_url(url,domains):
+def check_url(url,domains,exact=()):
     # Also used for fixed API and upload targets: never accept an unknown
     # host or HTTP scheme here. Dynamic download redirects have a separate,
     # narrowly scoped pinned transport below.
-    return ndl.destination(url,domains)[0]
+    return ndl.destination(url,domains,exact)[0]
 
 
 def account_query_name(value):
