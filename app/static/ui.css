@@ -5550,3 +5550,43 @@ dialog.windowedDialog.fmLocalMoveDialog[open]>.dialogWindowBar>.dialogWindowCapt
 
 .fmTransferTaskMeta .fmTransferDuration{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}
 .fmTransferTaskMeta .fmTransferDuration.rapid{color:var(--good);background:var(--goodBg);padding:2px 7px;border-radius:6px}
+
+
+/* Compact transfer records: name/status, two real endpoint labels and a thin progress row. */
+.fmTransferCenterDialog .fmTransferResults{gap:5px;container-type:inline-size}
+.fmTransferCenterDialog .fmTransferResults>.fmShareRow{gap:4px;padding:6px 8px;border-radius:8px}
+.fmTransferCenterDialog .fmTransferTaskHead{gap:7px;align-items:center}
+.fmTransferCenterDialog .fmTransferTaskTitle{gap:6px;flex-wrap:nowrap}
+.fmTransferCenterDialog .fmTransferTaskTitle strong{flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:calc(13px * var(--system-font-scale,1));line-height:1.4}
+.fmTransferCenterDialog .fmTransferTaskKind,.fmTransferTaskRight>.fmTransferTaskStatus{padding:2px 6px;border-radius:5px;line-height:1.35}
+.fmTransferTaskRight{display:flex;align-items:center;gap:7px;flex:none;min-width:0}
+.fmTransferTaskRight .fmTransferDuration{white-space:nowrap;font-size:calc(11px * var(--system-font-scale,1));font-weight:600;font-variant-numeric:tabular-nums}
+.fmTransferTaskRight .fmTransferDuration.rapid{color:var(--good);background:var(--goodBg);padding:2px 6px;border-radius:5px}
+.fmTransferCenterDialog .fmTransferEndpointRow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:4px 10px;align-items:center;margin:0}
+.fmTransferEndpointRow:has(>.fmTransferEndpoint:only-child){grid-template-columns:minmax(0,1fr)}
+.fmTransferEndpoint{display:flex;align-items:baseline;gap:3px;min-width:0;font-size:calc(11px * var(--system-font-scale,1));line-height:1.4;overflow:hidden;white-space:nowrap}
+.fmTransferEndpoint>span:first-child{flex:none}
+.fmTransferEndpoint>strong{font-weight:650;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fmTransferEndpoint:has(.fmTransferEndpointPath)>strong{flex:0 1 auto;max-width:65%}
+.fmTransferEndpointPath{min-width:0;flex:1;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.fmTransferTaskBottom{display:flex;align-items:center;gap:8px;min-width:0}
+.fmTransferTaskBottom>.fmTaskProgress{flex:1;min-width:0;margin:0}
+.fmTransferTaskBottom>.fmTransferCompactProgress:has(progress){display:grid;grid-template-columns:minmax(40px,1fr) auto;grid-template-rows:auto;align-items:center;gap:7px}
+.fmTransferCompactProgress:has(progress)>small{grid-column:2;grid-row:1;font-size:calc(10px * var(--system-font-scale,1));line-height:1.35;white-space:nowrap}
+.fmTransferCompactProgress:has(progress)>progress{grid-column:1;grid-row:1;width:100%;height:5px;border-radius:4px}
+.fmTransferCreated{flex:none;font-size:calc(10px * var(--system-font-scale,1));white-space:nowrap;font-variant-numeric:tabular-nums}
+.fmTransferCenterDialog .fmTransferTaskMessage{font-size:calc(11px * var(--system-font-scale,1));line-height:1.4}
+.fmTransferCenterDialog .fmShareRow:not([data-task-state=error]):not([data-task-state=interrupted]) .fmTransferTaskMessage{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.fmTransferCenterDialog .fmTransferTaskActions{gap:4px}.fmTransferCenterDialog .fmTransferTaskActions>button{min-height:26px;padding:3px 8px}
+@container(max-width:450px){
+ .fmTransferTaskBottom{flex-wrap:wrap;gap:3px 8px}
+ .fmTransferTaskBottom>.fmTaskProgress{flex:1 1 min(100%,200px)}
+ .fmTransferCreated{margin-left:auto}
+}
+@container(max-width:405px){
+ .fmTransferCenterDialog .fmTransferEndpointRow{grid-template-columns:minmax(0,1fr);gap:2px}
+ .fmTransferTaskRight{gap:4px}
+}
+
+/* The desktop caption already contains the title; mobile should not repeat it. */
+dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindowCaption::before{content:none!important;display:none!important}

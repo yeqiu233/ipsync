@@ -87,6 +87,48 @@ def configuration(console,ep):
         return {'root':str(root)}
     return sm.saved(console,ep,ep['service'])
 
+def transfer_scope_label(console,ep,cache=None):
+    """Non-secret display name only. Cache each local config catalog for a
+    paged response; old tasks use currently available labels, new tasks
+    preserve a snapshot so deleting/renaming a connection cannot relabel history.
+    """
+    if not isinstance(ep,dict):return ''
+    cache={} if cache is None else cache
+    service=ep.get('service');ident=ep.get('profile_id','default')
+    kinds={'netdisk':'网盘','local':'本地','server':'服务器','webdav':'WebDAV','github':'GitHub'}
+    if service not in kinds:return ''
+    def clean(value):
+        return ''.join(ch if ord(ch)>=32 and ord(ch)!=127 else ' ' for ch in str(value or '')).strip()[:180]
+    if service not in cache:
+        labels={}
+        try:
+            if service=='local':
+                labels={'local-tables':'本地表格','unified-files':'本地同步文件','custom':'自定义授权目录'}
+            elif service=='netdisk':
+                import netdisk as nd
+                labels={i:clean(c.get('label') or nd.PROVIDERS.get(c.get('provider'),'网盘')) for i,c in nd.records(console).items() if isinstance(c,dict)}
+            elif service=='server':
+                import server_storage as servers
+                for i,c in servers.profiles(console.data).items():
+                    name=clean(c.get('label'));protocol=clean(c.get('protocol')).upper()
+                    labels[i]=name+(' · '+protocol if name and protocol else '') or '服务器'
+            else:
+                import yaml
+                config=yaml.safe_load(console.path().read_bytes()) or {}
+                for i,c in [('default',config.get(service,{})),*config.get('profiles',{}).get(service,{}).items()]:
+                    if isinstance(c,dict):labels[i]=clean(c.get('label') or ('默认' if i=='default' else i))
+        except Exception:pass # historical display metadata must not block the task list
+        cache[service]=labels
+    name=cache[service].get(ident)
+    if not name:return kinds[service]+' · 已移除连接'+(' ('+clean(ident)[:8]+')' if ident!='default' else '')
+    if service=='github':
+        repo=('/'.join(clean(ep.get(k)) for k in ('owner','repo'))).strip('/')
+        branch=clean(ep.get('branch'))
+        return name+(' · '+repo if repo else '')+(' @ '+branch if branch else '')
+    if service=='webdav' and name=='默认':return 'WebDAV · 默认'
+    return name
+
+
 def seal(console,ep):
     cfg=configuration(console,ep)
     if ep['service']=='netdisk':
@@ -847,24 +889,30 @@ class Workspace:
     def spool(self,ident):
         if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):fail('任务标识无效')
         return self.root/(ident+'.upload')
-    def public(self,job):
+    def public(self,job,label_cache=None):
         out={k:v for k,v in job.items() if k not in ('seal','source_seal','digest','directory_snapshot','checks','stage','directory_paths','replace','elapsed_base')}
         elapsed=transfer_elapsed(job);out['elapsed_seconds']=round(elapsed,2) if elapsed is not None else None
+        label_cache={} if label_cache is None else label_cache
+        out['target_label']=job.get('target_label') or transfer_scope_label(self.console,job.get('scope'),label_cache)
+        if job.get('source') or job.get('source_path'):
+            out['source_label']=job.get('source_label') or transfer_scope_label(self.console,job.get('source') or job.get('scope'),label_cache)
+        elif job.get('kind')=='upload':out['source_label']='本机上传'
         return out
     def new(self,obj,action):
         ep=scope(obj);p=path(obj.get('path',''))
         j=dict(id=secrets.token_hex(16),kind=action,scope=ep,path=p,seal=seal(self.console,ep),created=time.time(),state='queued',done=0,total=0,speed=0,message='等待执行')
         if obj.get('confirm') is not True:fail('请确认操作')
+        label_cache={};j['target_label']=transfer_scope_label(self.console,ep,label_cache)
         import sync_safety
         sync_safety.portable_key(p)
         if action=='upload':
             total=obj.get('size')
             if type(total) is not int or not 0<=total<=2**40:fail('上传大小无效')
             if ep['service']=='github' and total>100*CHUNK:fail('GitHub 单文件最多100 MiB')
-            j.update(state='receiving',total=total,received=0,message='等待浏览器上传')
+            j.update(state='receiving',total=total,received=0,message='等待浏览器上传',source_label='本机上传')
         elif action=='copy':
             src=scope(obj.get('source',{}));sp=path(obj['source'].get('path',''))
-            j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True)
+            j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True,source_label=transfer_scope_label(self.console,src,label_cache))
             if src['service']=='netdisk' and obj['source'].get('item_id') is not None:
                 item_id=obj['source']['item_id']
                 if not isinstance(item_id,str) or not item_id or len(item_id)>512:fail('网盘源项目标识无效')
@@ -879,7 +927,7 @@ class Workspace:
             pass
         elif action in ('compress','extract'):
             j['archive_step']=0
-            j['source_path']=path(obj.get('source_path',''))
+            j['source_path']=path(obj.get('source_path',''));j['source_label']=j['target_label']
             if p==j['source_path'] or p.startswith(j['source_path']+'/'):fail('目标与源路径重叠')
             j['directory']=obj.get('directory') is True
             j['selection']=obj.get('selection',[])
@@ -1700,7 +1748,8 @@ class Workspace:
                 result={'page':page,'page_size':size,'total':total}
                 if table=='tasks':
                     event_where=' WHERE id IN (SELECT id FROM tasks'+where+')' if where else ''
-                    result.update(tasks=[self.public(x) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
+                    label_cache={}
+                    result.update(tasks=[self.public(x,label_cache) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
                 else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','trash_snapshot','purge_plan','source_meta','trash_meta')} for x in raw]
                 return result
         if action=='workspace_reconcile':return self.reconcile(obj)

@@ -105,6 +105,21 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         with self.assertRaises(nd.core.SyncError):ws.cloud_copy_file(src,'from.txt',dst,'to.txt',expected_digest='0'*64,on_digest=record.append)
         self.assertEqual(record,[]);self.assertIsNone(dst.raw)
 
+    def test_transfer_labels_snapshot_and_legacy_lookup(self):
+        other=nd.manage(self.console,{'action':'save','config':{'provider':'tianyi','root':'0','label':'天翼【3870】','credential':'session=fixture'}})['entry']['id']
+        target={'service':'netdisk','profile_id':other}
+        manager=ws.instance(self.console);self.console.stop.set();manager.worker.join(3)
+        j=manager.new({**target,'path':'folder/a.txt','source':{**self.scope,'path':'folder/a.txt'},'confirm':True},'copy')
+        self.assertEqual(j['target_label'],'天翼【3870】');self.assertEqual(j['source_label'],'Test')
+        with self.console.lock:
+            cfg=nd.records(self.console);cfg[other]['label']='天翼云盘主';nd.persist(self.console,cfg)
+        with manager.db() as db:stored=manager.get(j['id'],db)
+        self.assertEqual(manager.public(stored)['target_label'],'天翼【3870】')
+        stored.pop('target_label');stored.pop('source_label')
+        legacy=manager.public(stored)
+        self.assertEqual(legacy['target_label'],'天翼云盘主');self.assertEqual(legacy['source_label'],'Test')
+        self.assertNotIn('fixture',str(legacy))
+
     def test_transfer_center_rapid_and_duration_persisted(self):
         data=b'abc'
         (self.root/'unified-files'/'source.txt').write_bytes(data)

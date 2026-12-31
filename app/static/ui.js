@@ -4195,13 +4195,14 @@ function fmArchiveStages(x){
  labels.forEach((label,i)=>{const complete=finished||i+1<step,current=!finished&&i+1===step;const cell=el('span',label,complete?'fmArchiveStageDone':current?'fmArchiveStageCurrent':'');if(current)cell.setAttribute('aria-current','step');segments.append(cell);});
  return track;
 }
-function fmTaskProgress(x){
+function fmTaskProgress(x,compact=false){
  const wrap=el('div',undefined,'fmTaskProgress'),done=x.state==='receiving'?x.received:x.done,total=x.total,active=['receiving','running','pausing','cancelling'].includes(x.state),known=Number.isFinite(total)&&total>0,archive=fmArchiveTask(x);
+ if(compact&&!archive)wrap.classList.add('fmTransferCompactProgress');
  const stages=fmArchiveStages(x);if(stages)wrap.append(stages);
  if(archive&&x.archive_members&&Number.isFinite(x.archive_members.total))wrap.append(el('small','已解压并校验 '+x.archive_members.done+' / '+x.archive_members.total+' 个文件','muted'));
- const parts=[fmTaskKinds[x.kind]||x.kind];if(known){const pct=Math.min(100,Math.max(0,100*(done||0)/total));parts.push(fmFormatSize(done||0)+' / '+fmFormatSize(total)+' · '+(pct>0&&pct<10?pct.toFixed(1):String(Math.floor(pct)))+'%');}else if(done>0)parts.push(fmFormatSize(done)+(archive&&active?' 已处理（总量未确定）':''));else if(active)parts.push('等待统计进度');else if(archive&&x.state==='success')parts.push('100%');
+ const parts=compact&&!archive?[]:[fmTaskKinds[x.kind]||x.kind];if(known){const pct=Math.min(100,Math.max(0,100*(done||0)/total));parts.push(fmFormatSize(done||0)+' / '+fmFormatSize(total)+' · '+(pct>0&&pct<10?pct.toFixed(1):String(Math.floor(pct)))+'%');}else if(done>0)parts.push(fmFormatSize(done)+(archive&&active?' 已处理（总量未确定）':''));else if(active)parts.push('等待统计进度');else if(archive&&x.state==='success')parts.push('100%');
  if(x.speed>0&&active)parts.push(fmFormatSize(x.speed)+'/s');
- wrap.append(el('small',parts.join(' · '),'muted'));
+ wrap.append(el('small',parts.join(' · ')||'—','muted'));
  if(active||archive||known){const bar=el('progress',undefined,'fmTaskPhaseBar');bar.max=known?total:1;if(archive&&x.state==='success')bar.value=bar.max;else if(known)bar.value=Math.min(total,Math.max(0,done||0));else if(!active)bar.value=0;bar.style.width='100%';bar.setAttribute('aria-label','当前处理阶段进度');wrap.append(bar);}
  return wrap;
 }
@@ -4309,15 +4310,26 @@ async function fmTransferCenter(){
  for(const x of r.tasks){
  const row=el('article',undefined,'fmShareRow'),head=el('div',undefined,'fmTransferTaskHead'),title=el('div',undefined,'fmTransferTaskTitle'),kind=el('span',fmTaskKinds[x.kind]||x.kind,'fmTransferTaskKind'),status=el('span',labels[x.state]||x.state,'fmTransferTaskStatus'),meta=el('div',undefined,'fmTransferTaskMeta'),actions=el('div',undefined,'fmRowActions fmTransferTaskActions');
  row.setAttribute('data-task-state',x.state);status.setAttribute('data-task-state',x.state);
- title.append(kind,el('strong',x.path||'未命名任务'));head.append(title,status);row.append(head);
- if(x.message)row.append(el('p',x.message,'fmTransferTaskMessage'));
+ const name=el('strong',x.path||'未命名任务');name.title=name.textContent;
+ const duration=el('small',fmTransferDuration(x),'fmTransferDuration'+(x.state==='success'&&x.rapid===true?' rapid':' muted'));duration.title=x.state==='success'&&x.rapid===true?'网盘已确认秒传命中':'实际执行用时，不含排队及暂停时间';
+ const right=el('div',undefined,'fmTransferTaskRight');right.append(duration,status);
+ title.append(kind,name);head.append(title,right);row.append(head);
  const services={webdav:'WebDAV',github:'GitHub',server:'服务器',local:'本地',netdisk:'网盘'};
- if(x.scope?.service)meta.append(el('small','目标：'+(services[x.scope.service]||x.scope.service),'muted'));
- if(x.source_path&&x.source_path!==x.path)meta.append(el('small','来源：'+(x.source?.service?(services[x.source.service]||x.source.service)+' / ':'')+x.source_path,'muted'));
- if(Number.isFinite(x.created))meta.append(el('small','创建：'+new Date(x.created*1000).toLocaleString('zh-CN',{hour12:false}),'muted'));
- const duration=el('small',fmTransferDuration(x),'fmTransferDuration'+(x.state==='success'&&x.rapid===true?' rapid':' muted'));duration.title=x.state==='success'&&x.rapid===true?'网盘已确认秒传命中':'实际执行用时，不含排队及暂停时间';meta.append(duration);
- if(meta.children.length)row.append(meta);
- row.append(fmTaskProgress(x));
+ const targetLabel=x.target_label||services[x.scope?.service]||'未知空间',sourceLabel=x.source_label||(x.source?services[x.source.service]:x.source_path?targetLabel:x.kind==='upload'?'本机上传':'');
+ function endpoint(caption,label,p=''){
+  const box=el('div',undefined,'fmTransferEndpoint'),tag=el('span',caption+'：','muted'),value=el('strong',label);value.title=label;box.title=label+(p?' / '+p:'');box.setAttribute('aria-label',caption+'：'+box.title);box.append(tag,value);
+  if(p){const path=el('span',' / '+p,'fmTransferEndpointPath');path.title=p;box.append(path);}return box;
+ }
+ meta.classList.add('fmTransferEndpointRow');
+ if(sourceLabel)meta.append(endpoint('来源',sourceLabel,x.source_path||''));
+ meta.append(endpoint('目标',targetLabel));row.append(meta);
+ // The status chip already conveys ordinary completion; retain all errors and specific messages.
+ if(x.message&&!(x.state==='success'&&['传输完成并校验','哈希计算完成'].includes(x.message))){
+  const msg=el('p',x.message,'fmTransferTaskMessage');msg.title=x.message;row.append(msg);
+ }
+ const bottom=el('div',undefined,'fmTransferTaskBottom');bottom.append(fmTaskProgress(x,true));
+ if(Number.isFinite(x.created)){const created=new Date(x.created*1000),full=created.toLocaleString('zh-CN',{hour12:false}),short=String(created.getMonth()+1).padStart(2,'0')+'-'+String(created.getDate()).padStart(2,'0')+' '+String(created.getHours()).padStart(2,'0')+':'+String(created.getMinutes()).padStart(2,'0')+':'+String(created.getSeconds()).padStart(2,'0');const time=el('small','创建 '+short,'muted fmTransferCreated');time.title='创建：'+full;bottom.append(time);}
+ row.append(bottom);
  const act=(label,action)=>button(label,async()=>{if(action==='workspace_retry'&&x.kind!=='hash'&&!await uiConfirm('请先确认目标路径不存在。重新执行不会覆盖既有文件。',{title:'重试任务',confirmText:'重试'}))return;await fmStorageCall(action,{}, {id:x.id,confirm:true});await draw(true);});
  if(['running','queued'].includes(x.state))actions.append(act('暂停','workspace_pause'));
  if(['paused','error','interrupted'].includes(x.state)){actions.append(act('继续/重试','workspace_retry'));if(x.kind!=='hash')actions.append(button('核对结果',async()=>{if(!await uiConfirm('仅验证现有目标内容，不覆盖文件。确认核对？'))return;await fmStorageCall('workspace_reconcile',{}, {id:x.id,confirm:true});await draw(true);}));}
