@@ -93,7 +93,7 @@ def test_stop_interrupts_actual_sftp_read_and_scheduler_stays_alive():
         entered=threading.Event();release=threading.Event()
         try:
             def stalled_tar(channel,command):
-                if not command.startswith(b'tar '):return False
+                if not command.startswith((b'tar ',b'LC_ALL=C tar ')):return False
                 entered.set()
                 def finish():
                     release.wait(10)
@@ -127,6 +127,7 @@ def test_archive_direct_ssh_tar_ignores_legacy_prechecks_and_sentinels():
         commands=[]
         def native_tar(channel,command):
             args=shlex.split(command.decode())
+            if args[:1]==['LC_ALL=C']:args=args[1:]
             # Only the fixture's exact read-only tar command may execute.
             if args[:3]!=['tar','-cf','-'] or args[-3:]!=['-C',str(root),'./folder']:return False
             commands.append(args)

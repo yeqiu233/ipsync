@@ -412,6 +412,7 @@
    for(const path of paths){const line=el('small',path,'muted');line.title=path;pathCell.append(line);}
    const info=historyCell('', 'historyDetail unifiedHistoryDetail'),verification=f?({submitted:'已上传（未回下载校验）',size:'大小确认',provider_hash:'网盘哈希校验',sha256:'SHA-256 校验'}[f.verification]||'SHA-256 校验'):'';
    if(f){info.append(el('div',(f.direct?'直接上传':'压缩上传')+' · '+verification));if(f.digest){const digest=el('small','SHA-256 '+f.digest.slice(0,16)+'…','muted');digest.title=f.digest;info.append(digest);}}
+   if(slot?.compression_retry)info.append(el('small','重新压缩后上传成功','muted'));
    if(slot?.retry_count)info.append(el('small','已重试 '+slot.retry_count+' 次','muted'));
    if(slot?.detail&&(!f||!['verified','uploaded'].includes(slot.state)))info.append(el('div',(slot.state==='error'&&slot.stage?slot.stage+'：':'')+slot.detail,slot.state==='error'?'errorText':'muted'));
    const actions=[];

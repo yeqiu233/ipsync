@@ -203,6 +203,7 @@ class UnifiedNetdiskTests(unittest.TestCase):
         commands=[]
         def native_tar(channel,command):
             args=shlex.split(command.decode())
+            if args[:1]==['LC_ALL=C']:args=args[1:]
             if args[:3]!=['tar','-cf','-'] or args[-3:-1]!=['-C',str(source)] or args[-1] not in ['./'+name for name in names]:return False
             commands.append(args[-1])
             def send():

@@ -32,6 +32,39 @@ class ArchiveDeliveryMismatch(core.SyncError):
 class ArchiveNameConflict(core.SyncError):
     """Existing different bytes under a no-overwrite policy cannot be retried."""
 
+class VpsTarError(core.SyncError):
+    """Remote tar failed. Only expose bounded, recognizable tar/compressor
+    diagnostics, never stderr from general-purpose SSH hooks."""
+    def __init__(self,code,raw):
+        self.code=code;self.compressor_fallback=False
+        decoded=raw.decode('utf-8','replace')
+        decoded=re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',decoded)
+        # Limit the displayed stderr to tool diagnostics, sanitize controls
+        # and URL/credential-like values before persisting in backup history.
+        lines=[]
+        for line in decoded.splitlines():
+            line=''.join(ch for ch in line if ord(ch)>=32 and ord(ch)!=127)
+            if re.match(r'^(?:[^ :]+/)?(?:tar|gzip|pigz|sh|bash|env):',line,re.I):
+                line=re.sub(r'https?://\S+','[URL]',line,flags=re.I)
+                line=re.sub(r'(?i)(password|passwd|token|secret|authorization|cookie|sessionkey)=([^\s]+)',r'\1=[隐藏]',line)
+                lines.append(line[:240])
+        text='；'.join(lines[:3])[:340]
+        low=decoded.lower()
+        changed=any(x in low for x in ('file changed as we read it','file shrank by','file removed before we read it'))
+        compressor=any(x in low for x in ('pigz:','gzip:','child returned status','child died with signal'))
+        self.source_changed=code==1 and changed and not compressor and not any(x in low for x in ('permission denied','cannot open','cannot stat','no space left','broken pipe'))
+        self.compressor_error=compressor or 'not found' in low and ('gzip' in low or 'pigz' in low)
+        if self.source_changed:reason='压缩时源文件发生变化（不是网盘上传失败）；请排除持续写入的日志、缓存或先停止写入/生成快照'
+        elif 'permission denied' in low:reason='SSH 用户没有部分文件读取权限'
+        elif 'no such file or directory' in low or 'cannot stat' in low:reason='源文件或目录已不存在，或压缩时被移动'
+        elif 'no space left' in low:reason='VPS 磁盘空间不足'
+        elif self.compressor_error:reason='gzip/pigz 压缩器执行失败，请检查压缩工具及 VPS 资源'
+        elif 'invalid option' in low or 'unrecognized option' in low:reason='VPS 的 tar 版本不支持当前压缩参数'
+        elif code==1:reason='可能是压缩期间文件变化或压缩器异常；不能仅凭退出码确定'
+        else:reason='VPS tar 未成功生成可靠备份'
+        super().__init__('VPS tar 压缩执行失败（退出码 '+str(code)+'）：'+reason+('；远端详情：'+text if text else '；远端未返回可识别的 tar 错误详情'))
+
+
 def fail(message):
     raise core.SyncError(message)
 
@@ -155,11 +188,16 @@ def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None,s
                 if chunk:write(chunk);total+=len(chunk);moved=True
             if channel.recv_stderr_ready():
                 chunk=channel.recv_stderr(65536)
-                if chunk:errors.extend(chunk[:max(0,8192-len(errors))]);moved=True
+                if chunk:
+                    errors.extend(chunk)
+                    if len(errors)>8192:errors[:]=errors[:4096]+errors[-4096:]
+                    moved=True
             if moved:last=time.monotonic()
             if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
                 code=channel.recv_exit_status()
-                if code!=0:fail(stage+' 执行失败（退出码 '+str(code)+'）')
+                if code!=0:
+                    if stage=='VPS tar 压缩':raise VpsTarError(code,bytes(errors))
+                    fail(stage+' 执行失败（退出码 '+str(code)+'）')
                 return total
             if hard_timeout and time.monotonic()-started>hard_timeout:fail(stage+' 超过执行时限')
             if time.monotonic()-last>max(timeout,remote.cfg['timeout']):fail(stage+' 长时间无响应')
@@ -198,7 +236,13 @@ def native_tar(storage,items,out,report,options=None):
     def add(chunk):
         nonlocal total
         out.write(chunk);total+=len(chunk);report('VPS 原地压缩并传输',total,None)
-    ssh_command(remote,' '.join(shlex.quote(x) for x in args),add,stage='VPS tar 压缩',stop=stop)
+    try:
+        # Use a known diagnostic language without a source tree pre-scan.
+        ssh_command(remote,'LC_ALL=C '+' '.join(shlex.quote(x) for x in args),add,stage='VPS tar 压缩',stop=stop)
+    except VpsTarError as exc:
+        if compressor.startswith('pigz') and exc.compressor_error:
+            remote._archive_pigz=False;exc.compressor_fallback=True
+        raise
     if not total:fail('VPS 未返回压缩包')
 
 def excluded(member,patterns):
@@ -1010,11 +1054,25 @@ def execute(manager,j,a,b):
             check_space(reserve)
             with tempfile.TemporaryDirectory(prefix='ipsync-archive-') as folder:
                 with open(Path(folder)/'archive.part','w+b') as spool:
-                    checked=DirectSpool(spool,reserve,folder,cloud_target,tianyi_target)
-                    if direct:
-                        def write(chunk):check();checked.write(chunk)
-                        stream_source(a,sources[0]['path'],write)
-                    else:make_archive(a,sources,checked,report,options)
+                    compression_retry=False
+                    for compression_attempt in range(2):
+                        spool.seek(0);spool.truncate()
+                        checked=DirectSpool(spool,reserve,folder,cloud_target,tianyi_target)
+                        try:
+                            if direct:
+                                def write(chunk):check();checked.write(chunk)
+                                stream_source(a,sources[0]['path'],write)
+                            else:make_archive(a,sources,checked,report,options)
+                            break
+                        except VpsTarError as exc:
+                            check()
+                            # Only a specifically diagnosed transient change
+                            # or pigz failure warrants one fresh compression.
+                            # Never publish the unsuccessful output.
+                            if compression_attempt or not (exc.source_changed or exc.compressor_fallback):raise
+                            compression_retry=True
+                            report('源文件发生变化，重新压缩' if exc.source_changed else 'pigz 压缩失败，改用 gzip 重新压缩',force=True)
+                            retry_wait(.3)
                     check()
                     size=size_of(spool);known=checked.fingerprints()
                     digest=known['sha256']  # recorded inline for optional future restore/retention, not checked now
@@ -1043,7 +1101,8 @@ def execute(manager,j,a,b):
                     record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],
                         'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'direct':direct,
                         'verification':'submitted','elapsed_seconds':round(time.monotonic()-started,2)}
-                    run['files'].append(record);uploaded+=1;slot_result('uploaded','上传完成')
+                    run['files'].append(record);uploaded+=1;slot_result('uploaded','重新压缩后上传完成' if compression_retry else '上传完成')
+                    if compression_retry:slots[str(index)]['compression_retry']=1;checkpoint()
             return
         completed=next((f for f in run['files'] if f.get('slot')==index),None)
         if completed:
@@ -1088,11 +1147,11 @@ def execute(manager,j,a,b):
                         stream_source(a,sources[0]['path'],write)
                     else:make_archive(a,sources,checked,report,options)
                     break
-                except Exception:
+                except Exception as exc:
                     check()
                     if attempt>=options.get('retries',2):raise
                     report('压缩失败，正在重试 '+str(attempt+1),force=True);retry_wait(min(8,2**attempt))
-                    if options.get('reconnect',True):
+                    if options.get('reconnect',True) and not (isinstance(exc,VpsTarError) and (exc.source_changed or exc.compressor_fallback)):
                         with contextlib.suppress(Exception):reconnect(a)
             size=size_of(spool)
             if not valid_cache:known=archive_hashes(spool,stop=stop,report=report,cloud=cloud_target)
