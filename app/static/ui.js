@@ -4394,8 +4394,8 @@ function fmUniqueCopyName(item,folder,entries,source,dest){
  throw Error('副本名称过多，请先清理或选择其他目录');
 }
 // Window transfers and 万物互传 use independent confirmation interfaces.
-function fmWindowConflictDialog({action,conflict,index,count}){
- const verb=action==='move'?'移动':'复制',item=conflict.item,id='fm-conflict-'+(++decisionSerial);
+function fmWindowConflictDialog({action,conflict=null,index=0,count=0,planCount=0,destLabel='',folder=''}){
+ const verb=action==='move'?'移动':'复制',item=conflict?.item,id='fm-conflict-'+(++decisionSerial);
  // A compact decision, not a floating editor window. Close/Escape cancels
  // the entire pending batch; no file is submitted before conflict decisions.
  const d=el('dialog',undefined,'fmDropConflictDialog');
@@ -4403,16 +4403,21 @@ function fmWindowConflictDialog({action,conflict,index,count}){
  const head=el('header',undefined,'fmConflictHead'),title=el('h2','同名文件处理');title.id=id;
  const close=button('×',()=>d.close(),'fmConflictClose');close.title='取消本次'+verb;close.setAttribute('aria-label','取消本次'+verb);head.append(title,close);
  const body=el('div',undefined,'fmConflictBody'),message=el('p',undefined,'fmConflictMessage');message.id=id+'-message';
- const name=el('strong',item.name);name.title=conflict.target;
- message.append(document.createTextNode('目标位置已存在同名'+(item.directory?'文件夹':'文件')+'「'),name,document.createTextNode('」。请选择如何'+verb+'。'));
- if(count>1)message.append(el('span','（'+index+'/'+count+'）','fmConflictProgress'));
+ if(conflict){
+  const name=el('strong',item.name);name.title=conflict.target;
+  message.append(document.createTextNode('目标位置已存在同名'+(item.directory?'文件夹':'文件')+'「'),name,document.createTextNode('」。请选择如何'+verb+'。'));
+  if(count>1)message.append(el('span','（'+index+'/'+count+'）','fmConflictProgress'));
+ }else{
+  const target=el('strong',destLabel+(folder?' /'+folder:''));target.title=destLabel+' /'+folder;
+  message.append(document.createTextNode('将 '+planCount+' 项'+verb+'到「'),target,document.createTextNode('」。当前未发现同名文件，选择任一操作开始'+verb+'（跳过仅针对同名文件）。'));
+ }
  const label=el('label',undefined,'fmWindowConflictApply'),check=el('input');check.type='checkbox';label.append(check,el('span','对本次所有重复文件执行此操作'));
  body.append(message,label);
- if(conflict.reason)body.append(el('small',conflict.reason+'；可选择跳过或保留两者。','muted fmWindowConflictReason'));
+ if(conflict?.reason)body.append(el('small',conflict.reason+'；可选择跳过或保留两者。','muted fmWindowConflictReason'));
  const footer=el('footer',undefined,'fmConflictActions');let result={choice:'cancel',all:false};
  function finish(choice){result={choice,all:check.checked};d.close();}
  const skip=button('跳过'+verb,()=>finish('skip')),keep=button('保留两者',()=>finish('keep')),overwrite=button(verb+'并覆盖',()=>finish('overwrite'),'primary');
- keep.disabled=!conflict.keepTarget;overwrite.disabled=!conflict.replace;footer.append(skip,keep,overwrite);d.append(head,body,footer);
+ keep.disabled=!!conflict&&!conflict.keepTarget;overwrite.disabled=!!conflict&&!conflict.replace;footer.append(skip,keep,overwrite);d.append(head,body,footer);
  return new Promise(resolve=>{d.addEventListener('close',()=>{d.remove();resolve(result);},{once:true});document.body.append(d);d.showModal();close.focus();});
 }
 function fmWindowCopyConfirm({action,plans,destLabel,folder,notes}){
@@ -4500,10 +4505,13 @@ async function fmRunTransfer(action,source,items,dest,folder,{duplicate=false,dr
     if(answer.all)apply=answer.choice;
     resolveConflict(conflict,answer.choice);
    }
-  // Dragging between file windows is itself a copy instruction. Only
-  // existing-name conflicts interrupt it. Manual paste/move retains its
-  // confirmation and 万物互传 continues to use the independent exchange dialog.
-  }else if(!drop&&!await fmWindowCopyConfirm({action,plans,...labels,folder,notes}))return cancelled();
+  }else if(drop){
+   // Every cross-window drop must get the same explicit decision, even when
+   // there are no same-name targets. The three choices then all copy the
+   // non-conflicting plans; close/Escape submits nothing.
+   const answer=await fmWindowConflictDialog({action,planCount:plans.length,destLabel:labels.destLabel,folder});
+   if(answer.choice==='cancel')return cancelled();
+  }else if(!await fmWindowCopyConfirm({action,plans,...labels,folder,notes}))return cancelled();
  }
  let done=0;const errors=[],jobs=[];
  for(const {item,target,replace,renamed} of plans){progress('正在'+(action==='copy'?'复制':'移动')+' '+(done+errors.length+1)+'/'+plans.length+'：'+item.name);try{
