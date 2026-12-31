@@ -4416,8 +4416,10 @@ function fmTransferPane(connections,label,initial,options={}){
  type.setAttribute('aria-label',label+'存储类型');type.title='存储类型';select.setAttribute('aria-label',label+'存储空间');select.title='存储空间';repo.setAttribute('aria-label',label+'仓库');repo.title='仓库';branch.setAttribute('aria-label',label+'分支');branch.title='分支';
  pathInput.type='search';pathInput.placeholder='搜索当前目录 / 输入路径后打开';pathInput.setAttribute('aria-label',label+'目录路径或搜索');pathInput.title='输入名称筛选当前目录；输入目录路径后点击打开。留空点击打开返回根目录。';
  const back=fmNavIcon(button('',()=>load(history[historyIndex-1],historyIndex-1)),'back','后退'),forward=fmNavIcon(button('',()=>load(history[historyIndex+1],historyIndex+1)),'forward','前进'),home=fmNavIcon(button('',()=>load('')),'home','返回根目录'),refresh=fmNavIcon(button('',()=>load(folder)),'refresh','刷新目录'),go=button('打开',()=>load(pathInput.value.trim()));
- const buttons=el('div',undefined,'fmNav fmExchangeNavIcons');buttons.append(back,forward,home,refresh);crumb.setAttribute('aria-label',label+'目录导航');nav.append(buttons,crumb);const pathRow=el('div',undefined,'fmExchangePath');pathRow.append(pathInput,go);
- fields.append(heading,type,select,repo,branch);repo.hidden=branch.hidden=true;status.classList.add('fmExchangeCount');pane.append(fields,nav,pathRow,list,status);
+ const buttons=el('div',undefined,'fmNav fmExchangeNavIcons'),pathRow=el('div',undefined,'fmExchangePath');crumb.setAttribute('aria-label',label+'目录导航');
+ fields.append(heading,type,select,repo,branch);repo.hidden=branch.hidden=true;status.classList.add('fmExchangeCount');
+ if(options.fixed){buttons.append(back,forward,home,refresh);nav.append(buttons,crumb);pathRow.append(pathInput,go);pane.append(fields,nav,pathRow,list,status);}
+ else{buttons.append(home,refresh);pathRow.append(buttons,pathInput,go);crumb.classList.add('fmExchangeCrumbTrail');pane.append(fields,pathRow,crumb,list,status);}
  function chosen(){return entries.filter(e=>selected.has(e.path));}
  function update(){const blocked=busy||locked;type.disabled=blocked||!!options.fixed;select.disabled=blocked||!!options.fixed||!select.value;repo.disabled=branch.disabled=blocked||!!options.fixed;
  back.disabled=blocked||!scope||historyIndex<=0;forward.disabled=blocked||!scope||historyIndex<0||historyIndex>=history.length-1;home.disabled=blocked||!scope||(!folder&&ready);refresh.disabled=go.disabled=pathInput.disabled=blocked||!scope;for(const n of crumb.querySelectorAll('button'))n.disabled=busy||locked;for(const n of list.querySelectorAll('button,input'))n.disabled=busy||locked;options.change?.();}

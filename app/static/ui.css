@@ -5385,3 +5385,17 @@ dialog.windowedDialog.fmExchangeDialog[open] .fmExchangePane>.fmExchangeList{hei
  .fmExchangeNavIcons>.fmNavIcon{width:28px;min-width:28px}
  .fmExchangeNavIcons{gap:2px}
 }
+
+
+/* Exchange: two icon controls and the shared path/search field in a single row.
+   The actual path is a lightweight, clickable breadcrumb below that row. */
+.fmExchangeDialog .fmExchangePath>.fmExchangeNavIcons{gap:3px}
+.fmExchangeDialog .fmExchangePath>.fmExchangeNavIcons>.fmNavIcon{width:32px;min-width:32px;height:32px;min-height:32px}
+.fmExchangeDialog .fmExchangeCrumbTrail{display:flex;align-items:center;align-self:stretch;flex:0 0 auto;gap:3px;min-width:0;min-height:19px;max-height:22px;margin:0;padding:0 3px;border:0;border-radius:0;background:transparent;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none}
+.fmExchangeDialog .fmExchangeCrumbTrail::-webkit-scrollbar{display:none}
+.fmExchangeDialog .fmExchangeCrumbTrail>.fmCrumb{flex:none;min-height:19px;padding:1px 3px;border:0;background:transparent;box-shadow:none;color:var(--accent);font-size:calc(11px * var(--system-font-scale,1));font-weight:400;white-space:nowrap;line-height:1.4}
+.fmExchangeDialog .fmExchangeCrumbTrail>.fmCrumb:hover:not(:disabled){background:var(--soft);border-radius:3px;text-decoration:underline}
+.fmExchangeDialog .fmExchangeCrumbTrail>.fmCrumb:focus-visible{outline-offset:-2px}
+.fmExchangeDialog .fmExchangeCrumbTrail>[aria-current=location]{font-weight:600}
+.fmExchangeDialog .fmExchangeCrumbTrail>span{font-size:calc(10px * var(--system-font-scale,1))}
+@media(max-width:430px){.fmExchangeDialog .fmExchangePath>.fmExchangeNavIcons>.fmNavIcon{width:30px;min-width:30px}.fmExchangeDialog .fmExchangePath{gap:4px}}

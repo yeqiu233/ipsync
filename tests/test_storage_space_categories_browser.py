@@ -72,21 +72,23 @@ def main():
                 right=dlg.locator('.fmExchangePane').nth(1)
                 expect(right.get_by_text('sample.txt',exact=True)).to_be_visible()
                 query=left.get_by_label('左侧空间目录路径或搜索')
-                expect(left.get_by_role('button',name='后退',exact=True)).to_be_disabled()
-                expect(left.get_by_role('button',name='前进',exact=True)).to_be_disabled()
+                expect(left.get_by_role('button',name='后退',exact=True)).to_have_count(0)
+                expect(left.get_by_role('button',name='前进',exact=True)).to_have_count(0)
+                for pane in (left,right):
+                    assert pane.locator('.fmExchangeNavIcons button').count()==2
+                    layout=pane.evaluate("""e=>{const r=e.querySelector('.fmExchangePath'),a=[...r.querySelectorAll('button,input')].map(n=>n.getBoundingClientRect()),c=e.querySelector('.fmExchangeCrumbTrail').getBoundingClientRect();return {sameRow:a.every(x=>Math.abs(x.top-a[0].top)<2),under:c.top>=r.getBoundingClientRect().bottom&&c.height<=22,plain:getComputedStyle(e.querySelector('.fmExchangeCrumbTrail')).borderTopWidth==='0px'}}""")
+                    assert all(layout.values()),layout
                 list_calls=lambda:len([x for path,x in requests if path=='/api/storage/files' and x.get('action')=='list'])
                 before=list_calls();query.fill('sample');expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
                 expect(left.get_by_text('folder',exact=True)).to_have_count(0);query.press('Enter');assert list_calls()==before
                 query.fill('folder/child');left.get_by_role('button',name='打开',exact=True).click()
-                expect(left.get_by_text('nested.txt',exact=True)).to_be_visible();expect(query).to_have_value('')
+                expect(left.get_by_text('nested.txt',exact=True)).to_be_visible();expect(query).to_have_value('');expect(left.locator('.fmExchangeCrumbTrail [aria-current=location]')).to_have_text('child')
                 expect(right.get_by_text('sample.txt',exact=True)).to_be_visible()
-                left.get_by_role('button',name='后退',exact=True).click();expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
-                left.get_by_role('button',name='前进',exact=True).click();expect(left.get_by_text('nested.txt',exact=True)).to_be_visible()
                 left.locator('.fmTransferCrumbs').get_by_role('button',name='folder',exact=True).click();expect(left.get_by_text('inner.txt',exact=True)).to_be_visible()
-                expect(left.get_by_role('button',name='前进',exact=True)).to_be_disabled()
+                expect(left.get_by_role('button',name='前进',exact=True)).to_have_count(0)
                 left.get_by_role('button',name='返回根目录',exact=True).click();expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
                 left.get_by_role('button',name='刷新目录',exact=True).click();expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
-                expect(left.get_by_role('button',name='前进',exact=True)).to_be_disabled()
+                expect(left.get_by_role('button',name='前进',exact=True)).to_have_count(0)
                 # The panels end exactly three pixels above the footer at both window heights.
                 def geometry():
                     return dlg.evaluate("""d=>{const grid=d.querySelector('.fmExchangeGrid').getBoundingClientRect(),foot=d.querySelector('.externalEditorFoot').getBoundingClientRect(),lists=[...d.querySelectorAll('.fmExchangeList')].map(x=>x.getBoundingClientRect());return {gap:foot.top-grid.bottom,listHeight:lists[0].height,otherHeight:lists[1].height,countGap:d.querySelector('.fmExchangeCount').getBoundingClientRect().top-lists[0].bottom}}""")
