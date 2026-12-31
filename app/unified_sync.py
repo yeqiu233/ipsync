@@ -713,11 +713,14 @@ class Manager:
                 value=options.get(key,default)
                 if type(value) is not int or not (1 if key=='target_workers' else 0)<=value<=upper:err('备份清理或并行参数无效')
                 extra[key]=value
-            for key,default in (('verify_archive',True),('parallel_compress',False),('smart_level',False)):
+            for key,default in (('parallel_compress',False),('smart_level',False)):
                 value=options.get(key,default)
                 if type(value) is not bool:err('备份选项无效')
                 extra[key]=value
-            if extra['cleanup_source']:extra['verify_archive']=True
+            if 'verify_archive' in options and type(options['verify_archive']) is not bool:err('备份选项无效')
+            verification=options.get('verification_mode','fast')
+            if verification not in ('fast','full'):err('备份校验方式无效')
+            extra['verification_mode']=verification;extra['verify_archive']=archive_backup.full_verification(extra)
             for key in ('before_command','after_compress_command','after_command','failure_command'):
                 command=options.get(key,'')
                 if not isinstance(command,str) or len(command)>8192 or chr(0) in command:err('VPS 执行命令无效')

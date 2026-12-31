@@ -142,6 +142,54 @@ class UnifiedNetdiskTests(unittest.TestCase):
         with zipfile.ZipFile(self.localstore.locate('cloud.zip')) as z:
             self.assertEqual(z.read('cloud/z.txt'),b'from cloud')
             self.assertFalse(any('IPSync-解压暂存-' in q for q in z.namelist()))
+    def test_fast_archive_without_provider_hash_avoids_download(self):
+        self.localstore.locate('local/x.txt').write_bytes(b'first')
+        job=self.add('archive',b={**self.cloud,'path':'archive/fast.zip'},archive_options={'policy':'timestamp'})
+        self.assertEqual(job['archive_options']['verification_mode'],'fast')
+        self.assertEqual(self.run_job(job),1)
+        record=job['archive_history'][-1]['files'][0]
+        self.assertEqual(record['verification'],'size')
+        self.assertEqual(self.reads,[])
+        self.assertEqual(zipfile.ZipFile(io.BytesIO(self.entries[record['path']]['raw'])).read('local/x.txt'),b'first')
+
+    def test_fast_archive_provider_hash_matches_or_falls_back_on_mismatch(self):
+        import hashlib
+        self.localstore.locate('local/x.txt').write_bytes(b'first')
+        job=self.add('archive',b={**self.cloud,'path':'archive/hashed.zip'},archive_options={'policy':'timestamp'})
+        listing=nd.Client.list
+        def with_hash(client,path):
+            rows=listing(client,path)
+            for row in rows:
+                if not row['directory']:
+                    row['md5']=hashlib.md5(self.entries[row['path']]['raw']).hexdigest()
+            return rows
+        with patch.object(nd.Client,'list',with_hash):
+            self.assertEqual(self.run_job(job),1)
+            record=job['archive_history'][-1]['files'][0]
+            self.assertEqual(record['verification'],'provider_hash')
+            self.assertFalse(self.reads)
+            upload=netdisk_upload.upload
+            def corrupt(client,path,body,size,**kw):
+                result=upload(client,path,body,size,**kw)
+                raw=self.entries[path]['raw'];self.entries[path]['raw']=bytes([raw[0]^1])+raw[1:]
+                return result
+            with patch.object(netdisk_upload,'upload',side_effect=corrupt):
+                with self.assertRaisesRegex(nd.core.SyncError,'SHA-256 校验失败'):self.run_job(job)
+            self.assertTrue(self.reads)
+            self.assertFalse(job['archive_history'][-1]['complete'])
+
+    def test_full_and_destructive_archive_modes_keep_full_download(self):
+        for i,opts in enumerate(({'verification_mode':'full','policy':'timestamp'},{'verification_mode':'fast','policy':'overwrite'},
+                                 {'verification_mode':'fast','policy':'timestamp','keep_count':1})):
+            self.localstore.locate('local/x.txt').write_bytes(str(i).encode())
+            if i: self.manager.jobs.pop(job['id'])
+            job=self.add('archive',b={**self.cloud,'path':'archive/full-'+str(i)+'.zip'},archive_options=opts)
+            self.reads.clear()
+            self.assertEqual(self.run_job(job),1)
+            record=job['archive_history'][-1]['files'][0]
+            self.assertEqual(record['verification'],'sha256')
+            self.assertIn(record['path'],self.reads)
+
     def test_eleven_separate_ssh_tar_uploads_continue_and_resume_only_failed_slot(self):
         import shlex
         import subprocess
@@ -187,7 +235,7 @@ class UnifiedNetdiskTests(unittest.TestCase):
             self.assertEqual(len(attempts),11);self.assertEqual(len(commands),11)
             self.assertIn('3',history['spools'])
             old_ids={p:r['id'] for p,r in self.entries.items() if p.endswith('.tar.gz')}
-            attempts.clear()
+            self.assertFalse(self.reads);attempts.clear()
             def track(client,path,*args,**kw):
                 attempts.append(path);return upload(client,path,*args,**kw)
             with patch.object(netdisk_upload,'upload',side_effect=track):
@@ -195,7 +243,7 @@ class UnifiedNetdiskTests(unittest.TestCase):
             history=job['archive_history'][-1]
             self.assertEqual(history['stamp'],stamp);self.assertTrue(history['complete'])
             self.assertEqual(len(history['files']),11);self.assertEqual(len(commands),11)
-            self.assertEqual(len(attempts),1);self.assertTrue(attempts[0].endswith('/file-03.txt.tar.gz'))
+            self.assertEqual(len(attempts),1);self.assertTrue(attempts[0].endswith('/file-03.txt.tar.gz'));self.assertFalse(self.reads)
             self.assertTrue(all(self.entries[p]['id']==ident for p,ident in old_ids.items()))
             for name in names:
                 raw=self.entries['archive/'+stamp+'/'+name+'.tar.gz']['raw']

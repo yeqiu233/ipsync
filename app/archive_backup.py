@@ -26,6 +26,9 @@ import storage_manager as sm
 CHUNK = 1024 * 1024
 GITHUB_LIMIT = 100 * 1024 * 1024
 
+class ArchiveDeliveryMismatch(core.SyncError):
+    """A published target did not match; retain it for inspection, not blind retries."""
+
 class ArchiveNameConflict(core.SyncError):
     """Existing different bytes under a no-overwrite policy cannot be retried."""
 
@@ -45,6 +48,77 @@ def digest_stream(stream,stop=lambda:False,report=None):
         if report:report('计算归档校验值',done,total)
     stream.seek(0)
     return h.hexdigest()
+
+def archive_hashes(stream,stop=lambda:False,report=None,cloud=False):
+    stream.seek(0)
+    hashes={k:hashlib.new(k) for k in (('sha256','md5','sha1') if cloud else ('sha256',))}
+    total=size_of(stream);done=0
+    while True:
+        if stop():fail('任务已暂停或取消')
+        chunk=stream.read(CHUNK)
+        if not chunk:break
+        for h in hashes.values():h.update(chunk)
+        done+=len(chunk)
+        if report:report('计算归档校验值',done,total)
+    stream.seek(0)
+    return {k:h.hexdigest() for k,h in hashes.items()}
+
+
+def quick_archive_check(spool,kind,stop=lambda:False):
+    """Validate format/metadata without decompressing the whole backup."""
+    if stop():fail('任务已暂停或取消')
+    spool.seek(0)
+    try:
+        if kind=='zip':
+            import archive_restore
+            with zipfile.ZipFile(spool) as archive:archive_restore.manifest(archive,'zip',stop)
+        elif kind=='tar':
+            # Native tar must already have exited successfully. Read only the
+            # first TAR header from gzip; full mode still checks every member.
+            with tarfile.open(fileobj=spool,mode='r|gz') as archive:
+                if archive.next() is None:fail('压缩包没有可恢复的文件或目录')
+        elif kind!='raw':fail('未知压缩包格式')
+    finally:spool.seek(0)
+
+
+def full_verification(options):
+    # Weak size-only proof must never authorize replacement or source/history deletion.
+    return (options.get('verification_mode','fast')=='full' or options.get('cleanup_source') is True
+            or options.get('policy')=='overwrite' or bool(options.get('keep_count') or options.get('keep_days')))
+
+
+def fast_delivery_proof(storage,p,size,hashes,row=None,stop=lambda:False):
+    """A successful new upload plus an authenticated fresh size/hash is enough
+    for optional fast backups. Never use file size alone to overwrite a file."""
+    import unified_sync as u
+    if stop():fail('任务已暂停或取消')
+    if row is None:
+        row=storage.entry(p,stop=stop) if storage.kind=='netdisk' else u.entry(storage,p)
+    if not row or row.get('path')!=p or row.get('directory') or type(row.get('size')) is not int or row['size']!=size:
+        return None   # cloud visibility/metadata may lag; use full byte verification
+    matches={k:str(row.get(k,'')).lower() for k in ('md5','sha1') if k in hashes and re.fullmatch(r'[0-9a-fA-F]{'+str(32 if k=='md5' else 40)+'}',str(row.get(k,'')))}
+    if matches and any(hashes[k]!=v for k,v in matches.items()):return None
+    if stop():fail('任务已暂停或取消')
+    return {'method':'provider_hash' if matches else 'size','size':size,'hashes':matches,
+            **{k:row[k] for k in ('id','modified','etag') if isinstance(row.get(k),str) and row[k]}}
+
+def fast_resume_proof(storage,p,proof,stop=lambda:False):
+    """Avoid downloading already-confirmed files on a fast-mode resume only
+    when fresh provider metadata still identifies the same object."""
+    if not isinstance(proof,dict) or proof.get('method') not in ('size','provider_hash'):return False
+    import unified_sync as u
+    if storage.kind not in ('netdisk','webdav'):return False
+    if stop():fail('任务已暂停或取消')
+    row=storage.entry(p,stop=stop) if storage.kind=='netdisk' else u.entry(storage,p)
+    if not row or row.get('path')!=p or row.get('directory') or row.get('size')!=proof.get('size'):return False
+    hashes=proof.get('hashes') or {}
+    if hashes:
+        return all(str(row.get(k,'')).lower()==v for k,v in hashes.items())
+    if storage.kind=='netdisk':
+        return bool(proof.get('id') and proof.get('modified') and row.get('id')==proof['id'] and row.get('modified')==proof['modified'])
+    tag=proof.get('etag','')
+    return bool(tag and not tag.startswith('W/') and row.get('etag')==tag)
+
 
 def size_of(stream):
     stream.seek(0,2); size=stream.tell(); stream.seek(0)
@@ -362,8 +436,9 @@ class ProgressReader:
                 time.sleep(min(.2,wait));wait=self.sent/self.rate-(time.monotonic()-self.started)
         self.report('正在上传',self.stream.tell(),self.size);return data
 
-def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=lambda:None,stop=None):
+def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=lambda:None,stop=None,*,verification='full',hashes=None,receipt=None):
     if stop and stop():fail('任务已暂停或取消')
+    hashes=hashes or {};receipt={} if receipt is None else receipt
     if storage.kind=='multi':
         routes=storage.routes(p);results=[];errors=[];lock=threading.RLock()
         def deliver(i,dest,path,body):
@@ -376,12 +451,16 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
             try:
                 body.seek(0)
                 with lock:storage.target_state(i,p,digest,dict(state='running',path=path,failures=prior.get('failures',0)))
-                result=upload(dest,path,body,digest,policy,progress,rate,resume_key,guard,stop)
+                proof={}
+                if hashes:body.rapid_hashes={k:v for k,v in hashes.items() if k in ('md5','sha1')}
+                result=upload(dest,path,body,digest,policy,progress,rate,resume_key,guard,stop,verification=verification,hashes=hashes,receipt=proof)
                 if result=='skipped':fail('多目标备份存在不同内容的同名文件：'+path)
-                if target_digest(dest,path,native=True)!=digest:fail('目标备份校验失败')
+                if verification!='fast' and target_digest(dest,path,native=True)!=digest:fail('目标备份校验失败')
+                if result not in ('uploaded','identical'):fail('目标上传未确认')
                 with lock:
                     if result=='uploaded':storage.mark_uploaded(i,p,digest)
-                    storage.target_state(i,p,digest,dict(state='success',path=path,error='',failures=0,retry_at=0,size=size_of(body),elapsed=round(time.monotonic()-start,2),uploaded=result=='uploaded'))
+                    storage.target_state(i,p,digest,dict(state='success',path=path,error='',failures=0,retry_at=0,size=size_of(body),elapsed=round(time.monotonic()-start,2),uploaded=result=='uploaded',verification=proof.get('method','sha256')))
+                    receipt.setdefault('targets',{})[str(i)]=proof.get('method','sha256')
                 return result,None
             except Exception as exc:
                 failures=min(6,prior.get('failures',0)+1)
@@ -402,7 +481,8 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
             if error:errors.append(error)
             else:results.append(result)
         if errors:raise errors[0]
-        if target_digest(storage,p)!=digest:fail('多目标备份未全部通过校验')
+        if verification!='fast' and target_digest(storage,p)!=digest:fail('多目标备份未全部通过校验')
+        methods=set(receipt.get('targets',{}).values());receipt['method']='size' if 'size' in methods else 'provider_hash' if 'provider_hash' in methods else 'sha256'
         return 'uploaded' if 'uploaded' in results else 'identical'
     import unified_sync as u
     u.ensure_directory(storage,p.rpartition('/')[0])
@@ -410,11 +490,11 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
     found=existing(storage,p)
     if found:
         actual=target_digest(storage,p)
-        if actual==digest:return 'identical'
+        if actual==digest:receipt['method']='sha256';return 'identical'
         if policy=='skip':return 'skipped'
         if policy!='overwrite':raise ArchiveNameConflict('目标压缩包已存在：'+p+'；如需每次生成独立备份，请选择时间戳命名')
     else:actual=None
-    size=size_of(stream);reader=ProgressReader(stream,report,size,rate,stop)
+    size=size_of(stream);reader=ProgressReader(stream,report,size,rate,stop);published=None
     if storage.kind=='local':
         target=storage.locate(p)
         fd,tmp=tempfile.mkstemp(prefix='.ipsync-archive-',dir=target.parent)
@@ -470,7 +550,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
             report('正在上传网盘',n,size)
         guard()
         if found:storage.stream_replace(p,stream,size,digest,actual,stop=cancel,progress=progress,guard=guard)
-        else:storage.stream_create(p,stream,size,stop=cancel,progress=progress)
+        else:published=storage.stream_create(p,stream,size,stop=cancel,progress=progress)
     else:
         if size>GITHUB_LIMIT:fail('GitHub 单文件最多 100 MiB，请选择 WebDAV、本地或 VPS')
         core.check_file_memory(size,multiplier=5)
@@ -480,9 +560,20 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
         if not found and version is not None:fail('目标已出现')
         guard()
         storage.apply(p,raw,version,create=not found)
+    # Only a newly committed non-destructive upload may use the weaker proof.
+    # An existing file (including overwrite/identical detection) always uses SHA-256.
+    if verification=='fast' and not found and storage.kind in ('netdisk','webdav'):
+        guard()
+        report('快速确认上传结果',0,size,True)
+        proof=fast_delivery_proof(storage,p,size,hashes,published,stop or (lambda:False))
+        if proof:
+            receipt.update(proof)
+            report('网盘哈希校验完成' if proof['method']=='provider_hash' else '上传大小确认完成',size,size,True)
+            return 'uploaded'
     report('正在校验上传结果',0,size)
     actual_digest=target_digest(storage,p,native=True,stop=stop,report=report,total=size) if stop else target_digest(storage,p)
-    if actual_digest!=digest:fail('上传后 SHA-256 校验失败：'+p)
+    if actual_digest!=digest:raise ArchiveDeliveryMismatch('上传后 SHA-256 校验失败：'+p+'；已保留源文件及缓存，请核对目标文件')
+    receipt['method']='sha256'
     report('上传校验完成',size,size)
     return 'uploaded'
 
@@ -666,6 +757,11 @@ def retire_prechecks(job):
     """Remove archive-only prechecks without invalidating compatible resumed uploads."""
     old=job.get('archive_options',{})
     options={key:value for key,value in old.items() if key not in ('fast_check','stable_seconds','skip_unchanged')}
+    # Previous releases stored verify_archive=True for every job by default.
+    # The user-approved new default is fast; explicit new full choices persist.
+    if 'verification_mode' not in options:options['verification_mode']='fast'
+    elif options['verification_mode'] not in ('fast','full'):options['verification_mode']='full'
+    options['verify_archive']=full_verification(options)
     changed=options!=old
     if changed:
         previous=config_key(job,old);current=config_key(job,options)
@@ -685,6 +781,9 @@ def execute(manager,j,a,b):
     options=j.get('archive_options',{})
     policy=options.get('policy','legacy')
     clean_source=options.get('cleanup_source',False) is True
+    strict=full_verification(options)
+    cloud_target=b.kind=='netdisk' or b.kind=='multi' and any(dest.kind=='netdisk' for dest,_ in b.targets)
+    fast_target=cloud_target or b.kind=='webdav' or b.kind=='multi' and any(dest.kind=='webdav' for dest,_ in b.targets)
     if clean_source and a.kind!='server':fail('上传后清理目前仅支持 VPS 服务器源端')
     scope=storage_scope(b);source_scope=storage_scope(a)
     history=j.setdefault('archive_history',[])
@@ -793,7 +892,7 @@ def execute(manager,j,a,b):
         report('准备压缩',force=True)
         completed=next((f for f in run['files'] if f.get('slot')==index),None)
         if completed:
-            if existing(b,completed['path']) and target_digest(b,completed['path'])==completed['digest']:
+            if (not strict and fast_resume_proof(b,completed['path'],completed.get('verification_proof'),stop)) or (existing(b,completed['path']) and target_digest(b,completed['path'])==completed['digest']):
                 if clean_source and not completed.get('source_cleanup_done'):
                     # Re-read the verified target archive for cleanup after interruption.
                     with tempfile.TemporaryFile() as previous:
@@ -818,7 +917,8 @@ def execute(manager,j,a,b):
             if not sources:skipped+=1;slot_result('skipped','源端已清理');return
         spool_path=None
         with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
-            valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool,stop=stop)==cached['digest'])
+            known=archive_hashes(spool,stop=stop,cloud=cloud_target) if cached and spool_path and size_of(spool)==cached['size'] else {}
+            valid_cache=bool(cached and known.get('sha256')==cached['digest'])
             if cached and not valid_cache:fail('断点缓存缺失或校验失败，已保留源文件和已有目标备份；请检查中转缓存')
             check_space(reserve,0,spool_path.parent if spool_path else None)
             if valid_cache:
@@ -839,25 +939,34 @@ def execute(manager,j,a,b):
                     report('压缩失败，正在重试 '+str(attempt+1),force=True);retry_wait(min(8,2**attempt))
                     if options.get('reconnect',True):
                         with contextlib.suppress(Exception):reconnect(a)
-            size=size_of(spool);digest=cached['digest'] if valid_cache else digest_stream(spool,stop=stop,report=report)
-            if not valid_cache and (options.get('verify_archive',True) or clean_source):
-                report('验证压缩包内部完整性',force=True);verify_archive(spool,'raw' if direct else 'tar' if suffix=='.tar.gz' else 'zip',stop=stop,report=report);event('归档校验','success',digest)
+            size=size_of(spool)
+            if not valid_cache:known=archive_hashes(spool,stop=stop,report=report,cloud=cloud_target)
+            digest=known['sha256'];kind='raw' if direct else 'tar' if suffix=='.tar.gz' else 'zip'
+            # Old cached spools did not record their verification level; in full
+            # mode recheck once unless the exact cached bytes were fully verified.
+            if strict and (not valid_cache or cached.get('archive_verified')!='full'):
+                report('验证压缩包内部完整性',force=True);verify_archive(spool,kind,stop=stop,report=report);event('归档校验','success',digest)
+            elif not valid_cache:
+                report('快速检查压缩包格式',force=True);quick_archive_check(spool,kind,stop)
+            if cloud_target:spool.rapid_hashes={k:v for k,v in known.items() if k in ('md5','sha1')}
             if spool_path:
                 spool.flush();os.fsync(spool.fileno())
-                run['spools'][str(index)]={'digest':digest,'size':size};checkpoint()
+                run['spools'][str(index)]={'digest':digest,'size':size,'archive_verified':'full' if strict else 'fast'};checkpoint()
+            receipt={}
             hook('after_compress_command',index)
             for attempt in range(options.get('retries',2)+1):
                 try:
                     j.get('_archive_guard',lambda:None)()
                     spool.seek(0);report('准备上传',0,size,True)
                     args=(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024)
-                    cloud_target=b.kind=='netdisk' or b.kind=='multi' and any(dest.kind=='netdisk' for dest,_ in b.targets)
                     kw={'guard':j.get('_archive_guard',lambda:None),'stop':stop} if cloud_target or '_stop' in j else {}
+                    if fast_target:
+                        kw.update(verification='full' if strict else 'fast',hashes=known,receipt=receipt)
                     outcome=upload(*args,j['id'],**kw) if options.get('resume_upload',True) else upload(*args,**kw)
                     break
                 except Exception as exc:
                     check()
-                    if isinstance(exc,ArchiveNameConflict) or attempt>=options.get('retries',2):raise
+                    if isinstance(exc,(ArchiveNameConflict,ArchiveDeliveryMismatch)) or attempt>=options.get('retries',2):raise
                     report('上传失败，正在重试 '+str(attempt+1),force=True)
                     retry_wait(min(8,2**attempt))
                     if options.get('reconnect',True):
@@ -879,7 +988,7 @@ def execute(manager,j,a,b):
                         if f['path']==target and f['digest']==digest:owned_targets.extend(f.get('owned_targets',[]))
                 owned_targets=sorted(set(owned_targets))
             if outcome=='uploaded' or owned_targets or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
-                record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'direct':direct,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);run['files'].sort(key=lambda f:f.get('slot',0));checkpoint()
+                record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'direct':direct,'verification':receipt.get('method','sha256'),'verification_proof':receipt.copy(),'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);run['files'].sort(key=lambda f:f.get('slot',0));checkpoint()
             if outcome=='uploaded':uploaded+=1
             else:skipped+=1
             # A same-name skip or unrelated identical file is never a deletion authorization.
@@ -888,7 +997,7 @@ def execute(manager,j,a,b):
                 if not clean(record,sources,spool,direct):pending_cleanup=True
             run['spools'].pop(str(index),None);checkpoint()
         remove_spool(spool_path)
-        slot_result('verified','已上传并校验' if outcome=='uploaded' else '已有相同内容，已校验',digest)
+        slot_result('verified',('已上传 · '+{'size':'大小确认','provider_hash':'网盘哈希一致','sha256':'SHA-256校验'}[receipt.get('method','sha256')]) if outcome=='uploaded' else '已有相同内容，已校验',digest)
     try:
         j.get('_archive_guard',lambda:None)()
         hook('before_command')
