@@ -12,6 +12,7 @@ def main():
     (local/'sample.txt').write_text('from source')
     (dst/'sample.txt').write_text('original target')
     (local/'fresh.txt').write_text('fresh')
+    (local/'clipboard.txt').write_text('clipboard contents')
     sent=[]
     def route(r):
         u=urlsplit(r.request.url);path=u.path+('?' +u.query if u.query else '')
@@ -100,6 +101,45 @@ def main():
             def drag(name):
                 page.wait_for_function("()=>[...fmWindows.values()].every(w=>w.controller.state.ready&&!w.controller.state.busy)")
                 w1.locator('[data-ssh-path="'+name+'"]').drag_to(w2.locator('.fmTableWrap'),target_position={'x':45,'y':90})
+            # Ctrl+C uses the selected file, and Ctrl+V targets the activated
+            # window. An ordinary paste submits directly, without a modal.
+            w1.locator('[data-ssh-path="clipboard.txt"] .fmFileName').click()
+            page.keyboard.press('Control+c')
+            expect(w2.locator('[data-fm-id="fmPaste"]')).to_be_enabled()
+            w2.locator('.fmTitleBar').click()
+            before=len([x for x in sent if x['action']=='workspace_enqueue'])
+            page.keyboard.press('Control+v')
+            expect(w2.get_by_text('clipboard.txt',exact=True)).to_be_visible(timeout=15000)
+            assert (dst/'clipboard.txt').read_text()=='clipboard contents'
+            assert len([x for x in sent if x['action']=='workspace_enqueue'])==before+1
+            expect(page.locator('dialog[open]')).to_have_count(0)
+            # Text entry must keep its native shortcuts.
+            search=w2.locator('[data-fm-id="fmSearch"]')
+            search.fill('clipboard');search.press('Control+a');search.press('Control+c');search.press('Control+v')
+            assert len([x for x in sent if x['action']=='workspace_enqueue'])==before+1
+            search.fill('')
+            # Paste collision still uses the compact decision and supports cancel.
+            w2.locator('.fmTitleBar').click()
+            page.keyboard.press('Control+v')
+            paste_conflict=page.locator('dialog.fmDropConflictDialog[open]')
+            expect(paste_conflict.get_by_text('clipboard.txt',exact=True)).to_be_visible()
+            paste_conflict.get_by_role('button',name='取消本次复制').click()
+            page.wait_for_function("()=>!fmState.busy")
+            assert len([x for x in sent if x['action']=='workspace_enqueue'])==before+1
+            # Button paste has exactly the same conflict-only policy.
+            w2.locator('[data-fm-id="fmPaste"]').click()
+            paste_conflict.get_by_role('button',name='保留两者',exact=True).click()
+            expect(w2.get_by_text('clipboard - 副本.txt',exact=True)).to_be_visible(timeout=15000)
+            assert (dst/'clipboard - 副本.txt').read_text()=='clipboard contents'
+            expect(page.locator('dialog[open]')).to_have_count(0)
+            # Same-directory paste creates a renamed copy, no confirmation.
+            w1.locator('[data-ssh-path="clipboard.txt"] .fmFileName').click()
+            w1.locator('[data-fm-id="fmCopy"]').click()
+            w1.locator('[data-fm-id="fmPaste"]').click()
+            expect(w1.get_by_text('clipboard - 副本.txt',exact=True)).to_be_visible(timeout=15000)
+            assert (local/'clipboard - 副本.txt').read_text()=='clipboard contents'
+            expect(page.locator('dialog[open]')).to_have_count(0)
+            sent.clear()  # isolate request counts in the existing drag regression
             # A cross-window duplicate prompts: skip leaves the old bytes intact.
             drag('sample.txt')
             conflict=page.locator('dialog.fmDropConflictDialog[open]')
