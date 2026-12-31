@@ -20,6 +20,10 @@ import storage_manager as sm
 PACKAGE='imageio-ffmpeg==0.6.0'
 LIMIT=2*1024**3
 TTL=7200
+LEASE_TTL=150
+ERROR_TTL=60
+MAX_ACTIVE=2
+MAX_DRAINING=4
 FORMATS={ext:fmt for fmt,exts in (
     ('mov','mp4 m4v mov 3gp 3g2 f4v'),('matroska','mkv webm'),('avi','avi'),
     ('ogg','ogv'),('mpeg','mpeg mpg mpe vob'),('mpegts','ts m2ts mts'),
@@ -182,6 +186,11 @@ class Previews:
                 with contextlib.suppress(OSError):shutil.rmtree(p)
         threading.Thread(target=self.clean_loop,daemon=True,name='media-preview-cleaner').start()
 
+    def touch(self,j,client=False):
+        # A leased preview belongs to a live player, not to a lingering GET.
+        if j['state']!='error' and not j['cancel'].is_set() and (client or not j.get('lease')):
+            j['expires']=time.monotonic()+(LEASE_TTL if j.get('lease') else TTL)
+
     def clean(self):
         now=time.monotonic()
         for ident,j in list(self.jobs.items()):
@@ -192,6 +201,9 @@ class Previews:
                 try:j['temp'].cleanup()
                 except OSError:continue
                 self.jobs.pop(ident)
+        # Preserve recent failure messages for polling without retaining slots.
+        errors=[(ident,j) for ident,j in self.jobs.items() if j['state']=='error' and not j['working'] and not j['readers']]
+        for ident,j in errors[:-8]:j['cancel'].set()
 
     def clean_loop(self):
         while not self.console.stop.wait(30):
@@ -212,9 +224,15 @@ class Previews:
         action=obj.get('action')
         if action in ('status','cancel'):
             with self.lock:
-                j=self.find(obj.get('id'),owner)
                 if action=='cancel':
-                    j['cancel'].set();self.clean();return {'ok':True}
+                    ident=obj.get('id')
+                    if not isinstance(ident,str):raise core.SyncError('播放标识无效')
+                    j=self.jobs.get(ident)
+                    if j and j['owner']!=owner:raise core.SyncError('兼容播放地址已过期')
+                    if j:j['cancel'].set();self.clean()
+                    return {'ok':True}
+                j=self.find(obj.get('id'),owner)
+                self.touch(j,client=True)
                 return self.public(obj['id'],j)
         if action=='format':
             if set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id'}:raise core.SyncError('媒体格式参数无效')
@@ -229,8 +247,10 @@ class Previews:
             if not self.inspect_slots.acquire(blocking=False):raise core.SyncError('正在检测其他音轨，请稍后重试')
             try:return self.inspect(obj)
             finally:self.inspect_slots.release()
-        if action!='prepare' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id','quality','codec','normalize','method','audio_track','container'}:raise core.SyncError('兼容播放参数无效')
-        args={k:v for k,v in obj.items() if k not in ('action','quality','codec','normalize','method','audio_track')}
+        if action!='prepare' or set(obj)-{'action','service','profile_id','owner','repo','branch','path','item_id','quality','codec','normalize','method','audio_track','container','lease'}:raise core.SyncError('兼容播放参数无效')
+        lease=obj.get('lease')
+        if lease is not None and (not isinstance(lease,str) or not re.fullmatch(r'[0-9a-f]{32}',lease)):raise core.SyncError('播放窗口标识无效')
+        args={k:v for k,v in obj.items() if k not in ('action','quality','codec','normalize','method','audio_track','lease')}
         if any(not isinstance(v,str) for v in args.values()):raise core.SyncError('兼容播放参数无效')
         scope,path,name,mime=media.request_args(urlencode(args))
         source_audio=mime.startswith('audio/');audio=source_audio or obj.get('method')=='audio'
@@ -245,10 +265,21 @@ class Previews:
         cfg=sm.saved(self.console,scope,scope['service'])
         with self.lock:
             self.clean()
-            if len(self.jobs)>=2:raise core.SyncError('兼容播放最多同时准备或保留两个视频，请先关闭其他视频窗口')
+            # Each actual player has its own lease. Switching quality/file or
+            # recovering after a lost prepare response supersedes only that player.
+            if lease:
+                for j in self.jobs.values():
+                    if j['owner']==owner and j.get('lease')==lease:j['cancel'].set()
+                self.clean()
+            active=sum(not j['cancel'].is_set() and j['state']!='error' for j in self.jobs.values())
+            if active>=MAX_ACTIVE:raise core.SyncError('还有两个兼容播放窗口正在使用资源，请关闭其他视频或后台媒体窗口')
+            # Cancelled workers may still be unwinding a remote read. Keep a
+            # separate hard resource bound rather than charging them as windows.
+            if sum(bool(j['working'] or j['readers']) for j in self.jobs.values())>=MAX_DRAINING:
+                raise core.SyncError('之前的播放任务正在释放资源，请稍后重试')
             ident=secrets.token_urlsafe(32)
             temp=tempfile.TemporaryDirectory(prefix='preview-',dir=self.root)
-            j=dict(owner=owner,temp=temp,audio=audio,container_hint=container_hint,quality=quality,codec=codec,normalize=normalize,method=method,track=track,state='preparing',message='正在准备解码组件…',working=True,readers=0,cancel=threading.Event(),expires=time.monotonic()+TTL)
+            j=dict(owner=owner,lease=lease,temp=temp,audio=audio,container_hint=container_hint,quality=quality,codec=codec,normalize=normalize,method=method,track=track,state='preparing',message='正在准备解码组件…',working=True,readers=0,cancel=threading.Event(),expires=time.monotonic()+(LEASE_TTL if lease else TTL))
             self.jobs[ident]=j
             threading.Thread(target=self.worker,args=(ident,j,scope,path,cfg,fmt),daemon=True,name='media-preview').start()
             return self.public(ident,j)
@@ -323,7 +354,8 @@ class Previews:
                 range_source=media_live.RangeSource(self.console,scope,path,cfg,row)
                 with self.lock:
                     j.update(state='ready',duration_pending=not audio,message='独立音轨兼容 · 原视频不转封装' if method=='audio' else '快速转封装 · 原画尺寸 / AAC 音轨' if method=='fast' else '流式兼容播放 · 正在启动解码与缓存',streaming=True,
-                             source_scope=scope,source_path=path,source_cfg=cfg,source_row=row,range_source=range_source,binary=binary,fmt=fmt,expires=time.monotonic()+TTL)
+                             source_scope=scope,source_path=path,source_cfg=cfg,source_row=row,range_source=range_source,binary=binary,fmt=fmt)
+                    self.touch(j)
                 if not audio:
                     # Duration probing is asynchronous: don't make the first
                     # fragment wait for the source's end-of-file/index lookup.
@@ -354,7 +386,8 @@ class Previews:
                 if actual:fmt='matroska' if actual=='webm' else actual
             encoder=convert(binary,source,target,fmt,cancel,audio=audio,quality=j['quality'],codec=j['codec'],normalize=j['normalize'],method=method,track=j.get('track','0'))
             with self.lock:
-                j.update(state='ready',encoder=encoder,message='兼容播放 · Ogg / Opus' if audio else '快速转封装完成 · 原画 / AAC' if method=='fast' else '转码完成 · 最高 '+j['quality']+'P · '+CODECS[j['codec']][2],expires=time.monotonic()+TTL)
+                j.update(state='ready',encoder=encoder,message='兼容播放 · Ogg / Opus' if audio else '快速转封装完成 · 原画 / AAC' if method=='fast' else '转码完成 · 最高 '+j['quality']+'P · '+CODECS[j['codec']][2])
+                self.touch(j)
         except (subprocess.SubprocessError,OSError) as exc:
             with self.lock:j.update(state='error',message='媒体组件安装或视频处理失败，请检查网络、磁盘或使用外部播放器（'+type(exc).__name__+'）')
         except Exception as exc:
@@ -364,6 +397,7 @@ class Previews:
             with self.lock:
                 j['working']=False
                 if j['state']!='ready':
+                    j['expires']=time.monotonic()+ERROR_TTL
                     with contextlib.suppress(OSError):target.unlink()
                 self.clean()
 
@@ -391,7 +425,7 @@ class Previews:
                 # the new media request or retaining two live FFmpeg jobs.
                 generation=j.get('stream_generation',0)+1;j['stream_generation']=generation
             j['readers']+=1
-            j['expires']=time.monotonic()+TTL
+            self.touch(j)
         try:
             if streaming:
                 if head:yield (200,None,None,(),False);return
@@ -408,7 +442,7 @@ class Previews:
                     def live_chunks():
                         for chunk in chunks:
                             if cancel():return
-                            j['expires']=time.monotonic()+TTL
+                            self.touch(j)
                             yield chunk
                     yield (200,None,None,live_chunks(),False)
             else:
