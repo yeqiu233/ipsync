@@ -1,0 +1,104 @@
+"""Production file windows, in-place address edit and real cross-window copies."""
+import os,time
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright,expect
+import test_webui
+
+def main():
+    case=test_webui.WebTests();case.setUp()
+    local=case.data/'local-tables';local.mkdir(exist_ok=True)
+    dst=case.data/'unified-files';dst.mkdir(exist_ok=True)
+    (local/'inside').mkdir()
+    (local/'sample.txt').write_text('from source')
+    (dst/'sample.txt').write_text('original target')
+    (local/'fresh.txt').write_text('fresh')
+    sent=[]
+    def route(r):
+        u=urlsplit(r.request.url);path=u.path+('?' +u.query if u.query else '')
+        obj=r.request.post_data_json if r.request.method=='POST' else None
+        if u.path=='/api/storage/files' and obj:sent.append(obj)
+        response=case.post(path,obj) if obj is not None else case.get(path)
+        r.fulfill(status=response.status_code,headers={k:v for k,v in response.headers.items() if k.lower() not in ('content-encoding','content-length','transfer-encoding','connection','server','date')},body=response.content)
+    try:
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.environ.get('IPSYNC_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
+            page=browser.new_page(viewport={'width':1440,'height':900});page.set_default_timeout(10000)
+            errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+            page.route('http://ipsync.test/**',route);page.goto('http://ipsync.test/',wait_until='domcontentloaded')
+            page.locator('[data-view="filesView"]').first.click()
+            windows=page.locator('.fmWindow')
+            def select_local(name):
+                if not page.locator('#fmStorageHost').is_visible():page.locator('#fmStorageToggle').click()
+                panel=page.locator('#fmStorageHost .fmStoragePanel:visible')
+                expect(panel).to_have_count(1)
+                panel.locator('.fmConnectionType').filter(has_text='本地').click()
+                if not panel.locator('.fmConnectionPickerMenu').is_visible():panel.locator('.fmConnectionPickerToggle').click()
+                panel.locator('.fmConnectionPick').filter(has_text=name).click()
+            select_local('本地表格')
+            w1=windows.nth(0)
+            expect(w1.get_by_text('sample.txt',exact=True)).to_be_visible()
+            addr=w1.locator('.fmAddress');before=addr.bounding_box()
+            w1.locator('[data-fm-id="fmEditPath"]').click();inp=w1.locator('.fmAddressInput')
+            expect(inp).to_be_visible()
+            after=addr.bounding_box();box=inp.bounding_box()
+            assert abs(before['width']-after['width'])<=1 and box['width']>=after['width']-62,(before,after,box)
+            inp.fill('/inside');inp.press('Enter');expect(w1.locator('.fmAddress nav').get_by_text('inside',exact=True)).to_be_visible()
+            w1.locator('.fmAddress nav button').first.click();expect(w1.get_by_text('sample.txt',exact=True)).to_be_visible()
+            if not page.locator('#fmWindowActions').is_visible():page.locator('#fmWindowToggle').click()
+            page.locator('#fmNewWindow').click();expect(windows).to_have_count(2)
+            w2=windows.nth(1);select_local('本地同步文件')
+            expect(w2.get_by_text('sample.txt',exact=True)).to_be_visible()
+            page.locator('#fmArrangeWindows').click()
+            def assert_tiles(n):
+                page.wait_for_function("n=>document.querySelectorAll('.fmWindow.fmTiled').length===n",arg=n)
+                bounds=[w.bounding_box() for w in windows.all()]
+                for i,a in enumerate(bounds):
+                    for b in bounds[i+1:]:
+                        assert a['x']+a['width']<=b['x']+1 or b['x']+b['width']<=a['x']+1 or a['y']+a['height']<=b['y']+1 or b['y']+b['height']<=a['y']+1,(n,a,b)
+                assert len({round(a['y']) for a in bounds})==(1 if n<=2 else 2),bounds
+            assert_tiles(2)
+            def drag(name):
+                w1.locator('[data-ssh-path="'+name+'"]').drag_to(w2.locator('.fmTableWrap'),target_position={'x':45,'y':90})
+            # A cross-window duplicate prompts: skip leaves the old bytes intact.
+            drag('sample.txt')
+            conflict=page.locator('dialog.fmDropConflictDialog[open]')
+            expect(conflict.locator('.fmDropConflictRow strong').get_by_text('sample.txt',exact=True)).to_be_visible()
+            expect(conflict.locator('.dialogWindowCaption')).to_have_text('同名文件处理')
+            conflict.get_by_role('button',name='跳过同名',exact=True).click()
+            expect(conflict).to_have_count(0)
+            page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
+            assert (dst/'sample.txt').read_text()=='original target'
+            assert not any(x.get('action')=='workspace_enqueue' for x in sent)
+            drag('sample.txt')
+            expect(conflict).to_be_visible()
+            conflict.get_by_role('button',name='覆盖同名文件',exact=True).click()
+            end=time.monotonic()+15
+            while (dst/'sample.txt').read_text()!='from source' and time.monotonic()<end:page.wait_for_timeout(200)
+            assert (dst/'sample.txt').read_text()=='from source' and (local/'sample.txt').read_text()=='from source'
+            assert any(x.get('action')=='workspace_enqueue' and x.get('replace') for x in sent)
+            page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
+            drag('fresh.txt')
+            expect(w2.get_by_text('fresh.txt',exact=True)).to_be_visible(timeout=12000)
+            assert (dst/'fresh.txt').read_text()=='fresh'
+            # Same named storage in a different window: copy to a different directory.
+            w2.locator('.fmTitleBar').click();select_local('本地表格')
+            expect(w2.get_by_text('inside',exact=True)).to_be_visible()
+            w2.locator('[data-ssh-path="inside"] .fmFileName').dblclick()
+            expect(w2.locator('.fmAddress nav').get_by_text('inside',exact=True)).to_be_visible()
+            drag('fresh.txt')
+            expect(w2.get_by_text('fresh.txt',exact=True)).to_be_visible(timeout=12000)
+            assert (local/'inside'/'fresh.txt').read_text()=='fresh'
+            # 3/4 -> four, 5/6 -> six, 7/8 -> eight; nine cascade.
+            for n in range(3,10):
+                page.locator('#fmNewWindow').click()
+                expect(windows).to_have_count(n)
+                if n<=8:assert_tiles(n)
+                if n==6 and os.environ.get('IPSYNC_WINDOWS_SHOT'):page.screenshot(path=os.environ['IPSYNC_WINDOWS_SHOT']+'.six.png')
+            expect(page.locator('.fmWindow.fmTiled')).to_have_count(0)
+            if os.environ.get('IPSYNC_WINDOWS_SHOT'):page.screenshot(path=os.environ['IPSYNC_WINDOWS_SHOT'])
+            assert not errors,errors
+            browser.close()
+    finally:
+        case.console.stop.set();case.doCleanups()
+    print('Browser: full-width address, captions, safe same/cross-scope drag copy, tile/cascade passed')
+if __name__=='__main__':main()

@@ -24,6 +24,28 @@ class WorkspaceTests(unittest.TestCase):
         self.manager.run(internal)
         return self.manager.handle({'action':'workspace_task','id':job['id']})
 
+    def test_copy_explicit_overwrite_and_stale_conflict(self):
+        self.console.stop.clear()
+        src=self.storage.locate('source.txt');dst=self.storage.locate('target.txt')
+        src.write_bytes(b'new version');dst.write_bytes(b'old version')
+        values={'path':'target.txt','source':{**self.ep,'path':'source.txt'},'directory':False}
+        snapshot=lambda:self.manager.handle({'action':'workspace_copy_conflict',**self.ep,'path':'target.txt'})
+        plan=snapshot()
+        denied=self.run_task('copy',**values)
+        self.assertEqual(denied['state'],'error',denied)
+        self.assertEqual(dst.read_bytes(),b'old version')
+        dst.write_bytes(b'changed after confirmation')
+        stale=self.run_task('copy',**values,replace=plan)
+        self.assertEqual(stale['state'],'error',stale)
+        self.assertEqual(dst.read_bytes(),b'changed after confirmation')
+        approved=self.run_task('copy',**values,replace=snapshot())
+        self.assertEqual(approved['state'],'success',approved)
+        self.assertEqual(dst.read_bytes(),b'new version')
+        self.assertEqual(src.read_bytes(),b'new version')
+        identical=self.run_task('copy',**values,replace=snapshot())
+        self.assertEqual(identical['state'],'success',identical)
+        with self.assertRaises(ws.core.SyncError):self.manager.new({**self.ep,**values,'directory':True,'replace':snapshot(),'confirm':True},'copy')
+
     def test_hash_job_is_read_only_and_returns_all_digests(self):
         import hashlib
         raw=b'abc'*1000000

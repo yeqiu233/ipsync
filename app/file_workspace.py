@@ -167,6 +167,15 @@ def hash_file(storage,p,stop=lambda:False):
     import unified_stream as stream
     h=hashlib.sha256();stream.stream(storage,p,h.update,stop);return h.hexdigest()
 
+def copy_replace_snapshot(console,ep,storage,p,stop=lambda:False):
+    import unified_stream as stream
+    before=stream.entry(storage,p)
+    if not before or before['directory']:fail('同名目标不存在或不是普通文件，请刷新后重试')
+    digest=hash_file(storage,p,stop)
+    after=stream.entry(storage,p)
+    if not after or after['directory'] or stream.token(storage,before)!=stream.token(storage,after):fail('目标文件在核对期间变化')
+    return {'digest':digest,'token':fingerprint([ep,seal(console,ep),p,stream.token(storage,after),after.get('id'),digest])}
+
 def verify_namespace(storage,p):
     import sync_safety as safety
     import unified_stream as stream
@@ -528,7 +537,7 @@ class Workspace:
         if not isinstance(ident,str) or len(ident)!=32 or any(c not in '0123456789abcdef' for c in ident):fail('任务标识无效')
         return self.root/(ident+'.upload')
     def public(self,job):
-        return {k:v for k,v in job.items() if k not in ('seal','source_seal','digest','directory_snapshot','checks','stage','directory_paths')}
+        return {k:v for k,v in job.items() if k not in ('seal','source_seal','digest','directory_snapshot','checks','stage','directory_paths','replace')}
     def new(self,obj,action):
         ep=scope(obj);p=path(obj.get('path',''))
         j=dict(id=secrets.token_hex(16),kind=action,scope=ep,path=p,seal=seal(self.console,ep),created=time.time(),state='queued',done=0,total=0,speed=0,message='等待执行')
@@ -545,6 +554,10 @@ class Workspace:
             j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True)
             if src==ep and (sp==p or p.startswith(sp+'/')):fail('不能复制到自身或子目录')
             if j['directory'] and ep['service'] not in ('local','server','netdisk'):fail('后台目录复制目标暂支持本地、SFTP及网盘')
+            replacement=obj.get('replace')
+            if replacement is not None:
+                if j['directory'] or not isinstance(replacement,dict) or set(replacement)!= {'digest','token'} or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in replacement.values()):fail('覆盖计划无效，仅允许显式覆盖普通文件')
+                j['replace']=dict(replacement)
         elif action=='hash':
             pass
         elif action in ('compress','extract'):
@@ -769,7 +782,14 @@ class Workspace:
                 if job['kind']=='hash':
                     guarded_path(dest,p)
                 else:write_checked(dest,p)
-                if job['kind']!='hash' and stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除；可在传输中心核对结果')
+                previous=None
+                replacement=job.get('replace') if job['kind']=='copy' and not job.get('directory') else None
+                if replacement is not None:
+                    report('核对已确认的覆盖目标',0,None)
+                    actual=copy_replace_snapshot(self.console,job['scope'],dest,p,stop)
+                    if actual!=replacement:fail('同名目标在确认后发生变化，未覆盖')
+                    previous=actual['digest']
+                elif job['kind']!='hash' and stream.entry(dest,p):fail('目标已存在，禁止自动覆盖或删除；可在传输中心核对结果')
                 parent=p.rpartition('/')[0]
                 if job['kind']!='hash' and parent and not (stream.entry(dest,parent) or {}).get('directory'):fail('目标父目录不存在')
                 if job['kind']=='hash':
@@ -793,7 +813,10 @@ class Workspace:
                         if job.get('digest') and job['digest']!=h:fail('源文件已变化，禁止续传原任务')
                         with self.lock,self.db() as db:
                             live=self.get(ident,db);live['digest']=h;self.save(live,db)
-                        stream.put(src,sp,dest,p,h,None,options,stop)
+                        if previous!=h:stream.put(src,sp,dest,p,h,previous,options,stop)
+                        else:
+                            stream.expected(dest,p,h,stop)
+                            report('目标内容已相同，跳过写入',0,0)
                     else:
                         if not native(dest) and dest.kind!='netdisk':fail('目录后台复制目标暂支持本地、SFTP、SMB及网盘')
                         snapshot=rows(src,sp,True,stop)
@@ -1345,6 +1368,10 @@ class Workspace:
             if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
             p=guarded_path(storage,path(obj.get('path',''),True))
             if action=='workspace_search':return self.search(obj,ep,storage,stop=stop)
+            if action=='workspace_copy_conflict':
+                p=path(p)
+                verify_namespace(storage,p)
+                return copy_replace_snapshot(self.console,ep,storage,p,self.console.stop.is_set)
             if action=='workspace_hash':
                 return file_hashes(storage,path(p),lambda *args:None,self.console.stop.is_set)
             if action=='workspace_capacity':
