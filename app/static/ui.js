@@ -4393,15 +4393,34 @@ function fmUniqueCopyName(item,folder,entries,source,dest){
  for(let i=1;i<=1000;i++){const candidate=stem+' - 副本'+(i===1?'':' ('+i+')')+ext;if(!occupied.has(candidate))return candidate;}
  throw Error('副本名称过多，请先清理或选择其他目录');
 }
-// A single intentional confirmation for all transfers (including drag/drop).
-// The source and destination are frozen before this window opens; closing it
-// or pressing Escape never queues a write.
-function fmTransferConfirmDialog({action,plans,conflicts=[],sourceLabel,destLabel,folder,notes=[],drop=false}){
- const moving=action==='move',verb=moving?'移动':'复制',all=[...plans,...conflicts],count=all.length,sourceDirs=[...new Set(all.map(x=>fmParent(x.item.path)))],sourcePath=sourceDirs.length===1?'/'+sourceDirs[0]:'多个目录',title=conflicts.length?'同名文件处理':'确认'+verb;
- const {d,body,footer}=editorModal(title,'',false,'fmTransferConfirmDialog'+(conflicts.length?' fmDropConflictDialog':''));
- d.style.setProperty('--ftc-height',Math.min(580,370+Math.min(4,Math.max(0,count-1))*54+(conflicts.length?12:0))+'px');
+// Window transfers and 万物互传 use independent confirmation interfaces.
+function fmWindowConflictDialog({action,conflict,index,count}){
+ const verb=action==='move'?'移动':'复制',item=conflict.item,{d,body,footer}=editorModal('同名文件处理','',false,'fmWindowTransferDialog fmDropConflictDialog');
+ d.style.setProperty('--fwt-height',conflict.reason?'310px':'260px');
+ const description=el('p','目标位置已存在同名'+(item.directory?'文件夹':'文件')+'，请选择如何处理。','fmWindowTransferDescription');
+ const card=el('div',undefined,'fmWindowConflictFile'),info=el('div'),name=el('strong',item.name),detail=el('small','/'+conflict.target,'muted');name.title=item.name;detail.title=conflict.target;info.append(name,detail);card.append(fmColoredIcon(item),info,el('span',index+' / '+count,'muted'));
+ const label=el('label',undefined,'fmWindowConflictApply'),check=el('input');check.type='checkbox';label.append(check,el('span','对本次所有重复文件执行此操作'));
+ body.append(description,card,label);
+ if(conflict.reason)body.append(el('small',conflict.reason+'；不能安全覆盖时可跳过或保留两者。','muted fmWindowConflictReason'));
+ let result={choice:'cancel',all:false};function finish(choice){result={choice,all:check.checked};d.close();}
+ const cancel=button('取消',()=>finish('cancel')),skip=button('跳过'+verb,()=>finish('skip')),keep=button('保留两者',()=>finish('keep')),overwrite=button(verb+'并覆盖',()=>finish('overwrite'),'primary');
+ keep.disabled=!conflict.keepTarget;overwrite.disabled=!conflict.replace;footer.append(cancel,skip,keep,overwrite);cancel.focus();
+ return new Promise(resolve=>d.addEventListener('close',()=>resolve(result),{once:true}));
+}
+function fmWindowCopyConfirm({action,plans,destLabel,folder,notes}){
+ const verb=action==='move'?'移动':'复制',{d,body,footer}=editorModal('确认'+verb,'',false,'fmWindowTransferDialog');
+ d.style.setProperty('--fwt-height','220px');
+ body.append(el('p','将 '+plans.length+' 项'+verb+'到以下位置？','fmWindowTransferDescription'));
+ const card=el('div',undefined,'fmWindowConflictFile'),info=el('div'),name=el('strong',destLabel),detail=el('small','/'+folder,'muted');name.title=destLabel;detail.title=folder;info.append(name,detail);card.append(info);body.append(card);if(notes.length)body.append(el('small','另有 '+notes.length+' 项无法处理，将跳过。','muted'));
+ let confirmed=false;const cancel=button('取消',()=>d.close());footer.append(cancel,button(verb,()=>{confirmed=true;d.close();},'primary'));cancel.focus();
+ return new Promise(resolve=>d.addEventListener('close',()=>resolve(confirmed),{once:true}));
+}
+function fmTransferConfirmDialog({action,plans,conflicts=[],sourceLabel,destLabel,folder,notes=[]}){
+ const moving=action==='move',verb=moving?'移动':'复制',all=[...plans,...conflicts],count=all.length,sourceDirs=[...new Set(all.map(x=>fmParent(x.item.path)))],sourcePath=sourceDirs.length===1?'/'+sourceDirs[0]:'多个目录',title='确认'+verb;
+ const {d,body,footer}=editorModal(title,'',false,'fmTransferConfirmDialog');
+ d.style.setProperty('--ftc-height',Math.min(650,475+Math.min(4,Math.max(0,count-1))*48)+'px');
  const header=el('div',undefined,'fmTransferConfirmSummary'),intro=el('div'),badge=el('span',moving?'移动':'复制','fmTransferConfirmBadge'+(moving?' move':'')),total=all.reduce((n,x)=>n+(Number.isFinite(x.item.size)&&!x.item.directory?x.item.size:0),0);
- intro.append(el('h3',verb+' '+count+' 项'),el('small',(drop?'窗口拖放 · ':'')+(total?fmFormatSize(total)+' · ':'')+(moving?'核对后执行移动':'保留源文件'),'muted'));header.append(badge,intro);
+ intro.append(el('h3',verb+' '+count+' 项'),el('small',(total?fmFormatSize(total)+' · ':'')+(moving?'核对后执行移动':'保留源文件'),'muted'));header.append(badge,intro);
  const route=el('div',undefined,'fmTransferConfirmRoute');
  function endpoint(tag,label,path){const card=el('section',undefined,'fmTransferConfirmEndpoint'),caption=el('small',tag,'muted'),name=el('strong',label),where=el('span',path||'/','fmTransferConfirmPath');name.title=label;where.title=path;card.append(caption,name,where);return card;}
  const direction=el('span','→','fmTransferConfirmArrow');direction.setAttribute('aria-hidden','true');route.append(endpoint('来源',sourceLabel,sourcePath),direction,endpoint('目标',destLabel,'/'+folder));
@@ -4412,15 +4431,14 @@ function fmTransferConfirmDialog({action,plans,conflicts=[],sourceLabel,destLabe
  }
  const section=el('section',undefined,'fmTransferConfirmCard');section.append(head,list);
  const hint=el('div',undefined,'fmTransferConfirmHint'+(moving||conflicts.length?' warning':''));
- hint.textContent=conflicts.length?(conflicts.length+' 项同名。跳过仅处理其他项目；'+(!moving?'保留两者会为新副本添加“副本”后缀。仅已核对的普通文件可覆盖。':'移动不覆盖同名项目。')+(notes.length?' 另有 '+notes.length+' 项无法传输，将跳过。':'')):(moving?'移动会变更源位置；跨存储移动先核对目标内容，不会删除未校验的源文件。':'复制会保留源文件；目标已有同名项目时不会自动覆盖。');if(!conflicts.length&&notes.length)hint.textContent+=' 另有 '+notes.length+' 项无法传输，将跳过。';
- body.append(header,route,section,hint);
+ hint.textContent=(conflicts.length?'已发现 '+conflicts.length+' 项同名。':'未发现同名项目。')+' 文件夹或类型冲突不直接覆盖；无法安全覆盖的项目会跳过。'+(notes.length?' 另有 '+notes.length+' 项无法传输，将跳过。':'')+(moving?' 移动先核对目标，再处理源文件。':'');
+ const policy=el('section',undefined,'fmTransferPolicy'),policyHead=el('strong','同名文件处理'),options=el('div',undefined,'fmTransferPolicyOptions');let selected='skip';
+ for(const [key,title,detail] of [['skip','跳过','继续其他项目'],['keep','保留两者','新文件使用副本名'],['overwrite','覆盖','替换已核对的文件']]){
+  const label=el('label',undefined,'fmTransferPolicyOption'),radio=el('input'),copy=el('span');radio.type='radio';radio.name='fmExchangeConflictPolicy';radio.value=key;radio.checked=key==='skip';radio.addEventListener('change',()=>{if(radio.checked)selected=key;});copy.append(el('strong',title),el('small',detail,'muted'));label.append(radio,copy);options.append(label);
+ }
+ policy.append(policyHead,options);body.append(header,route,section,policy,hint);
  let result='cancel';const finish=value=>{result=value;d.close();};
- const cancel=button('取消',()=>finish('cancel'));footer.append(cancel);
- if(conflicts.length){
-  footer.append(button('跳过同名',()=>finish('skip'),'primary'));
-  if(conflicts.some(x=>x.keepTarget))footer.append(button('保留两者',()=>finish('keep'),'secondary'));
-  if(conflicts.some(x=>x.replace))footer.append(button('覆盖同名文件',()=>finish('overwrite'),'danger'));
- }else footer.append(button(verb,()=>finish('confirm'),'primary'));
+ const cancel=button('取消',()=>finish('cancel'));footer.append(cancel,button('确认'+verb,()=>finish(selected),'primary'));
  cancel.focus();
  return new Promise(resolve=>d.addEventListener('close',()=>resolve(result),{once:true}));
 }
@@ -4429,7 +4447,7 @@ function fmConflictCopyName(item,folder,occupied){
  for(let i=1;i<=1000;i++){const suffix=' - 副本'+(i===1?'':' ('+i+')')+ext;let base=stem;while(base&&new TextEncoder().encode(base+suffix).length>255)base=Array.from(base).slice(0,-1).join('');if(!base)return null;const name=base+suffix,key=name.toLocaleLowerCase();if(!occupied.has(key)){occupied.add(key);return fmJoin(folder,name);}}
  return null;
 }
-async function fmRunTransfer(action,source,items,dest,folder,{duplicate=false,drop=false,progress=()=>{},sourceLabel='',destLabel=''}={}){
+async function fmRunTransfer(action,source,items,dest,folder,{duplicate=false,drop=false,exchange=false,progress=()=>{},sourceLabel='',destLabel=''}={}){
  const targets=fmTopItems(items);if(!targets.length)return {done:0,errors:[],notes:[]};
  const listing=await fmStorageCall('list',dest,{path:folder}),entries=[...(listing.entries||[])],plans=[],conflicts=[],notes=[],reserved=new Set();
  // Reserve source names before generating alternate targets, so a batch can
@@ -4442,7 +4460,7 @@ async function fmRunTransfer(action,source,items,dest,folder,{duplicate=false,dr
   if(reserved.has(key)){notes.push(item.name+'：与本批其他目标同名，已跳过');continue;}reserved.add(key);occupied.add(key);
   if(existing){
    const conflict={item,target,reason:item.directory||existing.directory?'文件夹或类型冲突':existing.name!==name?'名称大小写冲突':''};
-   if(action==='copy'){
+   {
     conflict.keepTarget=fmConflictCopyName(item,folder,occupied);
     if(!conflict.reason){try{progress('核对同名目标：'+name);conflict.replace=await fmStorageCall('workspace_copy_conflict',dest,{path:target});}catch(e){conflict.reason='无法安全覆盖：'+e.message;}}
    }
@@ -4451,20 +4469,39 @@ async function fmRunTransfer(action,source,items,dest,folder,{duplicate=false,dr
   plans.push({item,target});entries.push({name});
  }
  const scopeText=x=>x.service+' · '+x.profile_id+(x.service==='github'?' · '+x.owner+'/'+x.repo+' @ '+x.branch:'');
- // All actual transfer plans, even clean cross-window drags, require a
- // deliberate confirmation. A conflict policy also confirms that operation.
+ // Resolve every conflict before writing anything. The apply-all choice
+ // lives only in this invocation and never changes a future transfer.
+ const labels={sourceLabel:sourceLabel||scopeText(source),destLabel:destLabel||scopeText(dest)};
+ const cancelled=()=>({done:0,errors:[],notes:[],cancelled:true});
+ function resolveConflict(conflict,choice){
+  if(choice==='overwrite'&&conflict.replace)plans.push(conflict);
+  else if(choice==='keep'&&conflict.keepTarget)plans.push({item:conflict.item,target:conflict.keepTarget,renamed:true});
+  else notes.push(conflict.item.name+(choice==='overwrite'?'：不支持安全覆盖，已跳过':'：同名目标已跳过'));
+ }
  if(plans.length||conflicts.length){
-  const choice=await fmTransferConfirmDialog({action,plans,conflicts,sourceLabel:sourceLabel||scopeText(source),destLabel:destLabel||scopeText(dest),folder,notes,drop});
-  if(choice==='cancel')return {done:0,errors:[],notes:[],cancelled:true};
-  for(const conflict of conflicts){if(choice==='overwrite'&&conflict.replace)plans.push(conflict);else if(choice==='keep'&&conflict.keepTarget)plans.push({item:conflict.item,target:conflict.keepTarget});else notes.push(conflict.item.name+'：同名目标已跳过');}
+  if(exchange){
+   const choice=await fmTransferConfirmDialog({action,plans,conflicts,...labels,folder,notes});
+   if(choice==='cancel')return cancelled();
+   for(const conflict of conflicts)resolveConflict(conflict,choice);
+  }else if(conflicts.length){
+   let apply=null;
+   for(const [index,conflict] of conflicts.entries()){
+    if(apply){resolveConflict(conflict,apply);continue;}
+    const answer=await fmWindowConflictDialog({action,conflict,index:index+1,count:conflicts.length});
+    if(answer.choice==='cancel')return cancelled();
+    if(answer.all)apply=answer.choice;
+    resolveConflict(conflict,answer.choice);
+   }
+  }else if(!await fmWindowCopyConfirm({action,plans,...labels,folder,notes}))return cancelled();
  }
  let done=0;const errors=[],jobs=[];
- for(const {item,target,replace} of plans){progress('正在'+(action==='copy'?'复制':'移动')+' '+(done+errors.length+1)+'/'+plans.length+'：'+item.name);try{
+ for(const {item,target,replace,renamed} of plans){progress('正在'+(action==='copy'?'复制':'移动')+' '+(done+errors.length+1)+'/'+plans.length+'：'+item.name);try{
    const native=action==='move'&&source.service==='server'&&dest.service==='server'&&source.profile_id===dest.profile_id;
-   if(action==='move'&&source.service==='netdisk'&&fmSameScope(source,dest)){await fmStorageCall('move',source,{path:item.path,item_id:item.id,target,confirm:true});done++;notes.push(item.name+'：已提交网盘移动');continue;}
+   const relay=action==='move'&&(!!replace||source.service==='local'||dest.service==='local'||source.service==='netdisk'&&fmSameScope(source,dest)&&renamed);
+   if(action==='move'&&!relay&&source.service==='netdisk'&&fmSameScope(source,dest)){await fmStorageCall('move',source,{path:item.path,item_id:item.id,target,confirm:true});done++;notes.push(item.name+'：已提交网盘移动');continue;}
    if(action==='copy'&&(!item.directory||['local','server','netdisk'].includes(dest.service))){const job=await fmStorageCall('workspace_enqueue',dest,{kind:'copy',path:target,source:{...source,path:item.path},directory:!!item.directory,confirm:true,...(replace?{replace}:{})});if(job.id)jobs.push(job.id);done++;notes.push(item.name+(replace?'：已加入覆盖任务':'：已加入传输中心'));continue;}
-   const st=await fmStorageCall('stat',source,{path:item.path,netdisk_transfer:source.service==='netdisk'||dest.service==='netdisk',...(source.service==='netdisk'&&item.id?{item_id:item.id}:{}),directory:!!item.directory,native_move:native,stream_tree:!native&&source.service==='server'&&dest.service==='server',move_check:action==='move',manual_dav:action==='move'&&source.service==='webdav',cross_move:action==='move'&&source.service==='webdav'&&!fmSameScope(source,dest)});
-   const r=await fmStorageCall(action,source,{path:item.path,...(source.service==='netdisk'&&item.id?{item_id:item.id}:{}),target,version:st.version,directory:!!item.directory,confirm:true,destination:dest,allow_native_delete:st.webdav_native_delete_candidate===true});done++;if(r.recovery_path)notes.push(item.name+'：源端恢复备份 /'+r.recovery_path);
+   const st=await fmStorageCall('stat',source,{path:item.path,netdisk_transfer:relay||source.service==='netdisk'||dest.service==='netdisk',...(source.service==='netdisk'&&item.id?{item_id:item.id}:{}),directory:!!item.directory,native_move:native,stream_tree:!native&&source.service==='server'&&dest.service==='server',move_check:action==='move',manual_dav:action==='move'&&source.service==='webdav',cross_move:action==='move'&&source.service==='webdav'&&!fmSameScope(source,dest)});
+   const r=await fmStorageCall(action,source,{path:item.path,...(source.service==='netdisk'&&item.id?{item_id:item.id}:{}),target,version:st.version,directory:!!item.directory,confirm:true,destination:dest,...(relay?{verified_move:true}:{}),...(replace?{replace}:{}),allow_native_delete:st.webdav_native_delete_candidate===true});done++;if(r.recovery_path)notes.push(item.name+'：源端恢复备份 /'+r.recovery_path);
  }catch(e){errors.push(item.name+'：'+e.message);}}
  return {done,errors,notes,jobs};
 }
@@ -4517,7 +4554,7 @@ async function fmExchangeDialog(){
  function options(side,index){return {index,change:update,drag:(e,items)=>{const p=side==='left'?left:right;drag={side,scope:{...p.scope},items:items.map(x=>({...x}))};e.dataTransfer.effectAllowed='copyMove';e.dataTransfer.setData('application/x-ipsync-transfer','1');},dragEnd:clearDrag};}
  left=fmTransferPane(connections,'左侧空间',initial,options('left',0));right=fmTransferPane(connections,'右侧空间',null,options('right',1));
  const close=button('关闭',()=>{if(!busy)d.close();}),toRight=button('向右传输 →',()=>run(left,right,left.chosen(),right.folder),'primary'),toLeft=button('← 向左传输',()=>run(right,left,right.chosen(),left.folder),'primary');
- async function run(from,to,items,folder,source=from.scope){if(busy||!from.ready||!to.ready||!items.length)return;busy=true;left.lock(true);right.lock(true);update();try{const r=await fmRunTransfer(mode.value,{...source},items,{...to.scope},folder,{progress:m=>status.textContent=m,sourceLabel:from.label,destLabel:to.label});if(!r.cancelled){status.textContent=fmTransferReport(r);status.classList.toggle('errorText',!!r.errors.length);notice(status.textContent,!!r.errors.length);}}catch(e){status.textContent=e.message;status.classList.add('errorText');notice(e.message,true);}finally{left.lock(false);right.lock(false);await Promise.all([left.load(left.folder),right.load(right.folder)]);busy=false;update();for(const w of fmWindows.values())if(w.controller.state.ready&&!w.controller.state.busy&&(fmSameScope(w.controller.state.scope,source)||fmSameScope(w.controller.state.scope,to.scope)))w.controller.reload?.().catch(fail);}}
+ async function run(from,to,items,folder,source=from.scope){if(busy||!from.ready||!to.ready||!items.length)return;busy=true;left.lock(true);right.lock(true);update();try{const r=await fmRunTransfer(mode.value,{...source},items,{...to.scope},folder,{exchange:true,progress:m=>status.textContent=m,sourceLabel:from.label,destLabel:to.label});if(!r.cancelled){status.textContent=fmTransferReport(r);status.classList.toggle('errorText',!!r.errors.length);notice(status.textContent,!!r.errors.length);}}catch(e){status.textContent=e.message;status.classList.add('errorText');notice(e.message,true);}finally{left.lock(false);right.lock(false);await Promise.all([left.load(left.folder),right.load(right.folder)]);busy=false;update();for(const w of fmWindows.values())if(w.controller.state.ready&&!w.controller.state.busy&&(fmSameScope(w.controller.state.scope,source)||fmSameScope(w.controller.state.scope,to.scope)))w.controller.reload?.().catch(fail);}}
  for(const [side,p] of [['left',left],['right',right]]){p.pane.addEventListener('dragover',e=>{if(drag&&drag.side!==side&&p.ready&&!busy){e.preventDefault();e.dataTransfer.dropEffect=mode.value==='move'?'move':'copy';p.pane.classList.add('fmDropActive');}});p.pane.addEventListener('dragleave',e=>{if(!p.pane.contains(e.relatedTarget))p.pane.classList.remove('fmDropActive');});p.pane.addEventListener('drop',e=>{if(!drag||drag.side===side||busy||!p.ready)return;e.preventDefault();const x=drag,folder=e.target.closest('[data-exchange-folder]')?.dataset.exchangeFolder??p.folder;clearDrag();run(x.side==='left'?left:right,p,x.items,folder,x.scope);});}
  d.addEventListener('cancel',e=>{if(busy)e.preventDefault();});d.querySelector('.dialogWindowClose').addEventListener('click',e=>{if(busy){e.stopImmediatePropagation();e.preventDefault();}},true);
  bar.append(mode,toLeft,toRight);grid.append(left.pane,right.pane);body.append(bar,grid);status.setAttribute('role','status');footer.append(status,close);update();await Promise.all([left.init(),right.init()]);

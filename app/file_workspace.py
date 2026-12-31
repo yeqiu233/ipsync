@@ -427,30 +427,61 @@ def netdisk_stat(console,obj):
         return {'version':transfer_version(storage,p,directory,obj.get('item_id')),'size':None}
 
 def netdisk_transfer(console,obj):
-    """Verified relay for transfers involving a native cloud drive.
+    """Verified relay for cloud transfers and explicitly confirmed file moves.
     Never remove a source prior to full destination content verification.
     """
     import unified_stream as stream
     import unified_sync as u
-    import archive_backup as backup
+    import storage_manager as sm
     import sync_safety
     source_ep=scope(obj);dest_ep=scope(obj.get('destination',{}))
     p=path(obj.get('path',''));q=path(obj.get('target',''));directory=obj.get('directory') is True
     action=obj.get('action')
     if action not in ('copy','move') or obj.get('confirm') is not True:fail('请确认网盘传输')
     if source_ep==dest_ep and (p==q or q.startswith(p+'/')):fail('不能传输到自身或子目录')
+    replacement=obj.get('replace')
+    if replacement is not None and (action!='move' or directory or not isinstance(replacement,dict) or set(replacement)!={'digest','token'} or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in replacement.values())):fail('仅已核对的普通文件可覆盖移动')
     stop=console.stop.is_set
-    with scope_lock(console,source_ep,dest_ep),contextlib.ExitStack() as stack:
+    with scope_lock(console,source_ep,dest_ep,stop=stop),contextlib.ExitStack() as stack:
         source=stack.enter_context(adapter(console,source_ep))
         dest=source if source_ep==dest_ep else stack.enter_context(adapter(console,dest_ep))
-        guarded_path(source,p);guarded_path(dest,q)
-        if source.kind=='server' and action=='move':source.remote.protect_namespace(p)
-        if dest.kind=='server':dest.remote.protect_namespace(q)
-        verify_namespace(dest,q)
-        if stream.entry(dest,q):fail('目标已存在，禁止覆盖')
+        source._workspace_data=dest._workspace_data=console.data
+        source_seal,dest_seal=seal(console,source_ep),seal(console,dest_ep)
+        def guard():
+            if stop():fail('操作已暂停')
+            if seal(console,source_ep)!=source_seal or seal(console,dest_ep)!=dest_seal:fail('传输期间存储连接已变化')
+            guarded_path(source,p);guarded_path(dest,q)
+            if source.kind=='server' and action=='move':source.remote.protect_namespace(p)
+            if dest.kind=='server':dest.remote.protect_namespace(q)
+            verify_namespace(dest,q)
+        guard()
+        # Reject aliases even if two displayed connection IDs differ.
+        if source.kind==dest.kind=='local':
+            a,b=source.locate(p),dest.locate(q)
+            if a==b or b.is_relative_to(a):fail('源目标重叠')
+        elif source.kind==dest.kind=='server' and all(source.cfg.get(k)==dest.cfg.get(k) for k in ('host','port','username')):
+            a,b=source.remote.physical_path(p),dest.remote.physical_path(q)
+            if a==b or b.startswith(a.rstrip('/')+'/'):fail('源目标重叠')
+        elif source.kind==dest.kind=='webdav' and sm.dav_account(source)==sm.dav_account(dest):
+            a,b=core.source_url(source.cfg['url'],p).rstrip('/'),core.source_url(dest.cfg['url'],q).rstrip('/')
+            if a==b or b.startswith(a+'/'):fail('源目标重叠')
+        elif source.kind==dest.kind=='github' and sm.same_scope(source,dest) and (p==q or q.startswith(p+'/')):fail('源目标重叠')
+        old=stream.entry(dest,q)
+        previous=None
+        if replacement is not None:
+            if copy_replace_snapshot(console,dest_ep,dest,q,stop)!=replacement:fail('同名目标在确认后发生变化，未覆盖')
+            previous=replacement['digest']
+        elif old:fail('目标已存在，禁止覆盖')
+        if source.kind==dest.kind=='netdisk' and old and (stream.entry(source,p) or {}).get('id')==old.get('id'):fail('源目标可能为同一网盘项目')
         if q.rpartition('/')[0] and not (stream.entry(dest,q.rpartition('/')[0]) or {}).get('directory'):fail('目标父目录不存在')
         version=transfer_version(source,p,directory,obj.get('item_id'))
         if obj.get('version')!=version:fail('源项目已变化，请刷新并重新确认')
+        # Same local namespace can rename without copying bytes or creating a recovery folder.
+        if action=='move' and previous is None and source is dest and source.kind=='local':
+            guard()
+            if transfer_version(source,p,directory,obj.get('item_id'))!=version:fail('源项目已变化，未移动')
+            rename(source,p,q,directory)
+            return {'ok':True}
         if directory and action=='move' and (source.kind=='github' or source.kind=='server' and not native(source)):
             fail('当前源存储不支持安全的跨存储目录移动，请先复制核对')
         if directory and dest.kind=='github':fail('GitHub 不支持完整网盘目录传输，请选择本地、WebDAV、SFTP或网盘')
@@ -458,7 +489,7 @@ def netdisk_transfer(console,obj):
         snapshot=rows(source,p,directory,stop)
         sync_safety.validate_names([(set(e['path'] for e in snapshot if not e['directory']),set(e['path'] for e in snapshot if e['directory']))])
         stage=u.join(q.rpartition('/')[0],PREFIX+'copy-'+secrets.token_hex(16)) if directory else q
-        checks={};options={'sync_options':{},'_guard':lambda:verify_namespace(dest,q)}
+        checks={};options={'sync_options':{'resume':False},'_guard':guard}
         if directory:
             if stream.entry(dest,stage):fail('暂存目录发生冲突')
             u.ensure_directory(dest,stage)
@@ -468,7 +499,10 @@ def netdisk_transfer(console,obj):
                 target=u.join(stage,rel)
                 if item['directory']:u.ensure_directory(dest,target);continue
                 h=hash_file(source,item['path'],stop)
-                stream.put(source,item['path'],dest,target,h,None,options,stop)
+                if not directory and previous==h:
+                    stream.expected(dest,target,h,stop)
+                    if action=='move' and source_ep!=dest_ep and not source.kind==dest.kind=='local':fail('源目标内容相同，跨连接可能指向同一文件；保留源文件，请核对后处理')
+                else:stream.put(source,item['path'],dest,target,h,previous if not directory else None,options,stop)
                 checks[rel]=h
             if rows(source,p,directory,stop)!=snapshot:fail('源目录或文件结构发生变化')
             for rel,h in checks.items():
@@ -482,6 +516,7 @@ def netdisk_transfer(console,obj):
                 else:rename(dest,stage,q,True)
                 if {x['path'][len(q):].lstrip('/') for x in rows(dest,q,True,stop)}!=reference:fail('发布目录内容不完整')
             if action=='move':
+                guard()
                 # A directory can change between the final check and deletion;
                 # preserve the source as an ordinary recoverable sibling.
                 if directory:
@@ -490,14 +525,20 @@ def netdisk_transfer(console,obj):
                     if source.kind=='webdav':dav_trash_move(source,p,recovery,True)
                     else:rename(source,p,recovery,True)
                     return {'ok':True,'recovery_path':recovery}
-                if hash_file(source,p,stop)!=checks['']:fail('源文件已变化，未删除')
+                if transfer_version(source,p,False,obj.get('item_id'))!=version:fail('源文件已变化，未删除')
+                stream.expected(dest,q,checks[''],stop)
                 if source.kind=='netdisk':
-                    source.remove_entry(p,snapshot[0]['id'])
+                    original=snapshot[0]
+                    if dest.kind=='netdisk' and (stream.entry(dest,q) or {}).get('id')==original.get('id'):fail('源目标可能为同一网盘项目，未删除')
+                    source.remove_entry(p,original['id'],expected=original)
+                elif source.kind=='local':
+                    stream.remove(source,p,checks[''],stop)
                 else:
-                    # Retain generic source's version and recompute content before removing.
+                    # Preserve the existing version-bound deletion checks.
                     raw,ver=source.read(p)
                     if core.digest(raw)!=checks['']:fail('源文件已变化，未删除')
                     source.apply(p,None,ver,delete=True)
+                stream.expected(dest,q,checks[''],stop)
             return {'ok':True}
         except Exception as exc:
             fail('传输未完全确认，源数据保留或请核对恢复副本；目标可能保留于 '+stage+'；'+core.safe_error(exc))

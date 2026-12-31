@@ -62,25 +62,25 @@ def main():
             # A cross-window duplicate prompts: skip leaves the old bytes intact.
             drag('sample.txt')
             conflict=page.locator('dialog.fmDropConflictDialog[open]')
-            expect(conflict.locator('.fmTransferConfirmFile strong').get_by_text('sample.txt',exact=True)).to_be_visible()
+            expect(conflict.locator('.fmWindowConflictFile strong').get_by_text('sample.txt',exact=True)).to_be_visible()
             expect(conflict.locator('.dialogWindowCaption')).to_have_text('同名文件处理')
-            conflict.get_by_role('button',name='跳过同名',exact=True).click()
+            conflict.get_by_role('button',name='跳过复制',exact=True).click()
             expect(conflict).to_have_count(0)
             page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
             assert (dst/'sample.txt').read_text()=='original target'
             assert not any(x.get('action')=='workspace_enqueue' for x in sent)
             drag('sample.txt')
             expect(conflict).to_be_visible()
-            conflict.get_by_role('button',name='覆盖同名文件',exact=True).click()
+            conflict.get_by_role('button',name='复制并覆盖',exact=True).click()
             end=time.monotonic()+15
             while (dst/'sample.txt').read_text()!='from source' and time.monotonic()<end:page.wait_for_timeout(200)
             assert (dst/'sample.txt').read_text()=='from source' and (local/'sample.txt').read_text()=='from source'
             assert any(x.get('action')=='workspace_enqueue' and x.get('replace') for x in sent)
             page.wait_for_function("()=>[...fmWindows.values()].every(w=>!w.controller.state.busy)")
             drag('fresh.txt')
-            confirm=page.locator('dialog.fmTransferConfirmDialog[open]')
+            confirm=page.locator('dialog.fmWindowTransferDialog[open]:not(.fmDropConflictDialog)')
             expect(confirm.locator('.dialogWindowCaption')).to_have_text('确认复制')
-            expect(confirm.locator('.fmTransferConfirmEndpoint')).to_have_count(2)
+            expect(confirm.locator('.fmWindowConflictFile')).to_have_count(1)
             assert confirm.bounding_box()['height']<420
             assert not (dst/'fresh.txt').exists()
             confirm.get_by_role('button',name='取消',exact=True).click()
@@ -98,6 +98,13 @@ def main():
             conflict.get_by_role('button',name='保留两者',exact=True).click()
             expect(w2.get_by_text('sample - 副本.txt',exact=True)).to_be_visible(timeout=12000)
             assert (dst/'sample - 副本.txt').read_text()=='from source'
+            # Multi-selection uses one decision only if this batch's checkbox is checked.
+            page.evaluate("""async()=>{const a=[...fmWindows.values()][0].controller.state.scope,b=[...fmWindows.values()][1].controller.state.scope;window.batchResult=fmRunTransfer('copy',a,[{name:'sample.txt',path:'sample.txt',size:11},{name:'fresh.txt',path:'fresh.txt',size:5}],b,'',{drop:true});}""")
+            expect(conflict.get_by_text('对本次所有重复文件执行此操作')).to_be_visible()
+            conflict.locator('input[type=checkbox]').check()
+            conflict.get_by_role('button',name='跳过复制',exact=True).click()
+            assert page.evaluate('async()=>await window.batchResult')['done']==0
+            expect(conflict).to_have_count(0)
             # Same named storage in a different window: copy to a different directory.
             w2.locator('.fmTitleBar').click();select_local('本地表格')
             expect(w2.get_by_text('inside',exact=True)).to_be_visible()
@@ -116,6 +123,7 @@ def main():
             right.get_by_label('右侧空间存储类型').select_option('local')
             right.get_by_label('右侧空间存储空间').select_option(label='本地同步文件')
             expect(right.get_by_text('sample.txt',exact=True)).to_be_visible()
+            confirm=page.locator('dialog.fmTransferConfirmDialog[open]')
             # Use a source directory not present at the target.
             left.get_by_label('选择 inside',exact=True).check()
             exchange.get_by_role('button',name='向右传输 →',exact=True).click()
@@ -126,11 +134,28 @@ def main():
             left.get_by_label('选择 inside',exact=True).check()
             exchange.get_by_role('button',name='向右传输 →',exact=True).click()
             expect(confirm.locator('.dialogWindowCaption')).to_have_text('确认移动')
-            assert confirm.bounding_box()['height']<420
+            assert confirm.bounding_box()['height']<510
+            expect(confirm.locator('.fmTransferPolicyOption')).to_have_count(3)
             if os.environ.get('IPSYNC_TRANSFER_SHOT'):confirm.screenshot(path=os.environ['IPSYNC_TRANSFER_SHOT']+'.move.png')
             confirm.get_by_role('button',name='取消',exact=True).click()
             expect(confirm).to_have_count(0)
             assert (local/'inside').is_dir() and not (dst/'inside').exists()
+            # Exchange move keeps the source on skip; selecting overwrite moves only after verification.
+            left.get_by_label('选择 sample.txt',exact=True).check()
+            exchange.get_by_role('button',name='向右传输 →',exact=True).click()
+            expect(confirm.locator('.dialogWindowCaption')).to_have_text('确认移动')
+            expect(confirm.locator('input[value="skip"]')).to_be_checked()
+            confirm.get_by_role('button',name='确认移动',exact=True).click()
+            expect(confirm).to_have_count(0)
+            expect(exchange.get_by_role('button',name='关闭',exact=True)).to_be_enabled()
+            assert (local/'sample.txt').is_file()
+            (dst/'sample.txt').write_text('new target bytes')
+            left.get_by_label('选择 sample.txt',exact=True).check()
+            exchange.get_by_role('button',name='向右传输 →',exact=True).click()
+            confirm.locator('input[value="overwrite"]').check()
+            confirm.get_by_role('button',name='确认移动',exact=True).click()
+            expect(exchange.get_by_role('button',name='关闭',exact=True)).to_be_enabled()
+            assert not (local/'sample.txt').exists() and (dst/'sample.txt').read_text()=='from source'
             expect(exchange.get_by_role('button',name='关闭',exact=True)).to_be_enabled()
             exchange.get_by_role('button',name='关闭',exact=True).click()
             expect(exchange).to_have_count(0)

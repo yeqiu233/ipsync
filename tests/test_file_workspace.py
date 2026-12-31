@@ -46,6 +46,27 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(identical['state'],'success',identical)
         with self.assertRaises(ws.core.SyncError):self.manager.new({**self.ep,**values,'directory':True,'replace':snapshot(),'confirm':True},'copy')
 
+    def test_verified_move_conflict_policy(self):
+        import storage_manager as sm
+        self.console.stop.clear()
+        a=self.storage.locate('source.txt');b=self.storage.locate('target.txt')
+        a.write_bytes(b'new');b.write_bytes(b'old')
+        version=sm.handle(self.console,{**self.ep,'action':'stat','path':'source.txt','netdisk_transfer':True})['version']
+        plan=self.manager.handle({'action':'workspace_copy_conflict',**self.ep,'path':'target.txt'})
+        obj={**self.ep,'action':'move','path':'source.txt','target':'target.txt','destination':self.ep,'version':version,'confirm':True,'verified_move':True}
+        with self.assertRaises(ws.core.SyncError):sm.handle(self.console,obj)
+        b.write_bytes(b'changed')
+        with self.assertRaises(ws.core.SyncError):sm.handle(self.console,{**obj,'replace':plan})
+        self.assertEqual(a.read_bytes(),b'new');self.assertEqual(b.read_bytes(),b'changed')
+        plan=self.manager.handle({'action':'workspace_copy_conflict',**self.ep,'path':'target.txt'})
+        self.assertTrue(sm.handle(self.console,{**obj,'replace':plan})['ok'])
+        self.assertFalse(a.exists());self.assertEqual(b.read_bytes(),b'new')
+        a.write_bytes(b'keep me')
+        obj['version']=sm.handle(self.console,{**self.ep,'action':'stat','path':'source.txt','netdisk_transfer':True})['version']
+        self.assertTrue(sm.handle(self.console,{**obj,'target':'target - 副本.txt'})['ok'])
+        self.assertFalse(a.exists());self.assertEqual(b.read_bytes(),b'new')
+        self.assertEqual(self.storage.locate('target - 副本.txt').read_bytes(),b'keep me')
+
     def test_hash_job_is_read_only_and_returns_all_digests(self):
         import hashlib
         raw=b'abc'*1000000

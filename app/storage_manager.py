@@ -1257,6 +1257,8 @@ def _handle(console,obj,stream_download=False,stop=None):
         raise core.SyncError('不支持此预览格式')
     if action=='stat' and (obj.get('netdisk_transfer') is True or service=='netdisk'):
         return ws.netdisk_stat(console,obj)
+    if action=='move' and obj.get('verified_move') is True and isinstance(obj.get('destination'),dict):
+        return ws.netdisk_transfer(console,obj)
     if 'destination' in obj and (service=='netdisk' or (isinstance(obj['destination'],dict) and obj['destination'].get('service')=='netdisk')):
         return ws.netdisk_transfer(console,obj)
     if service=='local':
