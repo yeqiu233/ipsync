@@ -83,6 +83,22 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(first.with_name('two.txt.zip').exists())
         self.assertEqual(len(list(self.b.locate('backups').iterdir())),1)
 
+    def test_separate_cancel_never_continues_to_later_items(self):
+        for name in ('two.txt','three.txt'):self.a.locate('source/'+name).write_text(name)
+        self.job.update(archive_mode='separate',b={'path':'backups'},selections=[{'path':'source/'+name,'directory':False} for name in ('one.txt','two.txt','three.txt')])
+        cancel=threading.Event()
+        real=backup.upload
+        def stop_second(storage,p,*args,**kw):
+            if p.endswith('/two.txt.zip'):
+                cancel.set();backup.fail('stopped')
+            return real(storage,p,*args,**kw)
+        draft=copy.deepcopy(self.job);draft['_stop']=cancel.is_set
+        with patch.object(backup,'upload',side_effect=stop_second):
+            with self.assertRaisesRegex(Exception,'暂停或取消'):backup.execute(self.manager,draft,self.a,self.b)
+        self.assertTrue(list(self.b.locate('backups').glob('*/one.txt.zip')))
+        self.assertFalse(list(self.b.locate('backups').glob('*/three.txt.zip')))
+        self.assertFalse(self.job['archive_history'][-1]['complete'])
+
 
 class SourceCleanupTests(unittest.TestCase):
     def test_only_matching_archived_regular_files_are_removed(self):

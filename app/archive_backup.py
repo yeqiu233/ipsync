@@ -26,6 +26,9 @@ import storage_manager as sm
 CHUNK = 1024 * 1024
 GITHUB_LIMIT = 100 * 1024 * 1024
 
+class ArchiveNameConflict(core.SyncError):
+    """Existing different bytes under a no-overwrite policy cannot be retried."""
+
 def fail(message):
     raise core.SyncError(message)
 
@@ -409,7 +412,7 @@ def upload(storage,p,stream,digest,policy,report,rate=0,resume_key=None,guard=la
         actual=target_digest(storage,p)
         if actual==digest:return 'identical'
         if policy=='skip':return 'skipped'
-        if policy!='overwrite':fail('目标压缩包已存在：'+p)
+        if policy!='overwrite':raise ArchiveNameConflict('目标压缩包已存在：'+p+'；如需每次生成独立备份，请选择时间戳命名')
     else:actual=None
     size=size_of(stream);reader=ProgressReader(stream,report,size,rate,stop)
     if storage.kind=='local':
@@ -719,12 +722,12 @@ def execute(manager,j,a,b):
         if stage==last_stage and not force and now-last_report<.5:return
         speed=int(max(0,done-last_bytes)/max(.1,now-last_report)) if stage==last_stage else 0
         last_report=now;last_stage=stage;last_bytes=done
-        msg=stage+' · '+str(index)+'/'+str(len(tasks))+' · '+format(done/1048576,'.2f')+' MiB'
+        msg=stage+' · '+str(index)+'/'+str(len(tasks))+((' · '+current_item) if current_item else '')+' · '+format(done/1048576,'.2f')+' MiB'
         if total:msg+=' / '+format(total/1048576,'.2f')+' MiB'
         with manager.lock:
             live=manager.jobs.get(j['id'])
             if live is not None and not live.get('stopping'):
-                live['message']=msg;live['archive_progress']={'stage':stage,'bytes':done,'total':total,'index':index,'count':len(tasks),'average_bps':speed}
+                live['message']=msg;live['archive_progress']={'stage':stage,'bytes':done,'total':total,'index':index,'count':len(tasks),'item':current_item,'average_bps':speed}
     def checkpoint():
         with manager.lock:
             manager.jobs[j['id']]['archive_history']=copy.deepcopy(history)
@@ -732,7 +735,8 @@ def execute(manager,j,a,b):
     uploaded=skipped=removed=retained=0
     spool_path=None;index=0
     run.setdefault('spools',{});run.setdefault('deliveries',{})
-    run.setdefault('target_states',{});run.setdefault('hooks',{});run.setdefault('events',[])
+    run.setdefault('target_states',{});run.setdefault('hooks',{});run.setdefault('events',[]);run.setdefault('slot_results',{})
+    slots=run['slot_results'];failed=[];current_item=''
     def event(stage,state,detail=''):
         run['events'].append(dict(time=int(time.time()),slot=index,stage=stage,state=state,detail=detail[:500]));run['events']=run['events'][-500:];checkpoint()
     def hook(key,slot=0):
@@ -778,116 +782,155 @@ def execute(manager,j,a,b):
             run['target_states'][key]={**prior,**state,'target':i,'digest':d,'logical_path':p,'time':int(time.time())};checkpoint()
         b.target_state=target_state
     reserve=options.get('reserve_mib',256)*CHUNK;started=time.monotonic()
+    def slot_result(state,detail='',digest=None):
+        row=dict(slot=index,source=current_item,path=target,state=state,stage=last_stage or '准备压缩',detail=detail[:500],time=int(time.time()))
+        if digest is not None:row['digest']=digest
+        elif state=='error' and slots.get(str(index),{}).get('digest'):row['digest']=slots[str(index)]['digest']
+        slots[str(index)]=row;checkpoint()
+    pending_cleanup=False
+    def process_item(sources,target,direct):
+        nonlocal uploaded,skipped,spool_path,pending_cleanup
+        report('准备压缩',force=True)
+        completed=next((f for f in run['files'] if f.get('slot')==index),None)
+        if completed:
+            if existing(b,completed['path']) and target_digest(b,completed['path'])==completed['digest']:
+                if clean_source and not completed.get('source_cleanup_done'):
+                    # Re-read the verified target archive for cleanup after interruption.
+                    with tempfile.TemporaryFile() as previous:
+                        stream_source(b,completed['path'],CheckedSpool(previous,reserve).write)
+                        if digest_stream(previous)!=completed['digest']:fail('目标压缩包变化，源文件保留')
+                        if not clean(completed,sources,previous,completed.get('direct',False)):pending_cleanup=True
+                run['spools'].pop(str(index),None);checkpoint()
+                remove_spool(spool_location(manager,j,run,index))
+                skipped+=1;slot_result('verified','已校验，跳过重复上传',completed['digest']);return
+            # Do not overwrite a previously successful output that was externally changed.
+            if existing(b,completed['path']):fail('已完成备份在续跑前被修改：'+completed['path'])
+            run['files'].remove(completed);checkpoint()
+        prior=slots.get(str(index),{})
+        if not completed and prior.get('digest'):
+            if existing(b,target):
+                if target_digest(b,target)!=prior['digest']:fail('已校验备份在续跑前被修改：'+target)
+                skipped+=1;slot_result('verified','已校验，跳过重复上传',prior['digest']);return
+        cached=run['spools'].get(str(index))
+        if clean_source and not cached:
+            # A scheduled cleanup job may have consumed all selected files on its previous run.
+            sources=[item for item in sources if a.remote.occupied(item['path'])]
+            if not sources:skipped+=1;slot_result('skipped','源端已清理');return
+        spool_path=None
+        with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
+            valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool,stop=stop)==cached['digest'])
+            if cached and not valid_cache:fail('断点缓存缺失或校验失败，已保留源文件和已有目标备份；请检查中转缓存')
+            check_space(reserve,0,spool_path.parent if spool_path else None)
+            if valid_cache:
+                report('复用断点压缩包',cached['size'],cached['size'],True)
+            for attempt in range(options.get('retries',2)+1):
+                try:
+                    check()
+                    if valid_cache:break
+                    spool.seek(0);spool.truncate();checked=CheckedSpool(spool,reserve,spool_path.parent if spool_path else None)
+                    if direct:
+                        def write(chunk):check();checked.write(chunk)
+                        stream_source(a,sources[0]['path'],write)
+                    else:make_archive(a,sources,checked,report,options)
+                    break
+                except Exception:
+                    check()
+                    if attempt>=options.get('retries',2):raise
+                    report('压缩失败，正在重试 '+str(attempt+1),force=True);retry_wait(min(8,2**attempt))
+                    if options.get('reconnect',True):
+                        with contextlib.suppress(Exception):reconnect(a)
+            size=size_of(spool);digest=cached['digest'] if valid_cache else digest_stream(spool,stop=stop,report=report)
+            if not valid_cache and (options.get('verify_archive',True) or clean_source):
+                report('验证压缩包内部完整性',force=True);verify_archive(spool,'raw' if direct else 'tar' if suffix=='.tar.gz' else 'zip',stop=stop,report=report);event('归档校验','success',digest)
+            if spool_path:
+                spool.flush();os.fsync(spool.fileno())
+                run['spools'][str(index)]={'digest':digest,'size':size};checkpoint()
+            hook('after_compress_command',index)
+            for attempt in range(options.get('retries',2)+1):
+                try:
+                    j.get('_archive_guard',lambda:None)()
+                    spool.seek(0);report('准备上传',0,size,True)
+                    args=(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024)
+                    cloud_target=b.kind=='netdisk' or b.kind=='multi' and any(dest.kind=='netdisk' for dest,_ in b.targets)
+                    kw={'guard':j.get('_archive_guard',lambda:None),'stop':stop} if cloud_target or '_stop' in j else {}
+                    outcome=upload(*args,j['id'],**kw) if options.get('resume_upload',True) else upload(*args,**kw)
+                    break
+                except Exception as exc:
+                    check()
+                    if isinstance(exc,ArchiveNameConflict) or attempt>=options.get('retries',2):raise
+                    report('上传失败，正在重试 '+str(attempt+1),force=True)
+                    retry_wait(min(8,2**attempt))
+                    if options.get('reconnect',True):
+                        with contextlib.suppress(Exception):reconnect(b)
+            check()
+            if outcome=='skipped':
+                skipped+=1;run['spools'].pop(str(index),None);checkpoint()
+                if spool_path:spool.close();remove_spool(spool_path)
+                slot_result('skipped','按同名策略跳过');return
+            # Identical pre-existing files are not claimed unless this task already owns them.
+            record=None
+            owned_targets=[]
+            if b.kind=='multi':
+                key=hashlib.sha256(json.dumps([target,digest]).encode()).hexdigest()
+                owned_targets=list(run['deliveries'].get(key,[]))
+                for old in history:
+                    if old is run or old.get('scope')!=scope:continue
+                    for f in old['files']:
+                        if f['path']==target and f['digest']==digest:owned_targets.extend(f.get('owned_targets',[]))
+                owned_targets=sorted(set(owned_targets))
+            if outcome=='uploaded' or owned_targets or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
+                record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'direct':direct,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);run['files'].sort(key=lambda f:f.get('slot',0));checkpoint()
+            if outcome=='uploaded':uploaded+=1
+            else:skipped+=1
+            # A same-name skip or unrelated identical file is never a deletion authorization.
+            if clean_source and record is not None:
+                if target_digest(b,target)!=digest:fail('目标校验失败，源文件保留')
+                if not clean(record,sources,spool,direct):pending_cleanup=True
+            run['spools'].pop(str(index),None);checkpoint()
+        remove_spool(spool_path)
+        slot_result('verified','已上传并校验' if outcome=='uploaded' else '已有相同内容，已校验',digest)
     try:
         j.get('_archive_guard',lambda:None)()
         hook('before_command')
-        pending_cleanup=False
         for index,(sources,target) in enumerate(tasks,1):
             check()
+            current_item=sources[0]['path'] if len(sources)==1 else '合并 '+str(len(sources))+' 项'
+            spool_path=None;last_stage=None
             direct=direct_file(sources,options,separate)
-            if direct and excluded(sources[0]['path'],options.get('exclude',[])):skipped+=1;continue
+            if direct and excluded(sources[0]['path'],options.get('exclude',[])):
+                skipped+=1;slot_result('skipped','排除规则');continue
             for item in sources:
                 routes=b.routes(target) if b.kind=='multi' else [(b,target)]
                 if any(manager.same(a,dest,{**j['a'],'path':item['path']},{**j['b'],'path':path}) for dest,path in routes):fail('压缩源与目标重叠')
             j.get('_archive_guard',lambda:None)()
-            report('准备压缩',force=True)
-            completed=next((f for f in run['files'] if f.get('slot')==index),None)
-            if completed:
-                if existing(b,completed['path']) and target_digest(b,completed['path'])==completed['digest']:
-                    if clean_source and not completed.get('source_cleanup_done'):
-                        # Re-read the verified target archive for cleanup after interruption.
-                        with tempfile.TemporaryFile() as previous:
-                            stream_source(b,completed['path'],CheckedSpool(previous,reserve).write)
-                            if digest_stream(previous)!=completed['digest']:fail('目标压缩包变化，源文件保留')
-                            if not clean(completed,sources,previous,completed.get('direct',False)):pending_cleanup=True
-                    run['spools'].pop(str(index),None);checkpoint()
-                    remove_spool(spool_location(manager,j,run,index))
-                    skipped+=1;continue
-                # Do not overwrite a previously successful output that was externally changed.
-                if existing(b,completed['path']):fail('已完成备份在续跑前被修改：'+completed['path'])
-                run['files'].remove(completed);checkpoint()
-            cached=run['spools'].get(str(index))
-            if clean_source and not cached:
-                # A scheduled cleanup job may have consumed all selected files on its previous run.
-                sources=[item for item in sources if a.remote.occupied(item['path'])]
-                if not sources:skipped+=1;continue
-            spool_path=None
-            with backup_spool(manager,j,run,index,options.get('resume_upload',True)) as (spool,spool_path):
-                valid_cache=bool(cached and spool_path and size_of(spool)==cached['size'] and digest_stream(spool,stop=stop)==cached['digest'])
-                if cached and not valid_cache:fail('断点缓存缺失或校验失败，已保留源文件和已有目标备份；请检查中转缓存')
-                check_space(reserve,0,spool_path.parent if spool_path else None)
-                if valid_cache:
-                    report('复用断点压缩包',cached['size'],cached['size'],True)
-                for attempt in range(options.get('retries',2)+1):
-                    try:
-                        check()
-                        if valid_cache:break
-                        spool.seek(0);spool.truncate();checked=CheckedSpool(spool,reserve,spool_path.parent if spool_path else None)
-                        if direct:
-                            def write(chunk):check();checked.write(chunk)
-                            stream_source(a,sources[0]['path'],write)
-                        else:make_archive(a,sources,checked,report,options)
-                        break
-                    except Exception:
-                        check()
-                        if attempt>=options.get('retries',2):raise
-                        report('压缩失败，正在重试 '+str(attempt+1),force=True);retry_wait(min(8,2**attempt))
-                        if options.get('reconnect',True):
-                            with contextlib.suppress(Exception):reconnect(a)
-                size=size_of(spool);digest=digest_stream(spool,stop=stop,report=report)
-                if options.get('verify_archive',True) or clean_source:
-                    report('验证压缩包内部完整性',force=True);verify_archive(spool,'raw' if direct else 'tar' if suffix=='.tar.gz' else 'zip',stop=stop,report=report);event('归档校验','success',digest)
-                if spool_path:
-                    spool.flush();os.fsync(spool.fileno())
-                    run['spools'][str(index)]={'digest':digest,'size':size};checkpoint()
-                hook('after_compress_command',index)
-                for attempt in range(options.get('retries',2)+1):
-                    try:
-                        j.get('_archive_guard',lambda:None)()
-                        spool.seek(0)
-                        args=(b,target,spool,digest,policy,report,options.get('upload_kib',0)*1024)
-                        cloud_target=b.kind=='netdisk' or b.kind=='multi' and any(dest.kind=='netdisk' for dest,_ in b.targets)
-                        kw={'guard':j.get('_archive_guard',lambda:None),'stop':stop} if cloud_target or '_stop' in j else {}
-                        outcome=upload(*args,j['id'],**kw) if options.get('resume_upload',True) else upload(*args,**kw)
-                        break
-                    except Exception:
-                        check()
-                        if attempt>=options.get('retries',2):raise
-                        report('上传失败，正在重试 '+str(attempt+1),force=True)
-                        retry_wait(min(8,2**attempt))
-                        if options.get('reconnect',True):
-                            with contextlib.suppress(Exception):reconnect(b)
+            try:
+                process_item(sources,target,direct)
+            except Exception as exc:
                 check()
-                if outcome=='skipped':
-                    skipped+=1;run['spools'].pop(str(index),None);checkpoint()
-                    if spool_path:spool.close();remove_spool(spool_path)
-                    continue
-                # Identical pre-existing files are not claimed unless this task already owns them.
-                record=None
-                owned_targets=[]
-                if b.kind=='multi':
-                    key=hashlib.sha256(json.dumps([target,digest]).encode()).hexdigest()
-                    owned_targets=list(run['deliveries'].get(key,[]))
-                    for old in history:
-                        if old is run or old.get('scope')!=scope:continue
-                        for f in old['files']:
-                            if f['path']==target and f['digest']==digest:owned_targets.extend(f.get('owned_targets',[]))
-                    owned_targets=sorted(set(owned_targets))
-                if outcome=='uploaded' or owned_targets or any(f['path']==target and f['digest']==digest for old in history if old is not run and old.get('scope')==scope for f in old['files']):
-                    record={'path':target,'targets':[path for _,path in b.routes(target)] if b.kind=='multi' else [target],'owned_targets':owned_targets,'digest':digest,'size':size,'slot':index,'direct':direct,'elapsed_seconds':round(time.monotonic()-started,2)};run['files'].append(record);checkpoint()
-                if outcome=='uploaded':uploaded+=1
-                else:skipped+=1
-                # A same-name skip or unrelated identical file is never a deletion authorization.
-                if clean_source and record is not None:
-                    if target_digest(b,target)!=digest:fail('目标校验失败，源文件保留')
-                    if not clean(record,sources,spool,direct):pending_cleanup=True
-                run['spools'].pop(str(index),None);checkpoint()
-            remove_spool(spool_path)
+                # A changed account, canceled task, ambiguous user command,
+                # or source-cleanup failure must stop the entire operation.
+                j.get('_archive_guard',lambda:None)()
+                detail=core.safe_error(exc)
+                slot_result('error',detail)
+                if not separate or clean_source or any(v=='running' for v in run['hooks'].values()):raise
+                if spool_path and str(index) not in run['spools']:
+                    with contextlib.suppress(OSError):remove_spool(spool_path)
+                failed.append((index,current_item,detail))
+                report('本项失败，继续下一项',force=True)
+                if options.get('reconnect',True):
+                    with contextlib.suppress(Exception):reconnect(a)
+                    with contextlib.suppress(Exception):reconnect(b)
+        if failed:
+            done=sum(v.get('state')=='verified' for v in slots.values())
+            ignored=sum(v.get('state')=='skipped' for v in slots.values())
+            run.update(elapsed_seconds=round(time.monotonic()-started,2),uploaded=uploaded,skipped=ignored,failed=len(failed));checkpoint()
+            examples='；'.join(str(i)+'/'+str(len(tasks))+' '+p+'：'+err for i,p,err in failed[:3])
+            fail('本轮 '+str(len(tasks))+' 项，已校验 '+str(done)+'，跳过 '+str(ignored)+'，失败 '+str(len(failed))+'；'+examples+'；可在备份历史查看各项错误并续跑')
         check()
         if pending_cleanup:fail('备份已校验，等待源端延迟清理时间')
         hook('after_command')
         run['elapsed_seconds']=round(time.monotonic()-started,2);run['uploaded']=uploaded;run['skipped']=skipped;run['source_removed']=removed;run['source_retained']=retained
-        run['complete']=True
+        run['complete']=True;run['failed']=0
         if not run['files'] or (not uploaded and pending is None and not clean_source):history.remove(run)
         checkpoint()
         keep_count=options.get('keep_count',0);keep_days=options.get('keep_days',0)
@@ -918,11 +961,12 @@ def execute(manager,j,a,b):
                             except Exception:pass
                     history.remove(old)
             checkpoint()
-        return {},[],uploaded,'压缩上传完成：上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
+        verified=sum(v.get('state')=='verified' for v in slots.values())
+        return {},[],uploaded,'压缩上传完成：已校验 '+str(verified)+'/'+str(len(tasks))+' 项，本次上传 '+str(uploaded)+' 个，跳过 '+str(skipped)+' 个'+('；源文件已清理 '+str(removed)+' 个，未清理 '+str(retained)+' 个' if clean_source else '')
     except Exception as exc:
         if spool_path and str(index) not in run.get('spools',{}):
             with contextlib.suppress(OSError):remove_spool(spool_path)
-        if not run['files'] and run in history and not run.get('spools') and not run.get('deliveries') and not run.get('hooks') and not run.get('target_states'):
+        if not run['files'] and run in history and not run.get('spools') and not run.get('deliveries') and not run.get('hooks') and not run.get('target_states') and not run.get('slot_results'):
             history.remove(run)
         checkpoint()
         try:

@@ -142,6 +142,67 @@ class UnifiedNetdiskTests(unittest.TestCase):
         with zipfile.ZipFile(self.localstore.locate('cloud.zip')) as z:
             self.assertEqual(z.read('cloud/z.txt'),b'from cloud')
             self.assertFalse(any('IPSync-解压暂存-' in q for q in z.namelist()))
+    def test_eleven_separate_ssh_tar_uploads_continue_and_resume_only_failed_slot(self):
+        import shlex
+        import subprocess
+        import tarfile
+        import server_storage as servers
+        from test_unified_server_picker import sftp_fixture
+        source=(self.root/'server').resolve();source.mkdir()
+        names=['file-%02d.txt'%i for i in range(1,12)]
+        for name in names:(source/name).write_text(name)
+        commands=[]
+        def native_tar(channel,command):
+            args=shlex.split(command.decode())
+            if args[:3]!=['tar','-cf','-'] or args[-3:-1]!=['-C',str(source)] or args[-1] not in ['./'+name for name in names]:return False
+            commands.append(args[-1])
+            def send():
+                try:
+                    result=subprocess.run(args,capture_output=True,timeout=10)
+                    channel.sendall(result.stdout)
+                    if result.stderr:channel.sendall_stderr(result.stderr)
+                    channel.send_exit_status(result.returncode)
+                finally:channel.close()
+            threading.Thread(target=send,daemon=True).start();return True
+        # Use the real native SSH tar + NetdiskStorage adapter; the network
+        # provider's listing, upload, and download endpoints are simulated.
+        ident=nd.manage(self.console,{'action':'save','config':{'provider':'tianyi','root':'0','label':'天翼测试','credential':'sessionKey=fixture'}})['entry']['id']
+        with sftp_fixture(source,exec_handler=native_tar) as (port,fingerprint),patch.object(servers,'dependency',return_value='ready'):
+            cfg=dict(label='SFTP',category='server',protocol='sftp',host='127.0.0.1',port=port,username='fixture',password='fixture-password',root=str(source),timeout=5)
+            server=servers.manage(self.console,{'action':'save','config':cfg,'trust_fingerprint':fingerprint})['id']
+            job=self.add('archive',a=dict(service='server',profile_id=server,path=names[0]),b=dict(service='netdisk',profile_id=ident,path='archive'),
+                         directory=False,archive_mode='separate',selections=[dict(path=name,directory=False) for name in names],
+                         archive_options=dict(policy='timestamp',retries=0,reserve_mib=0,reconnect=False))
+            upload=netdisk_upload.upload;attempts=[]
+            def fail_once(client,path,*args,**kw):
+                attempts.append(path)
+                if path.endswith('/file-03.txt.tar.gz'):nd.fail('模拟天翼上传失败 HTTP 403')
+                return upload(client,path,*args,**kw)
+            with patch.object(netdisk_upload,'upload',side_effect=fail_once):
+                with self.assertRaisesRegex(nd.core.SyncError,'已校验 10.*失败 1.*file-03.txt.*HTTP 403'):self.run_job(job)
+            history=job['archive_history'][-1];stamp=history['stamp']
+            self.assertFalse(history['complete']);self.assertEqual(len(history['files']),10)
+            self.assertEqual(history['slot_results']['3']['state'],'error')
+            self.assertIn('HTTP 403',history['slot_results']['3']['detail'])
+            self.assertEqual(len(attempts),11);self.assertEqual(len(commands),11)
+            self.assertIn('3',history['spools'])
+            old_ids={p:r['id'] for p,r in self.entries.items() if p.endswith('.tar.gz')}
+            attempts.clear()
+            def track(client,path,*args,**kw):
+                attempts.append(path);return upload(client,path,*args,**kw)
+            with patch.object(netdisk_upload,'upload',side_effect=track):
+                self.assertEqual(self.run_job(job),1)
+            history=job['archive_history'][-1]
+            self.assertEqual(history['stamp'],stamp);self.assertTrue(history['complete'])
+            self.assertEqual(len(history['files']),11);self.assertEqual(len(commands),11)
+            self.assertEqual(len(attempts),1);self.assertTrue(attempts[0].endswith('/file-03.txt.tar.gz'))
+            self.assertTrue(all(self.entries[p]['id']==ident for p,ident in old_ids.items()))
+            for name in names:
+                raw=self.entries['archive/'+stamp+'/'+name+'.tar.gz']['raw']
+                with tarfile.open(fileobj=io.BytesIO(raw),mode='r:gz') as z:
+                    self.assertEqual(z.extractfile('./'+name).read(),name.encode())
+            self.assertFalse(history['spools'])
+
     def test_bind_revision_root_and_same_profile_reuse(self):
         job=self.add('oneway')
         self.localstore.locate('local/x.txt').write_bytes(b'x')

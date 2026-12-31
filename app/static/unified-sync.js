@@ -105,7 +105,7 @@
    else if(j.stopping)summary.push('正在停止');
    else if(j.delete_guard)summary.push('删除保护 '+j.delete_guard.count+' 项待确认');
    else if(j.conflicts?.length)summary.push(j.conflicts.length+' 项冲突');
-   else if(running&&j.archive_progress){const p=j.archive_progress;summary.push(p.stage+' '+p.index+'/'+p.count);if(p.average_bps>0&&p.stage.includes('上传'))summary.push((p.average_bps/1048576).toFixed(2)+' MiB/s');}
+   else if(running&&j.archive_progress){const p=j.archive_progress;summary.push(p.stage+' '+p.index+'/'+p.count+(p.item?' · '+p.item.split('/').pop():''));if(p.average_bps>0&&p.stage.includes('上传'))summary.push((p.average_bps/1048576).toFixed(2)+' MiB/s');}
    else if(running&&j.sync_progress){const p=j.sync_progress;summary.push(p.stage+(p.total>0?' '+Math.min(100,100*p.done/p.total).toFixed(0)+'%':''));}
    else if(presentation.message)summary.push(presentation.message);
    else if(Number.isInteger(j.changed))summary.push(j.changed+' 个变更');
@@ -290,6 +290,13 @@
   for(const item of history){
    const panel=el('section',undefined,'taskConfigCard'),head=el('h3',new Date(item.time*1000).toLocaleString()+' · '+(item.complete?'已完成':'未完成，可续跑'));
    panel.append(head,el('p','耗时 '+(item.elapsed_seconds??'—')+' 秒 · 清理源文件 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个','muted'));
+   const slots=Object.values(item.slot_results||{}).sort((a,b)=>a.slot-b.slot);
+   if(slots.length){
+    const ok=slots.filter(x=>x.state==='verified').length,skipped=slots.filter(x=>x.state==='skipped').length,failed=slots.filter(x=>x.state==='error').length;
+    panel.append(el('p','已校验 '+ok+' 项 · 跳过 '+skipped+' 项 · 失败 '+failed+' 项','muted'));
+    for(const x of slots.filter(x=>x.state!=='verified')){const row=el('p','#'+x.slot+' · '+x.source+' · '+(x.state==='error'?'失败（'+x.stage+'）':'跳过')+' · '+x.detail,x.state==='error'?'errorText':'muted');row.title=x.path;panel.append(row);}
+   }
+
    for(const x of Object.values(item.target_states||{})){panel.append(el('p','目标 '+(x.target+1)+' · '+x.path+' · '+(states[x.state]||x.state)+(x.error?' · '+x.error:'')+(x.retry_at?' · 下次重试 '+new Date(x.retry_at*1000).toLocaleString():''),'muted'));}
    if(!item.complete)panel.append(button('立即重试未完成备份',async()=>{await call('run',{id:j.id});d.close();await refresh();}));
    for(const f of item.files||[]){
