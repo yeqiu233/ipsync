@@ -869,23 +869,29 @@ function taskPageResizeRows(root,pager,win){
  const top=root.getBoundingClientRect().top+scroll;
  const overhead=(parseFloat(cs.paddingTop)||0)+(parseFloat(cs.paddingBottom)||0)+(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.borderBottomWidth)||0)+(parseFloat(cs.marginBottom)||0)+pager.getBoundingClientRect().height;
  const configured=cs.getPropertyValue('--layout-taskAutoMinHeight').trim(),minimum=configured===''?72:Number(configured);
- const footerGap=0;
+ // The pager is a separate card: its 4px gutter is not available to task rows.
+ const footerGap=root.id==='unifiedContent'?4:0;
  const height=taskPageRowHeight(limit-top-overhead-footerGap,gap,columns,taskPageFit(root,pager,win),minimum);
  root.style.setProperty('--task-page-row-height',height+'px');
 }
 function taskPageFooter(root,pager,win){
  if(!pager)return;
  pager.style.removeProperty('margin-block-start');
- if(win.innerWidth<=900){root.style.removeProperty('--task-page-row-height');return;}
+ const minimumGap=root.id==='unifiedContent'?4:0;
+ if(win.innerWidth<=900){
+  root.style.removeProperty('--task-page-row-height');
+  if(minimumGap)pager.style.setProperty('margin-block-start',minimumGap+'px','important');
+  return;
+ }
  if(!root.getClientRects().length||!pager.getClientRects().length)return;
- pager.style.setProperty('margin-block-start','0px','important');
+ pager.style.setProperty('margin-block-start',minimumGap+'px','important');
  taskPageResizeRows(root,pager,win);
  const {scroll,limit}=taskPageViewport(root,win);
- const extra=Math.max(0,limit-pager.getBoundingClientRect().bottom-scroll);
- pager.style.setProperty('margin-block-start',extra+'px','important');
- // Correct for layout/scroll anchoring shifts after growing the footer margin.
+ const extra=Math.max(0,limit-pager.getBoundingClientRect().bottom-scroll),margin=minimumGap+extra;
+ pager.style.setProperty('margin-block-start',margin+'px','important');
+ // Correct for scroll anchoring without consuming the minimum gutter.
  const after=taskPageViewport(root,win),delta=after.limit-pager.getBoundingClientRect().bottom-after.scroll;
- if(Math.abs(delta)>.5)pager.style.setProperty('margin-block-start',Math.max(0,extra+delta)+'px','important');
+ if(Math.abs(delta)>.5)pager.style.setProperty('margin-block-start',Math.max(minimumGap,margin+delta)+'px','important');
 }
 // Reserve five task slots per expanded overview status list. Measure all other
 // content at its existing size; never distribute surplus to headings or pagers.

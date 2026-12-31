@@ -252,7 +252,7 @@ def check_unified_task_rows(page):
     for item in result:
         assert item["capacity"] == 8 and item["count"] == 8, item
         assert item["columns"] == 1 and item["display"] == "grid" and item["hidden"] == "none", item
-        assert 95 < item["height"] < 145 and 0 <= item["footerGap"] <= 12, item
+        assert 95 < item["height"] < 145 and abs(item["footerGap"]-4) <= 0.5, item
         assert item["next"] == "任务 "+str(item["capacity"]+1),item
         assert item["secondCount"] == min(item["capacity"],30-item["capacity"]), item
         assert abs(item["panelBottom"]-1047) <= 0.75,item

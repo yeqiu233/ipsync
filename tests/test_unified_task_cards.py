@@ -89,7 +89,7 @@ def test_compact_cards_eight_per_page_drag_and_copy():
             expect(cards.first.get_by_text('准备压缩 1/11')).to_be_visible()
             expect(page.locator('#unifiedContent progress')).to_have_count(0)
             def adaptive_metrics():
-                page.wait_for_function("()=>{const r=document.querySelector('#unifiedContent'),p=r.nextElementSibling,c=[...r.querySelectorAll('.unifiedCard:not([hidden])')];return c.length===8&&parseFloat(r.style.getPropertyValue('--task-page-row-height'))>72&&Math.abs(p.getBoundingClientRect().top-c[7].getBoundingClientRect().bottom)<11}")
+                page.wait_for_function("()=>{const r=document.querySelector('#unifiedContent'),p=r.nextElementSibling,c=[...r.querySelectorAll('.unifiedCard:not([hidden])')];return c.length===8&&parseFloat(r.style.getPropertyValue('--task-page-row-height'))>72&&Math.abs(p.getBoundingClientRect().top-c[7].getBoundingClientRect().bottom-4)<0.5}")
                 return cards.evaluate_all("els=>els.map(e=>({height:e.getBoundingClientRect().height,bottom:e.getBoundingClientRect().bottom,overflow:e.scrollWidth>e.clientWidth+2}))")
             metrics=adaptive_metrics()
             assert max(x['height'] for x in metrics)-min(x['height'] for x in metrics)<1 and metrics[-1]['bottom']<=900 and not any(x['overflow'] for x in metrics),metrics
