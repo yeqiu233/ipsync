@@ -99,6 +99,20 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(client.baidu.call_args.kwargs['data']['size'],0)
         self.assertEqual(json.loads(client.baidu.call_args.kwargs['data']['block_list']),[digest])
 
+    def test_native_copy_request_shapes(self):
+        for provider in ('tianyi','baidu','aliyun','115'):
+            with self.subTest(provider=provider):
+                client=nd.Client({'provider':provider,'credential':'BDUSS=fixture' if provider=='baidu' else 'fixture','root':'0' if provider!='baidu' else '/root',**({'auth_mode':'cookie'} if provider=='baidu' else {})})
+                client.lookup=Mock(return_value={'id':'123','path':'a.txt','name':'a.txt','directory':False})
+                client.check_target=Mock(return_value=('folder','a.txt','456'))
+                client.tianyi=Mock();client.manager=Mock();client.aliyun=Mock();client.aliyun_drive=Mock(return_value='789');client.p115=Mock()
+                client.mutate('copy','a.txt','123','folder/a.txt')
+                if provider=='tianyi':
+                    form=client.tianyi.call_args.kwargs['data'];self.assertEqual(form['type'],'COPY');self.assertEqual(form['targetFolderId'],'456');self.assertEqual(json.loads(form['taskInfos'])[0]['fileId'],'123')
+                elif provider=='baidu':self.assertEqual(client.manager.call_args.args[0],'copy')
+                elif provider=='aliyun':self.assertEqual(client.aliyun.call_args.args[0],'openFile/copy');self.assertFalse(client.aliyun.call_args.kwargs['auto_rename'])
+                else:self.assertEqual(client.p115.call_args.kwargs['data'],{'pid':'456','file_id':'123','no_dupli':'1'})
+
     def test_tianyi_signatures_actual_multipart_data(self):
         from cryptography.hazmat.primitives import serialization,padding
         from cryptography.hazmat.primitives.asymmetric import rsa,padding as rsa_padding
@@ -137,12 +151,12 @@ class UploadTests(unittest.TestCase):
             self.assertEqual(headers['Signature'],expect)
             digest=hashlib.md5(self.data).hexdigest()
             if uri.endswith('initMultiUpload'):
-                self.assertEqual(raw,{'parentFolderId':'folder-ID','fileName':quote('你好.txt'),'fileSize':'4','sliceSize':str(10*upload.MIB),'fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1'})
+                self.assertEqual(raw,{'parentFolderId':'folder-ID','fileName':quote('你好.txt'),'fileSize':'4','sliceSize':str(10*upload.MIB),'fileMd5':digest,'sliceMd5':digest})
                 return {'code':'SUCCESS','data':{'uploadFileId':'upload-ID','fileDataExists':0}}
             if uri.endswith('getMultiUploadUrls'):
                 self.assertEqual(raw,{'partInfo':'1-'+base64.b64encode(bytes.fromhex(digest)).decode(),'uploadFileId':'upload-ID'})
                 return {'code':'SUCCESS','uploadUrls':{'partNumber_1':{'requestURL':'https://cloudcube.wuxi.cn/obj?Signature=part-signature','requestHeader':quote('Content-MD5=abcd==&Date=Mon, 01 Jan 2024 00:00:00 GMT')}}}
-            self.assertEqual(raw,{'uploadFileId':'upload-ID','fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1','opertype':'1'})
+            self.assertEqual(raw,{'uploadFileId':'upload-ID','fileMd5':digest,'sliceMd5':digest,'lazyCheck':'1','opertype':'3'})
             self.assertTrue(uri.endswith('commitMultiUploadFile'))
             return {'code':'SUCCESS'}
         with patch.object(upload,'_transport',side_effect=transport):
@@ -151,6 +165,18 @@ class UploadTests(unittest.TestCase):
         self.assertEqual([x[0] for x in calls],['GET','GET','GET','GET','PUT','GET'])
         for bad in ('Cookie=private','Host=evil.example','X-Cloud189-Date=valid%0d%0aevil'):
             with self.assertRaises(nd.core.SyncError):upload._tianyi_upload_headers(bad)
+
+    def test_tianyi_initialization_511_renews_once_never_retries_commit(self):
+        client=FixtureClient('tianyi')
+        rejected=upload.UploadHTTPError(511,stage='初始化上传')
+        portal=Mock(side_effect=[{'sessionKey':'first'},{'sessionKey':'second'}])
+        with patch.object(upload,'_tianyi_portal',portal),patch.object(upload,'_tianyi_multipart',side_effect=[rejected,None]) as multipart:
+            upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+            self.assertEqual([c.args[5] for c in multipart.call_args_list],['first','second'])
+            self.assertEqual(portal.call_count,2)
+        with patch.object(upload,'_tianyi_portal',return_value={'sessionKey':'session'}),patch.object(upload,'_tianyi_multipart',side_effect=upload.UploadHTTPError(511,stage='提交文件')) as multipart:
+            with self.assertRaisesRegex(nd.core.SyncError,'上传会话授权被拒绝'):upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
+            multipart.assert_called_once()
 
     def test_tianyi_empty_fast_upload_and_601_fallback(self):
         client=FixtureClient('tianyi')

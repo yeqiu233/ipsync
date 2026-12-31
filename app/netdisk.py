@@ -763,33 +763,41 @@ class Client:
         else:self.quark('POST','file',json_data={'dir_init_lock':False,'dir_path':'','file_name':name,'pdir_fid':remote})
         self.cache.clear()
 
+    def supports_native_copy(self):
+        return self.provider in ('baidu','tianyi','aliyun','115')
+
     def mutate(self,action,p,item_id,target=None):
+        if action not in ('rename','move','copy','delete'):fail('无效网盘操作')
+        if action=='copy' and not self.supports_native_copy():fail('当前网盘未提供已验证的原生复制接口')
+        self.cache.clear()
         if not isinstance(item_id,str) or not item_id:fail('请刷新并选择要操作的网盘项目')
         row=self.lookup(p,item_id);p=row['path'];parent=p.rpartition('/')[0];name=row['name']
-        if action in ('rename','move'):
+        if action in ('rename','move','copy'):
             target=relative(target)
             if target==p or target.startswith(p+'/'):fail('不能移动到自身或子目录')
             dest,new,remote=self.check_target(target)
-            if action=='rename' and dest!=parent or action=='move' and new!=name:fail('重命名必须在同目录，移动必须保留原名称')
+            if action=='rename' and dest!=parent or action in ('move','copy') and new!=name:fail('重命名必须在同目录，移动必须保留原名称')
         if self.provider=='baidu':
             if action=='delete':self.manager('delete',[self.absolute(p)])
             elif action=='rename':self.manager('rename',[{'path':self.absolute(p),'newname':new}])
-            else:self.manager('move',[{'path':self.absolute(p),'dest':self.cfg['root'].rstrip('/')+'/'+dest,'newname':name,'ondup':'fail'}])
+            else:self.manager(action,[{'path':self.absolute(p),'dest':self.cfg['root'].rstrip('/')+'/'+dest,'newname':name,'ondup':'fail'}])
         elif self.provider=='tianyi':
             if action=='rename':
                 if row['directory']:self.tianyi('POST','file/renameFolder',data={'folderId':row['id'],'destFolderName':new})
                 else:self.tianyi('POST','file/renameFile',data={'fileId':row['id'],'destFileName':new})
             else:
                 items=[{'fileId':row['id'],'fileName':name,'isFolder':int(row['directory'])}]
-                self.tianyi('POST','batch/createBatchTask',data={'type':action.upper(),'targetFolderId':remote if action=='move' else '', 'taskInfos':json.dumps(items,ensure_ascii=False,separators=(',',':'))})
+                self.tianyi('POST','batch/createBatchTask',data={'type':action.upper(),'targetFolderId':remote if action in ('move','copy') else '', 'taskInfos':json.dumps(items,ensure_ascii=False,separators=(',',':'))})
         elif self.provider=='aliyun':
             fields={'drive_id':self.aliyun_drive(),'file_id':row['id']}
             if action=='delete':self.aliyun('openFile/recyclebin/trash',**fields)
             elif action=='rename':self.aliyun('openFile/update',**fields,name=new,check_name_mode='refuse')
+            elif action=='copy':self.aliyun('openFile/copy',**fields,to_parent_file_id=remote,auto_rename=False)
             else:self.aliyun('openFile/move',**fields,to_parent_file_id=remote,check_name_mode='refuse')
         elif self.provider=='115':
             if action=='delete':self.p115('POST','ufile/delete',data={'file_ids':row['id'],'parent_id':self.directory(parent)})
             elif action=='rename':self.p115('POST','ufile/update',data={'file_id':row['id'],'file_name':new})
+            elif action=='copy':self.p115('POST','ufile/copy',data={'file_id':row['id'],'pid':remote,'no_dupli':'1'})
             else:self.p115('POST','ufile/move',data={'file_ids':row['id'],'to_cid':remote})
         else:
             if action=='rename':self.quark('POST','file/rename',json_data={'fid':row['id'],'file_name':new})

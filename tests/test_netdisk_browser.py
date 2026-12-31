@@ -360,8 +360,9 @@ def main():
                 win.locator('[data-fm-id=fmMove]').click()
                 move=page.locator('dialog[open].fmLocalMoveDialog')
                 move.get_by_text('新目录',exact=True).click()
+                assert move.locator('.fmExchangePane').bounding_box()['width']>=move.locator('.externalEditorBody').bounding_box()['width']-25
                 move.get_by_role('button',name='移动到此处',exact=True).click()
-                page.locator('dialog[open].decisionDialog').get_by_role('button',name='移动',exact=True).click()
+                page.locator('dialog[open].fmWindowTransferDialog').get_by_role('button',name='移动',exact=True).click()
                 win.get_by_text('新名字',exact=True).wait_for(state='hidden')
                 win.get_by_text('新目录',exact=True).click()
                 win.get_by_text('新名字',exact=True).wait_for()

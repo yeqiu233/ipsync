@@ -75,6 +75,7 @@ class UploadHTTPError(nd.core.SyncError):
     def __init__(self,status,code='',stage=''):
         self.status=status
         self.code=code
+        self.stage=stage
         super().__init__((stage+'：' if stage else '')+'网盘分片请求失败 HTTP '+str(status)+(f' ({code})' if code else ''))
 
 
@@ -292,18 +293,24 @@ def _tianyi_empty_visible(client,path,target,stop):
 
 
 def _tianyi(client,path,file,size,target,stop,progress):
-    session_key=_string(_tianyi_portal(client,'https://cloud.189.cn/v2/getUserBriefInfo.action',stop).get('sessionKey'),'天翼上传会话')
-    try:
-        return _tianyi_multipart(client,path,file,size,target,session_key,stop,progress)
-    except UploadHTTPError as exc:
-        if size:raise
-        if _tianyi_empty_visible(client,path,target,stop):progress(0);return
-        if exc.status not in (400,404,405,410,501,601):raise
-        # Try the provider's independent web single-file upload only when
-        # the original API explicitly rejected the zero-byte request and
-        # the target is still absent. Both methods prohibit overwriting.
-        _tianyi_empty_direct(client,path,target,session_key,stop)
-        progress(0)
+    for attempt in range(2):
+        session_key=_string(_tianyi_portal(client,'https://cloud.189.cn/v2/getUserBriefInfo.action',stop).get('sessionKey'),'天翼上传会话')
+        try:
+            return _tianyi_multipart(client,path,file,size,target,session_key,stop,progress)
+        except UploadHTTPError as exc:
+            # 511 is an explicit rejection at authorization/initialization,
+            # not a failed file part. Refresh the session and RSA key once,
+            # only after confirming no target exists; never replay a commit
+            # or a request with an unknown outcome.
+            if not attempt and exc.stage=='初始化上传' and exc.status in (401,403,511):
+                _fresh_target(client,path,target)
+                _check(stop);file.seek(0)
+                continue
+            if size:raise
+            if _tianyi_empty_visible(client,path,target,stop):progress(0);return
+            if exc.status not in (400,404,405,410,501,601):raise
+            _tianyi_empty_direct(client,path,target,session_key,stop)
+            progress(0);return
 
 
 def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
@@ -319,14 +326,14 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
         _check(stop)
         uri='/person/'+action
         params,headers=_tianyi_sign(uri,form,session_key,pub_key,pk_id)
+        headers.update({'Referer':'https://cloud.189.cn/','User-Agent':client.cfg.get('user_agent') or 'Mozilla/5.0'})
         result=_transport('GET','https://upload.cloud.189.cn'+uri,domains=('upload.cloud.189.cn',),headers=headers,
                           params={'params':params},want_json=True,stop=stop)
         if result.get('code')!='SUCCESS':_fail('天翼网盘上传接口失败（'+nd.code_text(result.get('code','unknown'))+'）')
         return result
     _fresh_target(client,path,target)
-    init={'parentFolderId':remote,'fileName':quote_plus(name),'fileSize':size,'sliceSize':part,
+    init={'parentFolderId':remote,'fileName':quote(name,safe=''),'fileSize':size,'sliceSize':part,
           'fileMd5':md5,'sliceMd5':slice_md5}
-    if size:init['lazyCheck']=1
     pre=_dict(api('initMultiUpload',init).get('data'),'天翼预上传')
     upload_id=_string(pre.get('uploadFileId'),'天翼上传标识')
     exists=nd.number(pre.get('fileDataExists'),0)
@@ -351,7 +358,7 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
     _check(stop)
     _fresh_target(client,path,target)
     commit={'uploadFileId':upload_id,'fileMd5':md5,'sliceMd5':slice_md5,'opertype':1}
-    if size:commit['lazyCheck']=1
+    if size:commit.update(lazyCheck=1,opertype=3)
     else:commit['isLog']=0
     api('commitMultiUploadFile',commit)
     progress(size)
@@ -583,7 +590,7 @@ def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
     if not action:_fail('当前网盘不支持上传')
     try:action(client,path,file,size,target,stop,progress)
     except UploadHTTPError as exc:
-        hint='；网盘拒绝 0 字节文件请求，未写入替代内容' if not size else '；请检查网盘授权、上传权限和服务器时间' if exc.status in (401,403) else '；请刷新确认后重试'
+        hint='；上传会话授权被拒绝（非文件分片传输错误），请重新授权并检查服务器时间或网络认证' if exc.status==511 else '；网盘拒绝 0 字节文件请求，未写入替代内容' if not size else '；请检查网盘授权、上传权限和服务器时间' if exc.status in (401,403) else '；请刷新确认后重试'
         _fail(nd.PROVIDERS[client.provider]+'：'+str(exc)+hint)
     finally:client.cache.clear()
     progress(size)

@@ -476,6 +476,8 @@ def netdisk_transfer(console,obj):
         if q.rpartition('/')[0] and not (stream.entry(dest,q.rpartition('/')[0]) or {}).get('directory'):fail('目标父目录不存在')
         version=transfer_version(source,p,directory,obj.get('item_id'))
         if obj.get('version')!=version:fail('源项目已变化，请刷新并重新确认')
+        if source is dest and source.kind=='netdisk' and (action=='move' or source.client.supports_native_copy()):
+            return native_netdisk_operation(console,source_ep,source,p,q,directory,action,item_id=obj.get('item_id'),replacement=replacement,stop=stop,guard=guard)
         # Same local namespace can rename without copying bytes or creating a recovery folder.
         if action=='move' and previous is None and source is dest and source.kind=='local':
             guard()
@@ -543,6 +545,100 @@ def netdisk_transfer(console,obj):
         except Exception as exc:
             fail('传输未完全确认，源数据保留或请核对恢复副本；目标可能保留于 '+stage+'；'+core.safe_error(exc))
 
+def native_netdisk_operation(console,ep,storage,p,q,directory,action,*,item_id=None,replacement=None,stop=lambda:False,guard=lambda:None,report=lambda *args:None,ident=None):
+    """Same connection only. Copy using provider IDs, never the upload API.
+    Publish from an isolated directory when copying or changing the basename
+    across parents. A failed provider request retains identifiable recovery data.
+    """
+    import netdisk as nd
+    import sync_safety
+    if storage.kind!='netdisk' or action not in ('copy','move') or p==q or q.startswith(p+'/'):fail('网盘源目标重叠或操作无效')
+    if replacement is not None and (directory or not isinstance(replacement,dict) or set(replacement)!={'digest','token'} or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in replacement.values())):fail('同名覆盖计划无效')
+    parent=q.rpartition('/')[0]
+    stage=nd.join(parent,'IPSync-传输暂存-'+(ident or secrets.token_hex(16)))
+    backup=nd.join(parent,'IPSync-恢复-'+secrets.token_hex(12))
+    bound=seal(console,ep)
+    def check():
+        if stop():fail('任务已暂停或取消')
+        if seal(console,ep)!=bound:fail('网盘连接已变化')
+        guard()
+    check();verify_namespace(storage,q)
+    source=storage.entry(p,stop=stop)
+    if not source or source['directory']!=directory or item_id is not None and source['id']!=item_id:fail('源项目已变化，请刷新')
+    if parent and not (storage.entry(parent,stop=stop) or {}).get('directory'):fail('目标父目录不存在')
+    old=storage.entry(q,stop=stop)
+    if replacement is not None:
+        if not old or old['directory'] or old['id']==source['id'] or copy_replace_snapshot(console,ep,storage,q,stop)!=replacement:fail('同名目标已变化，未覆盖')
+    elif old:fail('目标已存在，禁止覆盖')
+    total=source.get('size') or 0
+    stage_row=None;current=p;current_row=source;backup_row=None;backup_attempted=False;stage_attempted=False
+    # The provider's native copy result has a different ID. Check directory
+    # membership and sizes from listings, not a second media download.
+    def inventory(root):
+        entries=rows(storage,root,True,stop)
+        sync_safety.validate_names([(set(e['path'] for e in entries if not e['directory']),set(e['path'] for e in entries if e['directory']))])
+        return {e['path'][len(root):].lstrip('/'):(e['directory'],None if e['directory'] else e['size']) for e in entries}
+    try:
+        if action=='copy' or (p.rpartition('/')[0]!=parent and p.rsplit('/',1)[-1]!=q.rsplit('/',1)[-1]):
+            # A random or task-bound visible staging directory avoids copying
+            # an original basename over an existing destination, even when
+            # "keep both" was selected.
+            if storage.entry(stage,stop=stop):fail('存在上次未确认的暂存目录，请核对后再重试：'+stage)
+            stage_attempted=True;check();stage_row=storage.mkdir(stage)
+            current=nd.join(stage,p.rsplit('/',1)[-1])
+            check();report('网盘内原生'+('复制' if action=='copy' else '移动'),0,total)
+            if action=='copy':
+                before=inventory(p) if directory else None
+                current_row=storage.copy_entry(p,current,directory,source,stop)
+                if directory:
+                    # Directory batch tasks may expose the root before all
+                    # children. Do not publish a partially copied tree.
+                    for attempt in range(6):
+                        check()
+                        if inventory(current)==before:break
+                        if attempt==5:fail('网盘目录复制尚未完整确认')
+                        time.sleep(.4*(attempt+1))
+                    if inventory(p)!=before:fail('复制期间源目录已变化')
+            else:current_row=storage.rename_entry(p,current,directory,expected=source)
+            renamed=nd.join(stage,q.rsplit('/',1)[-1])
+            if current!=renamed:
+                check();current_row=storage.rename_entry(current,renamed,directory,expected=current_row);current=renamed
+        if action=='copy' and not storage._matches_expected(storage.entry(p,stop=stop),source):fail('原生复制期间源项目已变化')
+        if action=='copy' and replacement is not None and storage.digest(p,stop)!=storage.digest(current,stop):fail('原生副本内容校验失败，原目标未覆盖')
+        check();verify_namespace(storage,q)
+        if replacement is not None:
+            if copy_replace_snapshot(console,ep,storage,q,stop)!=replacement:fail('目标确认后发生变化，未覆盖')
+            backup_attempted=True;backup_row=storage.rename_entry(q,backup,False,expected=old)
+        elif storage.entry(q,stop=stop):fail('目标已出现，禁止覆盖')
+        check();report('核对并发布网盘项目',0,total)
+        published=storage.rename_entry(current,q,directory,expected=current_row)
+        if published['id']!=current_row['id']:fail('原生传输目标标识不一致')
+        if action=='move' and storage.entry(p,stop=stop):fail('源路径仍存在，请核对移动结果')
+        if backup_row:
+            check()
+            saved=storage.entry(backup,stop=stop)
+            if not storage._matches_expected(saved,backup_row) or storage.digest(backup,stop)!=replacement['digest']:fail('原目标恢复副本已变化，未清理')
+            storage.remove_entry(backup,backup_row['id'],expected=saved)
+        if stage_row:
+            check()
+            latest=storage.entry(stage,stop=stop)
+            if not latest or latest['id']!=stage_row['id'] or not latest['directory'] or storage.list(stage,stop=stop):fail('暂存目录非空或已改变，未清理')
+            storage.remove_entry(stage,stage_row['id'],expected=latest)
+        nd._browse_clear(console,ep['profile_id'])
+        report('网盘原生'+('复制' if action=='copy' else '移动')+'完成',total,total)
+        return {'ok':True,'native':True}
+    except Exception as exc:
+        # Never retry a write on an ambiguous provider response. If the old
+        # target was moved out but publication did not occur, restore only
+        # the exact previous ID into a still-empty target.
+        if backup_attempted:
+            with contextlib.suppress(Exception):
+                saved=storage.entry(backup)
+                if saved and saved['id']==old['id'] and not storage.entry(q):storage.rename_entry(backup,q,False,expected=saved)
+        nd._browse_clear(console,ep['profile_id'])
+        fail(core.safe_error(exc)+('；请核对暂存目录 /'+stage if stage_attempted else '')+('；原目标恢复位置 /'+backup if backup_attempted else '')+'；请刷新源与目标后再操作')
+
+
 class Workspace:
     def __init__(self,console):
         self.console=console;self.root=Path(console.data)/'workspace-private'
@@ -593,6 +689,10 @@ class Workspace:
         elif action=='copy':
             src=scope(obj.get('source',{}));sp=path(obj['source'].get('path',''))
             j.update(source=src,source_path=sp,source_seal=seal(self.console,src),directory=obj.get('directory') is True)
+            if src['service']=='netdisk' and obj['source'].get('item_id') is not None:
+                item_id=obj['source']['item_id']
+                if not isinstance(item_id,str) or not item_id or len(item_id)>512:fail('网盘源项目标识无效')
+                j['source_id']=item_id
             if src==ep and (sp==p or p.startswith(sp+'/')):fail('不能复制到自身或子目录')
             if j['directory'] and ep['service'] not in ('local','server','netdisk'):fail('后台目录复制目标暂支持本地、SFTP及网盘')
             replacement=obj.get('replace')
@@ -849,7 +949,11 @@ class Workspace:
                         a,b=src.remote.physical_path(sp),dest.remote.physical_path(p)
                         if a==b or b.startswith(a.rstrip('/')+'/'):fail('源目标重叠')
                     options={'id':ident,'sync_options':{'resume':not job['directory']},'_guard':lambda:write_checked(dest,p),'_report':lambda stage,path,done,total:report(stage,done,total)}
-                    if not job['directory']:
+                    if src is dest and dest.kind=='netdisk' and dest.client.supports_native_copy():
+                        if job.get('digest') and hash_file(src,sp,stop)!=job['digest']:fail('源文件已变化，禁止续传原任务')
+                        if job.get('directory_snapshot') and fingerprint(rows(src,sp,True,stop))!=job['directory_snapshot']:fail('源目录已变化，禁止续传原任务')
+                        native_netdisk_operation(self.console,job['scope'],dest,sp,p,job['directory'],'copy',item_id=job.get('source_id'),replacement=replacement,stop=stop,guard=lambda:write_checked(dest,p),report=report,ident=ident)
+                    elif not job['directory']:
                         h=hash_file(src,sp,stop)
                         if job.get('digest') and job['digest']!=h:fail('源文件已变化，禁止续传原任务')
                         with self.lock,self.db() as db:
@@ -1409,6 +1513,11 @@ class Workspace:
             if action in ('workspace_delete_plan','workspace_recycle','workspace_delete_permanent','workspace_restore','workspace_purge'):return self.recycle_action(obj,ep,storage)
             p=guarded_path(storage,path(obj.get('path',''),True))
             if action=='workspace_search':return self.search(obj,ep,storage,stop=stop)
+            if action=='workspace_netdisk_move':
+                if storage.kind!='netdisk' or obj.get('confirm') is not True:fail('请确认同网盘移动')
+                p=path(p);q=path(obj.get('target',''));item_id=obj.get('item_id')
+                if not isinstance(item_id,str) or not item_id:fail('请刷新后选择网盘文件')
+                return native_netdisk_operation(self.console,ep,storage,p,q,obj.get('directory') is True,'move',item_id=item_id,replacement=obj.get('replace'),stop=self.console.stop.is_set)
             if action=='workspace_copy_conflict':
                 p=path(p)
                 verify_namespace(storage,p)

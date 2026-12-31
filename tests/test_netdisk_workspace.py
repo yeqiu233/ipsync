@@ -42,6 +42,9 @@ class WorkspaceNetdiskTests(unittest.TestCase):
             items=[q for q in self.entries if q==path or q.startswith(path+'/')]
             if action=='delete':
                 for q in items:del self.entries[q]
+            elif action=='copy':
+                if target in self.entries:nd.fail('collision')
+                for q in items:put(target+q[len(path):],self.entries[q]['raw'])
             else:
                 if target in self.entries:nd.fail('collision')
                 for q in items:self.entries[target+q[len(path):]]=self.entries.pop(q)
@@ -72,6 +75,41 @@ class WorkspaceNetdiskTests(unittest.TestCase):
                 self.assertEqual(state['state'],'success',state.get('message'));return state
             time.sleep(.04)
         self.fail('transfer timed out')
+    def test_tianyi_native_copy_move_no_upload(self):
+        self.ident=nd.manage(self.console,{'action':'save','config':{'provider':'tianyi','root':'0','label':'Tianyi','credential':'session=fixture'}})['entry']['id']
+        self.scope={'service':'netdisk','profile_id':self.ident}
+        self.put('destination',None)
+        original=self.entries['folder/a.txt']['id']
+        def queued(p,q,directory=False,replace=None):
+            return self.wait(self.call('workspace_enqueue',q,kind='copy',source={**self.scope,'path':p,'item_id':self.entries[p]['id']},directory=directory,confirm=True,**({'replace':replace} if replace else {})))
+        with patch.object(netdisk_upload,'upload',side_effect=AssertionError('same cloud must never upload')),patch.object(nd.Client,'stream_download',side_effect=AssertionError('native non-conflict copy must not download')):
+            queued('folder/a.txt','destination/a.txt')
+            queued('folder/a.txt','folder/a - 副本.txt')
+            queued('folder','destination/copied',True)
+            self.assertEqual(self.entries['destination/copied/a.txt']['raw'],b'abc')
+            self.assertEqual(self.entries['folder/a - 副本.txt']['raw'],b'abc')
+            self.assertNotEqual(self.entries['destination/a.txt']['id'],original)
+            item=self.entries['folder/a - 副本.txt']['id']
+            self.call('workspace_netdisk_move','folder/a - 副本.txt',target='destination/renamed.txt',item_id=item,confirm=True)
+            self.assertEqual(self.entries['destination/renamed.txt']['id'],item)
+            self.assertNotIn('folder/a - 副本.txt',self.entries)
+        self.put('destination/a.txt',b'old')
+        plan=self.call('workspace_copy_conflict','destination/a.txt')
+        with patch.object(netdisk_upload,'upload',side_effect=AssertionError('same cloud overwrite must never upload')):
+            queued('folder/a.txt','destination/a.txt',replace=plan)
+            self.assertEqual(self.entries['destination/a.txt']['raw'],b'abc')
+            self.assertEqual(self.entries['folder/a.txt']['id'],original)
+            self.put('destination/a.txt',b'old again')
+            plan=self.call('workspace_copy_conflict','destination/a.txt')
+            self.entries['destination/a.txt']['raw']=b'changed'
+            with self.assertRaises(nd.core.SyncError):self.call('workspace_netdisk_move','folder/a.txt',target='destination/a.txt',item_id=original,replace=plan,confirm=True)
+            self.assertIn('folder/a.txt',self.entries)
+            plan=self.call('workspace_copy_conflict','destination/a.txt')
+            self.call('workspace_netdisk_move','folder/a.txt',target='destination/a.txt',item_id=original,replace=plan,confirm=True)
+            self.assertNotIn('folder/a.txt',self.entries)
+            self.assertEqual(self.entries['destination/a.txt']['id'],original)
+        self.assertFalse(any('IPSync-传输暂存-' in q or 'IPSync-恢复-' in q for q in self.entries),self.entries)
+
     def test_read_edit_create_download_preview_and_properties(self):
         raw=self.call('read','folder/a.txt')
         self.assertEqual(raw['text'],'abc')

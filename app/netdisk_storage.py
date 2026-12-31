@@ -184,6 +184,16 @@ class NetdiskStorage:
         target=self.wait_entry(q,lambda r:r is not None and r['id']==row['id'] and r['directory']==row['directory'])
         self.wait_entry(p,lambda r:r is None)
         return target
+    def copy_entry(self,p,q,directory,expected,stop=lambda:False):
+        row=self.entry(p,stop=stop)
+        if not self._matches_expected(row,expected) or row['directory']!=directory:nd.fail('网盘源项目已变化')
+        if self.entry(q,stop=stop):nd.fail('目标已存在，不允许覆盖')
+        self._check_stop(stop)
+        self.client.mutate('copy',p,row['id'],q)
+        copied=self.wait_entry(q,lambda r:r is not None and r['directory']==directory and r['id']!=row['id'] and (directory or r.get('size')==row.get('size')),stop)
+        if not self._matches_expected(self.entry(p,stop=stop),row):nd.fail('原生复制期间源项目已变化')
+        return copied
+
     def remove_entry(self,p,ident=None,expected=None):
         row=self.entry(p)
         if not row or ident is not None and row['id']!=ident or expected is not None and not self._matches_expected(row,expected):nd.fail('网盘源项目已变化，未删除')

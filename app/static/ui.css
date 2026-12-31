@@ -5527,3 +5527,23 @@ dialog.fmDropConflictDialog[open]{position:fixed;inset:0;margin:auto;display:fle
 .fmConflictActions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:stretch;flex:none;margin:0;padding:12px 0 0;border-top:1px solid var(--line)}
 .fmConflictActions>button{width:100%;min-width:0;min-height:36px;padding:7px 6px;border-radius:8px;font-size:calc(13px * var(--system-font-scale,1));font-weight:600;white-space:normal;line-height:1.3;margin:0}
 @media(max-width:420px){dialog.fmDropConflictDialog[open]{padding:16px 14px;gap:12px}.fmConflictSummary{padding:9px;gap:8px}.fmConflictActions{gap:6px}.fmConflictActions>button{padding:6px 4px;font-size:calc(12px * var(--system-font-scale,1))}}
+
+
+/* A move picker is a single directory browser, not a two-pane exchange. */
+dialog.fmLocalMoveDialog{--dialog-default-width:min(620px,calc(100vw - 20px));--dialog-default-height:min(520px,calc(100dvh - 20px));--dialog-comfort-width:min(620px,calc(100vw - 20px))}
+dialog.windowedDialog.fmLocalMoveDialog[open]:not(.dialogSized):not(.fileWorkspace){--system-window-width:min(620px,calc(100vw - 20px))!important;--system-window-height:min(520px,calc(100dvh - 20px))!important;--dialog-fit-width:var(--system-window-width)!important;--dialog-fit-height:var(--system-window-height)!important;width:var(--dialog-fit-width)!important;height:var(--dialog-fit-height)!important;max-height:var(--dialog-fit-height)!important;min-height:0!important}
+dialog.windowedDialog.fmLocalMoveDialog[open]>.externalEditorBody{display:flex!important;flex:1 1 auto;flex-direction:column;align-items:stretch;justify-content:flex-start;min-height:0;min-width:0;padding:10px!important;gap:8px;overflow:auto}
+dialog.windowedDialog.fmLocalMoveDialog[open] .fmExchangePane{display:flex;flex:1 1 0;flex-direction:column;width:100%;max-width:none;min-width:0;min-height:175px;align-self:stretch;gap:7px;padding:9px}
+dialog.windowedDialog.fmLocalMoveDialog[open] .fmExchangeList{flex:1 1 0;height:auto;min-height:100px;max-height:none;overflow:auto}
+.fmMovePickerSummary{display:flex;align-items:center;gap:10px;flex:none;min-width:0;border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--surface2)}
+.fmMovePickerSummary>div{flex:1;min-width:0;display:grid;gap:3px}
+.fmMovePickerSummary>div>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3}
+.fmMovePickerSummary>div>strong{font-size:calc(13px * var(--system-font-scale,1))}
+.fmMovePickerSummary .tag{flex:none}
+.fmLocalMoveDialog .fmExchangeCount{flex:none}
+.fmLocalMoveDialog .fmExchangeFields{grid-template-columns:auto minmax(74px,.65fr) minmax(0,1.35fr)}
+.fmLocalMoveDialog .fmExchangeNav,.fmLocalMoveDialog .fmExchangePath{flex:none}
+@media(max-width:520px){dialog.windowedDialog.fmLocalMoveDialog[open]>.externalEditorBody{padding:7px!important;gap:6px}.fmMovePickerSummary{padding:7px 8px}.fmLocalMoveDialog .fmExchangeFields{gap:4px;grid-template-columns:auto minmax(64px,.7fr) minmax(0,1.3fr)}}
+
+/* The title is already real text; suppress the duplicate mobile pseudo-caption. */
+dialog.windowedDialog.fmLocalMoveDialog[open]>.dialogWindowBar>.dialogWindowCaption::before{content:none!important;display:none!important}
