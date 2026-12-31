@@ -42,7 +42,7 @@ def check_delete(browser):
 def main():
     case=test_webui.WebTests();case.setUp()
     try:
-        root=case.data/'nas';root.mkdir();(root/'sample.txt').write_text('fixture')
+        root=case.data/'nas';root.mkdir();(root/'sample.txt').write_text('fixture');(root/'folder'/'child').mkdir(parents=True);(root/'folder'/'child'/'nested.txt').write_text('nested');(root/'folder'/'inner.txt').write_text('inner')
         with ExitStack() as stack:
             port=stack.enter_context(ftp_server(root))
             stack.callback(ss.clear_manual_pool,case.console,close=True)
@@ -69,6 +69,37 @@ def main():
                 expect(types).to_have_value('webdav')
                 expect(spaces.locator('option')).to_have_text(['朋友 · FTP','老家 · FTP'])
                 expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
+                right=dlg.locator('.fmExchangePane').nth(1)
+                expect(right.get_by_text('sample.txt',exact=True)).to_be_visible()
+                query=left.get_by_label('左侧空间目录路径或搜索')
+                expect(left.get_by_role('button',name='后退',exact=True)).to_be_disabled()
+                expect(left.get_by_role('button',name='前进',exact=True)).to_be_disabled()
+                list_calls=lambda:len([x for path,x in requests if path=='/api/storage/files' and x.get('action')=='list'])
+                before=list_calls();query.fill('sample');expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
+                expect(left.get_by_text('folder',exact=True)).to_have_count(0);query.press('Enter');assert list_calls()==before
+                query.fill('folder/child');left.get_by_role('button',name='打开',exact=True).click()
+                expect(left.get_by_text('nested.txt',exact=True)).to_be_visible();expect(query).to_have_value('')
+                expect(right.get_by_text('sample.txt',exact=True)).to_be_visible()
+                left.get_by_role('button',name='后退',exact=True).click();expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
+                left.get_by_role('button',name='前进',exact=True).click();expect(left.get_by_text('nested.txt',exact=True)).to_be_visible()
+                left.locator('.fmTransferCrumbs').get_by_role('button',name='folder',exact=True).click();expect(left.get_by_text('inner.txt',exact=True)).to_be_visible()
+                expect(left.get_by_role('button',name='前进',exact=True)).to_be_disabled()
+                left.get_by_role('button',name='返回根目录',exact=True).click();expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
+                left.get_by_role('button',name='刷新目录',exact=True).click();expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
+                expect(left.get_by_role('button',name='前进',exact=True)).to_be_disabled()
+                # The panels end exactly three pixels above the footer at both window heights.
+                def geometry():
+                    return dlg.evaluate("""d=>{const grid=d.querySelector('.fmExchangeGrid').getBoundingClientRect(),foot=d.querySelector('.externalEditorFoot').getBoundingClientRect(),lists=[...d.querySelectorAll('.fmExchangeList')].map(x=>x.getBoundingClientRect());return {gap:foot.top-grid.bottom,listHeight:lists[0].height,otherHeight:lists[1].height,countGap:d.querySelector('.fmExchangeCount').getBoundingClientRect().top-lists[0].bottom}}""")
+                page.wait_for_function("()=>{const d=document.querySelector('.fmExchangeDialog[open]'),g=d.querySelector('.fmExchangeGrid').getBoundingClientRect(),f=d.querySelector('.externalEditorFoot').getBoundingClientRect();return Math.abs(f.top-g.bottom-3)<1}")
+                first=geometry();assert abs(first['listHeight']-first['otherHeight'])<1 and 0<=first['countGap']<=8,first
+                if os.environ.get('IPSYNC_EXCHANGE_SHOT'):dlg.screenshot(path=os.environ['IPSYNC_EXCHANGE_SHOT'])
+                dlg.get_by_role('button',name='最大化或还原弹窗').click()
+                page.wait_for_function("(h)=>document.querySelector('.fmExchangeDialog[open] .fmExchangeList').getBoundingClientRect().height>h+20",arg=first['listHeight'])
+                second=geometry();assert abs(second['gap']-3)<1 and abs(second['listHeight']-second['otherHeight'])<1 and 0<=second['countGap']<=8,second
+                page.set_viewport_size({'width':390,'height':820})
+                page.wait_for_function("()=>{const p=[...document.querySelectorAll('.fmExchangeDialog[open] .fmExchangePane')].map(x=>x.getBoundingClientRect());return p[1].y>=p[0].bottom&&Math.abs(p[1].x-p[0].x)<1}")
+                assert dlg.locator('.externalEditorBody').evaluate('e=>e.scrollWidth<=e.clientWidth+2')
+                page.set_viewport_size({'width':1440,'height':900})
                 types.select_option('server');expect(spaces.locator('option')).to_have_text(['真正服务器 · FTP'])
                 expect(left.get_by_text('sample.txt',exact=True)).to_be_visible()
                 assert any(p=='/api/storage/files' and x.get('action')=='list' and x.get('service')=='server' and x.get('profile_id')==server for p,x in requests)

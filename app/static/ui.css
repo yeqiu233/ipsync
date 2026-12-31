@@ -5340,3 +5340,48 @@ button.tuSearchResult{display:flex;align-items:flex-start;gap:8px;text-align:lef
 .tuAnsiGrid>.tuCard{gap:5px}
 .tuAnsiGrid .terminalSettingRow{min-height:30px;padding:2px 7px}
 .terminalToolDialog .tuAnsiGrid .terminalSettingRow>input[type=color]{height:24px;min-height:24px;padding:2px}
+
+/* Compact dual-space navigation and elastic file lists. */
+.fmExchangeFields{display:grid;grid-template-columns:auto minmax(74px,.65fr) minmax(0,1.35fr);align-items:center;gap:5px;min-width:0}
+.fmExchangeFields>h3{margin:0;white-space:nowrap;font-size:calc(13px * var(--system-font-scale,1));font-weight:650;color:var(--text)}
+.fmExchangeFields>select:nth-of-type(3){grid-column:2}
+.fmExchangeFields>select:nth-of-type(4){grid-column:3}
+.fmExchangePane .fmExchangeFields>select{min-height:31px;padding:4px 6px}
+.fmExchangePane .fmExchangeNav{flex-wrap:nowrap;gap:5px}
+.fmExchangeNavIcons{display:flex;align-items:center;gap:3px;flex:none}
+.fmExchangeNavIcons>.fmNavIcon{width:30px;min-width:30px;min-height:30px;height:30px;padding:4px!important}
+.fmExchangeNavIcons>.fmNavIcon svg{width:16px;height:16px}
+.fmExchangeNav .fmTransferCrumbs{flex:1 1 0;align-self:stretch;min-height:30px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding:0 4px}
+.fmExchangeNav .fmTransferCrumbs::-webkit-scrollbar{display:none}
+.fmExchangeNav .fmTransferCrumbs>.fmCrumb{min-height:26px;white-space:nowrap;flex:none;padding:3px 5px}
+.fmExchangeNav .fmTransferCrumbs>[aria-current=location]{font-weight:650;color:var(--accent)}
+.fmExchangePath{flex-wrap:nowrap;gap:5px}
+.fmExchangePath>input[type=search]{min-width:0;min-height:32px;padding:5px 8px}
+.fmExchangePath>button{flex:none;min-height:32px;padding:5px 10px}
+.fmExchangePane>.fmExchangeCount{margin:0;min-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:calc(11px * var(--system-font-scale,1))}
+.fmExchangeDialog .fmExchangeRow .fmFileName{white-space:nowrap;overflow:hidden}
+.fmExchangeDialog .fmExchangeRow{min-height:33px;padding:3px 5px}
+dialog.windowedDialog.fmExchangeDialog[open]>.externalEditorBody{container-type:inline-size;display:flex;min-height:0;gap:5px;padding-bottom:3px!important}
+dialog.windowedDialog.fmExchangeDialog[open]>.externalEditorBody>.fmExchangeActions{flex:none;gap:5px}
+dialog.windowedDialog.fmExchangeDialog[open]>.externalEditorBody>.fmExchangeGrid{flex:1 0 265px;min-height:265px;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px;align-items:stretch}
+.fmExchangeDialog .fmExchangePane{min-height:0}
+dialog.windowedDialog.fmExchangeDialog[open] .fmExchangePane>.fmExchangeList{height:auto;min-height:0;max-height:none;flex:1 1 0;overflow:auto}
+.fmExchangeDialog .externalEditorFoot>.fmExchangeStatus{margin:0 auto 0 0;flex:1 1 0;min-width:0;max-height:54px;overflow:auto;font-size:calc(11px * var(--system-font-scale,1));overflow-wrap:anywhere}
+.fmExchangeDialog .externalEditorFoot>button{flex:none}
+@supports(grid-template-rows:subgrid){
+ @container (min-width:681px){
+  dialog.windowedDialog.fmExchangeDialog[open] .fmExchangeGrid{grid-template-rows:auto auto auto minmax(100px,1fr) auto}
+  .fmExchangeDialog .fmExchangePane{display:grid;grid-row:span 5;grid-template-rows:subgrid}
+ }
+}
+@container(max-width:680px){
+ dialog.windowedDialog.fmExchangeDialog[open]>.externalEditorBody>.fmExchangeGrid{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(295px,1fr));flex:1 0 596px;min-height:596px;gap:6px}
+ .fmExchangeDialog .fmExchangePane{display:flex}
+ .fmExchangeDialog .fmExchangeActions button{flex:1}
+}
+@media(max-width:430px){
+ .fmExchangeFields{grid-template-columns:auto minmax(64px,.7fr) minmax(0,1.3fr);gap:4px}
+ .fmExchangeFields>h3{font-size:calc(12px * var(--system-font-scale,1))}
+ .fmExchangeNavIcons>.fmNavIcon{width:28px;min-width:28px}
+ .fmExchangeNavIcons{gap:2px}
+}
