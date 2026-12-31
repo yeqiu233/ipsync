@@ -167,11 +167,15 @@ def test_all_task_pages_share_four_pixel_rows_and_card_layout():
                 assert all(abs(b['top']-a['bottom']-4)<0.5 for a,b in zip(geometry,geometry[1:])),geometry
                 assert all(x['grip']<=x['copy'] and not x['overflow'] for x in geometry),geometry
                 assert geometry[-1]['bottom']<=900,geometry
+                if root in ('tasks','dnsTasks'):
+                    assert cards.first.evaluate("""e=>e.querySelector('.taskCardRun').getBoundingClientRect().bottom<=e.querySelector('.taskCardMetrics').getBoundingClientRect().top"""),root
                 if os.environ.get('IPSYNC_CARD_SHOT'):page.screenshot(path=os.environ['IPSYNC_CARD_SHOT']+'-'+root+'.png')
                 page.set_viewport_size({'width':390,'height':820})
                 expect(cards.first).to_be_visible()
                 page.wait_for_function("""([root,selector])=>{const e=document.querySelector('#'+root+'>'+selector+':not([hidden])');return e&&getComputedStyle(document.getElementById(root)).rowGap==='4px'&&e.scrollWidth<=e.clientWidth+2}""",arg=[root,selector])
                 expect(cards.first.get_by_role('button',name='复制',exact=True)).to_be_visible()
+                if root in ('tasks','dnsTasks'):
+                    assert cards.first.evaluate("""e=>e.querySelector('.taskCardRun').getBoundingClientRect().bottom<=e.querySelector('.taskCardMetrics').getBoundingClientRect().top"""),root
                 if os.environ.get('IPSYNC_CARD_SHOT'):page.screenshot(path=os.environ['IPSYNC_CARD_SHOT']+'-'+root+'-mobile.png')
                 page.set_viewport_size({'width':1440,'height':900})
             assert not errors,errors

@@ -5709,8 +5709,8 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 @media(min-width:901px){
  :is(#tasks,#dnsTasks)>.task{grid-template-columns:clamp(246px,20vw,322px) minmax(0,1fr) clamp(174px,14vw,236px)}
  :is(#tasks,#dnsTasks) .taskCardInfo{align-self:stretch}
- :is(#tasks,#dnsTasks) .taskCardMetrics{grid-row:1;align-self:stretch}
- :is(#tasks,#dnsTasks) .taskCardRun{grid-row:2}
+ :is(#tasks,#dnsTasks) .taskCardRun{grid-row:1}
+ :is(#tasks,#dnsTasks) .taskCardMetrics{grid-row:2;align-self:stretch}
 }
 @media(max-width:900px){
  :is(#tasks,#dnsTasks)>.task .taskHead{grid-template-columns:minmax(0,1fr) 112px;border-bottom:1px solid var(--line)}
