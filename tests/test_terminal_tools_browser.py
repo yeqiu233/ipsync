@@ -13,6 +13,7 @@ def main():
         hosts=[{'id':'a'*20,'label':'家中主机','host':'192.0.2.1','port':22,'protocol':'sftp','host_trusted':True,'group':'家中'},
                {'id':'b'*20,'label':'远程主机','host':'192.0.2.2','port':22,'protocol':'sftp','host_trusted':True,'group':'远程'},
                {'id':'c'*20,'label':'未验证主机','host':'192.0.2.3','port':22,'protocol':'sftp','host_trusted':False,'group':'家中'}]
+        hosts.extend({'id':f'{i:020x}','label':f'其他主机 {i}','host':f'192.0.2.{i+10}','port':22,'protocol':'sftp','host_trusted':True,'group':'其他'} for i in range(12))
         commands=[{'name':'服务器命令','command':'uptime','group':'Linux'}];revision=['fixture-revision']
         builtin=[{'name':'内存使用','command':'free -h','group':'Linux'},{'name':'磁盘容量','command':'df -h','group':'Linux'}]
         jobs=[];calls=[];version={'revision':'historical','time':1767000000}
@@ -21,7 +22,7 @@ def main():
             obj=r.request.post_data_json if r.request.method=='POST' else None
             if u.path=='/terminal.js':
                 source=(ROOT/'app/static/terminal.js').read_text()
-                source=source[:source.rfind('})();')] + 'window.__fixtureTools=terminalTools;\n})();'
+                source=source[:source.rfind('})();')] + 'window.__fixtureTools=terminalTools;window.__fixtureAnsi=ansiDialog;\n})();'
                 r.fulfill(content_type='application/javascript',body=source);return
             if u.path=='/api/server-connections' and obj and obj.get('action')=='list':
                 r.fulfill(json={'entries':hosts,'groups':['家中','远程']});return
@@ -56,8 +57,16 @@ def main():
             def dialog(kind):
                 return page.locator('dialog.terminalToolDialog.tu-'+kind+'[open]')
             shots=os.environ.get('IPSYNC_TERMINAL_SHOTS')
+            def paired(d,selector):
+                cards=d.locator(selector)
+                expect(cards).to_have_count(2)
+                a,b=[c.bounding_box() for c in cards.all()]
+                assert abs(a['width']-b['width'])<=1 and abs(a['height']-b['height'])<=1 and abs(a['y']-b['y'])<=1,(selector,a,b)
             def picture(kind,mobile=True):
                 d=dialog(kind);expect(d).to_be_visible()
+                for selector in {'keys':['.tuKeysLayout>.tuCard'],'batch':['.tuBatchLayout>.tuCard'],'shared':['.tuSyncOperations>.tuCard'],'ansi':['.tuAnsiGrid>.tuCard']}.get(kind,[]):paired(d,selector)
+                if kind in ('keys','batch','ansi'):
+                    assert d.locator('.externalEditorBody').evaluate('e=>e.scrollHeight<=e.clientHeight+3'),kind
                 if shots:d.screenshot(path=shots+'/'+kind+'.png')
                 if mobile:
                     page.set_viewport_size({'width':390,'height':820})
@@ -84,9 +93,23 @@ def main():
             page.evaluate("""()=>{const lines=['INFO boot','ERROR first','ERROR second'];const term={buffer:{active:{length:lines.length,getLine:i=>({length:lines[i].length,translateToString:()=>lines[i],getCell:c=>({getChars:()=>lines[i][c],getWidth:()=>1})})}},scrollToLine:i=>window.fixtureLine=i,select:()=>{},scrollToBottom:()=>{},focus:()=>{},clear:()=>{},write:()=>{}};window.__fixtureTools({host:{label:'测试主机'},connected:true,term});}""")
             d=picture('search');d.get_by_label('搜索终端输出',exact=True).fill('ERROR');d.get_by_role('button',name='搜索',exact=True).click()
             expect(d.locator('.tuSearchResult')).to_have_count(2);d.get_by_role('button',name='↓ 下一个',exact=True).click();assert page.evaluate('fixtureLine')==2
-            d.get_by_role('tab',name='日志与输出').click();d.get_by_role('button',name='开始录制',exact=True).click()
+            d.get_by_role('tab',name='日志与输出').click()
+            paired(d,'.tuLogLayout>.tuCard');paired(d,'.tuCleanupGrid>.tuActionRow')
+            if shots:d.screenshot(path=shots+'/logs.png')
+            page.set_viewport_size({'width':390,'height':820})
+            page.wait_for_function("()=>{const [a,b]=[...document.querySelectorAll('dialog.tu-search[open] .tuLogLayout>.tuCard')].map(x=>x.getBoundingClientRect());return Math.abs(a.x-b.x)<1&&b.y>=a.bottom;}")
+            a,b=[c.bounding_box() for c in d.locator('.tuLogLayout>.tuCard').all()];assert b['y']>=a['y']+a['height']-1,(a,b)
+            assert d.locator('.externalEditorBody').evaluate('e=>e.scrollWidth<=e.clientWidth+3')
+            page.set_viewport_size({'width':1440,'height':900})
+            d.get_by_role('button',name='开始录制',exact=True).click()
             expect(d.get_by_text('录制中',exact=True)).to_be_visible();d.get_by_role('button',name='暂停显示',exact=True).click()
             expect(d.get_by_role('button',name='继续显示',exact=True)).to_be_visible();d.get_by_role('button',name='关闭',exact=True).click()
+            page.evaluate('window.__fixtureAnsi()');d=picture('ansi')
+            expect(d.locator('input[type=color]')).to_have_count(16)
+            d.get_by_role('button',name='保存',exact=True).click()
+            page.locator('#termSplitMode').click();d=picture('split')
+            expect(d.locator('.tuSplitChoice')).to_have_count(4)
+            d.get_by_role('button',name='关闭',exact=True).click()
             page.locator('#termBatchJobs').click();d=picture('batch')
             d.get_by_label('主机分组筛选',exact=True).select_option('家中');d.get_by_role('button',name='选择筛选结果').click()
             expect(d.get_by_label('选择主机 家中主机',exact=True)).to_be_checked();expect(d.get_by_label('选择主机 未验证主机',exact=True)).to_be_disabled()

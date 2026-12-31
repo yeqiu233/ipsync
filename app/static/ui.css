@@ -3379,7 +3379,7 @@ dialog.resourceMonitorDialog .externalEditorFoot{flex:none;background:var(--surf
 .rmKpi[data-kind=network] .rmKpiValue{font-size:1.1rem;letter-spacing:-.02em}
 .rmKpiDetail{font-size:.74rem;color:var(--muted);overflow-wrap:anywhere}
 .rmRing{width:48px;height:48px;flex:none}.rmRing circle{fill:none;stroke-width:6}.rmRingTrack{stroke:var(--line)}.rmRingValue{stroke:var(--rm-tone);stroke-linecap:round;transform:rotate(-90deg);transform-origin:30px 30px;transition:stroke-dasharray .25s}
-.rmMain{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,.95fr);grid-template-areas:"cpu memory network system" "disk process process quick";gap:4px;align-items:stretch}
+.rmMain{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-areas:"cpu memory network system" "disk process process quick";gap:4px;align-items:stretch}
 .rmMain>[data-area=cpu]{grid-area:cpu}.rmMain>[data-area=memory]{grid-area:memory}.rmMain>[data-area=network]{grid-area:network}.rmMain>[data-area=system]{grid-area:system}.rmMain>[data-area=disk]{grid-area:disk}.rmMain>[data-area=process]{grid-area:process}.rmMain>[data-area=quick]{grid-area:quick}
 .rmMain>.rmCard{display:flex;flex-direction:column;min-width:0}
 .rmActions{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:wrap;min-width:0}.rmActions button{min-height:28px;padding:3px 8px;white-space:nowrap}
@@ -5089,7 +5089,7 @@ dialog.windowedDialog.externalEditorDialog.serverConnectionEditor[open] .serverC
 .sshPermSelectedRow:last-child{border-bottom:none}
 .sshPermSelectedRow>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sshPermSelectedRow code,.sshPermSelectedRow small{text-align:center}
-.sshPermForm{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:8px;align-items:start}
+.sshPermForm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}
 .sshPermCard{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface)}
 .sshPermCardHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line);cursor:pointer}
 .sshPermCardHead strong{font-size:calc(13px * var(--system-font-scale,1))}
@@ -5132,7 +5132,7 @@ dialog.sshPermissionsDialog.windowedDialog[open]:not(.dialogSized){height:auto;m
 .terminalToolDialog{--tu-width:740px;--tu-height:520px;--dialog-default-width:min(var(--tu-width),calc(100vw - 24px));--dialog-default-height:min(var(--tu-height),calc(100dvh - 24px))}
 .terminalToolDialog.tu-history{--tu-width:760px;--tu-height:480px}
 .terminalToolDialog.tu-keys{--tu-width:790px;--tu-height:620px}
-.terminalToolDialog.tu-search{--tu-width:820px;--tu-height:540px}
+.terminalToolDialog.tu-search{--tu-width:820px;--tu-height:580px}
 .terminalToolDialog.tu-connection{--tu-width:620px;--tu-height:490px}
 .terminalToolDialog.tu-batch{--tu-width:990px;--tu-height:690px}
 .terminalToolDialog.tu-shared{--tu-width:790px;--tu-height:540px}
@@ -5222,7 +5222,7 @@ button.tuSearchResult{display:flex;align-items:flex-start;gap:8px;text-align:lef
 .tuSearchResult mark{background:color-mix(in srgb,var(--accent) 24%,var(--surface));color:var(--text);border-radius:2px}
 .tuRecordState{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .tuRecordState small{font-size:calc(11px * var(--system-font-scale,1))}
-.tu-batch .tuBatchLayout{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:8px;align-items:start}
+.tu-batch .tuBatchLayout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}
 .tuBatchRight{display:flex;flex-direction:column;gap:8px;min-width:0}
 .tuHostFilters{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
 .tuHostList{display:flex;flex-direction:column;gap:4px;max-height:min(43dvh,340px);overflow:auto;min-height:80px;overscroll-behavior:contain}
@@ -5254,7 +5254,7 @@ button.tuSearchResult{display:flex;align-items:flex-start;gap:8px;text-align:lef
 @media(max-width:900px){.terminalToolDialog .externalEditorBody{padding:8px;gap:7px}.terminalToolDialog .tuCard{padding:8px;gap:6px}.terminalToolDialog button:not(.dialogWindowMax){min-height:33px}.terminalToolDialog .tuKeyRow button{min-height:30px}}
 
 .terminalToolDialog .dialogWindowCaption{padding-inline:10px}
-.tuKeysLayout{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:8px;align-items:start}
+.tuKeysLayout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}
 .tuKeysLayout .tuSelectedKeys{grid-template-columns:repeat(2,minmax(0,1fr))}
 .tuKeysLayout .tuKeyMode{gap:5px}
 .tuKeyLibrary .tuKeyChoice{min-width:36px;padding-inline:6px}
@@ -5264,7 +5264,7 @@ button.tuSearchResult{display:flex;align-items:flex-start;gap:8px;text-align:lef
 @container (max-width:400px){.tuKeysLayout .tuSelectedKeys{grid-template-columns:1fr}}
 
 .terminalToolDialog.tu-keys{--tu-height:640px}
-.terminalToolDialog.tu-connection{--tu-height:535px}
+.terminalToolDialog.tu-connection{--tu-height:565px}
 .terminalToolDialog .tuKeyChoice{border:1px solid var(--line);box-shadow:none}
 .terminalToolDialog .tuKeyChoice.active{border:1px solid var(--accent)}
 .tuKeyRow{padding:3px 5px}.tuSelectedKeys{gap:4px}
@@ -5277,3 +5277,66 @@ button.tuSearchResult{display:flex;align-items:flex-start;gap:8px;text-align:lef
 
 .terminalToolDialog.tu-shared{--tu-height:600px}
 .tuMetric{padding:8px 10px}
+
+/* Equal-width paired panels with one continuous edge on both sides. */
+.terminalToolDialog .tuTwoCols{align-items:stretch}
+.terminalToolDialog .tuTwoCols>.tuCard,.tuKeysLayout>.tuCard,.tuBatchLayout>.tuCard{min-width:0}
+.tuKeysLayout>.tuCard>.tuCardHead{min-height:42px}
+.terminalToolDialog.tu-keys .tuKeyMode{align-items:center;gap:10px}
+.tu-keys .tuKeyMode>.tuField{display:grid;grid-template-columns:auto minmax(120px,1fr);align-items:center;gap:8px;flex:0 1 290px;min-width:0}
+.tu-keys .tuKeyMode>small{padding:0;flex:1;min-width:125px}
+.tuKeysLayout .tuKeyLibrary{display:flex;flex-direction:column;gap:8px}
+.tuKeysLayout .tuKeyGroup{border:1px solid var(--line);border-radius:7px;padding:7px;background:var(--surface2)}
+.tuKeysLayout .tuKeyChoices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.tuKeysLayout .tuKeyChoice{min-width:0;white-space:nowrap;padding-inline:3px}
+.tuKeysLayout .tuKeyRow kbd{min-width:0}
+.tu-batch .tuBatchRight>.tuCard{background:transparent;border:0;border-radius:0;padding:0;box-shadow:none}
+.tu-batch .tuBatchRight>.tuBatchTask{flex:1}
+.tu-batch .tuBatchRight>.tuBatchPlan{border-top:1px solid var(--line);padding-top:9px}
+.tu-batch .tuBatchTask>.tuField:has(textarea){flex:1;display:flex;flex-direction:column}
+.tu-batch .tuBatchTask textarea{flex:1;min-height:92px;max-height:360px}
+.tu-batch .tuBatchHosts>.tuHostList{flex:1;min-height:100px}
+.tu-batch .tuStatus:empty{display:none}
+.tu-batch .tuHostFilters{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tu-batch .tuBatchHosts>.tuActions>button{flex:1}
+.tu-batch .tuBatchHosts .tuRowInfo small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tuLogLayout>.tuCard{gap:8px}
+.tuRecordingBox{display:flex;flex-direction:column;gap:8px;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);min-width:0}
+.tuRecordState{justify-content:space-between}
+.tuRecordingBox progress{display:block;width:100%;height:6px;accent-color:var(--accent)}
+.tuRecordingBox>button{align-self:stretch}
+.tuActionRow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);padding:9px;min-width:0}
+.tuActionRow .tuRowInfo{gap:3px}
+.tuActionRow>button{justify-self:end;white-space:nowrap;min-width:90px}
+.tuLogLayout>.tuCard:first-child>.tuActionRow{margin-top:auto}
+.tuLogLayout>.tuCard:nth-child(2)>.tuActionRow{flex:1}
+.tuCleanupGrid>.tuActionRow{min-height:54px}
+.tuSyncOperations>.tuCard>button{margin-top:auto;width:100%}
+.tuPresets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.tuPresets>button{width:100%;min-width:0;white-space:nowrap}
+.terminalToolDialog.tu-ansi{--tu-width:640px;--tu-height:500px}
+.tuAnsiGrid .terminalSettingRow{display:flex;align-items:center;justify-content:space-between;min-height:32px;gap:7px;padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--surface2);font-size:calc(12px * var(--system-font-scale,1))}
+.tuAnsiGrid .terminalSettingRow>input[type=color]{width:42px;min-width:42px;height:28px;min-height:28px}
+.terminalToolDialog.tu-split{--tu-width:490px;--tu-height:360px}
+.terminalToolDialog .tuSplitChoice{display:grid;justify-items:center;gap:7px;padding:9px;border:1px solid var(--line);background:var(--surface);color:var(--text)}
+.terminalToolDialog .tuSplitChoice.active{border-color:var(--accent);background:var(--soft);color:var(--accent)}
+.tuSplitMini{display:grid;width:68px;height:42px;gap:3px;padding:3px;border:1px solid var(--line);border-radius:5px;background:var(--surface2)}
+.tuSplitMini[data-split=columns],.tuSplitMini[data-split=quad]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tuSplitMini[data-split=rows],.tuSplitMini[data-split=quad]{grid-template-rows:repeat(2,minmax(0,1fr))}
+.tuSplitMini i{display:block;border-radius:3px;background:color-mix(in srgb,var(--accent) 30%,var(--surface));border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line))}
+@container (min-width:611px) and (max-width:715px){.tuKeysLayout .tuSelectedKeys{grid-template-columns:1fr}}
+@container (max-width:650px){.tuLogLayout,.tuCleanupGrid{grid-template-columns:1fr}}
+@container (max-width:570px){.tu-batch .tuHostFilters{grid-template-columns:1fr}}
+@container (max-width:400px){.tuKeysLayout .tuKeyChoices{grid-template-columns:repeat(3,minmax(0,1fr))}.tu-keys .tuKeyMode>.tuField{flex:1 1 100%}.tu-keys .tuKeyMode>small{flex-basis:100%}.tuSplitGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.tuAnsiGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.tuAnsiGrid .terminalSettingRow{padding:3px 4px;gap:3px}.tuAnsiGrid .terminalSettingRow>input[type=color]{width:30px;min-width:30px}.tuActionRow{padding:7px;gap:5px}.tuActionRow>button{min-width:0}}
+/* In a desktop batch dialog keep the task controls and list in the same visible frame. */
+@container (min-width:571px){
+ .tu-batch .tuTabPanel:has(>.tuBatchLayout){flex:1 0 470px;min-height:470px}
+ .tu-batch .tuTabPanel:has(.tuBatchPlan .tuField:not([hidden]) input[type=datetime-local]){flex-basis:530px;min-height:530px}
+ .tu-batch .tuBatchLayout{flex:1 1 0;min-height:0;grid-template-rows:minmax(0,1fr)}
+ .tu-batch .tuBatchHosts>.tuHostList{max-height:none;min-height:80px}
+ .tu-batch .tuBatchRight,.tu-batch .tuBatchTask{min-height:0}
+ .tu-batch .tuBatchTask textarea{max-height:none;min-height:92px}
+}
+.tuAnsiGrid>.tuCard{gap:5px}
+.tuAnsiGrid .terminalSettingRow{min-height:30px;padding:2px 7px}
+.terminalToolDialog .tuAnsiGrid .terminalSettingRow>input[type=color]{height:24px;min-height:24px;padding:2px}

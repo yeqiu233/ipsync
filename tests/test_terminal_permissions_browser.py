@@ -48,6 +48,8 @@ def main():
                 expect(dlg.get_by_label('修改权限')).to_be_enabled()
                 return dlg
             d=menu('a.txt')
+            a,b=[c.bounding_box() for c in d.locator('.sshPermCard').all()]
+            assert abs(a['width']-b['width'])<=1 and abs(a['height']-b['height'])<=1 and abs(a['y']-b['y'])<=1,(a,b)
             expect(d.get_by_label('八进制权限')).to_have_value('0644')
             expect(d.get_by_label('用户组 写入')).not_to_be_checked()
             d.get_by_label('用户组 写入').check()

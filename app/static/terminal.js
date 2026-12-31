@@ -49,7 +49,7 @@ function drawPanes(){
  container.classList.toggle('termMulti',visible.length>1);paneDividerX.hidden=visible.length<2||!['columns','quad'].includes(splitLayout);paneDividerY.hidden=visible.length<2||!['rows','quad'].includes(splitLayout);fit();
 }
 function setSplit(value){if(!['single','columns','rows','quad'].includes(value))return;splitLayout=value;paneKeys=[];termSave('split',value);draw();rememberSessions();}
-function terminalLayoutDialog(){const {d,body,footer}=editorModal('终端分屏','分屏中点击任意终端可将其设为当前会话，文件管理与命令栏跟随当前会话。');for(const [v,label] of [['single','单窗口'],['columns','左右分屏'],['rows','上下分屏'],['quad','四窗口分屏']])body.append(button((splitLayout===v?'✓ ':'')+label,()=>{setSplit(v);d.close();}));footer.append(button('关闭',()=>d.close()));}
+function terminalLayoutDialog(){const {d,body,footer}=tuDialog('终端分屏','点击任意终端切换当前会话，文件与命令栏随之切换。','split');const grid=el('div',undefined,'tuTwoCols tuSplitGrid');body.append(grid);for(const [v,label] of [['single','单窗口'],['columns','左右分屏'],['rows','上下分屏'],['quad','四窗口分屏']]){const b=button('',()=>{setSplit(v);d.close();},'tuSplitChoice'),mini=el('span',undefined,'tuSplitMini');mini.dataset.split=v;for(let i=0;i<(v==='quad'?4:v==='single'?1:2);i++)mini.append(el('i'));b.append(mini,el('strong',label));b.classList.toggle('active',splitLayout===v);b.setAttribute('aria-pressed',String(splitLayout===v));grid.append(b);}footer.append(button('关闭',()=>d.close()));}
 function reorderTab(from,to){if(from===to||!sessions.has(from)||!sessions.has(to))return;const all=[...sessions.entries()],entry=all.splice(all.findIndex(x=>x[0]===from),1)[0];const old=[...sessions.keys()],at=all.findIndex(x=>x[0]===to);all.splice(at+(old.indexOf(from)<old.indexOf(to)?1:0),0,entry);sessions.clear();for(const [k,v] of all)sessions.set(k,v);rememberSessions();draw();}
 async function renameTab(s){const name=await uiPrompt('自定义会话名称',terminalName(s),{title:'标签页重命名',confirmText:'保存',maxLength:60});if(name===null)return;s.name=name.trim().slice(0,60);rememberSessions();draw();}
 function colorTab(s){const {d,body,footer}=editorModal('标签页颜色',terminalName(s));for(const [value,label] of [['','默认'],['#e05252','红色'],['#d88b35','橙色'],['#c4a000','黄色'],['#39a96b','绿色'],['#4389e9','蓝色'],['#a16ae8','紫色']]){const b=button(label,()=>{s.color=value;rememberSessions();draw();d.close();});if(value)b.style.borderLeft='5px solid '+value;body.append(b);}}
@@ -225,6 +225,7 @@ function tuTabs(items,initial,onChange=()=>{}){
  select(initial);return {nav,select};
 }
 function tuActions(...nodes){const row=el('div',undefined,'tuActions');row.append(...nodes);return row;}
+function tuActionRow(title,note,action){const row=el('div',undefined,'tuActionRow'),info=el('div',undefined,'tuRowInfo');info.append(el('strong',title));if(note)info.append(el('small',note,'muted'));row.append(info,action);return row;}
 function tuDate(value){const n=new Date(value);return Number.isFinite(n.getTime())?n.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—';}
 function terminalTools(s){
  if(!s){notice('请先打开一个 SSH 终端会话',true);return;}
@@ -255,13 +256,19 @@ function terminalTools(s){
  query.append(search,button('搜索',find,'primary'));search.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();find();}};
  const searchBar=el('div',undefined,'tuSearchBar');searchBar.append(re.w,button('错误关键词',()=>{search.value='ERROR';re.i.checked=false;find();}));const nav=el('div',undefined,'tuResultNav');nav.append(count,tuActions(prev,next,locate));
  searchPanel.append(query,searchBar,nav,results);results.append(tuEmpty('输入关键词开始搜索','可定位匹配行并回到终端查看上下文。'));prev.disabled=next.disabled=locate.disabled=true;
- const record=tuCard('输出录制','录制之后收到的输出，最多 4 MiB。'),recordState=el('div',undefined,'tuRecordState'),recordButton=button('开始录制',()=>{if(s.recording){terminalDownload('terminal-recording-'+Date.now()+'.log',new TextDecoder().decode(concatBytes(s.recording.chunks)));s.recording=null;}else{s.recording={chunks:[],bytes:0};notice('开始录制输出，可能包含敏感信息');}drawStatus();},'primary');record.append(recordState,recordButton);
+ const record=tuCard('输出录制与导出'),recordState=el('div',undefined,'tuRecordState'),recordProgress=el('progress'),recordButton=button('开始录制',()=>{if(s.recording){terminalDownload('terminal-recording-'+Date.now()+'.log',new TextDecoder().decode(concatBytes(s.recording.chunks)));s.recording=null;}else{s.recording={chunks:[],bytes:0};notice('开始录制输出，可能包含敏感信息');}drawStatus();},'primary');
+ recordProgress.max=4194304;recordProgress.value=0;recordProgress.setAttribute('aria-label','录制容量');
+ const recordingBox=el('div',undefined,'tuRecordingBox');recordingBox.append(recordState,recordProgress,recordButton);
+ const exportOutput=button('导出当前输出',()=>terminalDownload('terminal-'+Date.now()+'.txt',terminalBufferText(s.term)));
+ record.append(recordingBox,tuActionRow('当前缓冲区','保存已有输出为文本',exportOutput));
  const output=tuCard('输出查看'),pause=button('暂停显示',()=>{pauseDisplay(s);drawStatus();}),latest=button('返回最新输出',()=>{s.term.scrollToBottom();d.close();});
- output.append(tuActions(button('导出当前输出',()=>terminalDownload('terminal-'+Date.now()+'.txt',terminalBufferText(s.term))),pause,latest));
- const cleanup=tuCard('本地显示清理','仅清除当前浏览器的显示内容，不会执行远程命令。');
- cleanup.append(tuActions(button('清除滚动缓冲',async()=>{if(await uiConfirm('清除当前终端的本地滚动缓冲？',{title:'清理缓冲',confirmText:'清除',tone:'warning'})){s.term.clear();matches=[];matchAt=-1;results.replaceChildren(tuEmpty('缓冲区已清除'));update();}} ,'danger'),button('清屏（本地）',()=>{s.term.write('\x1b[2J\x1b[H');matches=[];matchAt=-1;results.replaceChildren(tuEmpty('显示已清空'));update();})));
- logsPanel.append(record,output,cleanup);
- function drawStatus(){recordState.replaceChildren(el('span',s.recording?'录制中':'未录制','tuBadge'),el('small',s.recording?fmFormatSize(s.recording.bytes)+' / 4 MiB':'可开始录制后续输出','muted'));recordButton.textContent=s.recording?'停止录制并导出':'开始录制';recordButton.disabled=!s.connected&&!s.recording;pause.textContent=s.paused?'继续显示':'暂停显示';pause.disabled=!s.connected;meta.textContent=s.connected?(s.paused?'已暂停显示':'已连接'):'历史输出';}
+ const displayState=el('small','','muted');
+ const pauseRow=tuActionRow('实时显示','',pause);pauseRow.firstChild.append(displayState);
+ output.append(pauseRow,tuActionRow('最新位置','回到终端底部',latest));
+ const cleanup=tuCard('本地显示清理','只影响本地显示，不执行远程命令。'),cleanupGrid=el('div',undefined,'tuTwoCols tuCleanupGrid');
+ cleanupGrid.append(tuActionRow('滚动缓冲','清除历史显示内容',button('清除滚动缓冲',async()=>{if(await uiConfirm('清除当前终端的本地滚动缓冲？',{title:'清理缓冲',confirmText:'清除',tone:'warning'})){s.term.clear();matches=[];matchAt=-1;results.replaceChildren(tuEmpty('缓冲区已清除'));update();}} ,'danger')),tuActionRow('当前屏幕','清空屏幕显示',button('清屏（本地）',()=>{s.term.write('\x1b[2J\x1b[H');matches=[];matchAt=-1;results.replaceChildren(tuEmpty('显示已清空'));update();})));
+ cleanup.append(cleanupGrid);const logLayout=el('div',undefined,'tuTwoCols tuLogLayout');logLayout.append(record,output);logsPanel.append(logLayout,cleanup);
+ function drawStatus(){const badge=el('span',s.recording?'录制中':'未录制','tuBadge');badge.dataset.state=s.recording?'active':'muted';recordState.replaceChildren(badge,el('small',fmFormatSize(s.recording?.bytes||0)+' / 4 MiB','muted'));recordProgress.value=s.recording?.bytes||0;displayState.textContent=s.paused?'已暂停，仍保留后台输出':s.connected?'正在接收终端输出':'当前为历史输出';recordButton.textContent=s.recording?'停止录制并导出':'开始录制';recordButton.disabled=!s.connected&&!s.recording;pause.textContent=s.paused?'继续显示':'暂停显示';pause.disabled=!s.connected;meta.textContent=s.connected?(s.paused?'已暂停显示':'已连接'):'历史输出';}
  drawStatus();const timer=setInterval(drawStatus,1000);d.addEventListener('close',()=>clearInterval(timer),{once:true});footer.append(button('关闭',()=>d.close(),'primary'));search.focus();
 }
 function concatBytes(chunks){const out=new Uint8Array(chunks.reduce((n,x)=>n+x.length,0));let p=0;for(const x of chunks){out.set(x,p);p+=x.length;}return out;}
@@ -500,7 +507,7 @@ async function batchDialog(initialKind=null,initialHost=null){
  schedule.min=localDate(Date.now());schedule.max=localDate(Date.now()+86400000);
  const scheduleField=tuField('执行时间（未来 24 小时内）',schedule),persistent=tuSwitch('允许后台持久任务','退出登录或服务重启后可执行尚未启动的任务；不会重放已经启动的命令。',false);
  plan.append(tuField('执行方式',timeMode),scheduleField,persistent.w);
- const right=el('div',undefined,'tuBatchRight');right.append(task,plan);layout.append(hostCard,right);const formStatus=el('p','','tuStatus muted');formStatus.setAttribute('role','status');form.append(layout,formStatus);
+ const right=el('div',undefined,'tuCard tuBatchRight');task.classList.add('tuBatchTask');plan.classList.add('tuBatchPlan');hostCard.classList.add('tuBatchHosts');right.append(task,plan);layout.append(hostCard,right);const formStatus=el('p','','tuStatus muted');formStatus.setAttribute('role','status');form.append(layout,formStatus);
  const recordHeader=el('div',undefined,'tuResultNav'),recordCount=el('small','尚未读取记录','muted'),stateFilter=tuSelect([['','全部状态'],['active','进行中'],['success','全部成功'],['other','其他结果']],'');stateFilter.setAttribute('aria-label','执行状态筛选');recordHeader.append(recordCount,stateFilter);
  const records=el('div',undefined,'tuList tuJobList');history.append(recordHeader,records);
  const submitBtn=button('提交执行',submit,'primary'),refreshBtn=button('刷新记录',()=>refresh(), 'secondary'),closeBtn=button('关闭',()=>d.close());
@@ -562,7 +569,7 @@ async function sharedCommands(){
  function metric(title,value,description){const card=el('section',undefined,'tuMetric');card.append(el('small',title,'muted'),value,el('small',description,'muted'));return card;}
  summary.append(metric('本地命令',localCount,'当前浏览器'),el('span','⇄','tuSyncArrow'),metric('服务端命令',serverCount,'跨客户端共享'));
  const auto=tuSwitch('自动同步','命令库一致时才能开启；遇到版本冲突保留本地修改。',commandSync.enabled),autoCard=tuCard('同步状态');autoCard.append(auto.w,relation);
- const operations=el('div',undefined,'tuTwoCols'),pullCard=tuCard('从服务器获取','替换本地命令库，不影响服务器。'),pushCard=tuCard('上传到服务器','使用当前本地命令生成服务器新版本。');
+ const operations=el('div',undefined,'tuTwoCols tuSyncOperations'),pullCard=tuCard('从服务器获取','替换本地命令库，不影响服务器。'),pushCard=tuCard('上传到服务器','使用当前本地命令生成服务器新版本。');
  const pull=button('服务器 → 本地',()=>replaceLocal(),'secondary'),push=button('本地 → 服务器',()=>upload(),'primary');
  pullCard.append(pull);pushCard.append(push);operations.append(pullCard,pushCard);
  const compare=el('details',undefined,'tuCompare'),compareSearch=el('input'),compareGrid=el('div',undefined,'tuTwoCols');compareSearch.type='search';compareSearch.placeholder='搜索两端命令';compareSearch.setAttribute('aria-label','核对两端命令');
@@ -889,7 +896,7 @@ function keyConfigDialog(){
  let draft=[...customKeys],draftMode=keyMode,drag=null;
  const current=tuCard('已选按键','按显示顺序排列'),selected=el('div',undefined,'tuSelectedKeys'),available=tuCard('可选按键','点击添加或移除'),library=el('div',undefined,'tuKeyLibrary');
  const mode=tuSelect([['compact','紧凑显示'],['expanded','展开全部'],['hidden','隐藏按键栏']],draftMode);mode.onchange=()=>draftMode=mode.value;
- const display=el('div',undefined,'tuKeyMode');display.append(tuField('按键栏显示',mode),el('small','Ctrl / Alt 可单次启用或锁定。','muted'));current.append(display,selected);available.append(library);const layout=el('div',undefined,'tuKeysLayout');layout.append(current,available);body.append(layout);
+ const display=el('div',undefined,'tuKeyMode');display.append(tuField('按键栏显示',mode),el('small','Ctrl / Alt 可单次启用或锁定。','muted'));display.classList.add('tuPolicy');current.append(selected);available.append(library);const layout=el('div',undefined,'tuKeysLayout');layout.append(current,available);body.append(display,layout);
  const groups=[['常用控制',['Ctrl+C','Ctrl+D','Ctrl+Z','Esc','Tab','Ctrl','Alt','Enter','Backspace']],['导航按键',['←','↑','↓','→','Home','End','PgUp','PgDn']],['输入符号',['/','-','|','~']]];
  const move=(k,to)=>{const i=draft.indexOf(k);if(i<0||to<0||to>=draft.length||i===to)return;draft.splice(i,1);draft.splice(to,0,k);draw();};
  function draw(){
@@ -907,7 +914,7 @@ function keyConfigDialog(){
  }
  footer.append(button('恢复默认',()=>{draft=[...defaultKeys];draftMode='compact';mode.value=draftMode;draw();}),button('保存',()=>{customKeys=[...new Set(draft)];keyMode=draftMode;termSave('keys',customKeys);termSave('keyMode',keyMode);buildKeys();layoutKeys();fit();d.close();},'primary'));draw();
 }
-function ansiDialog(){const {d,body,footer}=editorModal('ANSI 终端配色','16 种基础颜色；未自定义时使用 xterm 默认配色。');const inputs=new Map();for(const [i,name] of ansiNames.entries()){const label=el('label',undefined,'terminalSettingRow'),input=el('input');input.type='color';input.value=/^#[0-9a-f]{6}$/i.test(ansiColors?.[name]||'')?ansiColors[name]:ansiDefaults[i];label.append(el('span',name),input);body.append(label);inputs.set(name,input);}footer.append(button('恢复默认',()=>{ansiColors={};termSave('ansi',ansiColors);applyPrefs();d.close();}),button('保存',()=>{ansiColors=Object.fromEntries([...inputs].map(([k,v])=>[k,v.value]));termSave('ansi',ansiColors);applyPrefs();d.close();},'primary'));}
+function ansiDialog(){const {d,body,footer}=tuDialog('ANSI 终端配色','16 种基础颜色；未自定义时使用 xterm 默认配色。','ansi');const inputs=new Map(),grid=el('div',undefined,'tuTwoCols tuAnsiGrid'),normal=tuCard('标准颜色'),bright=tuCard('高亮颜色');grid.append(normal,bright);body.append(grid);for(const [i,name] of ansiNames.entries()){const label=el('label',undefined,'terminalSettingRow'),input=el('input');input.type='color';input.value=/^#[0-9a-f]{6}$/i.test(ansiColors?.[name]||'')?ansiColors[name]:ansiDefaults[i];label.append(el('span',name),input);(i<8?normal:bright).append(label);inputs.set(name,input);}footer.append(button('恢复默认',()=>{ansiColors={};termSave('ansi',ansiColors);applyPrefs();d.close();}),button('保存',()=>{ansiColors=Object.fromEntries([...inputs].map(([k,v])=>[k,v.value]));termSave('ansi',ansiColors);applyPrefs();d.close();},'primary'));}
 function historyDialog(s){
  const {d,body,footer,meta}=tuDialog('命令历史','仅记录显式提交的单行命令；填入命令栏后仍需手动发送。','history','本机浏览器');
  const recording=tuSwitch('记录命令历史','默认关闭；不记录原始按键及已识别的敏感命令。',historyEnabled),policy=el('div',undefined,'tuPolicy');policy.append(recording.w);body.append(policy);
