@@ -153,9 +153,17 @@ class WorkspaceNetdiskTests(unittest.TestCase):
         def path_by_id(ident):
             if ident=='0':return ''
             return next(p for p,e in self.entries.items() if e['id']==ident)
+        # Simulate eventual consistency: destination is visible before the
+        # old stage index clears, and DELETE applies despite a lost response.
+        stale_children={};stale_deleted={};cleanup_counts=[]
         def direct_list(client,parent,remote):
             self.assertEqual(path_by_id(remote),parent)
-            return client.list(parent)
+            rows=client.list(parent)
+            if stale_children.get(parent):
+                rows=stale_children[parent].pop(0)
+            if stale_deleted.get(parent):
+                rows=rows+stale_deleted[parent].pop(0)
+            return rows
         def tianyi(client,method,action,**kw):
             self.assertEqual(method,'POST')
             d=kw['data']
@@ -167,6 +175,17 @@ class WorkspaceNetdiskTests(unittest.TestCase):
             self.assertEqual(action,'batch/createBatchTask')
             item=__import__('json').loads(d['taskInfos'])[0]
             p=path_by_id(item['fileId']);target=nd.join(path_by_id(d['targetFolderId']),item['fileName']) if d['type']!='DELETE' else None
+            parent=p.rpartition('/')[0]
+            if d['type']=='MOVE' and parent.split('/')[-1].startswith('IPSync-传输暂存-'):
+                old=client.list(parent);stale_children[parent]=[old,old]
+            if d['type']=='DELETE' and p.split('/')[-1].startswith('IPSync-传输暂存-'):
+                self.assertFalse(client.list(p), 'must never submit delete with an actual child')
+                self.assertFalse(stale_children.get(p), 'must wait for the provider index to be empty')
+                old=[x for x in client.list(parent) if x['path']==p]
+                cleanup_counts.append(item['fileId'])
+                client.mutate('delete',p,item['fileId'])
+                stale_deleted[parent]=[old]
+                nd.fail('模拟删除成功但响应丢失')
             return client.mutate(d['type'].lower(),p,item['fileId'],target)
         with patch.object(netdisk_upload,'upload',side_effect=AssertionError('same cloud must never upload')),patch.object(nd.Client,'stream_download',side_effect=AssertionError('native non-conflict copy must not download')),patch.object(nd.Client,'_list',direct_list),patch.object(nd.Client,'tianyi',tianyi):
             self.mutation_calls.clear()
@@ -182,6 +201,9 @@ class WorkspaceNetdiskTests(unittest.TestCase):
                 storage.tianyi_copy_named('folder/nested/deeper/deep.txt','folder/nested/deeper/deep - 副本.txt',original_row,'folder/nested/deeper/IPSync-传输暂存-'+'a'*32)
                 self.assertLessEqual(self.list_calls.count(''),2,self.list_calls)
             self.assertEqual(self.entries['folder/nested/deeper/deep - 副本.txt']['raw'],b'deep')
+            self.assertEqual(len(cleanup_counts),2)
+            self.assertEqual(len(set(cleanup_counts)),2,'never replay an ambiguous delete')
+            self.assertFalse(any('IPSync-传输暂存-' in q for q in self.entries))
             queued('folder','destination/copied',True)
             self.assertEqual(self.entries['destination/copied/a.txt']['raw'],b'abc')
             self.assertEqual(self.entries['folder/a - 副本.txt']['raw'],b'abc')
@@ -206,6 +228,27 @@ class WorkspaceNetdiskTests(unittest.TestCase):
             self.assertNotIn('folder/a.txt',self.entries)
             self.assertEqual(self.entries['destination/a.txt']['id'],original)
         self.assertFalse(any('IPSync-传输暂存-' in q or 'IPSync-恢复-' in q for q in self.entries),self.entries)
+
+    def test_transfer_stage_cleanup_preserves_unknown_or_replaced_data(self):
+        stage='folder/IPSync-传输暂存-'+'b'*32
+        self.put(stage,None)
+        with ws.adapter(self.console,self.scope) as storage:
+            row=storage.entry(stage)
+            moved={'id':'known','directory':False,'path':stage+'/old.txt'}
+            deletes=[]
+            self.put(stage+'/unrelated.txt',b'keep me')
+            with self.assertRaisesRegex(nd.core.SyncError,'未知内容'):
+                storage.finish_transfer_stage(stage,row['id'],moved,guard=lambda:None,
+                    lookup=lambda:storage.entry(stage),contents=lambda:storage.list(stage),
+                    delete=deletes.append)
+            self.assertEqual(self.entries[stage+'/unrelated.txt']['raw'],b'keep me')
+            # Same path but a new provider ID is not owned by the task.
+            self.put(stage,None)
+            with self.assertRaisesRegex(nd.core.SyncError,'标识已变化'):
+                storage.finish_transfer_stage(stage,row['id'],moved,guard=lambda:None,
+                    lookup=lambda:storage.entry(stage),contents=lambda:storage.list(stage),
+                    delete=deletes.append)
+            self.assertEqual(deletes,[])
 
     def test_read_edit_create_download_preview_and_properties(self):
         raw=self.call('read','folder/a.txt')

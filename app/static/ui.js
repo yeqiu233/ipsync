@@ -4815,8 +4815,15 @@ function fmBindMoveTarget(node,folder,{crossOnly=false}={}){
  node.addEventListener('dragleave',e=>{if(!node.contains(e.relatedTarget))node.classList.remove('fmDropActive');});
  node.addEventListener('drop',e=>{node.classList.remove('fmDropActive');const a=action();if(!a)return;e.preventDefault();e.stopPropagation();const drag=fmWindowDrag,at=target();fmClearWindowDrag();if(a==='move'){void fmMoveItems(drag.items,at);return;}
   const dest={...fmState.scope};
-  void fmWorking(async()=>{const r=await fmRunTransfer('copy',drag.scope,drag.items,dest,at,{drop:true,progress:fmMessage,sourceLabel:drag.label,destLabel:fmScopeLabel(dest)});if(!r.cancelled){await fmLoad(fmState.folder);notice(fmTransferReport(r),!!r.errors.length);fmWatchDroppedCopies(dest,at,r.jobs||[]);}});
+  void fmWorking(async()=>{const r=await fmRunTransfer('copy',drag.scope,drag.items,dest,at,{drop:true,progress:fmMessage,sourceLabel:drag.label,destLabel:fmScopeLabel(dest)});if(!r.cancelled){await fmFinishQueuedCopy(r,dest,at);}});
  });
+}
+// A netdisk native copy may briefly create an owned staging folder. Do
+// not eagerly refresh a queued destination while the provider is publishing.
+async function fmFinishQueuedCopy(r,scope,folder){
+ const ids=r.jobs||[];
+ if(scope.service!=='netdisk'||!ids.length||r.done>ids.length)await fmLoad(fmState.folder);
+ notice(fmTransferReport(r),!!r.errors.length);fmWatchDroppedCopies(scope,folder,ids);
 }
 // Queue publication is asynchronous. Refresh the same visible destination only;
 // never navigate a window that the user has since moved to another path.
@@ -4827,9 +4834,11 @@ function fmWatchDroppedCopies(scope,folder,ids){
   if(!root.isConnected||!fmSameScope(scope,fmState.scope)||fmState.folder!==folder||Date.now()>until)return;
   try{
    const r=await fmStorageCall('workspace_tasks',{}, {page:1,page_size:200});
-   for(const job of r.tasks||[])if(pending.has(job.id)&&['success','error','interrupted','cancelled','paused'].includes(job.state)){pending.delete(job.id);refresh||=job.state==='success';failed||=job.state!=='success';}
-   if(!fmState.busy&&refresh){refresh=false;await fmReload();}
-   if(failed&&!pending.size)notice('有复制任务未完成，请在传输中心查看',true);
+   for(const job of r.tasks||[])if(pending.has(job.id)&&['success','error','interrupted','cancelled','paused'].includes(job.state)){pending.delete(job.id);refresh=true;failed||=job.state!=='success';}
+   if(!pending.size&&!fmState.busy&&refresh){
+    refresh=false;await fmReload();
+    if(failed)notice('有复制任务未完成，请在传输中心查看',true);
+   }
   }catch(_){}
   if((pending.size||refresh)&&root.isConnected)setTimeout(check,3000);
  }
@@ -5623,7 +5632,7 @@ async function fmPasteSelection(folder=fmState.folder){
   if(!fmClipboard||fmState.busy||!fmState.ready||folder===fmState.folder&&(fmAtSmbRoot()||fmState.searchResults!==null))return;
   const clip={scope:{...fmClipboard.scope},items:fmClipboard.items.map(x=>({...x}))},dest={...fmState.scope};
   await fmWorking(async()=>{const r=await fmRunTransfer('copy',clip.scope,clip.items,dest,folder,{paste:true,duplicate:true,progress:fmMessage,sourceLabel:fmScopeLabel(clip.scope),destLabel:fmScopeLabel(dest)});
-   if(!r.cancelled){await fmLoad(fmState.folder);notice(fmTransferReport(r),!!r.errors.length);fmWatchDroppedCopies(dest,folder,r.jobs||[]);}
+   if(!r.cancelled){await fmFinishQueuedCopy(r,dest,folder);}
   });
  }
 async function fmMoveItems(items,folder){if(!items.length||fmState.busy||!fmState.ready)return;const scope={...fmState.scope};await fmWorking(async()=>{const r=await fmRunTransfer('move',scope,items,scope,folder,{progress:fmMessage,sourceLabel:fmScopeLabel(scope),destLabel:fmScopeLabel(scope)});if(!r.cancelled){await fmLoad(fmState.folder);notice(fmTransferReport(r),!!r.errors.length);}});}

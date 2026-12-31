@@ -195,6 +195,56 @@ class NetdiskStorage:
         if not self._matches_expected(self.entry(p,stop=stop),row):nd.fail('原生复制期间源项目已变化')
         return copied
 
+    def finish_transfer_stage(self,stage,stage_id,moved,*,guard,lookup,contents,delete):
+        """Remove only this operation's empty staging directory after publish.
+
+        Cloud directory indexes may show the old child temporarily even after
+        the published target is visible. Wait for that exact child to disappear,
+        never delete a nonempty or replaced directory, and never replay a delete
+        whose acknowledgement is uncertain.
+        """
+        if not re.fullmatch(r'IPSync-传输暂存-[0-9a-f]{32}',stage.rsplit('/',1)[-1]) or not stage_id:
+            nd.fail('传输暂存目录标识无效')
+        def owned():
+            guard()
+            row=lookup()
+            if row is not None and (row['id']!=stage_id or not row['directory']):
+                nd.fail('副本已发布，但暂存目录标识已变化，未删除')
+            return row
+        def delay(attempt):
+            if attempt<11:time.sleep(min(2.5,.3*(attempt+1)))
+        for attempt in range(12):
+            row=owned()
+            if row is None:return
+            children=contents()
+            if not children:
+                # Reconfirm the directory ID before submitting one delete.
+                row=owned()
+                if row is None:return
+                break
+            if len(children)!=1 or any(children[0].get(k)!=moved.get(k) for k in ('id','directory','path')):
+                nd.fail('副本已发布，但暂存目录包含未知内容，已保留')
+            delay(attempt)
+        else:nd.fail('副本已发布，但网盘暂存目录仍未同步为空，请稍后刷新核对')
+        error=None
+        try:
+            guard();delete(row)
+        except Exception as exc:
+            # A timeout may mean the provider accepted the deletion. Check its
+            # result without repeating any mutation.
+            error=exc
+        for attempt in range(12):
+            if owned() is None:return
+            delay(attempt)
+        suffix=('；'+core.safe_error(error)) if error else ''
+        nd.fail('副本已发布，但网盘尚未确认清理空暂存目录'+suffix+'，请稍后刷新核对')
+
+    def cleanup_transfer_stage(self,stage,stage_row,moved,*,stop,guard):
+        def lookup():return self.entry(stage,stop=stop)
+        def contents():return self.list(stage,stop=stop)
+        def delete(row):self.client.mutate('delete',stage,row['id'])
+        self.finish_transfer_stage(stage,stage_row['id'],moved,guard=guard,lookup=lookup,contents=contents,delete=delete)
+
     def tianyi_copy_named(self,p,q,source,stage,*,stop=lambda:False,guard=lambda:None,light_guard=lambda:None,report=lambda *args:None):
         """Copy a regular file under a new name, using a validated directory ID.
 
@@ -267,11 +317,12 @@ class NetdiskStorage:
         published,values=wait(parent,parent_id,dst_name,lambda r:bool(r and not r['directory'] and r['id']==renamed['id'] and r['size']==source['size']))
         current_source=get(values,src_name) if src_parent==parent else get(listing(src_parent,source_parent_id),src_name)
         if not self._matches_expected(current_source,source):nd.fail('复制期间源文件已变化，请核对')
-        current_stage=get(values,stage_name)
-        if not current_stage or current_stage['id']!=stage_id or listing(stage,stage_id):nd.fail('副本已发布，暂存目录已改变或非空，未清理')
-        # Only the exact owned, empty directory may be removed.
-        batch('DELETE',current_stage)
-        wait(parent,parent_id,stage_name,lambda r:r is None)
+        report('清理网盘暂存目录',source['size'],source['size'])
+        # The parent and stage have known IDs. Poll their fresh lists directly,
+        # including delayed source-index removal after MOVE.
+        self.finish_transfer_stage(stage,stage_id,renamed,guard=check,
+            lookup=lambda:get(listing(parent,parent_id),stage_name),
+            contents=lambda:listing(stage,stage_id),delete=lambda row:batch('DELETE',row))
         c.cache.clear()
         return published
 

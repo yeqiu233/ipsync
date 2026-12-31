@@ -823,10 +823,8 @@ def native_netdisk_operation(console,ep,storage,p,q,directory,action,*,item_id=N
             if not storage._matches_expected(saved,backup_row) or storage.digest(backup,stop)!=replacement['digest']:fail('原目标恢复副本已变化，未清理')
             storage.remove_entry(backup,backup_row['id'],expected=saved)
         if stage_row:
-            check()
-            latest=storage.entry(stage,stop=stop)
-            if not latest or latest['id']!=stage_row['id'] or not latest['directory'] or storage.list(stage,stop=stop):fail('暂存目录非空或已改变，未清理')
-            storage.remove_entry(stage,stage_row['id'],expected=latest)
+            report('清理网盘暂存目录',total,total)
+            storage.cleanup_transfer_stage(stage,stage_row,current_row,stop=stop,guard=check)
         nd._browse_clear(console,ep['profile_id'])
         report('网盘原生'+('复制' if action=='copy' else '移动')+'完成',total,total)
         return {'ok':True,'native':True}
