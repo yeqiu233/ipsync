@@ -222,6 +222,33 @@ def main():
             right.get_by_label('右侧空间存储类型').select_option('local')
             right.get_by_label('右侧空间存储空间').select_option(label='本地同步文件')
             expect(right.get_by_text('sample.txt',exact=True)).to_be_visible()
+            # Real minimize, not reset: park a live dialog in the file dock.
+            mode=exchange.locator('.fmExchangeActions select')
+            mode.select_option('move')
+            left.get_by_label('选择 sample.txt',exact=True).check()
+            search=left.get_by_label('左侧空间目录路径或搜索');search.fill('sample')
+            saved_box=exchange.bounding_box()
+            page.evaluate("()=>window.exchangeBeforeMinimize=document.querySelector('dialog.fmExchangeDialog')")
+            exchange.get_by_role('button',name='最小化到窗口栏').click()
+            expect(exchange).to_have_count(0)
+            parked=page.locator('#fmWindowTabs .fmExchangeWindowTab.minimized')
+            expect(parked).to_be_visible()
+            expect(page.locator('#fmDockCount')).to_have_text('3')
+            expect(page.locator('dialog.fmExchangeDialog')).to_have_count(1)
+            parked.click()
+            expect(exchange).to_be_visible()
+            assert page.evaluate("()=>window.exchangeBeforeMinimize===document.querySelector('dialog.fmExchangeDialog')")
+            expect(mode).to_have_value('move')
+            expect(search).to_have_value('sample')
+            expect(left.get_by_label('选择 sample.txt',exact=True)).to_be_checked()
+            assert abs(saved_box['width']-exchange.bounding_box()['width'])<=1
+            # The top action restores rather than creating a second instance.
+            exchange.get_by_role('button',name='最小化到窗口栏').click()
+            expect(parked).to_be_visible()
+            page.locator('#fmExchange').click();expect(exchange).to_be_visible()
+            expect(page.locator('dialog.fmExchangeDialog')).to_have_count(1)
+            expect(left.get_by_label('选择 sample.txt',exact=True)).to_be_checked()
+            search.fill('');left.get_by_label('选择 sample.txt',exact=True).uncheck();mode.select_option('copy')
             confirm=page.locator('dialog.fmTransferConfirmDialog[open]')
             # Use a source directory not present at the target.
             left.get_by_label('选择 inside',exact=True).check()
@@ -258,6 +285,8 @@ def main():
             expect(exchange.get_by_role('button',name='关闭',exact=True)).to_be_enabled()
             exchange.get_by_role('button',name='关闭',exact=True).click()
             expect(exchange).to_have_count(0)
+            expect(page.locator('#fmWindowTabs .fmExchangeWindowTab')).to_have_count(0)
+            expect(page.locator('#fmDockCount')).to_have_text('2')
             # 3/4 -> four, 5/6 -> six, 7/8 -> eight; nine cascade.
             for n in range(3,10):
                 page.locator('#fmNewWindow').click()

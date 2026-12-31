@@ -5593,3 +5593,7 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 
 /* Prevent touch double-tap zoom; file names still support native mouse/keyboard activation. */
 .fmFileName,.fmCard,[data-ssh-path]{touch-action:manipulation}
+
+/* The exchange dialog minimizes to the file-window dock, including phones. */
+#filesView #fmDock .fmExchangeDockIcon{color:var(--accent);font-size:18px;font-weight:700;line-height:1}
+@media(max-width:680px){dialog.fmExchangeDialog.windowedDialog[open]>.dialogWindowBar>.fmExchangeMinimize{display:grid!important}}
