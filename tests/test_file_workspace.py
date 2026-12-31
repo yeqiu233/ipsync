@@ -276,6 +276,16 @@ class WorkspaceTests(unittest.TestCase):
             with zipfile.ZipFile(invalid,'w') as z:z.writestr('../oops',b'bad')
             with self.assertRaises(Exception):ws.extract_remote(remote,invalid,{'path':'bad.zip'},'bad',[],self.manager.root,lambda *x:None,lambda:False,lambda p:None)
             self.assertEqual(dirs,['out','out/nested'])
+    def test_transfer_worker_preference_is_server_persisted_and_bounded(self):
+        self.assertEqual(self.manager.handle({'action':'workspace_tasks'})['transfer_workers'],4)
+        self.assertEqual(self.manager.handle({'action':'workspace_transfer_workers','workers':8}),{'workers':8})
+        self.assertEqual(self.manager.handle({'action':'workspace_tasks'})['transfer_workers'],8)
+        for workers in (0,3,17,True,'4',None):
+            with self.assertRaises(ws.core.SyncError):
+                self.manager.handle({'action':'workspace_transfer_workers','workers':workers})
+        restarted=ws.Workspace(self.console);restarted.worker.join(3)
+        self.assertEqual(restarted.transfer_workers(),8)
+
     def test_transfer_history_retention_and_manual_clear_preserve_recovery(self):
         import time,json
         now=time.time();old=now-ws.HISTORY_SECONDS-1

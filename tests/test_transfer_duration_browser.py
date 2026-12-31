@@ -49,6 +49,12 @@ def main():
             expect(duration('failed.txt')).to_have_text('用时 2 秒')
             initial=duration('active.txt').inner_text()
             page.wait_for_function("initial=>[...document.querySelectorAll('.fmShareRow')].find(x=>x.textContent.includes('active.txt'))?.querySelector('.fmTransferDuration').textContent!==initial",arg=initial)
+            workers=dialog.get_by_label('传输并发线程',exact=True)
+            expect(workers).to_have_value('4')
+            workers.select_option('8')
+            expect(workers).to_be_enabled()
+            page.wait_for_function("()=>document.querySelector('.fmTransferWorkers')?.value==='8'")
+            assert manager.transfer_workers()==8
             category=dialog.get_by_label('任务类型',exact=True)
             state=dialog.get_by_label('任务状态',exact=True)
             search=dialog.get_by_label('搜索传输任务',exact=True)
@@ -121,6 +127,7 @@ def main():
             expect(dock.get_by_role('button',name='恢复全局传输中心')).to_be_visible()
             dock.get_by_role('button',name='恢复全局传输中心').click()
             expect(category).to_have_value('move')
+            expect(workers).to_have_value('8')
             if os.environ.get('IPSYNC_TRANSFER_SHOT'):dialog.screenshot(path=os.environ['IPSYNC_TRANSFER_SHOT']+'.mobile.png')
             # Clearing history is global despite a move-only filter, requires
             # confirmation, and preserves queued/retryable tasks.

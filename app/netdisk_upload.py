@@ -7,6 +7,8 @@ Protocols: Baidu official OpenAPI and conventional web multipart upload;
 OpenList Cloud189 and Quark multipart drivers.
 """
 import base64
+import concurrent.futures
+import threading
 import hashlib
 import hmac
 import json
@@ -125,6 +127,62 @@ def _signed_part(send,stop):
             if attempt or exc.status not in (401,403):raise
 
 
+def _parallel_parts(client,file,size,part,indexes,blocks,send,stop,progress,*,initial=0):
+    """Independent numbered parts only. Read the seekable source on the
+    coordinator, then send immutable, hash-verified payloads on bounded workers.
+    Provider initialization, signing where necessary, and commit remain serial.
+    Only explicitly rate-limited parts are replayed, never unknown writes."""
+    indexes=list(indexes)
+    # Requests' multipart encoder may temporarily make a second payload copy.
+    width=min(nd.transfer_workers(client),len(indexes),max(1,nd.transfer_buffer_budget()//(2*max(1,part))))
+    sent=initial;results={};cursor=0
+    if not indexes:return results
+    width=max(1,width)
+    def payload(i):
+        _check(stop);file.seek(i*part);raw=_read(file,min(part,max(0,size-i*part)))
+        if size and hashlib.md5(raw).hexdigest()!=blocks[i]:_fail('上传源文件内容已变化')
+        return raw
+    def finish(i,reply):
+        nonlocal sent
+        results[i]=reply;sent+=min(part,max(0,size-i*part));progress(sent)
+    def retry(i,raw):
+        # 429 is a definite rejection. Honor backoff, retry this exact part
+        # number once and reduce remaining concurrency to one connection.
+        nd.transfer_backoff(stop,2)
+        return send(i,raw)
+    if width==1:
+        for i in indexes:
+            raw=payload(i)
+            try:reply=send(i,raw)
+            except UploadHTTPError as exc:
+                if exc.status!=429:raise
+                reply=retry(i,raw)
+            finish(i,reply)
+        return results
+    with concurrent.futures.ThreadPoolExecutor(max_workers=width,thread_name_prefix='netdisk-part') as pool:
+        while cursor<len(indexes):
+            _check(stop);batch=indexes[cursor:cursor+width];cursor+=len(batch)
+            # No producer prefetch beyond this memory-bounded batch.
+            data={i:payload(i) for i in batch}
+            futures={pool.submit(send,i,raw):i for i,raw in data.items()}
+            limited=[];errors=[]
+            for f in concurrent.futures.as_completed(futures):
+                i=futures[f]
+                try:reply=f.result()
+                except UploadHTTPError as exc:
+                    if exc.status==429:limited.append(i)
+                    else:errors.append(exc)
+                except Exception as exc:errors.append(exc)
+                else:finish(i,reply)
+            if errors:raise errors[0]
+            if limited:
+                width=1
+                for i in limited:
+                    _check(stop);finish(i,retry(i,data[i]))
+            data.clear()
+    return results
+
+
 def _transport(method,url,*,domains,exact=(),headers=None,params=None,data=None,files=None,want_json=False,stop=lambda:False):
     """Isolated transport: no implicit account cookies or redirect forwarding."""
     _check(stop)
@@ -204,11 +262,8 @@ def _baidu(client,path,file,size,target,stop,progress):
         indexes.append(i)
     sent=size-sum(min(part,size-i*part) for i in indexes)
     progress(sent)
-    for i in indexes:
+    def send(i,payload):
         _check(stop)
-        file.seek(i*part)
-        payload=_read(file,min(part,size-i*part))
-        if hashlib.md5(payload).hexdigest()!=blocks[i]:_fail('上传源文件内容已变化')
         params={'method':'upload','type':'tmpfile','path':form['path'],'uploadid':upload_id,'partseq':i}
         headers={}
         if client.online:
@@ -222,7 +277,8 @@ def _baidu(client,path,file,size,target,stop,progress):
                           files={'file':(name,payload,'application/octet-stream')},want_json=True,stop=stop)
         if nd.number(result.get('errno'),0)!=0 or nd.number(result.get('error_code'),0)!=0 or result.get('md5')!=blocks[i]:
             _fail('百度网盘分片上传校验失败')
-        sent+=len(payload);progress(sent)
+        return result
+    _parallel_parts(client,file,size,part,indexes,blocks,send,stop,progress,initial=sent)
     _check(stop)
     _fresh_target(client,path,target)
     client.baidu('POST','create',data={**form,'uploadid':upload_id})
@@ -365,22 +421,17 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
             actual,_,_,blocks=_hashes(file,size,part,stop)
             if actual!=md5:_fail('源文件与网盘哈希不一致')
         if size==0:blocks=[md5]
-        for i,digest in enumerate(blocks,1):
-            _check(stop)
-            payload=_read(file,min(part,size-(i-1)*part))
-            if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
+        def send_part(index,payload):
+            i=index+1;digest=blocks[index]
             part_info=str(i)+'-'+base64.b64encode(bytes.fromhex(digest)).decode()
             def send(attempt):
                 response=api('getMultiUploadUrls',{'partInfo':part_info,'uploadFileId':upload_id})
                 upload=_dict(_dict(response.get('uploadUrls'),'天翼分片地址').get('partNumber_'+str(i)),'天翼分片')
                 url=_string(upload.get('requestURL'),'天翼分片地址',16384)
                 headers=_tianyi_upload_headers(upload.get('requestHeader'))
-                # The Cloud189 API also issues exact regional CloudCube object
-                # storage hosts. Allow only the documented hosts for signed
-                # parts; never trust the whole wuxi.cn/telecomjs.com zones.
                 return _transport('PUT',url,domains=('189.cn','ctyun.cn','ctyuncdn.cn'),exact=nd.DOWNLOAD_EXACT['tianyi'],headers=headers,data=payload,stop=stop)
-            _signed_part(send,stop)
-            progress(min(i*part,size))
+            return _signed_part(send,stop)
+        _parallel_parts(client,file,size,part,range(len(blocks)),blocks,send_part,stop,progress)
     _check(stop)
     _fresh_target(client,path,target)
     commit={'uploadFileId':upload_id,'fileMd5':md5,'sliceMd5':slice_md5,'opertype':1}
@@ -435,15 +486,15 @@ def _quark(client,path,file,size,target,stop,progress):
     upload_id=_string(pre.get('upload_id'),'网盘上传标识')
     if not re.fullmatch(r'[A-Za-z0-9._~+/=-]+',upload_id):_fail('网盘上传标识无效')
     auth_info=_string(pre.get('auth_info'),'网盘上传认证')
+    auth_lock=threading.Lock()
     def auth(meta):
         _check(stop)
-        result=_dict(client.quark('POST','file/upload/auth',json_data={'auth_info':auth_info,'auth_meta':meta,'task_id':task_id}).get('data'),'网盘签名')
-        return _string(result.get('auth_key'),'网盘上传签名')
-    etags=[]
-    for i,digest in enumerate(blocks,1):
-        _check(stop)
-        payload=_read(file,min(part,size-(i-1)*part))
-        if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
+        with auth_lock:
+            _check(stop)
+            result=_dict(client.quark('POST','file/upload/auth',json_data={'auth_info':auth_info,'auth_meta':meta,'task_id':task_id}).get('data'),'网盘签名')
+            return _string(result.get('auth_key'),'网盘上传签名')
+    def send_part(index,payload):
+        i=index+1
         def send(attempt):
             date=formatdate(usegmt=True)
             meta=f'PUT\n\n{mime}\n{date}\nx-oss-date:{date}\nx-oss-user-agent:{OSS_UA}\n{canonical}?partNumber={i}&uploadId={upload_id}'
@@ -453,7 +504,9 @@ def _quark(client,path,file,size,target,stop,progress):
         result=_signed_part(send,stop)
         etag=next((v for k,v in result.items() if k.lower()=='etag'),None)
         if not isinstance(etag,str) or not re.fullmatch(r'(?:[A-Fa-f0-9]{32}|"[A-Fa-f0-9]{32}")',etag):_fail('网盘分片返回校验标识异常')
-        etags.append(etag);progress(min(i*part,size))
+        return etag
+    uploaded=_parallel_parts(client,file,size,part,range(len(blocks)),blocks,send_part,stop,progress)
+    etags=[uploaded[i] for i in range(len(blocks))]
     _check(stop)
     _fresh_target(client,path,target)
     body=('<?xml version="1.0" encoding="UTF-8"?>\n<CompleteMultipartUpload>\n'+
@@ -514,24 +567,21 @@ def _aliyun(client,path,file,size,target,stop,progress):
             out[i]=nd.check_url(row.get('upload_url'),('aliyundrive.net','aliyundrive.cloud','aliyundrive.com','alipan.com','aliyuncs.com'))
         if len(out)!=count:_fail('阿里云盘分片地址不完整')
         return out
-    links=urls(created);issued=time.monotonic()
-    for i in range(1,count+1):
-        _check(stop)
-        if time.monotonic()-issued>45*60:
-            links=urls(client.aliyun('openFile/getUploadUrl',read=True,drive_id=drive,file_id=file_id,upload_id=upload_id,part_info_list=parts))
-            issued=time.monotonic()
-        data=_read(file,min(part,max(0,size-(i-1)*part)))
-        if size and hashlib.md5(data).hexdigest()!=blocks[i-1]:_fail('上传源文件内容已变化')
-        if nd.url_secrets(client.cfg,links[i]):_fail('阿里云盘上传地址包含账号授权信息')
+    links=urls(created);issued=time.monotonic();url_lock=threading.Lock()
+    def send_part(index,data):
+        i=index+1
         def send(attempt):
             nonlocal links,issued
-            if attempt:
-                links=urls(client.aliyun('openFile/getUploadUrl',read=True,drive_id=drive,file_id=file_id,upload_id=upload_id,part_info_list=parts))
-                issued=time.monotonic()
-            if nd.url_secrets(client.cfg,links[i]):_fail('阿里云盘上传地址包含账号授权信息')
-            return _transport('PUT',links[i],domains=('aliyundrive.net','aliyundrive.cloud','aliyundrive.com','alipan.com','aliyuncs.com'),data=data,stop=stop)
-        _signed_part(send,stop)
-        progress(min(i*part,size))
+            with url_lock:
+                _check(stop)
+                if attempt or time.monotonic()-issued>45*60:
+                    links=urls(client.aliyun('openFile/getUploadUrl',read=True,drive_id=drive,file_id=file_id,upload_id=upload_id,part_info_list=parts))
+                    issued=time.monotonic()
+                link=links[i]
+                if nd.url_secrets(client.cfg,link):_fail('阿里云盘上传地址包含账号授权信息')
+            return _transport('PUT',link,domains=('aliyundrive.net','aliyundrive.cloud','aliyundrive.com','alipan.com','aliyuncs.com'),data=data,stop=stop)
+        return _signed_part(send,stop)
+    _parallel_parts(client,file,size,part,range(count),blocks,send_part,stop,progress)
     _check(stop)
     client.aliyun('openFile/complete',drive_id=drive,file_id=file_id,upload_id=upload_id)
 
@@ -600,14 +650,14 @@ def _pan115(client,path,file,size,target,stop,progress):
         _fresh_target(client,path,target);oss('PUT',body=payload,final=True);progress(size);return
     root=oss('POST','uploads',xml=True);uid=next((e.text for e in root.iter() if e.tag.rsplit('}',1)[-1]=='UploadId'),None)
     if not isinstance(uid,str) or not re.fullmatch(r'[A-Za-z0-9._~-]{1,1024}',uid):_fail('115 OSS 上传标识异常')
-    etags=[]
-    for i,digest in enumerate(blocks,1):
-        payload=_read(file,min(part,size-(i-1)*part))
-        if hashlib.md5(payload).hexdigest()!=digest:_fail('上传源文件内容已变化')
+    def send_part(index,payload):
+        i=index+1;digest=blocks[index]
         reply=oss('PUT',f'partNumber={i}&uploadId={uid}',payload)
         etag=next((v for k,v in reply.items() if k.lower()=='etag'),None)
         if not isinstance(etag,str) or etag.strip('"').lower()!=digest:_fail('115 OSS 分片校验失败')
-        etags.append(etag);progress(min(i*part,size))
+        return etag
+    uploaded=_parallel_parts(client,file,size,part,range(len(blocks)),blocks,send_part,stop,progress)
+    etags=[uploaded[i] for i in range(len(blocks))]
     _fresh_target(client,path,target);_check(stop)
     body=('<CompleteMultipartUpload>'+''.join(f'<Part><PartNumber>{i}</PartNumber><ETag>{escape(e)}</ETag></Part>' for i,e in enumerate(etags,1))+'</CompleteMultipartUpload>').encode()
     oss('POST','uploadId='+uid,body,final=True);progress(size)

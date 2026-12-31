@@ -70,6 +70,61 @@ class UploadTests(unittest.TestCase):
                 upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
         self.assertEqual(client.baidu.call_count,1)
 
+    def test_parallel_baidu_parts_and_explicit_throttle_retry(self):
+        import threading,time
+        client=FixtureClient('baidu',True);client._transfer_workers=4
+        part=4*upload.MIB;data=b''.join(bytes([i])*part for i in range(4))
+        client.baidu.side_effect=[{'return_type':1,'uploadid':'session','block_list':[0,1,2,3]},{}]
+        lock=threading.Lock();barrier=threading.Barrier(4);calls={};peak=0;active=0;events=[]
+        def transport(method,url,**kw):
+            nonlocal peak,active
+            i=kw['params']['partseq'];payload=kw['files']['file'][1]
+            self.assertEqual(payload,data[i*part:(i+1)*part])
+            with lock:
+                calls[i]=calls.get(i,0)+1;attempt=calls[i];active+=1;peak=max(peak,active)
+            try:
+                if attempt==1:
+                    barrier.wait(3)
+                    if i==1:raise upload.UploadHTTPError(429)
+                    time.sleep((3-i)*.01)
+                return {'md5':hashlib.md5(payload).hexdigest()}
+            finally:
+                with lock:active-=1
+        with patch.object(nd,'transfer_buffer_budget',return_value=128*upload.MIB),patch.object(upload,'_transport',side_effect=transport),patch.object(nd,'transfer_backoff') as backoff:
+            upload.upload(client,self.path,io.BytesIO(data),len(data),progress=events.append)
+        self.assertEqual(peak,4);self.assertEqual(calls,{0:1,1:2,2:1,3:1})
+        self.assertEqual(events,sorted(events));self.assertEqual(events[-1],len(data));backoff.assert_called_once()
+        self.assertEqual(client.baidu.call_args.args,('POST','create'))
+
+    def test_parallel_quark_uc_commit_uses_numbered_etag_order(self):
+        import threading,time
+        for provider in ('quark','uc'):
+            client=FixtureClient(provider);client._transfer_workers=4;data=b'abcdefgh'
+            pre={'task_id':'task','obj_key':'folder/key','upload_url':'https://oss-cn-test.aliyuncs.com','bucket':'my-bucket','upload_id':'upload123','auth_info':'auth','callback':{'callbackUrl':'https://drive.quark.cn/callback','callbackBody':'fixture'}}
+            def api(method,path,**kw):
+                if path=='file/upload/pre':return {'data':pre,'metadata':{'part_size':2}}
+                if path=='file/update/hash':return {'data':{'finish':False}}
+                if path=='file/upload/auth':return {'data':{'auth_key':'signed'}}
+                if path=='file/upload/finish':return {}
+                raise AssertionError(path)
+            client.quark.side_effect=api
+            barrier=threading.Barrier(4);finished=[];commits=[];completion={i:threading.Event() for i in range(1,5)}
+            def transport(method,url,**kw):
+                if method=='PUT':
+                    i=kw['params']['partNumber'];payload=kw['data']
+                    self.assertEqual(payload,data[(i-1)*2:i*2]);barrier.wait(3)
+                    if i<4:self.assertTrue(completion[i+1].wait(3))
+                    finished.append(i);completion[i].set();return {'ETag':'"'+hashlib.md5(payload).hexdigest()+'"'}
+                commits.append(kw['data']);return {}
+            with patch.object(nd,'transfer_buffer_budget',return_value=128*upload.MIB),patch.object(upload,'_transport',side_effect=transport):
+                upload.upload(client,self.path,io.BytesIO(data),len(data))
+            self.assertEqual(finished,[4,3,2,1])
+            self.assertEqual(len(commits),1)
+            import xml.etree.ElementTree as ET
+            parts=ET.fromstring(commits[0]).findall('Part')
+            self.assertEqual([int(p.findtext('PartNumber')) for p in parts],[1,2,3,4])
+            self.assertEqual([p.findtext('ETag').strip('"') for p in parts],[hashlib.md5(data[i:i+2]).hexdigest() for i in range(0,8,2)])
+
     def test_baidu_empty_rapid_cancel_duplicate_and_size_mismatch(self):
         client=FixtureClient('baidu',True)
         with self.assertRaisesRegex(nd.core.SyncError,'0 字节文件'):
@@ -213,6 +268,60 @@ class UploadTests(unittest.TestCase):
         self.assertEqual([x[0] for x in calls],['GET','GET','GET','GET','PUT','GET'])
         for bad in ('Cookie=private','Host=evil.example','X-Cloud189-Date=valid%0d%0aevil'):
             with self.assertRaises(nd.core.SyncError):upload._tianyi_upload_headers(bad)
+
+    def test_tianyi_parallel_signed_parts_commit_after_all(self):
+        import threading,time
+        client=FixtureClient('tianyi');client._transfer_workers=4
+        part=10*upload.MIB;raw=b''.join(bytes([i])*part for i in range(4));barrier=threading.Barrier(4)
+        finished=set();commits=[]
+        def transport(method,url,**kw):
+            if method=='PUT':
+                i=int(url.rsplit('=',1)[-1]);body=kw['data']
+                self.assertEqual(body,raw[(i-1)*part:i*part]);barrier.wait(3)
+                finished.add(i);return {}
+            action=url.rsplit('/',1)[-1]
+            form=kw['params']['params']
+            if action=='initMultiUpload':return {'code':'SUCCESS','data':{'uploadFileId':'session','fileDataExists':0}}
+            if action=='getMultiUploadUrls':
+                i=int(form['partInfo'].split('-')[0]);digest=hashlib.md5(raw[(i-1)*part:i*part]).digest()
+                self.assertEqual(form['partInfo'],str(i)+'-'+base64.b64encode(digest).decode())
+                return {'code':'SUCCESS','uploadUrls':{f'partNumber_{i}':{'requestURL':f'https://cloudcube.wuxi.cn/obj?part={i}','requestHeader':quote('Content-MD5=abcd==&Date=Mon, 01 Jan 2024 00:00:00 GMT')}}}
+            self.assertEqual(action,'commitMultiUploadFile');self.assertEqual(finished,{1,2,3,4});commits.append(form)
+            return {'code':'SUCCESS'}
+        with patch.object(upload,'_tianyi_portal',side_effect=[{'sessionKey':'session'},{'pubKey':'pub','pkId':'pk'}]),patch.object(upload,'_tianyi_sign',side_effect=lambda uri,form,*_: (form,{})),patch.object(upload,'_transport',side_effect=transport),patch.object(nd,'transfer_buffer_budget',return_value=128*upload.MIB):
+            upload.upload(client,self.path,io.BytesIO(raw),len(raw))
+        self.assertEqual(len(commits),1)
+
+    def test_aliyun_and_115_parallel_parts_finish_once(self):
+        import threading,re
+        part=20*upload.MIB;raw=b'a'*part+b'b'*part
+        client=FixtureClient('aliyun');client._transfer_workers=4;client.aliyun_drive=Mock(return_value='drive')
+        parts=[{'part_number':i,'upload_url':f'https://example.aliyundrive.net/upload?p={i}'} for i in (1,2)]
+        commits=[];finished=set();barrier=threading.Barrier(2)
+        def ali(action,**kw):
+            if action=='openFile/create':return {'file_id':'file1','upload_id':'upload1','part_info_list':parts}
+            self.assertEqual(action,'openFile/complete');self.assertEqual(finished,{1,2});commits.append(action);return {}
+        def ali_put(method,url,**kw):
+            i=int(url.rsplit('=',1)[-1]);self.assertEqual(kw['data'],raw[(i-1)*part:i*part]);barrier.wait(3);finished.add(i);return {}
+        client.aliyun=ali
+        with patch.object(upload,'_transport',side_effect=ali_put),patch.object(nd,'transfer_buffer_budget',return_value=128*upload.MIB):
+            upload.upload(client,self.path,io.BytesIO(raw),len(raw))
+        self.assertEqual(commits,['openFile/complete'])
+        client=FixtureClient('115');client._transfer_workers=4;finished=set();commits=[];barrier=threading.Barrier(2)
+        def api(method,action,**kw):
+            if action=='upload/init':return {'data':{'status':1,'bucket':'example-bucket','object':'sample','callback':{'callback':'{}','callback_var':'{}'}}}
+            return {'data':{'endpoint':'https://oss-cn-beijing.aliyuncs.com','AccessKeyId':'example-id','AccessKeySecret':'example-secret','SecurityToken':'example-token'}}
+        client.p115=api
+        response=Mock();response.status_code=200;response.iter_content.return_value=[b'<InitiateMultipartUploadResult><UploadId>session</UploadId></InitiateMultipartUploadResult>'];response.__enter__=Mock(return_value=response);response.__exit__=Mock()
+        def oss(method,url,**kw):
+            if method=='PUT':
+                i=int(re.search(r'partNumber=(\d+)',url).group(1));data=kw['data']
+                self.assertEqual(data,raw[(i-1)*part:i*part]);barrier.wait(3);finished.add(i);return {'ETag':'"'+hashlib.md5(data).hexdigest()+'"'}
+            self.assertEqual(finished,{1,2});commits.append(kw['data']);return {}
+        with patch.object(upload.requests.Session,'request',return_value=response),patch.object(upload,'_transport',side_effect=oss),patch.object(nd,'transfer_buffer_budget',return_value=128*upload.MIB):
+            upload.upload(client,self.path,io.BytesIO(raw),len(raw))
+        self.assertEqual(len(commits),1)
+        self.assertLess(commits[0].index(b'<PartNumber>1'),commits[0].index(b'<PartNumber>2'))
 
     def test_tianyi_initialization_511_renews_once_never_retries_commit(self):
         client=FixtureClient('tianyi')

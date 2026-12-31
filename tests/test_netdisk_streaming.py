@@ -186,6 +186,70 @@ class StreamTests(unittest.TestCase):
         self.assertTrue(all(x[1]['headers']['Accept-Encoding']=='identity' for x in calls))
         self.assertFalse(hasattr(c._downloads,'cookies'))
 
+    def test_parallel_ranges_order_hash_and_independent_pinned_connections(self):
+        import hashlib,time,re
+        self.size=16*1024*1024
+        raw=(bytes(range(251))*((self.size+250)//251))[:self.size]
+        row={**self.snapshot(),'sha1':hashlib.sha1(raw).hexdigest()}
+        client=self.storage.client;client._transfer_workers=4
+        barrier=threading.Barrier(4);lock=threading.Lock();active=0;peak=0
+        transports=set();requests=[]
+        def get(transport,url,**kw):
+            nonlocal active,peak
+            self.assertNotIn('Cookie',kw['headers'])
+            match=re.fullmatch(r'bytes=(\d+)-(\d+)',kw['headers']['Range'])
+            start,end=map(int,match.groups())
+            with lock:requests.append((start,end));transports.add(id(transport))
+            def generate(n):
+                nonlocal active,peak
+                if end>start:
+                    with lock:active+=1;peak=max(peak,active)
+                    try:
+                        barrier.wait(3)
+                        # Deliberately complete in reverse range order.
+                        time.sleep((self.size-end)/self.size*.02)
+                        for pos in range(start,end+1,n):yield raw[pos:min(end+1,pos+n)]
+                    finally:
+                        with lock:active-=1
+                else:yield raw[start:end+1]
+            return Response(status=206,length=end-start+1,headers={'Content-Range':f'bytes {start}-{end}/{self.size}','ETag':'"stable"'},generator=generate)
+        out=io.BytesIO()
+        with patch.object(nd,'transfer_buffer_budget',return_value=128*1024*1024),patch.object(nd.ndl.Transport,'get',new=get):
+            self.assertEqual(client.stream_download(row,out.write),self.size)
+        self.assertEqual(out.getvalue(),raw)
+        self.assertEqual(peak,4)
+        self.assertEqual(len(requests),5)
+        self.assertGreaterEqual(len(transports),4)
+        self.assertEqual(len(self.link_calls),1)
+
+    def test_parallel_range_fallback_no_duplicate_data_and_throttle_retry(self):
+        import re,hashlib
+        self.size=16*1024*1024;raw=b'a'*self.size
+        row={**self.snapshot(),'md5':hashlib.md5(raw).hexdigest()}
+        client=self.storage.client;client._transfer_workers=4
+        calls=[]
+        def no_ranges(url,**kw):
+            header=kw['headers'].get('Range');calls.append(header)
+            if header:return Response(length=self.size,generator=lambda _:(_ for _ in ()).throw(AssertionError('must not read ignored range')))
+            return Response(length=self.size,generator=lambda n:(raw[i:i+n] for i in range(0,self.size,n)))
+        out=io.BytesIO()
+        with patch.object(nd.ndl.Transport,'get',side_effect=no_ranges),patch.object(nd,'transfer_buffer_budget',return_value=128*1024*1024):
+            client.stream_download(row,out.write)
+        self.assertEqual(calls,['bytes=0-0',None]);self.assertEqual(out.getvalue(),raw)
+        # One explicitly rate-limited range retries; already successful ranges
+        # are not fetched again and the completed bytes are assembled once.
+        counts={};mu=threading.Lock()
+        def throttled(url,**kw):
+            a,b=map(int,re.fullmatch(r'bytes=(\d+)-(\d+)',kw['headers']['Range']).groups())
+            with mu:counts[(a,b)]=counts.get((a,b),0)+1;count=counts[(a,b)]
+            if a==0 and b>0 and count==1:return Response(status=429)
+            return Response(status=206,length=b-a+1,headers={'Content-Range':f'bytes {a}-{b}/{self.size}','ETag':'"stable"'},generator=lambda n:(raw[i:min(b+1,i+n)] for i in range(a,b+1,n)))
+        out=io.BytesIO()
+        with patch.object(nd.ndl.Transport,'get',side_effect=throttled),patch.object(nd,'transfer_buffer_budget',return_value=128*1024*1024),patch.object(nd,'transfer_backoff') as backoff:
+            client.stream_download(row,out.write)
+        self.assertEqual(out.getvalue(),raw)
+        self.assertEqual(sorted(counts.values()),[1,1,1,1,2]);backoff.assert_called_once()
+
     def test_expected_mutation_rejects_same_id_changed_metadata(self):
         row=self.storage.entry(self.path)
         self.modified+=1000

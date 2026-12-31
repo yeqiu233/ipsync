@@ -4161,6 +4161,7 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.externalEditorBody{padding:8
 .fmTransferPager,.fmTransferFooterTools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .fmTransferPager>span{font-size:calc(11px * var(--system-font-scale,1));white-space:nowrap}
 .fmTransferFooterTools{justify-content:flex-end}
+.fmTransferFooterTools .fmTransferWorkers{width:auto;max-width:100%;min-width:0;min-height:29px;height:auto;flex:0 1 auto;padding:4px 22px 4px 8px;font-size:calc(11px * var(--system-font-scale,1));line-height:1.35;border-radius:7px}
 :is(.fmTransferCenterDialog,.fmArchiveProgressDialog) .fmArchiveStageTrack{gap:4px}
 :is(.fmTransferCenterDialog,.fmArchiveProgressDialog) .fmArchiveStageTrack>span{border:1px solid var(--line);border-radius:6px;padding:3px 4px;background:var(--surface2);color:var(--muted);font-weight:500;font-size:calc(11px * var(--system-font-scale,1));line-height:1.35}
 :is(.fmTransferCenterDialog,.fmArchiveProgressDialog) .fmArchiveStageTrack>.fmArchiveStageDone{border-color:var(--good);background:var(--goodBg);color:var(--good)}

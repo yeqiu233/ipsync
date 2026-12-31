@@ -8,6 +8,7 @@ No CAPTCHA bypass or third-party service for website credentials.
 import html
 import hashlib
 import threading
+import concurrent.futures
 from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
 import json
@@ -34,6 +35,9 @@ MAX_ENTRIES=20000
 MAX_JSON=8*1024*1024
 MIN_FREE=128*1024*1024
 DOWNLOAD_CHUNK=128*1024
+TRANSFER_MIB=1024*1024
+TRANSFER_WORKERS=(1,2,4,8,16)
+TRANSFER_MIN=16*TRANSFER_MIB
 # Browsing-only state; never used to resolve a write/download target.
 _BROWSE_LOCK=threading.RLock()
 _BROWSE_IDS=OrderedDict()
@@ -65,6 +69,27 @@ ACCOUNT_URL_FIELDS={'accesstoken','refreshtoken','authorization','cookie','crede
                     'ssotoken','session','sessionid','sessionkey','authtoken','logintoken','usertoken','password','passwd'}
 
 
+
+def transfer_workers(client):
+    value=getattr(client,'_transfer_workers',1)
+    return value if type(value) is int and value in TRANSFER_WORKERS else 1
+
+def transfer_buffer_budget():
+    # Four queue workers may run simultaneously. Keep in-flight range/part
+    # buffers small relative to actual available memory, including containers.
+    available=core.file_memory_available()
+    return min(128*TRANSFER_MIB,max(TRANSFER_MIB,(available if available is not None else 128*TRANSFER_MIB)//8))
+
+def transfer_backoff(stop,seconds):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        if stop():fail('任务已暂停或取消')
+        time.sleep(min(.1,max(0,end-time.monotonic())))
+
+class RangeRejected(core.SyncError):
+    def __init__(self,status,message='网盘分段响应未通过校验'):
+        self.status=status
+        super().__init__(message+' HTTP '+str(status))
 
 class AuthExpired(core.SyncError):
     """The provider explicitly rejected the saved login session."""
@@ -883,22 +908,24 @@ class Client:
                                redirect=redirect,upgrade_http=self.provider=='tianyi')
 
     @contextmanager
-    def open_download_response(self,row,range_header=None,*,stop=lambda:False,timeout=(10,60),reuse_link=False):
+    def open_download_response(self,row,range_header=None,*,stop=lambda:False,timeout=(10,60),reuse_link=False,_transport=None,_link=None):
         """Open a pinned provider GET without buffering; retain byte ranges on redirects."""
         def check():
             if stop():fail('任务已暂停或取消')
         check()
         size=row.get('size')
         if row.get('directory') or type(size) is not int or size<0:fail('请选择普通网盘文件')
-        if self._downloads is None:self._downloads=ndl.Transport()
-        transport=self._downloads
+        if _transport is None:
+            if self._downloads is None:self._downloads=ndl.Transport()
+            transport=self._downloads
+        else:transport=_transport
         # The transport is private to one compatible-playback source. A short
         # file capability lease avoids an API link lookup on every range seek.
         cached=getattr(transport,'media_link',None) if reuse_link else None
         def fingerprint():
             return hashlib.sha256((str(self.cfg.get('credential',''))+'\0'+str(self.cfg.get('refresh_token',''))).encode()).digest()
         hit=bool(cached and cached[0]==row.get('id') and cached[1]>time.monotonic() and cached[3]==fingerprint())
-        original=cached[2] if hit else self.download_link(row)
+        original=_link if _link is not None else cached[2] if hit else self.download_link(row)
         url,host,known=self._download_destination(original)
         # A provider-authenticated chain starts only at an allowlisted origin;
         # once it reaches a signed CDN, never reintroduce account headers,
@@ -977,6 +1004,101 @@ class Client:
                 if len(first)!=1 or any(chunk for chunk in chunks):return None
         return url
 
+    def parallel_stream_download(self,row,write,stop):
+        """IDM-style byte ranges from one authenticated, pinned file link.
+
+        Only deliver complete validated batches, in order. No threads touch
+        the account API session or caller's file object. Unsupported ranges
+        fall back before the first output; transient range failures retry
+        downloads serially, never concatenate an unexpected HTTP 200 body.
+        """
+        size=row['size'];workers=transfer_workers(self)
+        budget=transfer_buffer_budget()
+        span=max(TRANSFER_MIB,min(8*TRANSFER_MIB,budget//(2*workers),(size+workers-1)//workers))
+        workers=min(workers,(size+span-1)//span,max(1,budget//(2*span)))
+        if workers<=1:return None
+        link=self.download_link(row)
+        fingerprint=None
+        def read_range(transport,first,last,expected_etag=None):
+            if stop():fail('任务已暂停或取消')
+            with self.open_download_response(row,f'bytes={first}-{last}',stop=stop,_transport=transport,_link=link) as (response,_):
+                status=response.status_code;expected=last-first+1
+                headers=response.headers
+                if status!=206:raise RangeRejected(status)
+                if (headers.get('Content-Range')!=f'bytes {first}-{last}/{size}'
+                        or headers.get('Content-Length') not in (None,str(expected))
+                        or headers.get('Content-Encoding','identity').lower()!='identity'
+                        or headers.get('Content-Type','').split(';')[0].lower().strip() in ('text/html','application/xhtml+xml','application/json')):
+                    raise RangeRejected(status)
+                etag=headers.get('ETag')
+                if expected_etag and etag!=expected_etag:raise RangeRejected(status,'网盘分段文件版本不一致')
+                raw=bytearray()
+                for chunk in response.iter_content(DOWNLOAD_CHUNK):
+                    if stop():fail('任务已暂停或取消')
+                    if len(raw)+len(chunk)>expected:raise RangeRejected(status)
+                    raw.extend(chunk)
+                if len(raw)!=expected:raise RangeRejected(status,'网盘分段下载不完整')
+                return raw,etag
+        # A one-byte probe confirms genuine Range support, not just an
+        # Accept-Ranges header. Use a separate pinned connection per worker.
+        try:
+            with ndl.Transport() as probe:
+                _,etag=read_range(probe,0,0)
+            fingerprint=etag if isinstance(etag,str) and not etag.startswith('W/') else None
+        except RangeRejected as exc:
+            if stop():raise
+            if exc.status==429:transfer_backoff(stop,1)
+            return None
+        local=threading.local();transports=[];mu=threading.Lock()
+        def segment(first,last):
+            if not hasattr(local,'transport'):
+                local.transport=ndl.Transport()
+                with mu:transports.append(local.transport)
+            return read_range(local.transport,first,last,fingerprint)[0]
+        hashes={k:hashlib.new(k) for k,n in (('md5',32),('sha1',40)) if isinstance(row.get(k),str) and re.fullmatch('[0-9a-fA-F]{'+str(n)+'}',row[k])}
+        done=0
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers,thread_name_prefix='netdisk-range') as pool:
+                width=workers
+                while done<size:
+                    if stop():fail('任务已暂停或取消')
+                    starts=list(range(done,min(size,done+span*width),span))
+                    ranges=[(first,min(size-1,first+span-1)) for first in starts]
+                    futures=[pool.submit(segment,*r) for r in ranges]
+                    data=[None]*len(ranges);bad=[]
+                    for i,future in enumerate(futures):
+                        try:data[i]=future.result()
+                        except Exception as exc:bad.append((i,exc))
+                    if bad:
+                        if stop():fail('任务已暂停或取消')
+                        # A 200/416 or bad range/encoding is not a valid
+                        # segment. Before any output, normal download is safe.
+                        if any(isinstance(exc,RangeRejected) and exc.status not in (401,403,404,410,429,500,502,503,504) for _,exc in bad):
+                            if not done:return None
+                            raise bad[0][1]
+                        width=1
+                        # A signed link can expire while a large transfer is
+                        # running. Renew through the same account API only
+                        # once for this failed batch, then retry reads serially.
+                        if any(isinstance(exc,RangeRejected) and exc.status in (401,403,404,410) for _,exc in bad):
+                            link=self.download_link(row)
+                        transfer_backoff(stop,1)
+                        for i,exc in bad:
+                            try:data[i]=segment(*ranges[i])
+                            except Exception:
+                                if stop():raise
+                                if not done:return None
+                                raise
+                    for raw in data:
+                        if stop():fail('任务已暂停或取消')
+                        for h in hashes.values():h.update(raw)
+                        write(bytes(raw));done+=len(raw)
+            if done!=size:fail('网盘分段下载不完整')
+            if any(h.hexdigest()!=row[k].lower() for k,h in hashes.items()):fail('网盘分段下载内容哈希不一致')
+            return done
+        finally:
+            for transport in transports:transport.close()
+
     def stream_download(self,row,write,limit=float('inf'),*,stop=lambda:False):
         """Deliver chunks directly to the caller, without a second local spool."""
         def check():
@@ -985,6 +1107,9 @@ class Client:
         size=row.get('size')
         if row.get('directory') or type(size) is not int or size<0:fail('请选择普通网盘文件')
         if size>limit:fail('文件超过大小上限')
+        if size>=TRANSFER_MIN and transfer_workers(self)>1:
+            total=self.parallel_stream_download(row,write,stop)
+            if total is not None:return total
         with self.open_download_response(row,stop=stop) as (response,_):
             if response.status_code!=200:fail('网盘下载失败 HTTP '+str(response.status_code))
             content_length=response.headers.get('Content-Length')

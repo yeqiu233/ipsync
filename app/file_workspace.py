@@ -34,6 +34,8 @@ TASK_SEARCH_SQL=(
 )
 TASK_STATES=('receiving','queued','running','success','paused','error','interrupted','cancelled','pausing','cancelling')
 HISTORY_SECONDS=30*86400
+DEFAULT_TRANSFER_WORKERS=4
+TRANSFER_WORKER_CHOICES=(1,2,4,8,16)
 # Retryable failures, paused/receiving tasks and interrupted queue jobs are
 # not history yet. Inline operations cannot be retried by this queue.
 HISTORY_SQL="(state IN ('success','cancelled') OR (state IN ('error','interrupted') AND json_extract(payload,'$.inline')=1))"
@@ -506,9 +508,12 @@ def netdisk_transfer(console,obj):
     replacement=obj.get('replace')
     if replacement is not None and (action!='move' or directory or not isinstance(replacement,dict) or set(replacement)!={'digest','token'} or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in replacement.values())):fail('仅已核对的普通文件可覆盖移动')
     stop=console.stop.is_set
+    transfer_workers=instance(console).transfer_workers()
     with scope_lock(console,source_ep,dest_ep,stop=stop),contextlib.ExitStack() as stack:
         source=stack.enter_context(adapter(console,source_ep))
         dest=source if source_ep==dest_ep else stack.enter_context(adapter(console,dest_ep))
+        for storage in (source,dest):
+            if storage.kind=='netdisk':storage.client._transfer_workers=transfer_workers
         source._workspace_data=dest._workspace_data=console.data
         source_seal,dest_seal=seal(console,source_ep),seal(console,dest_ep)
         def guard():
@@ -899,7 +904,7 @@ class Workspace:
         self.lock=threading.RLock();self.wake=threading.Event();self.active=None;self.signals={};self.rmrf_plans={}
         self.read_lock=threading.Lock();self.reads={};self.cancelled_reads={};self.history_next=0.
         with self.db() as db:
-            db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS task_recovery(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
+            db.executescript('CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, time REAL, state TEXT, detail TEXT); CREATE TABLE IF NOT EXISTS recycle(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS task_recovery(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS workspace_settings(key TEXT PRIMARY KEY,value INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS search_index(scope TEXT,root TEXT,path TEXT,payload TEXT,PRIMARY KEY(scope,root,path));')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_events_id_time_idx ON events(id,time)')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_created_idx ON tasks('+TASK_CREATED_SQL+')')
             db.execute('CREATE INDEX IF NOT EXISTS workspace_tasks_state_idx ON tasks(state)')
@@ -918,6 +923,17 @@ class Workspace:
         try:
             with db:yield db
         finally:db.close()
+    def transfer_workers(self,db=None):
+        if db is None:
+            with self.db() as connection:return self.transfer_workers(connection)
+        row=db.execute("SELECT value FROM workspace_settings WHERE key='transfer_workers'").fetchone()
+        return row[0] if row and row[0] in TRANSFER_WORKER_CHOICES else DEFAULT_TRANSFER_WORKERS
+    def set_transfer_workers(self,obj):
+        workers=obj.get('workers')
+        if type(workers) is not int or workers not in TRANSFER_WORKER_CHOICES:fail('传输并发数无效')
+        with self.lock,self.db() as db:
+            db.execute("INSERT INTO workspace_settings(key,value) VALUES('transfer_workers',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(workers,))
+        return {'workers':workers}
     def get(self,ident,db):
         row=db.execute('SELECT payload FROM tasks WHERE id=?',(ident,)).fetchone()
         if not row:fail('传输任务不存在')
@@ -1274,9 +1290,11 @@ class Workspace:
             if stop():fail('任务已暂停或取消')
         try:
             endpoints=[job['scope']]+([job['source']] if job.get('source') else [])
+            workers=self.transfer_workers()
             report('等待存储连接',0,None)
             with scope_lock(self.console,*endpoints,stop=stop),contextlib.ExitStack() as stack:
                 dest=stack.enter_context(self.open(job['scope'],job['seal']))
+                if dest.kind=='netdisk':dest.client._transfer_workers=workers
                 p=job['path']
                 report('检查存储和文件路径',0,None)
                 if job['kind']=='hash':
@@ -1305,6 +1323,7 @@ class Workspace:
                             if getattr(body,'rapid_used',False):mark_rapid()
                 elif job['kind']=='copy':
                     src=dest if job['source']==job['scope'] else stack.enter_context(self.open(job['source'],job['source_seal']))
+                    if src.kind=='netdisk':src.client._transfer_workers=workers
                     sp=guarded_path(src,job['source_path'])
                     if src.kind==dest.kind=='local' and (dest.locate(p)==src.locate(sp) or dest.locate(p).is_relative_to(src.locate(sp))):fail('源目标重叠')
                     if src.kind==dest.kind=='server' and all(src.cfg.get(k)==dest.cfg.get(k) for k in ('host','port','username')):
@@ -1873,6 +1892,7 @@ class Workspace:
         if action=='workspace_upload_resume':return self.resume_upload(obj)
         if action=='workspace_cleanup':return self.cleanup(obj)
         if action=='workspace_clear_history':return self.clear_history(obj)
+        if action=='workspace_transfer_workers':return self.set_transfer_workers(obj)
         if action in ('workspace_recycle_clear_plan','workspace_recycle_clear'):return self.recycle_clear(obj)
         if action in ('workspace_upload_finish','workspace_pause','workspace_cancel','workspace_retry'):return self.command(obj)
         if action in ('workspace_tasks','workspace_recycle_list'):
@@ -1889,7 +1909,7 @@ class Workspace:
                 if table=='tasks':
                     event_where=' WHERE id IN (SELECT id FROM tasks'+where+')' if where else ''
                     label_cache={}
-                    result.update(history_count=db.execute('SELECT COUNT(*) FROM tasks WHERE '+HISTORY_SQL).fetchone()[0],tasks=[self.public(x,label_cache) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
+                    result.update(transfer_workers=self.transfer_workers(db),history_count=db.execute('SELECT COUNT(*) FROM tasks WHERE '+HISTORY_SQL).fetchone()[0],tasks=[self.public(x,label_cache) for x in raw],stats=dict(db.execute('SELECT state,count(*) FROM tasks'+where+' GROUP BY state',args)),events=[{'id':i,'time':t,'state':s,'detail':d} for i,t,s,d in db.execute('SELECT id,time,state,detail FROM events'+event_where+' ORDER BY seq DESC LIMIT 100',args)])
                 else:result['items']=[{k:v for k,v in x.items() if k not in ('seal','snapshot','trash_snapshot','purge_plan','source_meta','trash_meta')} for x in raw]
                 return result
         if action=='workspace_reconcile':return self.reconcile(obj)
