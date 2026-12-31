@@ -170,11 +170,16 @@ class NetdiskStorage:
         nd.fail('网盘已提交操作但结果尚未确认，请刷新核对')
     def stream_create(self,p,body,size,*,stop=lambda:False,progress=lambda n:None):
         import netdisk_upload as upload
-        if self.entry(p):nd.fail('目标已存在，不允许覆盖')
+        # Direct archive upload already checked existing() and upload()
+        # itself resolves/checks the fresh target before creating a session.
+        if not getattr(body,'archive_direct_upload',False) and self.entry(p):nd.fail('目标已存在，不允许覆盖')
         if stop():nd.fail('任务已暂停或取消')
         upload.upload(self.client,p,body,size,stop=stop,progress=progress)
-        row=self.wait_entry(p,lambda r:r is not None and not r['directory'] and r['size']==size,stop)
-        return row
+        try:return self.wait_entry(p,lambda r:r is not None and not r['directory'] and r['size']==size,stop)
+        except core.SyncError as exc:
+            # Provider has accepted the commit. Do not restart a full upload
+            # simply because eventual-consistency listing has not caught up.
+            raise upload.UploadUnavailable(core.safe_error(exc)) from None
     def mkdir(self,p):
         self.client.cache.clear();self.client.mkdir(p)
         return self.wait_entry(p,lambda row:row is not None and row['directory'])
@@ -341,9 +346,9 @@ class NetdiskStorage:
         return cfg
     def reconnect(self):
         self.check_binding()
-        cfg=dict(self.client.cfg)
+        cfg=dict(self.client.cfg);workers=nd.transfer_workers(self.client)
         self.client.__exit__(None,None,None)
-        self.client=nd.Client(cfg)
+        self.client=nd.Client(cfg);self.client._transfer_workers=workers
         control=getattr(self,'_unified_control',None)
         if control:control.bind_client(self.client)
         self.client.__enter__()

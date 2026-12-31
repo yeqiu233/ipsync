@@ -322,7 +322,7 @@ class UploadTests(unittest.TestCase):
             self.assertTrue(client._tianyi_small_direct)
             calls.clear()
             upload.upload(client,self.path,io.BytesIO(self.data),len(self.data))
-            self.assertEqual([x[0] for x in calls],['GET','POST'])
+            self.assertEqual([x[0] for x in calls],['POST'])
 
     def test_tianyi_rejected_commit_never_retries_visible_object(self):
         for matches in (True,False):
@@ -517,6 +517,59 @@ class UploadTests(unittest.TestCase):
         tx.assert_not_called()
         self.assertEqual(client.aliyun.call_count,1)
         self.assertEqual(client.aliyun.call_args.kwargs['size'],0)
+
+    def test_tianyi_pooled_requests_never_share_headers_or_cookies_between_hosts(self):
+        sessions=[]
+        def new():
+            session=Mock();sessions.append(session)
+            response=Mock(status_code=200,headers={'ETag':'fixture'})
+            response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+            response.iter_content.return_value=[]
+            session.request.return_value=response
+            return session
+        pool=upload.UploadSessions()
+        with patch.object(upload.requests,'Session',side_effect=new):
+            for _ in range(2):
+                upload._transport('PUT','https://cloudcube.wuxi.cn/part',domains=('189.cn',),exact=nd.DOWNLOAD_EXACT['tianyi'],data=self.data,pool=pool)
+            upload._transport('GET','https://upload.cloud.189.cn/person/commitMultiUploadFile',domains=('upload.cloud.189.cn',),headers={'Cookie':'fixture'},pool=pool)
+            upload._transport('PUT','https://cloudcube.telecomjs.com/part',domains=('189.cn',),exact=nd.DOWNLOAD_EXACT['tianyi'],data=self.data,pool=pool)
+        self.assertEqual(len(sessions),3)
+        self.assertEqual(sessions[0].request.call_count,2)
+        self.assertTrue(all('Cookie' not in c.kwargs['headers'] for c in sessions[0].request.call_args_list))
+        self.assertGreaterEqual(sessions[0].cookies.clear.call_count,4)
+        pool.close()
+        for session in sessions:session.close.assert_called_once()
+
+    def test_tianyi_signed_content_length_must_match_exact_payload(self):
+        self.assertEqual(upload._tianyi_upload_headers('Content-Length=4&Content-MD5=abc==',4)['Content-Length'],'4')
+        with self.assertRaises(nd.core.SyncError):upload._tianyi_upload_headers('Content-Length=5',4)
+        with self.assertRaises(nd.core.SyncError):upload._tianyi_upload_headers('Host=evil.example',4)
+
+    def test_tianyi_inline_archive_part_hashes_avoid_second_read(self):
+        import archive_backup as backup
+        import tempfile
+        size=10*upload.MIB+123
+        raw=b'x'*size
+        with tempfile.TemporaryFile() as file:
+            writer=backup.DirectSpool(file,0,None,True,True)
+            writer.write(raw[:765]);writer.write(raw[765:])
+            file.rapid_hashes=writer.fingerprints()
+            file.multipart_hashes=writer.multipart_fingerprints(size)
+            self.assertEqual(upload._known_parts(file,size,10*upload.MIB),
+                             [hashlib.md5(raw[:10*upload.MIB]).hexdigest(),hashlib.md5(raw[10*upload.MIB:]).hexdigest()])
+            client=FixtureClient('tianyi');puts=[]
+            def tx(method,url,**kw):
+                if url.endswith('getUserBriefInfo.action'):return {'sessionKey':'session'}
+                if url.endswith('generateRsaKey.action'):return {'pubKey':'pub','pkId':'pk'}
+                if url.endswith('initMultiUpload'):return {'code':'SUCCESS','data':{'uploadFileId':'id','fileDataExists':0}}
+                if url.endswith('getMultiUploadUrls'):
+                    i=int(kw['params']['params']['partInfo'].split('-')[0])
+                    return {'code':'SUCCESS','uploadUrls':{'partNumber_'+str(i):{'requestURL':'https://cloudcube.wuxi.cn/'+str(i),'requestHeader':'Content-MD5=fixture'}}}
+                if method=='PUT':puts.append(len(kw['data']));return {}
+                return {'code':'SUCCESS'}
+            with patch.object(upload,'_tianyi_sign',side_effect=lambda uri,form,*_: (form,{})),patch.object(upload,'_transport',side_effect=tx),patch.object(upload,'_hashes',side_effect=AssertionError('extra hash pass')):
+                upload.upload(client,self.path,file,size)
+            self.assertEqual(puts,[10*upload.MIB,123])
 
     def test_signed_part_does_not_retry_other_errors(self):
         send=Mock(side_effect=upload.UploadHTTPError(500))

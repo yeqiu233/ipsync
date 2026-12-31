@@ -139,7 +139,7 @@ def stream_source(storage,p,write):
 def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None,stop=None):
     """Drain both streams with inactivity timeout and bounded diagnostics."""
     if stop and stop():fail('任务已暂停或取消')
-    channel=remote.ssh.get_transport().open_session(timeout=remote.cfg['timeout'])
+    channel=remote.ssh.get_transport().open_session(window_size=8*CHUNK,max_packet_size=256*1024,timeout=remote.cfg['timeout'])
     last=time.monotonic(); started=last; errors=bytearray(); total=0
     try:
         import ssh_deadline
@@ -163,7 +163,7 @@ def ssh_command(remote,command,write,timeout=300,stage='SSH',hard_timeout=None,s
                 return total
             if hard_timeout and time.monotonic()-started>hard_timeout:fail(stage+' 超过执行时限')
             if time.monotonic()-last>max(timeout,remote.cfg['timeout']):fail(stage+' 长时间无响应')
-            if not moved:time.sleep(.05)
+            if not moved:time.sleep(.01)
     finally:channel.close()
 
 def native_tar(storage,items,out,report,options=None):
@@ -175,11 +175,16 @@ def native_tar(storage,items,out,report,options=None):
     # gzip level is chosen by tar's compressor; all paths and patterns are shell quoted.
     compressor='gzip'
     if options.get('parallel_compress'):
-        try:
-            ssh_command(remote,'command -v pigz',lambda _:None,timeout=10,stage='pigz 检测',hard_timeout=15,stop=stop)
-            compressor='pigz -p 2'
-        except Exception:
-            if stop():fail('任务已暂停或取消')
+        available=getattr(remote,'_archive_pigz',None)
+        if available is None:
+            try:
+                ssh_command(remote,'command -v pigz',lambda _:None,timeout=10,stage='pigz 检测',hard_timeout=15,stop=stop)
+                available=True
+            except Exception:
+                if stop():fail('任务已暂停或取消')
+                available=False
+            remote._archive_pigz=available
+        if available:compressor='pigz -p 2'
     args=['tar','-cf','-','-I',compressor+' -'+str(options.get('compression_level',6))]
     for pattern in ['.ipsync-archive-guard-*','.ipsync-sync-workspace-*',*options.get('exclude',[])]:
         args.append('--exclude='+pattern)
@@ -394,16 +399,29 @@ class CheckedSpool:
 class DirectSpool(CheckedSpool):
     """Record restore fingerprints during the initial write, never re-read
     or validate the compressed archive during ordinary backup."""
-    def __init__(self,stream,reserve,folder,cloud):
+    def __init__(self,stream,reserve,folder,cloud,tianyi=False):
         super().__init__(stream,reserve,folder)
+        self.part_size=10*CHUNK if tianyi else 0;self.part_hash=hashlib.md5() if tianyi else None;self.part_bytes=0;self.parts=[]
         self.hashes={k:hashlib.new(k) for k in (('sha256','md5','sha1') if cloud else ('sha256',))}
     def seek(self,*args):
         raise OSError('archive output is append-only')
     def seekable(self):return False
     def write(self,data):
         n=super().write(data)
-        for h in self.hashes.values():h.update(memoryview(data)[:n])
+        view=memoryview(data)[:n]
+        for h in self.hashes.values():h.update(view)
+        if self.part_size:
+            while view:
+                use=min(len(view),self.part_size-self.part_bytes)
+                self.part_hash.update(view[:use]);self.part_bytes+=use;view=view[use:]
+                if self.part_bytes==self.part_size:
+                    self.parts.append(self.part_hash.hexdigest())
+                    self.part_hash=hashlib.md5();self.part_bytes=0
         return n
+    def multipart_fingerprints(self,size):
+        if not self.part_size:return {}
+        blocks=self.parts+([self.part_hash.hexdigest()] if self.part_bytes else [])
+        return {self.part_size:{'size':size,'md5':self.hashes['md5'].hexdigest(),'blocks':blocks}}
     def fingerprints(self):return {k:h.hexdigest() for k,h in self.hashes.items()}
 
 
@@ -800,6 +818,7 @@ def remove_spool(path):
 
 def config_key(job,options=None):
     if options is None:options=job.get('archive_options',{})
+    options={k:v for k,v in options.items() if k!='upload_workers'} # concurrency is not backup identity
     return hashlib.sha256(json.dumps([job.get('archive_mode'),job.get('a'),job.get('b'),job.get('extra_targets',[]),job.get('selections'),job.get('directory'),options],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 
@@ -851,6 +870,7 @@ def execute(manager,j,a,b):
     clean_source=options.get('cleanup_source',False) is True
     strict=full_verification(options)
     cloud_target=b.kind=='netdisk' or b.kind=='multi' and any(dest.kind=='netdisk' for dest,_ in b.targets)
+    tianyi_target=any(dest.kind=='netdisk' and dest.cfg.get('provider')=='tianyi' for dest in ([s for s,_ in b.targets] if b.kind=='multi' else [b]))
     fast_target=cloud_target or b.kind=='webdav' or b.kind=='multi' and any(dest.kind=='webdav' for dest,_ in b.targets)
     if clean_source and a.kind!='server':fail('上传后清理目前仅支持 VPS 服务器源端')
     scope=storage_scope(b);source_scope=storage_scope(a)
@@ -990,7 +1010,7 @@ def execute(manager,j,a,b):
             check_space(reserve)
             with tempfile.TemporaryDirectory(prefix='ipsync-archive-') as folder:
                 with open(Path(folder)/'archive.part','w+b') as spool:
-                    checked=DirectSpool(spool,reserve,folder,cloud_target)
+                    checked=DirectSpool(spool,reserve,folder,cloud_target,tianyi_target)
                     if direct:
                         def write(chunk):check();checked.write(chunk)
                         stream_source(a,sources[0]['path'],write)
@@ -999,6 +1019,8 @@ def execute(manager,j,a,b):
                     size=size_of(spool);known=checked.fingerprints()
                     digest=known['sha256']  # recorded inline for optional future restore/retention, not checked now
                     if cloud_target:spool.rapid_hashes={k:v for k,v in known.items() if k in ('md5','sha1')}
+                    if tianyi_target:spool.multipart_hashes=checked.multipart_fingerprints(size)
+                    spool.archive_direct_upload=True
                     hook('after_compress_command',index)
                     receipt={}
                     for attempt in range(options.get('retries',2)+1):
@@ -1010,7 +1032,7 @@ def execute(manager,j,a,b):
                             break
                         except Exception as exc:
                             check()
-                            if isinstance(exc,ArchiveNameConflict) or b.kind=='multi' or attempt>=options.get('retries',2):raise
+                            if isinstance(exc,ArchiveNameConflict) or getattr(exc,'no_upload_retry',False) or b.kind=='multi' or attempt>=options.get('retries',2):raise
                             prepared_dirs.clear();report('上传失败，从头重试 '+str(attempt+1),force=True);retry_wait(min(8,2**attempt))
                             if options.get('reconnect',True):
                                 with contextlib.suppress(Exception):reconnect(b)
@@ -1099,7 +1121,7 @@ def execute(manager,j,a,b):
                     break
                 except Exception as exc:
                     check()
-                    if isinstance(exc,(ArchiveNameConflict,ArchiveDeliveryMismatch)) or attempt>=options.get('retries',2):raise
+                    if isinstance(exc,(ArchiveNameConflict,ArchiveDeliveryMismatch)) or getattr(exc,'no_upload_retry',False) or attempt>=options.get('retries',2):raise
                     report('上传失败，正在重试 '+str(attempt+1),force=True)
                     retry_wait(min(8,2**attempt))
                     if options.get('reconnect',True):
@@ -1177,7 +1199,7 @@ def execute(manager,j,a,b):
                     with contextlib.suppress(OSError):remove_spool(spool_path)
                 failed.append((index,current_item,detail));prepared_dirs.clear()
                 report('本项失败，继续下一项',force=True)
-                if options.get('reconnect',True):
+                if options.get('reconnect',True) and not getattr(exc,'no_upload_retry',False):
                     with contextlib.suppress(Exception):reconnect(a)
                     with contextlib.suppress(Exception):reconnect(b)
         if retry:

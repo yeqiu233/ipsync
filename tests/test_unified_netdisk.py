@@ -224,6 +224,7 @@ class UnifiedNetdiskTests(unittest.TestCase):
                          archive_options=dict(policy='timestamp',retries=0,reserve_mib=0,reconnect=False))
             upload=netdisk_upload.upload;attempts=[]
             def fail_once(client,path,*args,**kw):
+                self.assertEqual(nd.transfer_workers(client),4)
                 attempts.append(path)
                 if path.endswith('/file-03.txt.tar.gz'):nd.fail('模拟天翼上传失败 HTTP 403')
                 return upload(client,path,*args,**kw)

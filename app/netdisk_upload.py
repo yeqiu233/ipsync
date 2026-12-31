@@ -7,6 +7,7 @@ Protocols: Baidu official OpenAPI and conventional web multipart upload;
 OpenList Cloud189 and Quark multipart drivers.
 """
 import base64
+import contextlib
 import concurrent.futures
 import threading
 import hashlib
@@ -187,7 +188,81 @@ def _parallel_parts(client,file,size,part,indexes,blocks,send,stop,progress,*,in
     return results
 
 
-def _transport(method,url,*,domains,exact=(),headers=None,params=None,data=None,files=None,want_json=False,stop=lambda:False):
+class UploadUnavailable(nd.core.SyncError):
+    """Do not restart a whole upload after an explicit final rejection or ambiguous commit."""
+    no_upload_retry=True
+
+
+class UploadSessions:
+    """Borrow isolated sessions. Only TLS connections persist; request
+    credentials, cookies and signed URL parameters never cross hosts."""
+    def __init__(self):
+        self.lock=threading.RLock();self.idle={};self.closed=False
+    @contextlib.contextmanager
+    def borrow(self,url,headers,stop):
+        from unified_cancel import RunControl,install_if_owned
+        owner=stop if isinstance(stop,RunControl) else None
+        auth=any(k.lower() in ('cookie','sessionkey') for k in headers)
+        key=(urlsplit(url).hostname,owner,auth)
+        with self.lock:
+            if self.closed:_fail('上传连接已关闭')
+            items=self.idle.get(key)
+            session=items.pop() if items else None
+            if items==[]:self.idle.pop(key,None)
+        if session is None:
+            session=requests.Session();session.trust_env=False
+            install_if_owned(session,stop)
+        # Explicit per-request headers only. Never retain Set-Cookie.
+        session.cookies.clear()
+        try:yield session
+        finally:
+            session.cookies.clear()
+            with self.lock:
+                if self.closed or sum(len(v) for v in self.idle.values())>=24:session.close()
+                else:self.idle.setdefault(key,[]).append(session)
+    def close(self):
+        with self.lock:
+            self.closed=True;sessions=[s for group in self.idle.values() for s in group];self.idle.clear()
+        for session in sessions:session.close()
+
+
+def _tianyi_transport(client,method,url,**kw):
+    pool=getattr(client,'_upload_sessions',None)
+    if pool is None:pool=client._upload_sessions=UploadSessions()
+    return _transport(method,url,pool=pool,**kw)
+
+
+def _tianyi_state(client):
+    # Cache only within this client/account. A changed Cookie invalidates both
+    # authorization and any learned compatibility route.
+    fingerprint=hashlib.sha256(client.cfg['credential'].encode()).digest()
+    state=getattr(client,'_tianyi_upload_state',None)
+    if not state or state.get('fingerprint')!=fingerprint:
+        state=client._tianyi_upload_state={'fingerprint':fingerprint,'lock':threading.RLock(),'rsa':{}}
+        client._tianyi_small_direct=False
+    return state
+
+
+def _tianyi_session(client,stop,force=False):
+    state=_tianyi_state(client)
+    with state['lock']:
+        if force or not state.get('session') or time.monotonic()>=state.get('session_deadline',0):
+            session=_string(_tianyi_portal(client,'https://cloud.189.cn/v2/getUserBriefInfo.action',stop).get('sessionKey'),'天翼上传会话')
+            if state.get('session')!=session:state['rsa'].clear()
+            state.update(session=session,session_deadline=time.monotonic()+60)
+        return state['session']
+
+
+def _known_parts(file,size,part):
+    info=getattr(file,'multipart_hashes',{}).get(part)
+    md5=_known(file,'md5',32)
+    if not isinstance(info,dict) or info.get('size')!=size or info.get('md5')!=md5 or not md5:return None
+    blocks=info.get('blocks')
+    if not isinstance(blocks,(list,tuple)) or len(blocks)!=(size+part-1)//part or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{32}',v) for v in blocks):return None
+    return list(blocks)
+
+
+def _transport(method,url,*,domains,exact=(),headers=None,params=None,data=None,files=None,want_json=False,stop=lambda:False,pool=None):
     """Isolated transport: no implicit account cookies or redirect forwarding."""
     _check(stop)
     try:url=nd.check_url(url,domains,exact)
@@ -199,9 +274,9 @@ def _transport(method,url,*,domains,exact=(),headers=None,params=None,data=None,
     headers=dict(headers or {})
     if method=='PUT' and data==b'' and files is None:headers['Content-Length']='0'
     try:
-        with requests.Session() as session:
+        with (pool.borrow(url,headers,stop) if pool else requests.Session()) as session:
             from unified_cancel import install_if_owned
-            install_if_owned(session,stop)
+            if not pool:install_if_owned(session,stop)
             # Do not obtain an ambient netrc account for provider storage URLs.
             session.trust_env=False
             with session.request(method,url,headers=headers or {},params=params,data=data,files=files,
@@ -212,7 +287,15 @@ def _transport(method,url,*,domains,exact=(),headers=None,params=None,data=None,
                            '/person/initMultiUpload':'初始化上传','/person/getMultiUploadUrls':'获取分片授权',
                            '/person/commitMultiUploadFile':'提交文件','/v1/DCIWebUploadAction':'单文件上传'}.get(path,'发送分片' if method=='PUT' or files else '提交上传')
                     raise UploadHTTPError(response.status_code,_error_code(response),stage)
-                if not want_json:return dict(response.headers)
+                if not want_json:
+                    # Consume bounded success bodies so keep-alive sockets can
+                    # actually be reused. Larger replies are closed by context.
+                    if pool:
+                        length=0
+                        for chunk in response.iter_content(65536):
+                            length+=len(chunk)
+                            if length>MAX_RESPONSE:break
+                    return dict(response.headers)
                 raw=bytearray()
                 for chunk in response.iter_content(65536):
                     raw.extend(chunk)
@@ -221,6 +304,8 @@ def _transport(method,url,*,domains,exact=(),headers=None,params=None,data=None,
                 except (ValueError,UnicodeError):_fail('网盘上传接口未返回 JSON')
                 return _dict(result)
     except requests.RequestException as exc:
+        if urlsplit(url).path=='/person/commitMultiUploadFile':
+            raise UploadUnavailable('天翼提交连接中断：'+type(exc).__name__+'；提交结果未确认，请刷新核对，不重复上传整个文件') from None
         _fail('网盘上传连接失败：'+type(exc).__name__)
 
 
@@ -293,7 +378,7 @@ def _baidu(client,path,file,size,target,stop,progress):
 def _tianyi_portal(client,url,stop):
     headers={'Cookie':client.cfg['credential'],'Referer':'https://cloud.189.cn/',
              'Accept':'application/json;charset=UTF-8','User-Agent':client.cfg.get('user_agent') or TIANYI_UA}
-    result=_transport('GET',url,domains=('cloud.189.cn',),headers=headers,params={'noCache':str(time.time_ns())},want_json=True,stop=stop)
+    result=_tianyi_transport(client,'GET',url,domains=('cloud.189.cn',),headers=headers,params={'noCache':str(time.time_ns())},want_json=True,stop=stop)
     if nd.number(result.get('res_code'),0)!=0 or result.get('errorCode') not in (None,'',0,'0'):
         _fail('天翼网盘上传授权无效，请更新登录态')
     return result
@@ -325,7 +410,7 @@ def _tianyi_sign(uri,form,session_key,pub_key,pk_id):
     return params,headers
 
 
-def _tianyi_upload_headers(raw):
+def _tianyi_upload_headers(raw,size=None):
     if not isinstance(raw,str) or len(raw)>16384:_fail('天翼网盘上传签名响应无效')
     decoded=unquote(raw)
     out={};seen=set()
@@ -336,7 +421,9 @@ def _tianyi_upload_headers(raw):
             _fail('天翼网盘上传请求头无效')
         # Provider-scoped signed headers only, not cookies, Host, routing or
         # proxy settings. Do not trust a response to change the HTTP framing.
-        if low not in ('authorization','content-md5','content-type','date','cache-control') and not low.startswith(('x-cloud189-','x-amz-','x-oss-','x-ctyun-')):
+        if low=='content-length':
+            if size is None or not re.fullmatch(r'[0-9]{1,12}',v) or int(v)!=size:_fail('天翼分片请求长度与实际数据不一致')
+        elif low not in ('authorization','content-md5','content-type','date','cache-control') and not low.startswith(('x-cloud189-','x-amz-','x-oss-','x-ctyun-')):
             _fail('天翼网盘返回了不支持的上传请求头')
         out[k]=v;seen.add(low)
     if not out:_fail('天翼网盘上传请求头缺失')
@@ -351,7 +438,7 @@ def _tianyi_direct(client,path,target,session_key,file,size,expected_md5,stop):
     file.seek(0);body=_read(file,size)
     digest=hashlib.md5(body).hexdigest()
     if expected_md5 and digest!=expected_md5:_fail('源文件内容已变化')
-    result=_transport('POST','https://hb02.upload.cloud.189.cn/v1/DCIWebUploadAction',
+    result=_tianyi_transport(client,'POST','https://hb02.upload.cloud.189.cn/v1/DCIWebUploadAction',
         domains=('hb02.upload.cloud.189.cn',),
         headers={'Cookie':client.cfg['credential'],'Referer':'https://cloud.189.cn/',
                  'Origin':'https://cloud.189.cn','User-Agent':client.cfg.get('user_agent') or TIANYI_UA},
@@ -394,7 +481,7 @@ def _tianyi_confirm_or_absent(client,path,target,size,md5,stop):
         if row is not None:
             if row['name']==name and not row['directory'] and row.get('size')==size and str(row.get('md5','')).lower()==md5:
                 return True
-            _fail('天翼提交响应异常后目标已出现同名项目，请刷新核对；未重复上传或覆盖')
+            raise UploadUnavailable('天翼提交响应异常后目标已出现同名项目，请刷新核对；未重复上传或覆盖')
         if attempt==0:nd.transfer_backoff(stop,.35)
     return False
 
@@ -413,7 +500,7 @@ def _tianyi_empty_visible(client,path,target,stop):
 
 def _tianyi(client,path,file,size,target,stop,progress):
     for attempt in range(2):
-        session_key=_string(_tianyi_portal(client,'https://cloud.189.cn/v2/getUserBriefInfo.action',stop).get('sessionKey'),'天翼上传会话')
+        session_key=_tianyi_session(client,stop,force=bool(attempt))
         if 0<size<=TIANYI_SMALL_DIRECT and getattr(client,'_tianyi_small_direct',False):
             md5=_known(file,'md5',32) or _hashes(file,size,TIANYI_SMALL_DIRECT,stop)[0]
             try:
@@ -445,12 +532,16 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
     parent,name,remote=target
     part=10*MIB
     if size>part*10000:_fail('天翼网盘文件分片数量过大')
-    md5=_known(file,'md5',32) if 0<size<=part else None
-    if md5:blocks=None;slice_md5=md5
-    else:
+    md5=_known(file,'md5',32) if size else None
+    blocks=_known_parts(file,size,part) if md5 else None
+    if md5 and size<=part:
+        # The payload reader validates this single block during the actual
+        # upload; another full MD5 read before that adds no protection.
+        blocks=[md5]
+    elif not md5 or blocks is None:
         md5,_,_,blocks=_hashes(file,size,part,stop)
-        slice_md5=hashlib.md5('\n'.join(x.upper() for x in blocks).encode()).hexdigest() if size>part else md5
-    key_lock=threading.RLock();key_state={}
+    slice_md5=hashlib.md5('\n'.join(x.upper() for x in blocks).encode()).hexdigest() if size>part else md5
+    state=_tianyi_state(client);key_lock=state['lock'];key_state=state['rsa']
     def rsa_key(force=False):
         with key_lock:
             if force or not key_state or time.monotonic()>=key_state['deadline']:
@@ -472,13 +563,12 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
         # Only the exact official upload control endpoint gets web-cookie
         # context on an explicit auth rejection. Never include it on PUT URLs.
         if cookie:headers['Cookie']=client.cfg['credential']
-        result=_transport('GET','https://upload.cloud.189.cn'+uri,domains=('upload.cloud.189.cn',),headers=headers,
+        result=_tianyi_transport(client,'GET','https://upload.cloud.189.cn'+uri,domains=('upload.cloud.189.cn',),headers=headers,
                           params={'params':params},want_json=True,stop=stop)
         if result.get('code')!='SUCCESS':
             stage={'initMultiUpload':'初始化上传','getMultiUploadUrls':'获取分片授权','commitMultiUploadFile':'提交文件'}[action]
             raise TianyiAPIError(stage,result.get('code','unknown'))
         return result
-    _fresh_target(client,path,target)
     init={'parentFolderId':remote,'fileName':quote(name,safe=''),'fileSize':size,'sliceSize':part,
           'fileMd5':md5,'sliceMd5':slice_md5}
     pre=_dict(api('initMultiUpload',init).get('data'),'天翼预上传')
@@ -493,12 +583,15 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
             i=index+1;digest=blocks[index]
             part_info=str(i)+'-'+base64.b64encode(bytes.fromhex(digest)).decode()
             def send(attempt):
-                response=api('getMultiUploadUrls',{'partInfo':part_info,'uploadFileId':upload_id})
+                response=api('getMultiUploadUrls',{'partInfo':part_info,'uploadFileId':upload_id},renew=bool(attempt),cookie=bool(attempt))
                 upload=_dict(_dict(response.get('uploadUrls'),'天翼分片地址').get('partNumber_'+str(i)),'天翼分片')
                 url=_string(upload.get('requestURL'),'天翼分片地址',16384)
-                headers=_tianyi_upload_headers(upload.get('requestHeader'))
-                return _transport('PUT',url,domains=('189.cn','ctyun.cn','ctyuncdn.cn'),exact=nd.DOWNLOAD_EXACT['tianyi'],headers=headers,data=payload,stop=stop)
-            return _signed_part(send,stop)
+                headers=_tianyi_upload_headers(upload.get('requestHeader'),len(payload))
+                return _tianyi_transport(client,'PUT',url,domains=('189.cn','ctyun.cn','ctyuncdn.cn'),exact=nd.DOWNLOAD_EXACT['tianyi'],headers=headers,data=payload,stop=stop)
+            try:return _signed_part(send,stop)
+            except TianyiAPIError as exc:
+                if not _tianyi_rejected(exc):raise
+                return send(1)
         _parallel_parts(client,file,size,part,range(len(blocks)),blocks,send_part,stop,progress)
     _check(stop)
     _fresh_target(client,path,target)
@@ -507,8 +600,26 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
     # web commit and the minimal fast-upload commit use isLog=0 and create.
     commit={'uploadFileId':upload_id,'fileMd5':md5,'sliceMd5':slice_md5,'opertype':1,'isLog':0}
     if size:commit['lazyCheck']=1
-    try:api('commitMultiUploadFile',commit)
+    minimal_form={'uploadFileId':upload_id,'opertype':1,'isLog':0}
+    preferred=bool(size and state.get('minimal_commit'))
+    try:api('commitMultiUploadFile',minimal_form if preferred else commit,cookie=bool(state.get('commit_cookie')))
     except (UploadHTTPError,TianyiAPIError) as exc:
+        status=getattr(exc,'status',0)
+        if size and status==429:
+            if not _tianyi_confirm_or_absent(client,path,target,size,md5,stop):
+                nd.transfer_backoff(stop,2)
+                try:api('commitMultiUploadFile',minimal_form if preferred else commit,cookie=bool(state.get('commit_cookie')))
+                except (UploadHTTPError,TianyiAPIError) as limited:
+                    raise UploadUnavailable('天翼提交受限，未重新发送已完成分片：'+str(limited)) from None
+            if exists==1:_rapid(file,progress,size)
+            else:progress(size)
+            return
+        if size and status>=500 and status!=511:
+            if _tianyi_confirm_or_absent(client,path,target,size,md5,stop):
+                if exists==1:_rapid(file,progress,size)
+                else:progress(size)
+                return
+            raise UploadUnavailable('天翼提交结果未确认：'+str(exc)+'；未重新上传整个文件') from None
         if not size or not _tianyi_rejected(exc):raise
         if _tianyi_confirm_or_absent(client,path,target,size,md5,stop):
             if exists==1:_rapid(file,progress,size)
@@ -516,9 +627,11 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
             return
         # Retry the same upload ID, never the data parts. Renew session
         # credentials and RSA key in case they expired during upload.
-        fresh_session=_string(_tianyi_portal(client,'https://cloud.189.cn/v2/getUserBriefInfo.action',stop).get('sessionKey'),'天翼上传会话')
+        fresh_session=_tianyi_session(client,stop,force=True)
         _fresh_target(client,path,target)
-        try:api('commitMultiUploadFile',commit,renew=True,cookie=True,session=fresh_session)
+        try:
+            api('commitMultiUploadFile',commit,renew=True,cookie=True,session=fresh_session)
+            state.update(commit_cookie=True,minimal_commit=False)
         except (UploadHTTPError,TianyiAPIError) as renewed:
             if not _tianyi_rejected(renewed):raise
             if _tianyi_confirm_or_absent(client,path,target,size,md5,stop):
@@ -528,14 +641,16 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
             # Some versions accept only uploadFileId/isLog/opertype after
             # a hash-bearing init (OpenList 189PC fast-upload commit shape).
             _fresh_target(client,path,target)
-            try:api('commitMultiUploadFile',{'uploadFileId':upload_id,'opertype':1,'isLog':0},cookie=True,session=fresh_session)
+            try:
+                api('commitMultiUploadFile',minimal_form,cookie=True,session=fresh_session)
+                state.update(commit_cookie=True,minimal_commit=True)
             except (UploadHTTPError,TianyiAPIError) as minimal:
                 if not _tianyi_rejected(minimal):raise
                 if _tianyi_confirm_or_absent(client,path,target,size,md5,stop):
                     if exists==1:_rapid(file,progress,size)
                     else:progress(size)
                     return
-                if size>TIANYI_SMALL_DIRECT:raise
+                if size>TIANYI_SMALL_DIRECT:raise UploadUnavailable('天翼兼容提交仍被拒绝：'+str(minimal)+'；未重新传输分片，可使用 OpenList WebDAV 线路') from None
                 # Small backups can bypass multipart completely using the
                 # same provider's original web single-file upload endpoint.
                 try:
@@ -543,7 +658,7 @@ def _tianyi_multipart(client,path,file,size,target,session_key,stop,progress):
                 except UploadHTTPError as direct_error:
                     if direct_error.status in (400,401,403,404,405,410,501,601) and _tianyi_confirm_or_absent(client,path,target,size,md5,stop):
                         progress(size);return
-                    _fail('天翼云盘：'+str(minimal)+'；备用单文件上传也被拒绝：'+str(direct_error)+'；可使用已授权的 OpenList WebDAV 线路')
+                    raise UploadUnavailable('天翼云盘：'+str(minimal)+'；备用单文件上传也被拒绝：'+str(direct_error)+'；可使用已授权的 OpenList WebDAV 线路')
                 client._tianyi_small_direct=True
                 progress(size);return
     if exists==1:_rapid(file,progress,size)
@@ -797,7 +912,9 @@ def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
     try:action(client,path,file,size,target,stop,progress)
     except UploadHTTPError as exc:
         hint='；分片已传输或已命中秒传，但天翼最终提交接口拒绝；已尝试兼容提交，请检查网页登录授权、目标权限或使用 OpenList WebDAV 备用线路' if client.provider=='tianyi' and exc.stage=='提交文件' and exc.status in (400,401,403) and size else '；上传会话授权被拒绝（非文件分片传输错误），请重新授权并检查服务器时间或网络认证' if exc.status==511 else '；网盘拒绝 0 字节文件请求，未写入替代内容' if not size else '；请检查网盘授权、上传权限和服务器时间' if exc.status in (401,403) else '；请刷新确认后重试'
-        _fail(nd.PROVIDERS[client.provider]+'：'+str(exc)+hint)
+        message=nd.PROVIDERS[client.provider]+'：'+str(exc)+hint
+        if client.provider=='tianyi' and exc.status in (401,403,511):raise UploadUnavailable(message)
+        _fail(message)
     finally:client.cache.clear()
     progress(size)
     return {'submitted':True}

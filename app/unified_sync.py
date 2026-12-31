@@ -717,6 +717,9 @@ class Manager:
                 value=options.get(key,default)
                 if type(value) is not bool:err('备份选项无效')
                 extra[key]=value
+            upload_workers=options.get('upload_workers',4)
+            if type(upload_workers) is not int or upload_workers not in (1,2,4,8,16):err('网盘上传线程数无效')
+            extra['upload_workers']=upload_workers
             extra['verification_mode']='direct';extra['verify_archive']=archive_backup.full_verification(extra)
             extra['resume_upload']=False
             for key in ('before_command','after_compress_command','after_command','failure_command'):
@@ -1385,7 +1388,9 @@ class Manager:
                             if storage.kind in ('github','webdav'):control.bind_client(storage.client)
                         storage=stack.enter_context(storage)
                         check()
-                        if ident is not None:cloud_stores[ident]=storage
+                        if ident is not None:
+                            if archive:storage.client._transfer_workers=options.get('upload_workers',4)
+                            cloud_stores[ident]=storage
                         return storage
                     except Exception:
                         check()

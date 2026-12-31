@@ -430,6 +430,8 @@ class Client:
             self.session.close()
         finally:
             if self._downloads is not None:self._downloads.close()
+            uploads=getattr(self,'_upload_sessions',None)
+            if uploads is not None:uploads.close()
 
     def refresh_openlist(self):
         if not self.online:fail('当前连接未启用 OpenList 公共授权')
