@@ -91,6 +91,8 @@ def test_unified_history_tables_pagination_details_and_mobile():
             expect(first.get_by_text('已上传（有警告）',exact=True)).to_have_count(0)
             trigger=first.locator('.archiveWarningTrigger')
             tip=first.locator('.archiveWarningPopover')
+            # The prior detail button can land over the chip when the modal opens.
+            page.mouse.move(10,10)
             expect(tip).not_to_be_visible()
             trigger.hover()
             expect(tip).to_be_visible()
@@ -103,7 +105,7 @@ def test_unified_history_tables_pagination_details_and_mobile():
             page.keyboard.press('Escape')
             expect(tip).not_to_be_visible()
             widths=detail.locator('thead th').evaluate_all("xs=>xs.map(x=>x.getBoundingClientRect().width)")
-            assert widths[0]<widths[2] and widths[1]>widths[2]+widths[3] and widths[4]>widths[3],widths
+            assert widths[0]<widths[2] and widths[1]>widths[2]+widths[3]+widths[4] and widths[4]<.23*sum(widths),widths
             detail.get_by_role('button',name='下一页').click()
             expect(detail.locator('tbody tr')).to_have_count(3)
             expect(detail.get_by_text('上传：HTTP 403')).to_be_visible()

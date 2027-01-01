@@ -45,6 +45,8 @@ def test_unified_settings_all_panels():
                 child=page.locator('dialog.unifiedSettingDialog[open]')
                 expect(child).to_be_visible()
                 expect(child.locator('.unifiedSettingSection').first).to_be_visible()
+                expect(child.locator('.unifiedSettingIntro')).to_have_count(0)
+                expect(child.locator('.unifiedSettingSectionHead>p')).to_have_count(0)
                 box=child.bounding_box();assert 0<=box['x'] and box['x']+box['width']<=1441 and box['height']<900,box
                 assert child.locator('.externalEditorBody').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
                 if title=='同步规则':
@@ -72,6 +74,10 @@ def test_unified_settings_all_panels():
                     expect(grid.get_by_text('分别上传已有压缩包时直传，其余正常压缩。',exact=True)).to_be_visible()
                     modes.select_option('compress')
                     expect(grid.locator('select').nth(1).locator('option')).to_have_count(9)
+                    transfer=child.locator('.unifiedArchiveTransfer .unifiedSettingFields')
+                    positions=transfer.locator(':scope>label').evaluate_all("els=>els.map(e=>Math.round(e.getBoundingClientRect().top))")
+                    assert len(positions)==7 and len(set(positions[:3]))==len(set(positions[3:]))==1 and positions[3]>positions[0],positions
+                    assert child.locator('.unifiedArchiveTransfer h3').get_attribute('title')
                 if title==archive[2]:
                     expect(child.get_by_text('附加上传目标',exact=True)).to_be_visible()
                     child.get_by_role('button',name='＋ 添加上传目标').click()

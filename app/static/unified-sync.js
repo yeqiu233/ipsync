@@ -491,7 +491,7 @@
  // Sections separate related controls; the parent remains the only save point.
  function unifiedSettingSection(title,description,nodes,extra=''){
   const section=el('section',undefined,'unifiedSettingSection '+extra),head=el('div',undefined,'unifiedSettingSectionHead'),grid=el('div',undefined,'unifiedSettingFields');
-  head.append(el('h3',title));if(description)head.append(el('p',description));grid.append(...nodes);section.append(head,grid);return section;
+  const heading=el('h3',title);if(description){heading.title=description;heading.setAttribute('aria-description',description);}head.append(heading);grid.append(...nodes);section.append(head,grid);return section;
  }
  function unifiedSettingPanel(...sections){const panel=el('div',undefined,'unifiedSettingPanel');panel.append(...sections);return panel;}
  function unifiedSettingTile(title,summary,open,icon){
@@ -501,10 +501,7 @@
  }
  function openUnifiedSettings(title,subtitle,content,taskName,onClose,wide=false){
   const {d,body:inside,footer:foot}=editorModal(title,'',false,'taskOptionDialog syncOptionDialog unifiedSettingDialog'+(wide?' unifiedSettingWide':''));
-  const intro=el('div',undefined,'unifiedSettingIntro'),identity=el('div'),caption=el('strong',taskName||'未命名任务');
-  caption.title=taskName||'未命名任务';identity.append(el('small','当前任务'),caption);intro.append(identity,el('span','任务设置','pill'));
-  if(subtitle){const desc=el('p',subtitle,'unifiedSettingIntroCopy');intro.append(desc);}
-  inside.append(intro,content);
+  inside.append(content);
   for(const control of content.querySelectorAll('label.check input[type=checkbox]')){control.classList.add('switchControl');control.setAttribute('role','switch');}
   const note=el('small','返回任务编辑后，点击完成保存全部设置。','unifiedSettingDraftNote');
   foot.append(note,button('完成',()=>{for(const i of content.querySelectorAll('input,select,textarea'))if(!i.disabled&&(!i.checkValidity()||(i.type==='number'&&!i.value))){i.scrollIntoView({block:'nearest'});if(i.type==='number'&&!i.value){i.focus();notice('请填写数字参数');}else i.reportValidity();return;}d.close();},'primary'));
@@ -599,7 +596,7 @@
     unifiedSettingSection('源端清理','仅 VPS 支持，上传成功且校验通过后清理；不要用于运行中的应用或数据库目录。',[cleanup,cleanupLimit.w,cleanupDelay.w],'unifiedSettingDanger unifiedArchiveCleanup'));
    const compressionPanel=unifiedSettingPanel(
     unifiedSettingSection('压缩方式','允许源文件变化时，仅 tar 明确的变化警告可以继续上传并保留旧备份。',[fileMode.w,level.w,parallelCompress.w,smartLevel.w,allowLive.w],'unifiedArchiveCompression'),
-    unifiedSettingSection('传输与资源','普通任务直接压缩、中转、上传，不保留断点；网盘大文件可并行上传。',[uploadWorkers.w,targetWorkers.w,rate.w,retries.w,reserve.w,reconnect.w,empty.w]),
+    unifiedSettingSection('传输与资源','普通任务直接压缩、中转、上传，不保留断点；网盘大文件可并行上传。',[uploadWorkers.w,targetWorkers.w,rate.w,retries.w,reserve.w,reconnect.w,empty.w],'unifiedArchiveTransfer'),
     unifiedSettingSection('文件排除','每行一条规则，命中的内容不参与压缩。',[excludes.w]));
    const commandPanel=unifiedSettingPanel(
     unifiedSettingSection('执行阶段','命令将以源 VPS 的 SSH 用户权限运行；留空不执行。请勿写入密码或令牌。',[before.w,afterCompress.w,after.w,failure.w],'unifiedSettingCommands'),

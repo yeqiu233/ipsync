@@ -5761,10 +5761,10 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 .unifiedArchiveTable col:nth-child(8){width:15%}
 .unifiedHistoryResult .unifiedArchiveFiles{min-width:calc(740px * var(--system-font-scale,1))}
 /* Keep sequence, status and size compact; the source and destination paths get the extra width. */
-.unifiedArchiveFiles col:nth-child(1){width:calc(56px * var(--system-font-scale,1))}
-.unifiedArchiveFiles col:nth-child(3){width:calc(114px * var(--system-font-scale,1))}
-.unifiedArchiveFiles col:nth-child(4){width:calc(118px * var(--system-font-scale,1))}
-.unifiedArchiveFiles col:nth-child(5){width:25%}
+.unifiedArchiveFiles col:nth-child(1){width:calc(48px * var(--system-font-scale,1))}
+.unifiedArchiveFiles col:nth-child(3){width:calc(88px * var(--system-font-scale,1))}
+.unifiedArchiveFiles col:nth-child(4){width:calc(95px * var(--system-font-scale,1))}
+.unifiedArchiveFiles col:nth-child(5){width:calc(160px * var(--system-font-scale,1))}
 .unifiedArchiveFiles :is(th,td){padding-inline:10px}
 .unifiedArchiveFiles .unifiedHistoryPath strong{line-height:1.35}
 .unifiedArchiveFiles .unifiedHistoryPath small{line-height:1.4}
@@ -5870,20 +5870,13 @@ dialog.unifiedSettingDialog[open]>.externalEditorBody{
 }
 dialog.windowedDialog.unifiedSettingDialog[open]:not(.dialogSized)>.externalEditorBody{flex:0 1 auto;max-height:calc(100dvh - 118px)}
 dialog.unifiedSettingDialog>.externalEditorBody>*{flex:none;min-width:0}
-.unifiedSettingIntro{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:9px 11px;background:var(--surface);border:1px solid var(--line);border-radius:9px}
-.unifiedSettingIntro>div{display:flex;align-items:baseline;gap:8px;min-width:0}
-.unifiedSettingIntro>div small{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted);white-space:nowrap}
-.unifiedSettingIntro>div strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(13px * var(--system-font-scale,1))}
-.unifiedSettingIntro>.pill{font-size:calc(11px * var(--system-font-scale,1))}
-.unifiedSettingIntroCopy{grid-column:1/-1;margin:0;color:var(--muted);font-size:calc(11px * var(--system-font-scale,1));line-height:1.45}
 .unifiedSettingPanel{display:grid;gap:8px;min-width:0}
 .unifiedSettingSection,.unifiedSettingDialog .taskOptionCard{
  display:grid;gap:8px;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:11px 12px
 }
 .unifiedSettingSectionHead{display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;min-width:0}
 .unifiedSettingSectionHead h3,.unifiedSettingSection>h3,.unifiedSettingDialog .taskOptionCard>h3{margin:0;font-size:calc(14px * var(--system-font-scale,1));line-height:1.35;font-weight:650}
-.unifiedSettingSectionHead p,.unifiedSettingSection>p,.unifiedSettingDialog .taskOptionCard>p{margin:0;font-size:calc(11px * var(--system-font-scale,1));line-height:1.45;color:var(--muted);flex:1 1 220px;overflow-wrap:anywhere}
-.unifiedSettingSectionHead p{text-align:right}
+.unifiedSettingSection>p,.unifiedSettingDialog .taskOptionCard>p{margin:0;font-size:calc(11px * var(--system-font-scale,1));line-height:1.45;color:var(--muted);flex:1 1 220px;overflow-wrap:anywhere}
 .unifiedSettingFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:6px}
 .unifiedSettingFields>.field,.unifiedSettingFields>.check{
  display:grid;align-content:start;gap:5px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:calc(12px * var(--system-font-scale,1))
@@ -5935,7 +5928,6 @@ dialog.unifiedSettingDialog>.externalEditorFoot>button{min-width:100px;min-heigh
  dialog.unifiedSettingDialog[open]>.externalEditorBody{padding:8px;gap:6px}
  .unifiedSettingPanel{gap:6px}
  .unifiedSettingSection,.unifiedSettingDialog .taskOptionCard{padding:9px;gap:6px}
- .unifiedSettingSectionHead p{text-align:left;flex-basis:100%}
  .unifiedSettingFields,.unifiedTargetsPanel>.unifiedEndpointGrid{grid-template-columns:1fr;gap:5px}
  .unifiedSettingCommands .unifiedSettingFields>.field:has(textarea){grid-column:1/-1}
  .unifiedSettingFields>.field,.unifiedSettingFields>.check{padding:7px 8px}
@@ -5949,7 +5941,7 @@ dialog.unifiedSettingDialog>.externalEditorFoot>button{min-width:100px;min-heigh
 
 /* Archive options: three compact fields in one row; two selects plus three switches in two rows.
    Reflow by the actual dialog width (including desktop manual resizing). */
-.unifiedArchiveRetention,.unifiedArchiveCleanup,.unifiedArchiveCompression{container:archiveSettings / inline-size}
+.unifiedArchiveRetention,.unifiedArchiveCleanup,.unifiedArchiveCompression,.unifiedArchiveTransfer{container:archiveSettings / inline-size}
 .unifiedSettingFieldHint{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted);line-height:1.35;overflow-wrap:anywhere}
 @container archiveSettings (min-width:560px){
  .unifiedArchiveRetention>.unifiedSettingFields{grid-template-columns:minmax(0,1.25fr) repeat(2,minmax(0,1fr))}
@@ -5964,4 +5956,21 @@ dialog.unifiedSettingDialog>.externalEditorFoot>button{min-width:100px;min-heigh
 @container archiveSettings (max-width:559px){
  :is(.unifiedArchiveRetention,.unifiedArchiveCleanup,.unifiedArchiveCompression)>.unifiedSettingFields{grid-template-columns:1fr}
  :is(.unifiedArchiveRetention,.unifiedArchiveCleanup,.unifiedArchiveCompression)>.unifiedSettingFields>*{grid-column:1/-1}
+}
+
+/* Shared compact dialog headers: no right-aligned explanatory copy.
+   Data counts, state badges, controls, and safety confirmations remain visible. */
+dialog :is(.unifiedSettingSectionHead,.archiveSettingsSectionHead,.planSectionHead)>:is(p,small.muted,.dialogHeaderDescription),
+dialog.windowedDialog>.dialogWindowBar>:is(p,small,.dialogWindowDescription,.dialogHeaderDescription){display:none!important}
+dialog :is(.unifiedSettingSectionHead,.archiveSettingsSectionHead){justify-content:flex-start}
+/* Seven transfer controls fit in two rows on a normal desktop dialog. */
+@container archiveSettings (min-width:560px){
+ .unifiedArchiveTransfer>.unifiedSettingFields{grid-template-columns:repeat(12,minmax(0,1fr))}
+ .unifiedArchiveTransfer>.unifiedSettingFields>:nth-child(-n+3){grid-column:span 4}
+ .unifiedArchiveTransfer>.unifiedSettingFields>:nth-child(n+4),
+ .unifiedArchiveTransfer>.unifiedSettingFields>:last-child:nth-child(odd):not(.unifiedSettingFull){grid-column:span 3}
+}
+@container archiveSettings (max-width:559px){
+ .unifiedArchiveTransfer>.unifiedSettingFields{grid-template-columns:1fr}
+ .unifiedArchiveTransfer>.unifiedSettingFields>*{grid-column:1/-1}
 }

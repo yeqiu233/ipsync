@@ -65,7 +65,7 @@ class SyncSettingsDialogTests(unittest.TestCase):
     def test_all_sync_options_are_classified(self):
         for title in ('同步规则','监听与校验','传输与重试','历史与恢复','批量删除保护','文件排除规则','多端同步组（选填）','VPS 同步执行命令（高级）'):
             self.assertIn("['"+title+"'", SOURCE)
-        self.assertIn("inside.append(intro,content)",SOURCE)
+        self.assertIn("inside.append(content)",SOURCE)
         self.assertIn("i.disabled=!allow",SOURCE)
         self.assertIn("gate(remoteWatch,cap.remoteWatch,false",SOURCE)
         self.assertIn("gate(syncResume,cap.resume,false",SOURCE)
