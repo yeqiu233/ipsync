@@ -5856,9 +5856,9 @@ dialog.archiveHistoryClearDialog>.externalEditorFoot>button{flex:0 0 112px;min-h
 /* Wanwu: consistent compact settings sheets, independent of the large task editor. */
 dialog.windowedDialog.unifiedSettingDialog[open]:not(.dialogSized),
 :root[data-system-dialog-mode] dialog.windowedDialog.unifiedSettingDialog[open]:not(.dialogSized):not(.fileWorkspace):not(.decisionDialog){
- --unified-setting-width:760px;--dialog-default-width:min(var(--unified-setting-width),calc(100vw - 20px));
+ --dialog-default-width:min(var(--unified-setting-width,760px),calc(100vw - 20px));
  --dialog-default-height:min(760px,calc(100dvh - 20px));--dialog-default-max-height:calc(100dvh - 20px);
- width:min(var(--unified-setting-width),calc(100vw - 20px))!important;min-width:0!important;max-width:calc(100vw - 20px)!important;height:fit-content!important;min-height:0!important;max-height:min(820px,calc(100dvh - 20px))!important;
+ width:min(var(--unified-setting-width,760px),calc(100vw - 20px))!important;min-width:0!important;max-width:calc(100vw - 20px)!important;height:fit-content!important;min-height:0!important;max-height:min(820px,calc(100dvh - 20px))!important;
 }
 dialog.windowedDialog.unifiedSettingDialog.unifiedSettingWide[open]:not(.dialogSized){--unified-setting-width:880px}
 dialog.windowedDialog.unifiedSettingDialog.unifiedParallelDialog[open]:not(.dialogSized){--unified-setting-width:500px}
@@ -5946,3 +5946,22 @@ dialog.unifiedSettingDialog>.externalEditorFoot>button{min-width:100px;min-heigh
 }
 .unifiedSettingDialog .unifiedSettingFields>.check.syncOptionUnavailable{grid-template-columns:minmax(0,1fr) auto;align-content:center}
 .unifiedSettingDialog .unifiedSettingFields>.check.syncOptionUnavailable>.syncUnavailableHint{grid-column:1/-1}
+
+/* Archive options: three compact fields in one row; two selects plus three switches in two rows.
+   Reflow by the actual dialog width (including desktop manual resizing). */
+.unifiedArchiveRetention,.unifiedArchiveCleanup,.unifiedArchiveCompression{container:archiveSettings / inline-size}
+.unifiedSettingFieldHint{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted);line-height:1.35;overflow-wrap:anywhere}
+@container archiveSettings (min-width:560px){
+ .unifiedArchiveRetention>.unifiedSettingFields{grid-template-columns:minmax(0,1.25fr) repeat(2,minmax(0,1fr))}
+ .unifiedArchiveCleanup>.unifiedSettingFields{grid-template-columns:minmax(0,1.35fr) repeat(2,minmax(0,1fr))}
+ :is(.unifiedArchiveRetention,.unifiedArchiveCleanup)>.unifiedSettingFields>*,
+ :is(.unifiedArchiveRetention,.unifiedArchiveCleanup)>.unifiedSettingFields>:last-child:nth-child(odd):not(.unifiedSettingFull){grid-column:auto}
+ .unifiedArchiveCompression>.unifiedSettingFields{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .unifiedArchiveCompression>.unifiedSettingFields>.field{grid-column:span 3}
+ .unifiedArchiveCompression>.unifiedSettingFields>.check{grid-column:span 2}
+ .unifiedArchiveCompression>.unifiedSettingFields>:last-child:nth-child(odd):not(.unifiedSettingFull){grid-column:span 2}
+}
+@container archiveSettings (max-width:559px){
+ :is(.unifiedArchiveRetention,.unifiedArchiveCleanup,.unifiedArchiveCompression)>.unifiedSettingFields{grid-template-columns:1fr}
+ :is(.unifiedArchiveRetention,.unifiedArchiveCleanup,.unifiedArchiveCompression)>.unifiedSettingFields>*{grid-column:1/-1}
+}

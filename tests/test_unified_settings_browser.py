@@ -59,6 +59,19 @@ def test_unified_settings_all_panels():
                 child=open_panel(parent,title)
                 if title==archive[0]:
                     child.locator('select').first.select_option('timestamp')
+                    for cls in ('.unifiedArchiveRetention','.unifiedArchiveCleanup'):
+                        positions=child.locator(cls+' .unifiedSettingFields>label').evaluate_all("els=>els.map(e=>Math.round(e.getBoundingClientRect().top))")
+                        assert len(positions)==3 and len(set(positions))==1,positions
+                if title==archive[1]:
+                    grid=child.locator('.unifiedArchiveCompression .unifiedSettingFields')
+                    positions=grid.locator(':scope>label').evaluate_all("els=>els.map(e=>Math.round(e.getBoundingClientRect().top))")
+                    assert len(positions)==5 and positions[0]==positions[1] and positions[2]==positions[3]==positions[4] and positions[2]>positions[1],positions
+                    modes=grid.locator('select').first
+                    expect(modes.locator('option')).to_have_count(3)
+                    modes.select_option('smart')
+                    expect(grid.get_by_text('分别上传已有压缩包时直传，其余正常压缩。',exact=True)).to_be_visible()
+                    modes.select_option('compress')
+                    expect(grid.locator('select').nth(1).locator('option')).to_have_count(9)
                 if title==archive[2]:
                     expect(child.get_by_text('附加上传目标',exact=True)).to_be_visible()
                     child.get_by_role('button',name='＋ 添加上传目标').click()

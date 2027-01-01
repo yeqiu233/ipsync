@@ -576,7 +576,7 @@
   let planValue={plan_source:existing?.plan_source||'legacy',...(existing?.plan?{plan:existing.plan}:{})};const timing=el('div',undefined,'taskSettingTiles');function drawTiming(){const draft={...existing,...planValue,mode,name:name.i.value,interval:Number(interval.i.value),...(mode==='twoway'?{extra_peers:extras.map(x=>x.read())}:{})};const tile=taskSettingButton('定时设置',scheduleSummary(draft,'unified'),()=>scheduleDialog(draft,'unified',async value=>{planValue={plan_source:value.plan_source,...(value.plan?{plan:value.plan}:{})};if(value.interval!=null)interval.i.value=value.interval;drawTiming();refreshSyncOptions();}),'◷');const old=timing.querySelector('.taskSettingTile');if(old)old.replaceWith(tile);else timing.prepend(tile);}drawTiming();
   const behavior=el('div',undefined,'taskRunSwitchGrid');
   const options=existing?.archive_options||{},policy=selectField('同名及命名策略',[['legacy','定时生成新备份'],['timestamp','每次生成新备份'],['skip','同名跳过'],['overwrite','同名覆盖']],options.policy||'legacy'),keepCount=editorField('保留最近份数（0 不限制）','number',options.keep_count??0),keepDays=editorField('保留天数（0 不限制）','number',options.keep_days??0),retries=editorField('每个压缩包上传重试次数','number',options.retries??2);const cleanupSource=el('input');cleanupSource.type='checkbox';cleanupSource.checked=!!options.cleanup_source;
-  const fileMode=selectField('文件处理方式',[['compress','强制压缩'],['smart','智能压缩（单独选中的压缩包直接上传）'],['direct','直接上传（仅分别上传普通文件）']],options.file_mode||'compress'),level=selectField('压缩级别',Array.from({length:9},(_,i)=>[String(i+1),String(i+1)+(i===0?' · 快速':i===5?' · 均衡':i===8?' · 高压缩':'')]),String(options.compression_level??6)),reserve=editorField('中转磁盘最低预留（MiB）','number',options.reserve_mib??256),rate=editorField('上传限速（KiB/s，0不限速）','number',options.upload_kib??0),hookTimeout=editorField('SSH 命令执行时限（秒）','number',options.hook_timeout??300);
+  const fileMode=selectField('文件处理方式',[['compress','强制压缩 · 全部压缩后上传'],['smart','智能压缩 · 已有压缩包直传'],['direct','直接上传 · 普通文件不压缩']],options.file_mode||'compress'),level=selectField('压缩级别',['最快（压缩率较低）','很快','快速（备份推荐）','较快','偏重速度','均衡（默认）','较高压缩','高压缩','最高压缩（耗时较长）'].map((label,i)=>[String(i+1),String(i+1)+' · '+label]),String(options.compression_level??6)),reserve=editorField('中转磁盘最低预留（MiB）','number',options.reserve_mib??256),rate=editorField('上传限速（KiB/s，0不限速）','number',options.upload_kib??0),hookTimeout=editorField('SSH 命令执行时限（秒）','number',options.hook_timeout??300);
   function multiline(label,value){const w=el('label',undefined,'field'),i=el('textarea');i.value=value||'';i.rows=3;w.append(el('span',label),i);return {w,i};}
   const excludes=multiline('排除规则（每行一个，如 *.log 或 cache）',(options.exclude||[]).join('\n')),before=multiline('压缩前 SSH 命令（选填）',options.before_command),afterCompress=multiline('压缩完成、上传前 SSH 命令（选填）',options.after_compress_command),after=multiline('上传完成及清理后 SSH 命令（选填）',options.after_command),failure=multiline('任务失败后 SSH 命令（选填）',options.failure_command);
   function flag(label,value){const w=el('label',undefined,'check'),i=el('input');i.type='checkbox';i.checked=value;w.append(i,el('span',label));return {w,i};}
@@ -587,14 +587,18 @@
   for(const [f,min,max] of [[reserve,0,1048576],[rate,0,1048576],[hookTimeout,1,86400]]){f.i.min=String(min);f.i.max=String(max);f.i.step='1';}
   for(const [f,max] of [[keepCount,10000],[keepDays,36500],[retries,5]]){f.i.min='0';f.i.max=String(max);f.i.step='1';}
   if(mode==='archive'){
-   const cleanup=el('label',undefined,'check unifiedSettingFull');cleanup.append(cleanupSource,el('span','上传成功并校验后自动清理 VPS 源文件（慎用）'));
-   policy.w.classList.add('unifiedSettingFull');fileMode.w.classList.add('unifiedSettingFull');
+   const cleanup=el('label',undefined,'check');cleanup.append(cleanupSource,el('span','自动清理 VPS 源文件（慎用）'));
+   const modeHint=el('div','','unifiedSettingFieldHint');fileMode.w.append(modeHint);
+   const modeDetails={compress:'将选中对象压缩成归档后上传。',smart:'分别上传已有压缩包时直传，其余正常压缩。',direct:'仅分别上传普通文件，保留原文件。'};
+   const updateModeHint=()=>modeHint.textContent=modeDetails[fileMode.i.value]||'';
+   fileMode.i.addEventListener('change',updateModeHint);updateModeHint();
+   level.w.append(el('div','1–3 速度优先，4–6 均衡，7–9 压缩优先。','unifiedSettingFieldHint'));
    for(const [f,max,min] of [[cleanupLimit,100000,0],[cleanupDelay,8760,0],[targetWorkers,5,1]]){f.i.min=String(min);f.i.max=String(max);f.i.step='1';}
    const backupPanel=unifiedSettingPanel(
-    unifiedSettingSection('备份命名与保留','0 表示不限制；份数或天数任一超限即清理本任务历史备份。FTP/FTPS 不支持安全覆盖。',[policy.w,keepCount.w,keepDays.w]),
-    unifiedSettingSection('源端清理','仅 VPS 支持。切勿对运行中的应用或数据库目录启用。',[cleanup,cleanupLimit.w,cleanupDelay.w],'unifiedSettingDanger'));
+    unifiedSettingSection('备份命名与保留','0 表示不限制；份数或天数任一超限即清理本任务历史备份。FTP/FTPS 不支持安全覆盖。',[policy.w,keepCount.w,keepDays.w],'unifiedArchiveRetention'),
+    unifiedSettingSection('源端清理','仅 VPS 支持，上传成功且校验通过后清理；不要用于运行中的应用或数据库目录。',[cleanup,cleanupLimit.w,cleanupDelay.w],'unifiedSettingDanger unifiedArchiveCleanup'));
    const compressionPanel=unifiedSettingPanel(
-    unifiedSettingSection('压缩方式','允许源文件变化时，仅 tar 明确的变化警告可以继续上传并保留旧备份。',[fileMode.w,level.w,parallelCompress.w,smartLevel.w,allowLive.w]),
+    unifiedSettingSection('压缩方式','允许源文件变化时，仅 tar 明确的变化警告可以继续上传并保留旧备份。',[fileMode.w,level.w,parallelCompress.w,smartLevel.w,allowLive.w],'unifiedArchiveCompression'),
     unifiedSettingSection('传输与资源','普通任务直接压缩、中转、上传，不保留断点；网盘大文件可并行上传。',[uploadWorkers.w,targetWorkers.w,rate.w,retries.w,reserve.w,reconnect.w,empty.w]),
     unifiedSettingSection('文件排除','每行一条规则，命中的内容不参与压缩。',[excludes.w]));
    const commandPanel=unifiedSettingPanel(
@@ -602,7 +606,7 @@
     unifiedSettingSection('执行限制','超时后停止等待，任务按失败逻辑处理。',[hookTimeout.w]));
    function openArchiveSettingsDialog(title,subtitle,content){
     drawArchiveSettingsTiles();
-    return openUnifiedSettings(title,subtitle,content,name.i.value,drawArchiveSettingsTiles,content===extraTargetsPanel||content===commandPanel);
+    return openUnifiedSettings(title,subtitle,content,name.i.value,drawArchiveSettingsTiles,content===backupPanel||content===compressionPanel||content===extraTargetsPanel||content===commandPanel);
    }
    archiveSettingsTiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles');
    drawArchiveSettingsTiles=()=>{
