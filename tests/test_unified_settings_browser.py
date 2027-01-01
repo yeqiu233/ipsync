@@ -13,6 +13,8 @@ def test_unified_settings_all_panels():
     case=test_webui.WebTests();case.setUp()
     try:
         archive_job=new(case,'压缩测试',index=1)
+        archive_job=call(case,'save',id=archive_job['id'],job={**archive_job,'archive_options':{**archive_job['archive_options'],'policy':'legacy'}})['job']
+        assert archive_job['archive_options']['policy']=='legacy'
         new(case,'单向测试','oneway',2)
         new(case,'双向测试','twoway',3)
         def route(r):
@@ -64,7 +66,15 @@ def test_unified_settings_all_panels():
             for title in archive:
                 child=open_panel(parent,title)
                 if title==archive[0]:
-                    child.locator('select').first.select_option('timestamp')
+                    policy=child.locator('select').first
+                    expect(policy.locator('option')).to_have_count(3)
+                    expect(policy).to_have_value('timestamp')
+                    assert policy.locator('option').evaluate_all('xs=>xs.map(x=>x.value)')==['timestamp','skip','overwrite']
+                    policy.select_option('skip')
+                    expect(policy).to_have_value('skip')
+                    policy.select_option('overwrite')
+                    expect(policy).to_have_value('overwrite')
+                    policy.select_option('timestamp')
                     for cls in ('.unifiedArchiveRetention','.unifiedArchiveCleanup'):
                         positions=child.locator(cls+' .unifiedSettingFields>label').evaluate_all("els=>els.map(e=>Math.round(e.getBoundingClientRect().top))")
                         assert len(positions)==3 and len(set(positions))==1,positions
@@ -95,6 +105,11 @@ def test_unified_settings_all_panels():
             parent.locator('.externalEditorFoot').get_by_role('button',name='完成',exact=True).click()
             expect(parent).not_to_be_visible()
             assert next(j for j in call(case,'list')['jobs'] if j['id']==archive_job['id'])['archive_options']['policy']=='timestamp'
+            if not page.locator('#unifiedAdd').is_visible():page.locator('#unifiedTaskManage').click()
+            page.locator('#unifiedAdd').click()
+            new_parent=page.locator('dialog.unifiedDialog[open]')
+            child=open_panel(new_parent,archive[0]);expect(child.locator('select').first).to_have_value('timestamp')
+            done(child);new_parent.locator('.dialogWindowBar .dialogWindowClose').click()
             for mode,extra in [('unifiedOnewayView','一源多目标（选填）'),('unifiedTwowayView','多端同步组（选填）')]:
                 parent=open_parent(mode)
                 for title in common+[extra,'VPS 同步执行命令（高级）']:
