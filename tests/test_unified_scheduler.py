@@ -229,14 +229,15 @@ def test_unified_card_layout_and_stop_switch():
     finally:case.console.stop.set();case.doCleanups()
 
 
-def test_twoway_manual_incremental_vs_explicit_full():
+@pytest.mark.parametrize("mode",["oneway","twoway"])
+def test_manual_incremental_vs_explicit_full(mode):
     import unified_stream as stream
     with console() as (case,worker):
         left=case.data/'local-tables';right=case.data/'unified-files'
         left.mkdir(exist_ok=True);right.mkdir(exist_ok=True)
         (left/'a').mkdir();(right/'b').mkdir()
         (left/'a'/'x').write_text('abc')
-        ident=call(case,'save',job=dict(name='incremental',mode='twoway',a=local('local-tables','a'),b=local('unified-files','b'),directory=True,enabled=False,interval=30,sync_options={'stable_seconds':0}))['job']['id']
+        ident=call(case,'save',job=dict(name='incremental',mode=mode,a=local('local-tables','a'),b=local('unified-files','b'),directory=True,enabled=False,interval=30,sync_options={'stable_seconds':0}))['job']['id']
         m=case.console.unified
         calls=[]
         original=m.execute

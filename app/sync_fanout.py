@@ -69,7 +69,7 @@ def recover(job,changes):
         baseline=st.setdefault('baseline',{})
         if value is None:baseline.pop(rel,None)
         else:baseline[rel]=value
-        st['index_b']={};st['last_full']=0
+        st['index_b']={};st['last_full']=0;st['last_target_scan']=0
 
 class ReadCache:
     LIMIT=256*1024*1024
@@ -135,14 +135,15 @@ def execute(manager,job,connect,resolution):
     roots.update(safety.guard(source_guard,[source],[source_ep]))
     job['root_identities']=roots
     if opts.get('block_delta') or opts.get('direct_transfer'):source._sync_remote_hash=True
-    stream.report(job,'正在扫描公共源端')
-    full=job.get('_force_full',False) or time.time()-job.get('last_full',0)>=opts['full_seconds'] or any(rel is None for _,rel in job.get('_events',[]))
+    states=job.setdefault('fanout_states',{})
+    plan=stream.audit_plan(job,[job.get('index_a',{}),*(st.get('index_b',{}) for st in states.values())],resolution)
+    full,audit,cursor,remaining=plan
+    stream.report(job,'正在扫描公共源端'+('（完整校验）' if full else '（分批校验）' if audit else '（增量）'))
     dirty={rel for _,rel in job.get('_events',[]) if rel is not None}
-    scan=stream.snapshot(source,source_ep['path'],job['directory'],False,job.get('index_a',{}),full,opts.get('exclude',[]),opts.get('stable_seconds',2),stop,dirty)
+    scan=stream.snapshot(source,source_ep['path'],job['directory'],False,job.get('index_a',{}),full,opts.get('exclude',[]),opts.get('stable_seconds',2),stop,dirty,audit_paths=audit)
     safety.validate_names([(set(scan[0])|scan[3],scan[1])])
     job['index_a']=scan[2];job['_deferred']=len(scan[3])
-    if full:job['last_full']=time.time()
-    states=job.setdefault('fanout_states',{});cache=ReadCache(source);changed=0;conflicts=[]
+    cache=ReadCache(source);changed=0;conflicts=[]
     requested=None;prefer=None;opened=[]
     if resolution:
         action,sep,requested=resolution.partition(':')
@@ -151,11 +152,14 @@ def execute(manager,job,connect,resolution):
         for i,ep in enumerate(endpoints[1:],1):
             if stop():stream.fail('同步已停止')
             k=key(ep);side=group.SIDES[i];previous=states.get(k,{})
-            if requested and requested!=k:continue
-            if not job.get('_force_full') and previous.get('retry_at',0)>time.time():continue
+            if (requested and requested!=k) or (not job.get('_force_full') and previous.get('retry_at',0)>time.time()):
+                # A missed batch must not be counted as a verified target.
+                if full or audit:
+                    previous.update(last_full=0,last_target_scan=0)
+                continue
             start=time.monotonic();metrics={'files':0,'bytes':0}
             def metric(size):metrics['files']+=1;metrics['bytes']+=size
-            pair={**job,**{name:copy.deepcopy(previous.get(name,default)) for name,default in (('baseline',{}),('dir_baseline',{}),('index_b',{}),('conflicts',[]))},'b':ep,'extra_targets':[],'_source_snapshot':scan,'_events_only':False,'_force_full':job.get('_force_full',False),'last_full':previous.get('last_full',0),'_history_side':{'b':side},'_read_source':cache.read,'_copy_metric':metric}
+            pair={**job,**{name:copy.deepcopy(previous.get(name,default)) for name,default in (('baseline',{}),('dir_baseline',{}),('index_b',{}),('conflicts',[]))},'b':ep,'extra_targets':[],'_source_snapshot':scan,'_events_only':False,'_force_full':job.get('_force_full',False),'last_full':previous.get('last_full',0),'last_target_scan':previous.get('last_target_scan',0),'_shared_audit':plan,'audit_cursor':previous.get('audit_cursor'),'audit_remaining':previous.get('audit_remaining',0),'_history_side':{'b':side},'_read_source':cache.read,'_copy_metric':metric}
             pair['root_identities']={str(x):roots[str(y)] for x,y in enumerate((0,i)) if str(y) in roots}
             pair['sentinels']={str(x):sentinels[str(y)] for x,y in enumerate((0,i)) if str(y) in sentinels}
             pair['sync_options']={**job['sync_options'],'file_workers':1}
@@ -180,10 +184,10 @@ def execute(manager,job,connect,resolution):
                 stream.cleanup_local_stages(manager,pair,[source,target],[source_ep,ep])
                 baseline,items,delta,message=stream.execute(manager,pair,source,target,prefer)
                 pair['root_identities']=safety.guard(pair,[source,target],[source_ep,ep])
-                state.update(baseline=baseline,dir_baseline=pair.get('dir_baseline',{}),index_b=pair.get('index_b',{}),conflicts=items,last_full=pair.get('last_full',0),state='conflict' if items else 'success',message=message if not items else '发现目标端差异',failures=0,retry_at=0)
+                state.update(baseline=baseline,dir_baseline=pair.get('dir_baseline',{}),index_b=pair.get('index_b',{}),conflicts=items,last_full=pair.get('last_full',0),last_target_scan=pair.get('last_target_scan',0),audit_cursor=pair.get('audit_cursor'),audit_remaining=pair.get('audit_remaining',0),state='conflict' if items else 'success',message=message if not items else '发现目标端差异',failures=0,retry_at=0)
                 changed+=delta
             except Exception as exc:
-                state.update(state='error',message=core.safe_error(exc),baseline=pair.get('_partial_baseline',pair['baseline']),index_b={},last_full=0,failures=min(6,previous.get('failures',0)+1))
+                state.update(state='error',message=core.safe_error(exc),baseline=pair.get('_partial_baseline',pair['baseline']),index_b={},last_full=0,last_target_scan=0,audit_cursor=None,audit_remaining=0,failures=min(6,previous.get('failures',0)+1))
                 state['retry_at']=int(time.time())+min(600,30*2**(state['failures']-1))
             for x,y in enumerate((0,i)):
                 if str(x) in pair['root_identities']:roots[str(y)]=pair['root_identities'][str(x)]
@@ -194,7 +198,8 @@ def execute(manager,job,connect,resolution):
             st=states.get(key(ep),{})
             conflicts.extend(group.SIDES[i].upper()+':'+x for x in st.get('conflicts',[]))
         errors=sum(x.get('state')=='error' for x in states.values())
-        return {},conflicts,changed,'多目标同步：'+str(len(endpoints)-1)+' 个目标，'+str(errors)+' 个等待重试'
+        note=stream.finish_audit(job,full,audit,cursor,remaining,scan[3])
+        return {},conflicts,changed,'多目标同步：'+str(len(endpoints)-1)+' 个目标，'+str(errors)+' 个等待重试'+note
     finally:cache.close()
 
 def conflict_action(manager,obj):

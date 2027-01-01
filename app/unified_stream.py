@@ -137,7 +137,7 @@ def audit_plan(job,caches,resolution=None):
     if force:return True,set(),None,0
     if not due:return False,set(),None,0
     # Only continuous directory jobs can schedule the remaining audit work.
-    if job['mode']!='twoway' or not job['directory'] or not job.get('enabled',True) or job.get('_scheduled') or job.get('plan_source','legacy')!='legacy':
+    if job['mode'] not in ('oneway','twoway') or not job['directory'] or not job.get('enabled',True) or job.get('_scheduled') or job.get('plan_source','legacy')!='legacy':
         return True,set(),None,0
     keys=sorted(set().union(*(cache.keys() for cache in caches)))
     if not keys:return True,set(),None,0
@@ -981,7 +981,7 @@ def targeted(manager,j,a,b):
     """Read only changed file paths for a pure event-triggered run."""
     import unified_sync as u
     # Mirror operations always preflight both directory indexes, even when triggered by one event.
-    if j['mirror'] or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
+    if j['mirror'] or j.get('_force_full') or j.get('_delete_approval') or j.get('delete_guard') or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
     events=j.get('_events',[])
     if not events or any(rel is None for _,rel in events) or len(events)>128:return None
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
@@ -1020,7 +1020,7 @@ def targeted(manager,j,a,b):
         if stop():fail('服务正在停止')
         if any(e and not stable(storage,e,opts.get('stable_seconds',2)) for storage,e in ((a,ea),(b,eb))):
             deferred+=1;continue
-        ah=digest(a,pa,stop) if ea else None;bh=digest(b,pb,stop) if eb else None
+        ah=scan_digest(a,pa,ea,stop) if ea else None;bh=scan_digest(b,pb,eb,stop) if eb else None
         direction=direction_for(j,ah,bh,old.get(rel))
         save_protection(manager,j,a,b,rel,ah,bh,direction,old.get(rel),stop)
         if direction in ('a','b'):
@@ -1066,6 +1066,31 @@ def transfer_batches(items,ia,ib,limit=8):
     out.extend(bucket for bucket in buckets.values() if bucket)
     return out
 
+# Poll the target at least once per two minutes (or the configured
+# full-check interval, whichever is shorter). Only skip a read-only round
+# when the complete source scan still matches an already reconciled baseline.
+TARGET_POLL_MAX=120
+
+def target_poll_can_wait(job,full,audit,dirty,resolution):
+    return bool(job['mode']=='oneway' and job['directory'] and not job['mirror']
+                and not full and not audit and not dirty and resolution is None
+                and not job.get('_manual') and not job.get('_scheduled')
+                and not job.get('_force_full') and not job.get('_delete_approval')
+                and not job.get('delete_guard') and not job.get('conflicts')
+                and job.get('last_target_scan',0)
+                and 0<=time.time()-job['last_target_scan']<min(TARGET_POLL_MAX,protection.settings(job)['full_seconds']))
+
+def source_matches_baseline(job,scan):
+    files,dirs,index,deferred,exists=scan
+    if not exists or deferred:return False
+    old=job.get('baseline',{});prior=job.get('dir_baseline',{})
+    # Require every source object to have an equal, previously observed
+    # target. Never skip an outstanding conflict, repair or directory write.
+    if any(v[0]!=v[1] for v in old.values() if v[0] is not None):return False
+    if any(v[0] and not v[1] for v in prior.values()):return False
+    return (files=={rel:v[0] for rel,v in old.items() if v[0] is not None}
+            and dirs=={rel for rel,v in prior.items() if v[0]})
+
 def execute(manager,j,a,b,resolution):
     import unified_sync as u
     if j.get('sync_options',{}).get('block_delta',False) or j.get('sync_options',{}).get('direct_transfer',False):
@@ -1078,20 +1103,37 @@ def execute(manager,j,a,b,resolution):
     stop=j.get('_stop',manager.console.stop.is_set)
     ap,bp=j['a']['path'],j['b']['path'];mode=j['mode'];directory=j['directory']
     events=j.get('_events',[])
-    full,audit,cursor,remaining=audit_plan(j,[j.get('index_a',{}),j.get('index_b',{})],resolution)
+    # Fan-out shares the source scan and audits the same batch on each
+    # target. A target that missed a prior round must do its own full check.
+    plan=j.get('_shared_audit')
+    if plan is None:
+        full,audit,cursor,remaining=audit_plan(j,[j.get('index_a',{}),j.get('index_b',{})],resolution)
+    elif not j.get('last_full') or j.get('_force_full'):
+        full,audit,cursor,remaining=True,set(),None,0
+    else:full,audit,cursor,remaining=plan
     dirty={rel for _,rel in events if rel is not None}
     seconds=opts.get('stable_seconds',2)
     old=j.get('baseline',{})
     cached=j.get('_source_snapshot')
     req_a=((a,ap,directory,mode=='twoway' or bool(old) and not directory,j.get('index_a',{}),full,patterns,seconds,stop,dirty),{'audit_paths':audit})
     req_b=((b,bp,directory,True,j.get('index_b',{}),full,patterns,seconds,stop,dirty),{'audit_paths':audit})
+    can_wait=target_poll_can_wait(j,full,audit,dirty,resolution)
+    if cached is None and can_wait:
+        report(j,'正在检查源端变化')
+        cached=snapshot(*req_a[0],**req_a[1])
+    if can_wait and cached is not None and source_matches_baseline(j,cached):
+        sync_safety.validate_names([(set(cached[0]),cached[1])])
+        if stop():fail('同步已停止')
+        j['index_a']=dict(cached[2]);j['_deferred']=0
+        return old,[],0,'源端无变化；目标端将在定期检查时复核'
     if cached is None:
         report(j,'正在扫描 A/B 端'+('（完整校验）' if full else '（分批校验）' if audit else '（增量）'))
         (af,ad,ia,da,ae),(bf,bd,ib,db,be)=scan_many([req_a,req_b])
     else:
         af,ad,ia,da,ae=cached;af=dict(af);ad=set(ad);ia=dict(ia);da=set(da)
-        report(j,'正在扫描 B 端')
+        report(j,'正在扫描 B 端'+('（完整校验）' if full else '（分批校验）' if audit else '（增量）'))
         bf,bd,ib,db,be=snapshot(*req_b[0],**req_b[1])
+    if mode=='oneway':j['last_target_scan']=time.time()
     if not ae and not be and not old:fail('两端均不存在')
     if (old or j.get('dir_baseline')) and directory and (not ae or not be):fail('同步根目录消失，已停止以避免批量误删')
     deferred=da|db
@@ -1254,6 +1296,7 @@ def execute(manager,j,a,b,resolution):
             if excluded(rel,patterns):continue
             for storage,root,dirs in ((a,ap,ad),(b,bp,bd)):
                 if rel in dirs:continue
+                if mode=='oneway' and not j['mirror'] and storage is a:continue
                 e=entry(storage,u.join(root,rel))
                 if e and e['directory']:dirs.add(rel)
                 elif e:fail('目录与普通文件路径冲突：'+rel)

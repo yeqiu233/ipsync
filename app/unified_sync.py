@@ -1313,7 +1313,7 @@ class Manager:
                 if action=='resolve' and (resolution not in list(sync_group.SIDES[:2+len(j.get('extra_peers',[]))]) or (j['mode']=='oneway' and resolution!='a')):err('请选择冲突处理方向')
                 if action=='resolve' and obj.get('confirm') is not True:err('请确认冲突处理')
                 if action=='resolve' and j['mode']=='oneway' and j.get('extra_targets'):err('请选择具体目标处理冲突')
-                if action=='run_incremental' and j['mode']!='twoway':err('增量执行仅适用于双向同步')
+                if action=='run_incremental' and j['mode'] not in ('oneway','twoway'):err('增量执行仅适用于同步任务')
                 self.delete_approvals.pop(ident,None);self.queued[ident]={'sync_incremental':True} if action=='run_incremental' else resolution
                 self.wake.set()
             elif action=='toggle':
@@ -1553,7 +1553,7 @@ class Manager:
     def delay(self,ident,j):
         services=[e['service'] for e in sync_group.endpoints(j)]
         full=protection.settings(j)['full_seconds'] if j['mode']!='archive' else max(3600,j['interval'])
-        if j['mode']=='twoway' and j.get('audit_remaining',0)>0:
+        if j['mode'] in ('oneway','twoway') and j.get('audit_remaining',0)>0:
             return 120 if 'github' in services else 30 if any(s!='local' for s in services) else 3
         if j.get('extra_peers') or (j['mode']=='oneway' and j.get('extra_targets')):return min(full,max(120 if 'github' in services else 30 if any(s!='local' for s in services) else 15,j['interval']))
         if 'github' in services:return min(full,max(120,j['interval']))
@@ -1708,7 +1708,8 @@ class Manager:
             baseline,conflicts,changed,message=self.execute(draft,resolution)
             result=dict(state='conflict' if conflicts else 'success',message=message if not conflicts else '发现双端差异，请确认冲突处理',baseline=baseline,conflicts=conflicts,changed=changed,index_a=draft.get('index_a',{}),index_b=draft.get('index_b',{}),last_full=draft.get('last_full',0),dir_baseline=draft.get('dir_baseline',{}))
             if draft.get('extra_peers'):result['group_indexes']=draft.get('group_indexes',[])
-            if draft['mode']=='twoway':result.update(audit_cursor=draft.get('audit_cursor'),audit_remaining=draft.get('audit_remaining',0))
+            if draft['mode'] in ('oneway','twoway'):result.update(audit_cursor=draft.get('audit_cursor'),audit_remaining=draft.get('audit_remaining',0))
+            if draft['mode']=='oneway':result['last_target_scan']=draft.get('last_target_scan',0)
             if draft['mode']!='archive':result['root_identities']=draft.get('root_identities',{})
             if conflicts:
                 core.LOG.warning('[万物同源][%s] %s：检测到 %s 项冲突：%s',mode_label,draft['name'],len(conflicts),'、'.join(conflicts[:5]))
@@ -1720,7 +1721,7 @@ class Manager:
             if draft['mode']!='archive' and 'root_identities' in draft:result['root_identities']=draft['root_identities']
             if draft.get('_blocked_delete'):result.update(state='blocked',enabled=False,delete_guard={**draft['_blocked_delete'],'prefer':resolution})
             if '_partial_baseline' in draft:
-                result.update(baseline=draft['_partial_baseline'],index_a={},index_b={},last_full=0,audit_cursor=None,audit_remaining=0)
+                result.update(baseline=draft['_partial_baseline'],index_a={},index_b={},last_full=0,audit_cursor=None,audit_remaining=0,last_target_scan=0)
                 if draft.get('extra_peers'):result['group_indexes']=[]
             core.LOG.error('[万物同源][%s] %s：执行失败：%s',mode_label,draft['name'],result['message'])
         with self.lock:

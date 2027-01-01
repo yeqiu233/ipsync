@@ -280,7 +280,7 @@ class StreamSyncTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception,'主机密钥不匹配'):s.direct_command(src,target,'x','tmp')
 
     def test_oneway_target_drift_and_repair(self):
-        self.job.update(mode='oneway',mirror=False)
+        self.job.update(mode='oneway',mirror=False,_manual=True)
         self.a.locate('src/x').write_text('original')
         self.run_sync()
         self.b.locate('dst/x').write_text('target-edit')
@@ -295,6 +295,98 @@ class StreamSyncTests(unittest.TestCase):
         self.job['sync_options']['target_policy']='missing'
         self.run_sync()
         self.assertEqual(self.b.locate('dst/x').read_text(),'new-source')
+
+    def test_oneway_unchanged_source_skips_only_recent_target_poll(self):
+        from unittest.mock import patch
+        self.job.update(mode='oneway',mirror=False)
+        self.a.locate('src/x').write_text('original')
+        self.run_sync();self.run_sync()
+        with patch.object(s,'snapshot',wraps=s.snapshot) as scan:
+            self.run_sync()
+            self.assertEqual(scan.call_count,1)
+            self.assertIs(scan.call_args.args[0],self.a)
+        self.b.locate('dst/x').write_text('target edit')
+        self.job['last_target_scan']=time.time()-s.TARGET_POLL_MAX-1
+        self.assertEqual(self.run_sync()[0],['x'])
+        self.assertEqual(self.b.locate('dst/x').read_text(),'target edit')
+        self.job['sync_options']['target_policy']='repair'
+        self.run_sync()
+        self.assertEqual(self.b.locate('dst/x').read_text(),'original')
+        self.a.locate('src/x').write_text('updated source')
+        self.run_sync()
+        self.assertEqual(self.b.locate('dst/x').read_text(),'updated source')
+
+    def test_oneway_rolling_audit_and_manual_full(self):
+        from unittest.mock import patch
+        self.job.update(mode='oneway',mirror=False)
+        for i in range(4):self.a.locate('src/f'+str(i)).write_text('a')
+        self.run_sync();self.run_sync()
+        self.job['last_full']=time.time()-7200
+        p=self.a.locate('src/f3');st=p.stat();p.write_text('b');os.utime(p,ns=(st.st_atime_ns,st.st_mtime_ns))
+        with patch.object(s,'AUDIT_ITEMS',2):
+            self.run_sync()
+            self.assertEqual(self.job['audit_remaining'],2)
+            self.assertEqual(self.b.locate('dst/f3').read_text(),'a')
+            self.run_sync()
+        self.assertEqual(self.job['audit_remaining'],0)
+        self.assertEqual(self.b.locate('dst/f3').read_text(),'b')
+        self.job['_force_full']=True
+        p=self.b.locate('dst/f0');st=p.stat();p.write_text('z');os.utime(p,ns=(st.st_atime_ns,st.st_mtime_ns))
+        self.assertEqual(self.run_sync()[0],['f0'])
+
+    def test_oneway_mirror_still_scans_both_before_deleting(self):
+        from unittest.mock import patch
+        self.job.update(mode='oneway',mirror=True)
+        self.a.locate('src/x').write_text('a')
+        self.run_sync()
+        with patch.object(s,'snapshot',wraps=s.snapshot) as scan:
+            self.run_sync()
+            self.assertEqual(scan.call_count,2)
+        self.a.locate('src/x').unlink()
+        self.run_sync()
+        self.assertFalse(self.b.locate('dst/x').exists())
+
+    def test_fanout_shared_rolling_audit(self):
+        import sync_fanout as fan
+        from unittest.mock import patch
+        c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')
+        self.job.update(mode='oneway',mirror=False,extra_targets=[{'path':'third'}])
+        self.manager.endpoint_conflict=lambda a,b:False
+        self.manager.same=lambda *args:False
+        def run():return fan.execute(self.manager,self.job,lambda ep:{'src':self.a,'dst':self.b,'third':c}[ep['path']],None)
+        for i in range(4):self.a.locate('src/f'+str(i)).write_text('a')
+        run();run()
+        self.job['last_full']=time.time()-7200
+        p=self.a.locate('src/f3');st=p.stat();p.write_text('b');os.utime(p,ns=(st.st_atime_ns,st.st_mtime_ns))
+        with patch.object(s,'AUDIT_ITEMS',2):
+            run();self.assertEqual(self.job['audit_remaining'],2)
+            self.assertEqual(c.locate('third/f3').read_text(),'a')
+            run()
+        self.assertEqual(self.job['audit_remaining'],0)
+        self.assertEqual(c.locate('third/f3').read_text(),'b')
+        self.assertEqual(self.b.locate('dst/f3').read_text(),'b')
+
+    def test_fanout_missed_batch_forces_target_recheck(self):
+        import sync_fanout as fan
+        from unittest.mock import patch
+        c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')
+        self.job.update(mode='oneway',mirror=False,extra_targets=[{'path':'third'}])
+        self.manager.endpoint_conflict=lambda a,b:False
+        self.manager.same=lambda *args:False
+        def run():return fan.execute(self.manager,self.job,lambda ep:{'src':self.a,'dst':self.b,'third':c}[ep['path']],None)
+        for i in range(4):self.a.locate('src/f'+str(i)).write_text('a')
+        run();run()
+        self.job['last_full']=time.time()-7200
+        st=self.job['fanout_states'][fan.key(self.job['extra_targets'][0])]
+        st['retry_at']=time.time()+100
+        p=c.locate('third/f0');old=p.stat();p.write_text('z');os.utime(p,ns=(old.st_atime_ns,old.st_mtime_ns))
+        with patch.object(s,'AUDIT_ITEMS',2):
+            run()
+            self.assertEqual(st['last_full'],0)
+            st['retry_at']=0
+            result=run()
+        self.assertIn('C:f0',result[1])
+        self.assertEqual(p.read_text(),'z')
 
     def test_fanout_isolates_offline_target_and_reuses_scan(self):
         import sync_fanout as fan
