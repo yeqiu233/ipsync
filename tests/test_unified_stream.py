@@ -67,6 +67,97 @@ class StreamSyncTests(unittest.TestCase):
             self.run_sync()
             self.assertTrue(scan.called)
 
+    def test_new_file_event_needs_no_full_scan_and_alias_still_protected(self):
+        from unittest.mock import patch
+        self.job['mirror']=False
+        self.a.locate('src/old').write_text('old')
+        self.run_sync()
+        self.a.locate('src/new').write_text('new')
+        self.job.update(_events_only=True,_events=[('a','new')])
+        with patch.object(s,'snapshot',side_effect=AssertionError('unexpected directory scan')):
+            self.run_sync()
+        self.assertEqual(self.b.locate('dst/new').read_text(),'new')
+        self.a.locate('src/Test').write_text('a')
+        self.b.locate('dst/test').write_text('b')
+        self.job['_events']=[('a','Test')]
+        with self.assertRaisesRegex(Exception,'大小写或 Unicode'):
+            self.run_sync()
+        self.assertEqual(self.b.locate('dst/test').read_text(),'b')
+        self.assertFalse(self.b.locate('dst/Test').exists())
+
+    def test_rolling_audit_detects_same_metadata_change_and_completes(self):
+        from unittest.mock import patch
+        self.job['mirror']=False
+        for i in range(6):self.a.locate('src/f'+str(i)).write_text('a')
+        self.run_sync();self.run_sync()
+        last=time.time()-7200
+        self.job['last_full']=last
+        p=self.a.locate('src/f5');st=p.stat();p.write_text('b');os.utime(p,ns=(st.st_atime_ns,st.st_mtime_ns))
+        with patch.object(s,'AUDIT_ITEMS',2),patch.object(s,'scan_digest',wraps=s.scan_digest) as hashed:
+            self.run_sync()
+            self.assertEqual(self.job['last_full'],last)
+            self.assertEqual(self.job['audit_remaining'],4)
+            self.assertEqual(hashed.call_count,4)
+            self.assertEqual(self.b.locate('dst/f5').read_text(),'a')
+            self.run_sync()
+            self.assertEqual(self.job['audit_remaining'],2)
+            self.run_sync()
+        self.assertEqual(self.b.locate('dst/f5').read_text(),'b')
+        self.assertEqual(self.job['audit_remaining'],0)
+        self.assertIsNone(self.job['audit_cursor'])
+        self.assertGreater(self.job['last_full'],last)
+
+    def test_multipeer_scan_reuses_unaffected_hash_indexes(self):
+        import sync_group as g
+        c=u.Local(self.manager.console.data,'unified-files');c.mkdir('third')
+        job={**self.job,'mirror':False,'extra_peers':[{'path':'third'}],'baseline':{}}
+        def run():
+            baseline,conflicts,_,_=g.execute(self.manager,job,[self.a,self.b,c])
+            job.update(baseline=baseline,conflicts=conflicts)
+        for n in ('x','y'):
+            self.a.locate('src/'+n).write_text(n)
+        run();run()
+        self.a.locate('src/x').write_text('updated')
+        run()
+        self.assertEqual(c.locate('third/x').read_text(),'updated')
+        self.assertTrue(all('y' in cache and 'x' not in cache for cache in job['group_indexes']))
+
+    def test_two_scan_workers_do_not_share_authenticated_session(self):
+        from unittest.mock import patch
+        import time
+        active=set();lock=threading.Lock();parallel=[]
+        a=SimpleNamespace(client=object());b=SimpleNamespace(client=object());same=SimpleNamespace(client=a.client)
+        def fake(st,*args,**kwargs):
+            with lock:
+                self.assertNotIn(id(st.client),active)
+                active.add(id(st.client));parallel.append(len(active))
+            time.sleep(.035)
+            with lock:active.remove(id(st.client))
+            return st
+        def request(st):return ((st,'',True,True,{},False,[],0,lambda:False),{})
+        with patch.object(s,'snapshot',side_effect=fake):
+            self.assertEqual(s.scan_many([request(a),request(same),request(b)]),[a,same,b])
+        self.assertEqual(max(parallel),2)
+
+    def test_sftp_scan_verifies_binding_then_hashes_large_file_remotely(self):
+        import hashlib,subprocess,sync_delta
+        from unittest.mock import patch
+        root=self.manager.console.data/'hashfixture';root.mkdir()
+        (root/'small').write_bytes(b'test')
+        large=b'z'*(8*sync_delta.MIB)
+        (root/'large').write_bytes(large)
+        conn=SimpleNamespace(lstat=os.lstat,open=lambda p,m:open(p,m))
+        remote=SimpleNamespace(sftp=True,conn=conn,absolute=lambda p:str(root/p),verify=lambda *a,**kw:True)
+        storage=SimpleNamespace(kind='server',remote=remote)
+        def ssh(remote,command,write,**kwargs):
+            result=subprocess.run(command,shell=True,capture_output=True,check=True)
+            write(result.stdout)
+        with patch.object(sync_delta.backup,'ssh_command',side_effect=ssh):
+            self.assertEqual(s.scan_digest(storage,'small',s.entry(storage,'small'),lambda:False),hashlib.sha256(b'test').hexdigest())
+            self.assertTrue(remote._sync_scan_hash_verified)
+            with patch.object(s,'digest',side_effect=AssertionError('large hash unnecessarily downloaded')):
+                self.assertEqual(s.scan_digest(storage,'large',s.entry(storage,'large'),lambda:False),hashlib.sha256(large).hexdigest())
+
     def test_local_transfer_avoids_controller_spool(self):
         from unittest.mock import patch
         self.a.locate('src/x').write_bytes(b'x'*1024)

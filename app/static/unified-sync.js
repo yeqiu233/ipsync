@@ -108,9 +108,10 @@
    else if(running&&j.sync_progress){const p=j.sync_progress;summary.push(p.stage+(p.total>0?' '+Math.min(100,100*p.done/p.total).toFixed(0)+'%':''));}
    else if(presentation.message)summary.push(presentation.message);
    else if(Number.isInteger(j.changed))summary.push(j.changed+' 个变更');
+   if(!running&&j.mode==='twoway'&&j.audit_remaining>0)summary.push('分批校验剩余 '+j.audit_remaining+' 项');
    const meta=el('p',summary.join(' · '),'muted unifiedMeta');meta.title=[j.message, j.conflicts?.length?'冲突：'+j.conflicts.join('、'):'',j.watch_status?Object.entries(j.watch_status).map(([k,v])=>k.toUpperCase()+' 端：'+v).join(' · '):''].filter(Boolean).join('\n')||meta.textContent;
    const core=el('div',undefined,'unifiedCardCore'),status=el('div',undefined,'unifiedCardStatus');status.append(timing,meta);core.append(route,status);
-   const actions=el('div',undefined,'actions unifiedActions'),run=running?button(j.stopping?'停止中':'停止',async()=>{await call('toggle',{id:j.id,enabled:false});if(loading)await loading;await refresh();},'danger'):button(j.transfer_paused&&!j.delete_guard?'继续本轮同步':'立即执行',async()=>{await call(j.transfer_paused&&!j.delete_guard?'continue_transfer':'run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),copy=button('复制',()=>copyUnifiedTask(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
+   const actions=el('div',undefined,'actions unifiedActions'),run=running?button(j.stopping?'停止中':'停止',async()=>{await call('toggle',{id:j.id,enabled:false});if(loading)await loading;await refresh();},'danger'):button(j.transfer_paused&&!j.delete_guard?'继续本轮同步':'立即执行',async()=>{await call(j.transfer_paused&&!j.delete_guard?'continue_transfer':j.mode==='twoway'?'run_incremental':'run',{id:j.id});notice('任务已加入队列');await refresh();},'primary'),edit=button('编辑',()=>openEditor(j)),copy=button('复制',()=>copyUnifiedTask(j)),del=button('删除',async()=>{if(await uiConfirm('仅删除任务，不删除两端文件？',{title:'删除任务',confirmText:'删除',tone:'danger'})){await call('delete',{id:j.id,confirm:true});await refresh();}},'danger');
    actions.setAttribute('data-no-help','');run.disabled=pending||!!j.stopping;edit.disabled=del.disabled=running;copyDelete.append(copy,del);actions.append(run,edit);
    if(tab==='archive')actions.append(button('备份历史',()=>openHistory(j)),button('执行记录',()=>openExecutionHistory(j)));
    else{actions.append(j.delete_guard?button('删除计划',()=>openDeletePlan(j)):button('传输队列',()=>openSyncQueue(j)),button('同步管理',()=>openSyncManagement(j)));}
@@ -147,6 +148,7 @@
   const menu=el('div',undefined,'taskSettingTiles');
   const items=[['冲突管理中心',(j.conflicts?.length||0)+' 项待处理',()=>openConflictCenter(j),'↔'],['文件级同步明细','查询持久化记录及失败文件',()=>openFileDetails(j),'≡'],['同步健康检测','只读检查端点及保护空间',()=>openSyncHealth(j),'✓']];
   if(j.mode==='oneway'){if(j.extra_targets?.length)items.splice(0,1);items.unshift(['单向同步运行统计','各目标独立进度、成功率和重试',()=>openOnewayStats(j),'≡']);}
+  if(j.mode==='twoway'&&j.state!=='running')items.push(['完整校验','重新读取各端全部文件内容',async()=>{await call('run',{id:j.id});notice('完整校验任务已加入队列');await refresh();},'✓']);
   items.push(['存储哨兵检测',(j.sentinel_sides?.length||0)+' 个已配置端',()=>openSentinels(j),'✓']);
   items.push(['传输队列','当前或最近一轮传输',()=>openSyncQueue(j),'≡'],['保护历史','查看与恢复备份副本',()=>openSyncHistory(j),'≡'],['执行历史','查看任务运行记录',()=>openExecutionHistory(j),'◷']);
   if((j.mode==='oneway'?[j.a]:[j.a,j.b,...(j.extra_peers||[]),...(j.mode==='oneway'?j.extra_targets||[]:[])]).some(x=>x.service==='server'&&connections?.server?.find(c=>c.id===x.profile_id)?.protocol==='sftp'))items.push(['监听诊断','SSH 监听组件及连接状态',()=>openWatchTools(j),'✓']);

@@ -227,3 +227,32 @@ def test_unified_card_layout_and_stop_switch():
             assert not errors,errors
             browser.close()
     finally:case.console.stop.set();case.doCleanups()
+
+
+def test_twoway_manual_incremental_vs_explicit_full():
+    import unified_stream as stream
+    with console() as (case,worker):
+        left=case.data/'local-tables';right=case.data/'unified-files'
+        left.mkdir(exist_ok=True);right.mkdir(exist_ok=True)
+        (left/'a').mkdir();(right/'b').mkdir()
+        (left/'a'/'x').write_text('abc')
+        ident=call(case,'save',job=dict(name='incremental',mode='twoway',a=local('local-tables','a'),b=local('unified-files','b'),directory=True,enabled=False,interval=30,sync_options={'stable_seconds':0}))['job']['id']
+        m=case.console.unified
+        calls=[]
+        original=m.execute
+        def execute(draft,resolution):
+            calls.append((draft.get('_manual'),draft.get('_force_full')))
+            return original(draft,resolution)
+        with patch.object(m,'execute',side_effect=execute):
+            call(case,'run_incremental',id=ident)
+            wait_for(lambda:len(calls)==1 and ident not in m.busy)
+            assert job(case,ident)['state']=='success',job(case,ident)['message']
+            assert (right/'b'/'x').read_text()=='abc'
+            call(case,'run',id=ident)
+            wait_for(lambda:len(calls)==2 and ident not in m.busy)
+            assert job(case,ident)['state']=='success'
+            generation=job(case,ident)['index_generation']
+            call(case,'run_incremental',id=ident)
+            wait_for(lambda:len(calls)==3 and ident not in m.busy)
+            assert job(case,ident)['index_generation']==generation
+        assert calls==[(True,False),(True,True),(True,False)]

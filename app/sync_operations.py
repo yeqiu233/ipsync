@@ -63,7 +63,7 @@ def open_checked(manager,job,stack):
             if not root or not root['directory']:fail('同步根目录不存在，请先核对挂载状态')
     return stores,endpoints
 
-def inspect_namespace(storage,path):
+def inspect_namespace(storage,path,listing_cache=None):
     # Check the actual sibling names, including case/Unicode aliases, before creating or replacing.
     import unified_sync as u
     parts=path.split('/') if path else []
@@ -73,7 +73,11 @@ def inspect_namespace(storage,path):
             e=stream.entry(storage,parent)
             if e is None:return
             if not e['directory']:fail('路径祖先不是目录：'+parent)
-        for e in u.children(storage,parent):
+        key_cache=(id(storage),parent)
+        if listing_cache is None:children=u.children(storage,parent)
+        elif key_cache in listing_cache:children=listing_cache[key_cache]
+        else:children=listing_cache[key_cache]=u.children(storage,parent)
+        for e in children:
             name=e['path'].rsplit('/',1)[-1]
             # Unrelated nonportable names cannot shadow the requested name.
             try:other=safety.portable_key(name)

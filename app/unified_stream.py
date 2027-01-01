@@ -122,7 +122,112 @@ def digest(storage,p,stop):
     stream(storage,p,h.update,stop)
     return h.hexdigest()
 
-def snapshot(storage,root,directory,allow_missing,cache,full,patterns,seconds,stop,dirty=()):
+# The metadata index is persisted by the scheduler. Revalidate identical
+# cached paths in bounded rounds rather than reading an entire established
+# tree at once. First runs, explicit full checks and unknown events remain full.
+AUDIT_ITEMS=1024
+AUDIT_BYTES=512*1024*1024
+
+def audit_plan(job,caches,resolution=None):
+    opts=protection.settings(job)
+    due=time.time()-job.get('last_full',0)>=opts['full_seconds']
+    events=job.get('_events',[])
+    force=(not job.get('last_full') or job.get('_force_full') or resolution is not None or
+           job.get('_delete_approval') or job.get('delete_guard') or any(rel is None for _,rel in events))
+    if force:return True,set(),None,0
+    if not due:return False,set(),None,0
+    # Only continuous directory jobs can schedule the remaining audit work.
+    if job['mode']!='twoway' or not job['directory'] or not job.get('enabled',True) or job.get('_scheduled') or job.get('plan_source','legacy')!='legacy':
+        return True,set(),None,0
+    keys=sorted(set().union(*(cache.keys() for cache in caches)))
+    if not keys:return True,set(),None,0
+    cursor=job.get('audit_cursor')
+    pending=[rel for rel in keys if cursor is None or rel>cursor]
+    chosen=[];total=0
+    for rel in pending:
+        size=0
+        for cache in caches:
+            record=cache.get(rel)
+            key=record[0] if isinstance(record,list) and len(record)==2 else None
+            # stat and netdisk tokens include the byte size; unknown providers
+            # still consume a count slot, and all actual reads stay cancellable.
+            pos=1 if isinstance(key,list) and key and key[0]=='stat' else 2 if isinstance(key,list) and key and key[0]=='netdisk' else None
+            if pos is not None and len(key)>pos and type(key[pos]) is int:
+                size+=max(0,key[pos])
+        if chosen and (len(chosen)>=AUDIT_ITEMS or total+size>AUDIT_BYTES):break
+        chosen.append(rel);total+=size
+    remaining=len(pending)-len(chosen)
+    return False,set(chosen),chosen[-1] if remaining else None,remaining
+
+def finish_audit(job,full,audit_paths,cursor,remaining,deferred):
+    if full or audit_paths or job.get('audit_cursor') is not None:
+        # Unstable paths stay deferred and get their normal short recheck;
+        # they are not considered deleted and never block the whole cycle.
+        job['audit_cursor']=cursor
+        job['audit_remaining']=remaining
+        if not remaining:job['last_full']=time.time()
+    return ('；分批校验剩余 '+str(job.get('audit_remaining',0))+' 项' if job.get('audit_remaining') else '')
+
+def scan_digest(storage,p,e,stop):
+    # The provider already validates the listing entry against a fresh parent
+    # listing and re-resolves the full path AFTER download. Avoid a third
+    # redundant fresh lookup when the scan supplied that exact entry.
+    if storage.kind=='netdisk' and e.get('path')==p:
+        h=hashlib.sha256();storage.stream_read(p,h.update,expected=e,stop=stop);return h.hexdigest()
+    # Optional remote hashing is accelerated when available. Confirm the
+    # SSH-visible file matches SFTP at least once per bound connection.
+    if storage.kind=='server' and storage.remote.sftp and not getattr(storage,'_sync_remote_hash',False):
+        remote=storage.remote;size=e.get('size')
+        if type(size) is int and size>=0 and getattr(remote,'_sync_scan_hash_verified',None) is not False:
+            try:
+                if not sync_delta.available(remote):remote._sync_scan_hash_verified=False
+                elif getattr(remote,'_sync_scan_hash_verified',None) is None:
+                    real=digest(storage,p,stop)
+                    result=sync_delta.manifest(remote,p,size,0,stop)
+                    remote._sync_scan_hash_verified=bool(result and result[0]==real)
+                    return real
+                elif size>=8*sync_delta.MIB:
+                    result=sync_delta.manifest(remote,p,size,0,stop)
+                    if result is not None and token(storage,e) is not None and token(storage,e)==token(storage,entry(storage,p)):
+                        return result[0]
+            except Exception:
+                if stop():fail('同步已停止')
+                remote._sync_scan_hash_verified=False
+    return digest(storage,p,stop)
+
+def scan_many(requests):
+    # Requests sharing an authenticated storage/client stay strictly serial.
+    # Distinct endpoints may be read in parallel (at most two sessions).
+    if len(requests)<=1:return [snapshot(*args,**kwargs) for args,kwargs in requests]
+    groups={}
+    for i,(args,kwargs) in enumerate(requests):
+        st=args[0];client=getattr(st,'client',None)
+        remote=getattr(st,'remote',None)
+        key=id(client if client is not None else getattr(remote,'conn',None) or st)
+        groups.setdefault(key,[]).append((i,args,kwargs))
+    result=[None]*len(requests);abort=threading.Event()
+    def run(group):
+        out=[]
+        for i,args,kwargs in group:
+            original_stop=args[8]
+            wrapped=(*args[:8],lambda stop=original_stop:abort.is_set() or stop(),*args[9:])
+            out.append((i,snapshot(*wrapped,**kwargs)))
+        return out
+    if len(groups)==1:
+        for i,value in run(next(iter(groups.values()))):result[i]=value
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[pool.submit(run,g) for g in groups.values()]
+            try:
+                for future in as_completed(futures):
+                    for i,value in future.result():result[i]=value
+            except BaseException:
+                abort.set()
+                for future in futures:future.cancel()
+                raise
+    return result
+
+def snapshot(storage,root,directory,allow_missing,cache,full,patterns,seconds,stop,dirty=(),audit_paths=()):
     import unified_sync as u
     files={};dirs=set();index={};deferred=set()
     def read(p,rel,e):
@@ -133,9 +238,9 @@ def snapshot(storage,root,directory,allow_missing,cache,full,patterns,seconds,st
         # Missing or invalid cloud mtime yields no cache key. With valid
         # metadata, scan incrementally; periodic full scans and write/delete
         # preflights independently verify the actual SHA-256 contents.
-        if not full and rel not in dirty and key is not None and isinstance(old,list) and len(old)==2 and old[0]==key:
+        if not full and rel not in dirty and rel not in audit_paths and key is not None and isinstance(old,list) and len(old)==2 and old[0]==key:
             h=old[1]
-        else:h=digest(storage,p,stop)
+        else:h=scan_digest(storage,p,e,stop)
         files[rel]=h
         if key is not None:index[rel]=[key,h]
     root_entry=entry(storage,root)
@@ -878,12 +983,12 @@ def targeted(manager,j,a,b):
     # Mirror operations always preflight both directory indexes, even when triggered by one event.
     if j['mirror'] or not j.get('_events_only') or not j.get('last_full') or time.time()-j['last_full']>=protection.settings(j)['full_seconds']:return None
     events=j.get('_events',[])
-    if not events or any(rel is None for _,rel in events) or (len(events)>1 and protection.settings(j)['file_workers']>1):return None
+    if not events or any(rel is None for _,rel in events) or len(events)>128:return None
     opts=j.get('sync_options',{});patterns=opts.get('exclude',[])
     stop=j.get('_stop',manager.console.stop.is_set)
     ap,bp=j['a']['path'],j['b']['path']
     old=j.get('baseline',{});directories=j.get('dir_baseline',{})
-    pending=[]
+    pending=[];namespace_cache={}
     for rel in sorted({rel for _,rel in events}):
         if j['directory']:
             rel=sm.path(rel)
@@ -897,9 +1002,16 @@ def targeted(manager,j,a,b):
         ea,eb=entry(a,pa),entry(b,pb)
         if (ea and ea['directory']) or (eb and eb['directory']):return None
         if j['mode']=='twoway':
-            if a.kind!='local' or b.kind!='local' or rel not in old or not all(old[rel]) or not ea or not eb:return None
+            # Native endpoints support safe file-level event reads, including
+            # an addition in an already-existing directory. Missing previously
+            # synced files, directory changes and uncertain namespaces still
+            # require a complete metadata scan and all deletion protections.
+            if not all(st.kind=='local' or st.kind=='server' and st.remote.sftp for st in (a,b)):return None
+            if rel in old:
+                if not all(old[rel]) or not ea or not eb:return None
+            elif bool(ea)==bool(eb):return None
         import sync_operations
-        sync_operations.inspect_namespace(a,pa);sync_operations.inspect_namespace(b,pb)
+        sync_operations.inspect_namespace(a,pa,namespace_cache);sync_operations.inspect_namespace(b,pb,namespace_cache)
         pending.append((rel,pa,pb,ea,eb))
     baseline=dict(old);j['_partial_baseline']=baseline
     ia=dict(j.get('index_a',{}));ib=dict(j.get('index_b',{}))
@@ -926,7 +1038,13 @@ def targeted(manager,j,a,b):
             if entry(a,pa):fail('删除来源已重新出现，请重试')
             remove(b,pb,bh,stop);bh=None;changed+=1
         elif direction=='conflict':conflicts.add(rel or ap);continue
-        conflicts.discard(rel or ap);ia.pop(rel,None);ib.pop(rel,None)
+        conflicts.discard(rel or ap)
+        if direction!='keep':ia.pop(rel,None);ib.pop(rel,None)
+        else:
+            for storage,p,e,h,index in ((a,pa,ea,ah,ia),(b,pb,eb,bh,ib)):
+                key=token(storage,e)
+                if h is not None and key is not None and token(storage,entry(storage,p))==key:index[rel]=[key,h]
+                else:index.pop(rel,None)
         if ah is not None or bh is not None:baseline[rel]=[ah,bh]
         else:baseline.pop(rel,None)
         if direction!='keep':checkpoint(j,rel,baseline.get(rel))
@@ -960,17 +1078,20 @@ def execute(manager,j,a,b,resolution):
     stop=j.get('_stop',manager.console.stop.is_set)
     ap,bp=j['a']['path'],j['b']['path'];mode=j['mode'];directory=j['directory']
     events=j.get('_events',[])
-    full=time.time()-j.get('last_full',0)>=protection.settings(j)['full_seconds'] or j.get('_force_full',False) or any(rel is None for _,rel in events)
+    full,audit,cursor,remaining=audit_plan(j,[j.get('index_a',{}),j.get('index_b',{})],resolution)
     dirty={rel for _,rel in events if rel is not None}
     seconds=opts.get('stable_seconds',2)
     old=j.get('baseline',{})
-    report(j,'正在扫描 A 端')
     cached=j.get('_source_snapshot')
-    if cached is None:af,ad,ia,da,ae=snapshot(a,ap,directory,mode=='twoway' or bool(old) and not directory,j.get('index_a',{}),full,patterns,seconds,stop,dirty)
+    req_a=((a,ap,directory,mode=='twoway' or bool(old) and not directory,j.get('index_a',{}),full,patterns,seconds,stop,dirty),{'audit_paths':audit})
+    req_b=((b,bp,directory,True,j.get('index_b',{}),full,patterns,seconds,stop,dirty),{'audit_paths':audit})
+    if cached is None:
+        report(j,'正在扫描 A/B 端'+('（完整校验）' if full else '（分批校验）' if audit else '（增量）'))
+        (af,ad,ia,da,ae),(bf,bd,ib,db,be)=scan_many([req_a,req_b])
     else:
         af,ad,ia,da,ae=cached;af=dict(af);ad=set(ad);ia=dict(ia);da=set(da)
-    report(j,'正在扫描 B 端')
-    bf,bd,ib,db,be=snapshot(b,bp,directory,True,j.get('index_b',{}),full,patterns,seconds,stop,dirty)
+        report(j,'正在扫描 B 端')
+        bf,bd,ib,db,be=snapshot(*req_b[0],**req_b[1])
     if not ae and not be and not old:fail('两端均不存在')
     if (old or j.get('dir_baseline')) and directory and (not ae or not be):fail('同步根目录消失，已停止以避免批量误删')
     deferred=da|db
@@ -1164,5 +1285,5 @@ def execute(manager,j,a,b,resolution):
                 before_write(j,stop);u.ensure_directory(a,u.join(ap,rel));ad.add(rel);changed+=1
         j['dir_baseline']={rel:([True,True] if rel in blocked else [rel in ad,rel in bd]) for rel in ad|bd if not excluded(rel,patterns)}
     j['index_a']=ia;j['index_b']=ib
-    if full:j['last_full']=time.time()
-    return baseline,conflicts,changed,'本轮同步完成'+('；'+str(len(deferred))+' 个文件等待稳定' if deferred else '')
+    audit_note=finish_audit(j,full,audit,cursor,remaining,deferred)
+    return baseline,conflicts,changed,'本轮同步完成'+('；'+str(len(deferred))+' 个文件等待稳定' if deferred else '')+audit_note

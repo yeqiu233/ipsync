@@ -101,21 +101,22 @@ def execute(manager,job,stores,resolution=None):
             stream.fail('多端基线格式不一致，请重新创建任务')
     indexes=job.get('group_indexes',[])
     events=job.get('_events',[])
-    full=job.get('_force_full',False) or __import__('time').time()-job.get('last_full',0)>=opts['full_seconds'] or any(rel is None for _,rel in events)
+    caches=[indexes[i] if i<len(indexes) else {} for i in range(n)]
+    full,audit,cursor,remaining=stream.audit_plan(job,caches,resolution)
     dirty={rel for _,rel in events if rel is not None}
-    scans=[]
+    requests=[]
     for i,(storage,ep) in enumerate(zip(stores,peers)):
         if (opts.get('block_delta') or opts.get('direct_transfer')) and storage.kind=='server':storage._sync_remote_hash=True
-        stream.report(job,'正在扫描 '+SIDES[i].upper()+' 端')
-        cache=indexes[i] if i<len(indexes) else {}
-        scans.append(stream.snapshot(storage,ep['path'],True,True,cache,full,patterns,opts.get('stable_seconds',2),stop,dirty))
+        requests.append(((storage,ep['path'],True,True,caches[i],full,patterns,opts.get('stable_seconds',2),stop,dirty),{'audit_paths':audit}))
+    stream.report(job,'正在扫描多端'+('（完整校验）' if full else '（分批校验）' if audit else '（增量）'))
+    scans=stream.scan_many(requests)
     if not any(x[4] for x in scans):stream.fail('所有同步根目录均不存在')
     if (old or job.get('dir_baseline')) and not all(x[4] for x in scans):
         stream.fail('多端同步根目录消失，已停止保护数据')
     files=[x[0] for x in scans];dirs=set().union(*(x[1] for x in scans));deferred=set().union(*(x[3] for x in scans))
     sync_safety.validate_names([(set(x[0])|x[3],x[1]) for x in scans])
     baseline=dict(old);job['_partial_baseline']=baseline
-    conflicts=[];changed=0;errors=[];deletions=[];candidates=[]
+    conflicts=[];changed=0;errors=[];deletions=[];candidates=[];touched=set()
     paths=sorted(set(old).union(*files,deferred))
     if len(paths)>stream.MAX_ENTRIES:stream.fail('多端基线与删除标记超过100000项，请拆分任务')
     for rel in paths:
@@ -190,7 +191,7 @@ def execute(manager,job,stores,resolution=None):
                     protected={**job,SIDES[i]:peers[i]}
                     protection.archive(manager.console.data,protected,SIDES[i],rel,'overwrite',stores[i],path,h,stop,stream.stream)
                 stream.retry_copy(stores[source],u.join(peers[source]['path'],rel),stores[i],path,chosen,h,job,stop)
-                stream.queue_event(job,label,'success',operation=SIDES[source]+'-'+SIDES[i]);changed+=1
+                stream.queue_event(job,label,'success',operation=SIDES[source]+'-'+SIDES[i]);changed+=1;touched.add(rel)
             except Exception as exc:
                 failed=True;error=core.safe_error(exc);errors.append((label,error))
                 stream.queue_event(job,label,'error',error,operation=SIDES[source]+'-'+SIDES[i])
@@ -217,7 +218,7 @@ def execute(manager,job,stores,resolution=None):
                 for k,other in enumerate(values):
                     stream.expected(stores[k],u.join(peers[k]['path'],rel),other,stop)
                 stream.remove(stores[i],u.join(peers[i]['path'],rel),h,stop)
-                values[i]=None;changed+=1
+                values[i]=None;changed+=1;touched.add(rel)
                 stream.queue_event(job,label,'success',operation='delete-'+SIDES[i])
             except Exception as exc:
                 stream.queue_event(job,label,'error',core.safe_error(exc),operation='delete-'+SIDES[i]);raise
@@ -239,16 +240,18 @@ def execute(manager,job,stores,resolution=None):
     for rel in sorted(dirs-deleted_dirs,key=lambda x:(x.count('/'),x)):
         if stop():stream.fail('同步已停止')
         if stream.excluded(rel,patterns):continue
-        for storage,ep in zip(stores,peers):
+        for i,(storage,ep) in enumerate(zip(stores,peers)):
+            # A directory seen during this complete metadata scan needs no
+            # extra per-directory probe unless it is missing at that endpoint.
+            if not job['mirror'] and rel in scans[i][1]:continue
             path=u.join(ep['path'],rel)
             e=stream.entry(storage,path)
             if e is None:stream.before_write(job,stop);u.ensure_directory(storage,path);changed+=1
             elif not e['directory']:stream.fail('目录与文件冲突：'+rel)
-    # A complete re-scan on the next round after any write avoids stale
-    # cached metadata on changed peers, including coarse SFTP timestamps.
-    job['group_indexes']=[{} for _ in peers] if changed else [x[2] for x in scans]
+    # Invalidate every changed path on all peers, not every unrelated file.
+    job['group_indexes']=[{rel:v for rel,v in x[2].items() if rel not in touched} for x in scans]
     job['dir_baseline']={rel:[True]*n for rel in dirs-deleted_dirs if not stream.excluded(rel,patterns)}
     job['dir_baseline']['']=[True]*n
-    if full:job['last_full']=__import__('time').time()
+    audit_note=stream.finish_audit(job,full,audit,cursor,remaining,deferred)
     job['_deferred']=len(deferred)
-    return baseline,conflicts,changed,'多端同步完成（'+str(n)+' 端）'
+    return baseline,conflicts,changed,'多端同步完成（'+str(n)+' 端）'+audit_note
