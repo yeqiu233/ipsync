@@ -487,6 +487,29 @@
   const w=el('label',undefined,'field'),i=el('select');w.append(el('span',label),i);
   for(const [v,t] of options){const o=el('option',t);o.value=v;i.append(o);}if(value!=null)i.value=value;return {w,i};
  }
+ // The child panels edit the same draft fields as the parent task editor.
+ // Sections separate related controls; the parent remains the only save point.
+ function unifiedSettingSection(title,description,nodes,extra=''){
+  const section=el('section',undefined,'unifiedSettingSection '+extra),head=el('div',undefined,'unifiedSettingSectionHead'),grid=el('div',undefined,'unifiedSettingFields');
+  head.append(el('h3',title));if(description)head.append(el('p',description));grid.append(...nodes);section.append(head,grid);return section;
+ }
+ function unifiedSettingPanel(...sections){const panel=el('div',undefined,'unifiedSettingPanel');panel.append(...sections);return panel;}
+ function unifiedSettingTile(title,summary,open,icon){
+  const tile=taskSettingButton(title,summary,open,icon),path=tile.querySelector('svg path');
+  const icons={backup:'M4 7h16v13H4z M3 4h18v3H3z M9 11h6',transfer:'M4 8h15m-4-4 4 4-4 4 M20 16H5m4-4-4 4 4 4',targets:'M3 5h7v6H3z M14 13h7v6h-7z M10 8h4v8h-4',commands:'M4 5h16v14H4z M7 9l4 3-4 3m6 0h4',rules:'M5 6h14M5 12h14M5 18h14 M8 4v4m8 2v4m-5 2v4',monitor:'M3 4h18v13H3z M8 21h8m-4-4v4 M5 11h4l2-4 3 7 2-3h3',history:'M4 10a8 8 0 1 1 2 8 M4 4v6h6 M12 7v5l3 2',shield:'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z M8 12l3 3 5-6',exclude:'M5 4h10l4 4v12H5z M14 4v5h5 M8 14h8 M8 17h8'};
+  if(path&&icons[icon])path.setAttribute('d',icons[icon]);return tile;
+ }
+ function openUnifiedSettings(title,subtitle,content,taskName,onClose,wide=false){
+  const {d,body:inside,footer:foot}=editorModal(title,'',false,'taskOptionDialog syncOptionDialog unifiedSettingDialog'+(wide?' unifiedSettingWide':''));
+  const intro=el('div',undefined,'unifiedSettingIntro'),identity=el('div'),caption=el('strong',taskName||'未命名任务');
+  caption.title=taskName||'未命名任务';identity.append(el('small','当前任务'),caption);intro.append(identity,el('span','任务设置','pill'));
+  if(subtitle){const desc=el('p',subtitle,'unifiedSettingIntroCopy');intro.append(desc);}
+  inside.append(intro,content);
+  for(const control of content.querySelectorAll('label.check input[type=checkbox]')){control.classList.add('switchControl');control.setAttribute('role','switch');}
+  const note=el('small','返回任务编辑后，点击完成保存全部设置。','unifiedSettingDraftNote');
+  foot.append(note,button('完成',()=>{for(const i of content.querySelectorAll('input,select,textarea'))if(!i.disabled&&(!i.checkValidity()||(i.type==='number'&&!i.value))){i.scrollIntoView({block:'nearest'});if(i.type==='number'&&!i.value){i.focus();notice('请填写数字参数');}else i.reportValidity();return;}d.close();},'primary'));
+  d.addEventListener('close',onClose,{once:true});return d;
+ }
  async function openEditor(existing=null){
   const requestedMode=tab;
   connections=await call('connections');const listing=await call('list');groupCatalog=listing.groups||groupCatalog;jobs=listing.jobs||jobs;
@@ -528,22 +551,22 @@
   function addExtraTarget(old){
    if(extras.length>=4){notice(mode==='twoway'?'最多6个同步端':'最多5个上传目标');return;}
    const item=endpoint(mode==='twoway'?'附加同步端':mode==='oneway'?'附加同步目标':'附加上传目标',old,'b'),remove=button('移除此目标',()=>{extras.splice(extras.indexOf(item),1);item.card.remove();if(addExtraTargetButton)addExtraTargetButton.disabled=false;if(mode==='archive')drawArchiveSettingsTiles();else refreshSyncOptions();},'danger');
-   item.card.append(remove);extras.push(item);extraTargetsList.append(item.card);if(addExtraTargetButton)addExtraTargetButton.disabled=extras.length>=4;
+   item.card.querySelector('.unifiedEndpointHeading').append(remove);extras.push(item);extraTargetsList.append(item.card);if(addExtraTargetButton)addExtraTargetButton.disabled=extras.length>=4;
    if(mode==='archive'){item.onChange(()=>drawArchiveSettingsTiles());drawArchiveSettingsTiles();}else{item.onChange(()=>refreshSyncOptions());refreshSyncOptions();}
   }
   if(mode==='twoway'){
-   extraTargetsPanel=el('section',undefined,'taskConfigCard');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');
+   extraTargetsPanel=el('section',undefined,'unifiedSettingSection unifiedTargetsPanel');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');
    addExtraTargetButton=button('＋ 添加同步端',()=>addExtraTarget());head.append(addExtraTargetButton);
-   extraTargetsPanel.append(el('h3','多端同步组（选填）'),el('p','添加后使用统一基线，最多6端。仅文件夹，支持文件删除传播（选填）、删除标记与冲突保护；默认保留目录，可选安全目录删除；支持实时监听与轮询。','muted'),extraTargetsList,head);
+   extraTargetsPanel.append(el('h3','附加同步端'),el('p','最多6端，使用统一基线，仅支持文件夹。','muted'),head,extraTargetsList);
    for(const ep of existing?.extra_peers||[])addExtraTarget(ep);
   }
   if(mode==='oneway'){
-   extraTargetsPanel=el('section',undefined,'taskConfigCard');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');addExtraTargetButton=button('＋ 添加同步目标',()=>addExtraTarget());head.append(addExtraTargetButton);extraTargetsPanel.append(el('p','最多5个目标，独立基线、离线重试及统计；多目标仅支持增量同步，不传播删除。','muted'),extraTargetsList,head);for(const ep of existing?.extra_targets||[])addExtraTarget(ep);
+   extraTargetsPanel=el('section',undefined,'unifiedSettingSection unifiedTargetsPanel');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');addExtraTargetButton=button('＋ 添加同步目标',()=>addExtraTarget());head.append(addExtraTargetButton);extraTargetsPanel.append(el('h3','附加目标'),el('p','最多5个目标，独立基线、离线重试；多目标仅支持增量同步。','muted'),head,extraTargetsList);for(const ep of existing?.extra_targets||[])addExtraTarget(ep);
   }
   if(mode==='archive'){
-   extraTargetsPanel=el('section',undefined,'taskConfigCard');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');
+   extraTargetsPanel=el('section',undefined,'unifiedSettingSection unifiedTargetsPanel');extraTargetsList=el('div',undefined,'unifiedEndpointGrid');const head=el('div',undefined,'actions');
    addExtraTargetButton=button('＋ 添加上传目标',()=>addExtraTarget());
-   head.append(addExtraTargetButton);extraTargetsPanel.append(el('p','同一压缩包依次上传到所有目标；全部校验成功后才执行源端自动清理。','muted'),extraTargetsList,head);
+   head.append(addExtraTargetButton);extraTargetsPanel.append(el('h3','附加上传目标'),el('p','最多5个目标；全部校验成功后才执行源端自动清理。','muted'),head,extraTargetsList);
    for(const ep of existing?.extra_targets||[])addExtraTarget(ep);
   }
   const interval=editorField('远程增量检查间隔（秒）','number',existing?.interval||30);interval.i.min='2';interval.i.max='86400';
@@ -564,25 +587,34 @@
   for(const [f,min,max] of [[reserve,0,1048576],[rate,0,1048576],[hookTimeout,1,86400]]){f.i.min=String(min);f.i.max=String(max);f.i.step='1';}
   for(const [f,max] of [[keepCount,10000],[keepDays,36500],[retries,5]]){f.i.min='0';f.i.max=String(max);f.i.step='1';}
   if(mode==='archive'){
-   const backupGrid=el('div',undefined,'unifiedFormGrid');const cleanup=el('label',undefined,'check');cleanup.append(cleanupSource,el('span','上传成功并校验后自动清理 VPS 源文件（慎用）'));backupGrid.append(policy.w,keepCount.w,keepDays.w,retries.w,cleanup,cleanupLimit.w,cleanupDelay.w);
-   const backupPanel=taskConfigCard('策略设置',backupGrid);backupPanel.append(el('p','保留规则仅清理本任务记录且校验一致的历史备份；同时设置份数和天数时，任一超限即清理。默认永久保留。FTP/FTPS 不支持安全覆盖；GitHub 单文件上限 100 MiB。源端清理仅支持 VPS，删除已打包且内容校验一致的普通文件，保留文件夹；不要对正在运行的应用或数据库目录启用。','muted'));
-   const compressionGrid=el('div',undefined,'unifiedFormGrid');compressionGrid.append(fileMode.w,level.w,uploadWorkers.w,reserve.w,rate.w,reconnect.w,empty.w,parallelCompress.w,smartLevel.w,allowLive.w,targetWorkers.w,excludes.w);
-   const compressionPanel=taskConfigCard('压缩与传输参数',compressionGrid);compressionPanel.append(el('p','压缩后直接中转上传，不额外检查归档，也不保留断点。网盘大文件按线程并行上传，遇限速自动降速。失败后可单项重试。允许源文件变化时，仅 tar 明确的变化警告可继续上传，并保留旧备份；权限、文件缺失及压缩器异常仍失败。启用源端自动清理时不允许此行为。','muted'));
-   const commandGrid=el('div',undefined,'unifiedFormGrid');commandGrid.append(before.w,afterCompress.w,after.w,failure.w,hookTimeout.w);
-   const commandPanel=taskConfigCard('SSH 执行命令',commandGrid);commandPanel.append(el('p','命令以已配置 SSH 用户权限在源服务器执行；默认留空，不自动停止服务。失败后命令可用于恢复服务，命令须自行验证且不要写入密码或令牌。','muted'));
+   const cleanup=el('label',undefined,'check unifiedSettingFull');cleanup.append(cleanupSource,el('span','上传成功并校验后自动清理 VPS 源文件（慎用）'));
+   policy.w.classList.add('unifiedSettingFull');fileMode.w.classList.add('unifiedSettingFull');
+   for(const [f,max,min] of [[cleanupLimit,100000,0],[cleanupDelay,8760,0],[targetWorkers,5,1]]){f.i.min=String(min);f.i.max=String(max);f.i.step='1';}
+   const backupPanel=unifiedSettingPanel(
+    unifiedSettingSection('备份命名与保留','0 表示不限制；份数或天数任一超限即清理本任务历史备份。FTP/FTPS 不支持安全覆盖。',[policy.w,keepCount.w,keepDays.w]),
+    unifiedSettingSection('源端清理','仅 VPS 支持。切勿对运行中的应用或数据库目录启用。',[cleanup,cleanupLimit.w,cleanupDelay.w],'unifiedSettingDanger'));
+   const compressionPanel=unifiedSettingPanel(
+    unifiedSettingSection('压缩方式','允许源文件变化时，仅 tar 明确的变化警告可以继续上传并保留旧备份。',[fileMode.w,level.w,parallelCompress.w,smartLevel.w,allowLive.w]),
+    unifiedSettingSection('传输与资源','普通任务直接压缩、中转、上传，不保留断点；网盘大文件可并行上传。',[uploadWorkers.w,targetWorkers.w,rate.w,retries.w,reserve.w,reconnect.w,empty.w]),
+    unifiedSettingSection('文件排除','每行一条规则，命中的内容不参与压缩。',[excludes.w]));
+   const commandPanel=unifiedSettingPanel(
+    unifiedSettingSection('执行阶段','命令将以源 VPS 的 SSH 用户权限运行；留空不执行。请勿写入密码或令牌。',[before.w,afterCompress.w,after.w,failure.w],'unifiedSettingCommands'),
+    unifiedSettingSection('执行限制','超时后停止等待，任务按失败逻辑处理。',[hookTimeout.w]));
    function openArchiveSettingsDialog(title,subtitle,content){
-    const {d,body:dialogBody,footer:dialogFooter}=editorModal(title,subtitle,false,'taskOptionDialog modernUnifiedDialog');
-    dialogBody.append(content);dialogFooter.append(button('完成',()=>d.close(),'primary'));
-    d.addEventListener('close',()=>drawArchiveSettingsTiles(),{once:true});return d;
+    drawArchiveSettingsTiles();
+    return openUnifiedSettings(title,subtitle,content,name.i.value,drawArchiveSettingsTiles,content===extraTargetsPanel||content===commandPanel);
    }
    archiveSettingsTiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles');
    drawArchiveSettingsTiles=()=>{
     if(!archiveSettingsTiles?.isConnected)return;
     const cloud=[a,b,...extras].some(ep=>ep.read().service==='netdisk');
-    const cloudSource=a.read().service==='netdisk';
+    const nonServerSource=a.read().service!=='server';
     targetWorkers.i.disabled=cloud;if(cloud)targetWorkers.i.value='1';targetWorkers.w.title=cloud?'包含网盘时串行上传，避免同一账号并发操作':'';
-    cleanupSource.disabled=cloudSource;if(cloudSource)cleanupSource.checked=false;
+    cleanupSource.disabled=nonServerSource;if(nonServerSource)cleanupSource.checked=false;
+    for(const f of [cleanupLimit,cleanupDelay])f.i.disabled=!cleanupSource.checked;
     allowLive.i.disabled=cleanupSource.checked||a.read().service!=='server';allowLive.w.title=cleanupSource.checked?'启用源端清理时必须完整压缩':'仅 VPS 原地 TAR.GZ 压缩的文件变化警告适用';
+    const disabledText=(field,message)=>{let hint=field.w.querySelector('.syncUnavailableHint');if(field.i.disabled){if(!hint){hint=el('small','','syncUnavailableHint');field.w.append(hint);}hint.textContent=message;}else hint?.remove();};
+    disabledText(allowLive,allowLive.w.title);disabledText(targetWorkers,targetWorkers.w.title);disabledText({i:cleanupSource,w:cleanup},'仅 VPS 服务器源端支持');
     const policyName=policy.i.selectedOptions[0]?.textContent||policy.i.value;
     const commandCount=[before,afterCompress,after,failure].filter(x=>x.i.value.trim()).length;
     const summaries=[
@@ -592,14 +624,14 @@
      commandCount+' 条已配置命令 · SSH 时限 '+hookTimeout.i.value+' 秒'
     ];
     const entries=[
-     ['备份与上传策略',summaries[0],()=>openArchiveSettingsDialog('备份与上传策略','设置备份命名、保留规则、上传重试及 VPS 源文件清理策略。',backupPanel),'output'],
-     ['压缩与传输优化',summaries[1],()=>openArchiveSettingsDialog('压缩与传输优化','按需调整压缩方式、压缩级别、磁盘预留、上传限速和排除规则。',compressionPanel),'output'],
-     ['多目标上传（选填）',summaries[2],()=>openArchiveSettingsDialog('多目标上传（选填）','可添加最多 4 个附加目标；同一压缩包依次上传，全部校验成功后才执行源端自动清理。',extraTargetsPanel),'output'],
-     ['VPS 备份执行命令（高级）',summaries[3],()=>openArchiveSettingsDialog('VPS 备份执行命令（高级）','配置压缩前、上传前、校验清理后及任务失败后的 SSH 命令。',commandPanel),'output']
+     ['备份与上传策略',summaries[0],()=>openArchiveSettingsDialog('备份与上传策略','设置备份命名、保留规则、上传重试及 VPS 源文件清理策略。',backupPanel),'backup'],
+     ['压缩与传输优化',summaries[1],()=>openArchiveSettingsDialog('压缩与传输优化','按需调整压缩方式、压缩级别、磁盘预留、上传限速和排除规则。',compressionPanel),'transfer'],
+     ['多目标上传（选填）',summaries[2],()=>openArchiveSettingsDialog('多目标上传（选填）','可添加最多 4 个附加目标；同一压缩包依次上传，全部校验成功后才执行源端自动清理。',extraTargetsPanel),'targets'],
+     ['VPS 备份执行命令（高级）',summaries[3],()=>openArchiveSettingsDialog('VPS 备份执行命令（高级）','配置压缩前、上传前、校验清理后及任务失败后的 SSH 命令。',commandPanel),'commands']
     ];
-    archiveSettingsTiles.replaceChildren(...entries.map(([title,summary,open,icon])=>taskSettingButton(title,summary,open,icon)));
+    archiveSettingsTiles.replaceChildren(...entries.map(([title,summary,open,icon])=>unifiedSettingTile(title,summary,open,icon)));
    };
-   body.append(taskConfigCard('备份设置',archiveSettingsTiles));a.onChange(()=>drawArchiveSettingsTiles());b.onChange(()=>drawArchiveSettingsTiles());drawArchiveSettingsTiles();
+   body.append(taskConfigCard('备份设置',archiveSettingsTiles));for(const box of [backupPanel,compressionPanel,commandPanel])box.addEventListener('change',drawArchiveSettingsTiles);a.onChange(()=>drawArchiveSettingsTiles());b.onChange(()=>drawArchiveSettingsTiles());drawArchiveSettingsTiles();
   }
   const syncOptions=existing?.sync_options||{},syncStable=editorField('文件最短稳定时间（秒，0关闭）','number',syncOptions.stable_seconds??2),syncExclude=multiline('排除规则（每行一个，如 *.log、cache）',(syncOptions.exclude||[]).join('\n')),smartRecovery=flag('智能异常恢复（仅明确的无写入中断）',syncOptions.smart_recovery??false),groupDirDelete=flag('多端安全目录删除（需开启同步删除）',syncOptions.group_directory_delete??false),offlineCopy=flag('多端离线容错（仅安全新增）',syncOptions.offline_copy??false),directTransfer=flag('SFTP服务器直连（需源端已配置目标SSH公钥认证）',syncOptions.direct_transfer??false),remoteWatch=flag('SSH 远程实时监听（失败自动轮询）',syncOptions.remote_watch??true),syncResume=flag('SFTP 断点续传',syncOptions.resume??true),permissions=flag('传输时保留普通权限和修改时间',syncOptions.permissions??false);
   syncStable.i.min='0';syncStable.i.max='86400';syncStable.i.step='1';
@@ -609,14 +641,22 @@
   const protectionFields=[['file_retries','单文件重试次数',2,0,5],['file_workers','文件并发数（本地 / SFTP）',1,1,4],['hook_timeout','SSH 命令超时（秒）',300,1,86400],['keep_versions','每端每文件每类保留份数',5,1,100],['keep_days','历史保留天数（0 不限）',30,0,36500],['history_mib','任务历史容量上限（MiB）',5120,1,1048576],['delete_count','单轮删除数量上限（0 关闭）',100,0,100000],['delete_percent','单轮删除比例上限（%，至少10项，0关闭）',20,0,100],['delete_mib','单轮删除容量上限（MiB，0关闭）',5120,0,1048576],['full_seconds','完整校验间隔（秒）',3600,300,86400],['download_kib','文件读取限速（KiB/s，0不限）',0,0,1048576],['upload_kib','文件写入限速（KiB/s，0不限）',0,0,1048576]].map(([key,label,value,min,max])=>{const field=editorField(label,'number',syncOptions[key]??value);field.i.min=String(min);field.i.max=String(max);field.i.step='1';return [key,field];});
   if(mode!=='archive'){
    const fields=Object.fromEntries(protectionFields),pick=(...keys)=>keys.map(k=>fields[k].w);
-   const panel=(title,description,...nodes)=>{const grid=el('div',undefined,'unifiedFormGrid');grid.append(...nodes);const box=taskConfigCard(title,grid);box.append(el('p',description,'muted'));return box;};
-   const strategy=panel('同步规则','按内容基线判断变化方向；启用删除传播前请确认两端数据已有备份。多端组仅支持目录合并，不传播删除。',initial.w,l1,conflictPolicy.w,detectMoves.w,...(mode==='oneway'?[targetPolicy.w]:[]));
-   const history=panel('历史与恢复','保护副本保存在 IP Sync 服务端；空间不足时停止覆盖或删除。',protectHistory.w,protectRecycle.w,protectConflict.w,...pick('keep_versions','keep_days','history_mib'));
-   const deletion=panel('批量删除保护','超过任一非零阈值时暂停任务并等待确认。仅同步删除开启时适用。',...pick('delete_count','delete_percent','delete_mib'));
-   const transfer=panel('传输与重试','并发仅适用于双端本地/SFTP 的独立文件写入；冲突与删除串行。块级传输需已有目标文件（至少8 MiB），远端 Python 3.8+；不压缩。限速不包含扫描、校验及 GitHub 单次请求。',syncResume.w,blockDelta.w,permissions.w,...pick('file_workers','file_retries','download_kib','upload_kib'));
-   const monitoring=panel('监听与校验','SSH 监听需要 inotifywait；异常自动轮询。网盘只支持轮询，使用有效的文件 ID、大小和修改时间增量检测，按设置周期完整 SHA-256 复查（默认1小时）；无可靠修改时间的文件每轮读取校验。定时计划与事件监听互斥。',remoteWatch.w,smartRecovery.w,groupDirDelete.w,offlineCopy.w,directTransfer.w,syncStable.w,...pick('full_seconds'));
-   const exclusion=panel('文件排除规则','每行一条规则，所有同步端均生效：匹配项不参与同步或删除。',syncExclude.w);
-   const commands=panel('SSH 执行命令','仅 A 端 SFTP/SSH、双端任务支持；仅手动或定时执行时运行。命令以连接用户权限执行，请使用幂等命令。',syncBefore.w,syncAfter.w,syncFailure.w,...pick('hook_timeout'));
+   const section=(title,description,...nodes)=>unifiedSettingSection(title,description,nodes);
+   const strategy=unifiedSettingPanel(
+    section('内容冲突','首次遇到同名内容不同的文件，以及之后的冲突处理。',initial.w,conflictPolicy.w,...(mode==='oneway'?[targetPolicy.w]:[])),
+    section('同步行为','开启删除传播前，请确认已有备份。',l1,detectMoves.w));
+   const history=unifiedSettingPanel(
+    section('保护副本','副本保存在 IP Sync 服务端，空间不足时停止覆盖或删除。',protectHistory.w,protectRecycle.w,protectConflict.w),
+    section('历史保留','设置版本份数、天数及容量上限。',...pick('keep_versions','keep_days','history_mib')));
+   const deletion=unifiedSettingPanel(section('单轮删除阈值','超过任一非零阈值时暂停并等待确认，仅同步删除开启时适用。',...pick('delete_count','delete_percent','delete_mib')));
+   const transfer=unifiedSettingPanel(
+    section('并发与重试','独立文件可并行传输；冲突和删除串行处理。',...pick('file_workers','file_retries'),syncResume.w,smartRecovery.w),
+    section('传输优化','块级传输需要已有目标文件（至少8 MiB）、远端 Python 3.8+。',blockDelta.w,directTransfer.w,permissions.w),
+    section('网络限速','0 表示不限速；不包含扫描、校验及 GitHub 单次请求。',...pick('download_kib','upload_kib')));
+   const monitoring=unifiedSettingPanel(section('监听与检测','SSH 监听异常自动轮询；网盘仅支持轮询。定时计划和事件监听互斥。',remoteWatch.w,syncStable.w,...pick('full_seconds')));
+   const exclusion=unifiedSettingPanel(section('排除文件和目录','每行一条规则，所有同步端生效；匹配项不参与同步或删除。',syncExclude.w));
+   const commands=unifiedSettingPanel(unifiedSettingSection('执行阶段','仅双端 SFTP/SSH A 端支持，使用幂等命令；仅手动或定时执行时运行。',[syncBefore.w,syncAfter.w,syncFailure.w,...pick('hook_timeout')],'unifiedSettingCommands'));
+   const multiPanel=mode==='twoway'?unifiedSettingPanel(extraTargetsPanel,section('多端协同保护','三端及以上才可配置。',groupDirDelete.w,offlineCopy.w)):extraTargetsPanel;
    const tiles=el('div',undefined,'taskSettingTiles archiveSettingsTiles syncSettingsTiles');
    body.append(taskConfigCard('同步设置',tiles));
    function protocol(ep){return ep.service==='server'?(connections.server?.find(x=>x.id===ep.profile_id)?.protocol||'unknown'):ep.service;}
@@ -646,9 +686,7 @@
    const joined=(values,empty='未启用')=>values.filter(Boolean).join(' · ')||empty;
    function openSyncSettings(title,content){
     refreshSyncOptions();
-    const {d:child,body:inside,footer:foot}=editorModal(title,'仅可调整当前同步方式支持的选项。',false,'taskOptionDialog modernUnifiedDialog syncOptionDialog');
-    inside.append(content);foot.append(button('完成',()=>{for(const i of content.querySelectorAll('input,select,textarea'))if(!i.disabled&&!i.checkValidity()){i.reportValidity();return;}child.close();},'primary'));
-    child.addEventListener('close',refreshSyncOptions,{once:true});
+    return openUnifiedSettings(title,'按当前连接方式显示可用设置。',content,name.i.value,refreshSyncOptions,content===multiPanel||content===commands);
    }
    refreshSyncOptions=()=>{
     let cap=capabilities();
@@ -681,14 +719,15 @@
      ['批量删除保护',cap.deleteProtection?fields.delete_count.i.value+' 项 / '+fields.delete_percent.i.value+'% / '+fields.delete_mib.i.value+' MiB':'未开启同步删除，不适用',deletion],
      ['文件排除规则',syncExclude.i.value.split(/\r?\n/).filter(x=>x.trim()).length+' 条规则',exclusion]
     ];
-    if(mode==='oneway')entries.push(['一源多目标（选填）',1+extras.length+' 个目标 · 独立基线',extraTargetsPanel]);
-    if(mode==='twoway')entries.push(['多端同步组（选填）',extras.length?2+extras.length+' 个同步端 · 统一基线':'未添加额外同步端',extraTargetsPanel]);
+    if(mode==='oneway')entries.push(['一源多目标（选填）',1+extras.length+' 个目标 · 独立基线',multiPanel]);
+    if(mode==='twoway')entries.push(['多端同步组（选填）',extras.length?2+extras.length+' 个同步端 · 统一基线':'未添加额外同步端',multiPanel]);
     entries.push(['VPS 同步执行命令（高级）',cap.hooks?[syncBefore,syncAfter,syncFailure].filter(x=>x.i.value.trim()).length+' 条命令 · '+fields.hook_timeout.i.value+' 秒':'当前连接方式不适用',commands]);
-    tiles.replaceChildren(...entries.map(([title,summary,content])=>taskSettingButton(title,summary,()=>openSyncSettings(title,content),'output')));
+    const icons=['rules','monitor','transfer','history','shield','exclude','targets','commands'];
+    tiles.replaceChildren(...entries.map(([title,summary,content],i)=>unifiedSettingTile(title,summary,()=>openSyncSettings(title,content),icons[i])));
     drawTiming();
    };
    for(const ep of [a,b,...extras])ep.onChange(()=>refreshSyncOptions());
-   for(const box of [strategy,history,deletion,transfer,monitoring,exclusion,commands])box.addEventListener('change',refreshSyncOptions);
+   for(const box of [strategy,history,deletion,transfer,monitoring,exclusion,commands,multiPanel])box.addEventListener('change',refreshSyncOptions);
    type.i.addEventListener('change',refreshSyncOptions);
    refreshSyncOptions();
    behavior.append(taskRunProtectionSwitch(l2,'保存后按执行计划或实时监听运行。'));
@@ -705,7 +744,14 @@
  on('unifiedTaskOverview',async()=>{const b=$('unifiedTaskOverview');b.disabled=true;try{await ensureSaved();connections=await call('connections');if(loading)await loading;await refresh();notice('任务概览已刷新。');}finally{b.disabled=false;}});
  on('unifiedTaskManage',()=>taskPanel($('unifiedActionsBar').hidden,true));
  on('unifiedAdd',()=>openEditor());
- on('unifiedParallel',async()=>{const current=await call('archive_parallel'),{d,body,footer}=editorModal('万物同源并行设置','三个模块共用，默认2个，同时最多4个；可能冲突的任务自动串行。');const limit=selectField('最大并行任务数',[['1','1（串行）'],['2','2'],['3','3'],['4','4']],String(current.limit));body.append(limit.w,el('p','压缩上传、单向同步及双向同步共用并行额度；当前仅允许不同源 VPS、路径无冲突的远程任务并行，含本地端点的任务继续串行。','muted'));footer.append(button('保存',async()=>{await call('archive_parallel',{limit:Number(limit.i.value)});d.close();notice('并行设置已保存');},'primary'));});
+ on('unifiedParallel',async()=>{
+  const current=await call('archive_parallel'),{d,body,footer}=editorModal('万物同源并行设置','',false,'taskOptionDialog unifiedSettingDialog unifiedParallelDialog');
+  let limit=Number(current.limit)||2;const options=el('div',undefined,'unifiedParallelChoices');options.setAttribute('role','radiogroup');options.setAttribute('aria-label','最大并行任务数');
+  for(const n of [1,2,3,4]){const label=el('label',undefined,'unifiedParallelChoice'),input=el('input');input.type='radio';input.name='unified-parallel-limit';input.value=n;input.checked=limit===n;input.addEventListener('change',()=>{if(input.checked)limit=n;});label.append(input,el('strong',String(n)),el('small',n===1?'串行':n===2?'默认':'并行'));options.append(label);}
+  const card=el('section',undefined,'unifiedSettingSection');card.append(el('h3','最大并行任务数'),options,el('p','压缩上传、单向同步和双向同步共用额度。含本地端点、同源 VPS 或路径冲突的任务仍自动串行。','muted'));body.append(card);
+  const save=button('保存',async()=>{save.disabled=true;try{await call('archive_parallel',{limit});d.close();notice('并行设置已保存');}finally{if(d.open)save.disabled=false;}},'primary');footer.append(save);
+ });
+
  async function unifiedBatch(action){
    const mode=tab;await refresh();const items=jobs.filter(j=>j.mode===mode&&(action!=='Selective'||!j.copy_pending)).map(j=>({id:j.id,name:j.name,enabled:j.enabled,group:j.group||'',copy_pending:!!j.copy_pending}));
    const apply=async(operation,changes,groups)=>{await call('batch',{mode,operation,changes,groups});await refresh();notice(operation==='run'?'已加入执行队列':'任务设置已保存');};

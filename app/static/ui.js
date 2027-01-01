@@ -549,7 +549,7 @@ function taskSettingButton(title,summary,action,icon){
  const b=button('',action,'taskSettingTile'),i=taskRunIcon(icon==='◷'?'clock':'output'),info=el('span',undefined,'taskSettingInfo'),arrow=el('span','›','taskSettingArrow');arrow.setAttribute('aria-hidden','true');info.append(el('strong',title),el('small',summary));b.append(i,info,arrow);return b;
 }
 function scheduleDialog(task,kind,commit){
- const draft=JSON.parse(JSON.stringify(task)),{d,body,footer}=editorModal('定时设置',task.name||'任务监控与执行策略',false,'taskOptionDialog scheduleOptionDialog');
+ const draft=JSON.parse(JSON.stringify(task)),{d,body,footer}=editorModal('定时设置',task.name||'任务监控与执行策略',false,'taskOptionDialog scheduleOptionDialog'+(kind==='unified'?' unifiedSettingDialog unifiedScheduleDialog':''));
  const source=planSourceEditor(draft),policy={...(draft.monitor||{})},global=cfg?.monitor||{},grid=el('div',undefined,'taskOptionGrid'),inputs=[];
  const card=(title,desc,node)=>{const x=el('section',undefined,'taskOptionCard');x.append(el('h3',title),el('p',desc,'muted'),node);return x;};
  body.append(card('执行方式','选择系统基础策略、系统全局策略、系统共享规则或手动设置时间。',source.wrap));
@@ -563,7 +563,7 @@ function scheduleDialog(task,kind,commit){
  }else if(kind==='unified'&&draft.mode!=='archive'){
   const x=editorField(draft.extra_peers?.length?'多端增量检查间隔（秒）':'增量检查间隔（秒）','number',draft.interval||30);x.i.min='2';x.i.max='86400';grid.append(x.w);body.append(card('实时监控','远程连接仍遵守最小检查间隔及异常退避保护。',grid));draft.readInterval=()=>{if(!x.i.checkValidity()||!x.i.value)throw Error('检查间隔无效');return Number(x.i.value);};
  }else if(kind==='dns')body.append(card('关联执行','使用系统基础策略时，继续按关联任务及延迟设置执行。',el('span',draft.linked_task||'未关联任务','muted')));
- const save=button('保存设置',async()=>{save.disabled=true;try{const value=source.read();if(draft.readMonitor)value.monitor=draft.readMonitor();if(draft.readInterval)value.interval=draft.readInterval();if(kind!=='unified'&&value.plan_source==='global'&&!cfg.task_plan){cfg.task_plan=defaultSystemPlan();changed(true);}await commit(value);d.close();}finally{save.disabled=false;}},'primary');footer.append(save);
+ const save=button(kind==='unified'?'完成':'保存设置',async()=>{save.disabled=true;try{const value=source.read();if(draft.readMonitor)value.monitor=draft.readMonitor();if(draft.readInterval)value.interval=draft.readInterval();if(kind!=='unified'&&value.plan_source==='global'&&!cfg.task_plan){cfg.task_plan=defaultSystemPlan();changed(true);}await commit(value);d.close();}finally{save.disabled=false;}},'primary');footer.append(save);
 }
 async function saveTaskOption(){if(!taskEditor)await ensureSaved();}
 function taskMonitorPanel(task,kind='sync'){

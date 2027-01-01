@@ -5852,3 +5852,97 @@ dialog.archiveHistoryClearDialog>.externalEditorFoot>button{flex:0 0 112px;min-h
 
 /* These dialogs already render their window caption as text. */
 :is(.archiveHistoryClearDialog,.unifiedHistoryResult).windowedDialog>.dialogWindowBar>.dialogWindowCaption::before{content:none!important;display:none!important}
+
+/* Wanwu: consistent compact settings sheets, independent of the large task editor. */
+dialog.windowedDialog.unifiedSettingDialog[open]:not(.dialogSized),
+:root[data-system-dialog-mode] dialog.windowedDialog.unifiedSettingDialog[open]:not(.dialogSized):not(.fileWorkspace):not(.decisionDialog){
+ --unified-setting-width:760px;--dialog-default-width:min(var(--unified-setting-width),calc(100vw - 20px));
+ --dialog-default-height:min(760px,calc(100dvh - 20px));--dialog-default-max-height:calc(100dvh - 20px);
+ width:min(var(--unified-setting-width),calc(100vw - 20px))!important;min-width:0!important;max-width:calc(100vw - 20px)!important;height:fit-content!important;min-height:0!important;max-height:min(820px,calc(100dvh - 20px))!important;
+}
+dialog.windowedDialog.unifiedSettingDialog.unifiedSettingWide[open]:not(.dialogSized){--unified-setting-width:880px}
+dialog.windowedDialog.unifiedSettingDialog.unifiedParallelDialog[open]:not(.dialogSized){--unified-setting-width:500px}
+dialog.unifiedSettingDialog[open]>.externalEditorHead:not(.dialogWindowBar){display:none}
+dialog.unifiedSettingDialog.windowedDialog>.dialogWindowBar>.dialogWindowCaption::before{content:none!important;display:none!important}
+dialog.unifiedSettingDialog[open]>.externalEditorBody{
+ display:flex;flex-direction:column;gap:8px;padding:10px 12px;min-width:0;min-height:0;overflow:auto;
+ background:var(--surface2);align-items:stretch;justify-content:flex-start
+}
+dialog.windowedDialog.unifiedSettingDialog[open]:not(.dialogSized)>.externalEditorBody{flex:0 1 auto;max-height:calc(100dvh - 118px)}
+dialog.unifiedSettingDialog>.externalEditorBody>*{flex:none;min-width:0}
+.unifiedSettingIntro{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:9px 11px;background:var(--surface);border:1px solid var(--line);border-radius:9px}
+.unifiedSettingIntro>div{display:flex;align-items:baseline;gap:8px;min-width:0}
+.unifiedSettingIntro>div small{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted);white-space:nowrap}
+.unifiedSettingIntro>div strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(13px * var(--system-font-scale,1))}
+.unifiedSettingIntro>.pill{font-size:calc(11px * var(--system-font-scale,1))}
+.unifiedSettingIntroCopy{grid-column:1/-1;margin:0;color:var(--muted);font-size:calc(11px * var(--system-font-scale,1));line-height:1.45}
+.unifiedSettingPanel{display:grid;gap:8px;min-width:0}
+.unifiedSettingSection,.unifiedSettingDialog .taskOptionCard{
+ display:grid;gap:8px;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:11px 12px
+}
+.unifiedSettingSectionHead{display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;min-width:0}
+.unifiedSettingSectionHead h3,.unifiedSettingSection>h3,.unifiedSettingDialog .taskOptionCard>h3{margin:0;font-size:calc(14px * var(--system-font-scale,1));line-height:1.35;font-weight:650}
+.unifiedSettingSectionHead p,.unifiedSettingSection>p,.unifiedSettingDialog .taskOptionCard>p{margin:0;font-size:calc(11px * var(--system-font-scale,1));line-height:1.45;color:var(--muted);flex:1 1 220px;overflow-wrap:anywhere}
+.unifiedSettingSectionHead p{text-align:right}
+.unifiedSettingFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:6px}
+.unifiedSettingFields>.field,.unifiedSettingFields>.check{
+ display:grid;align-content:start;gap:5px;min-width:0;margin:0;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:calc(12px * var(--system-font-scale,1))
+}
+.unifiedSettingFields>.field>span,.unifiedSettingFields>.check>span{font-weight:600;color:var(--text);font-size:calc(12px * var(--system-font-scale,1));line-height:1.4;overflow-wrap:anywhere}
+.unifiedSettingFields>.field>:is(input,select,textarea){width:100%;min-width:0;max-width:100%;border-radius:6px;min-height:32px;padding:5px 8px;font-size:calc(12px * var(--system-font-scale,1));background:var(--surface2)}
+.unifiedSettingFields>.field>textarea{min-height:90px;resize:vertical;line-height:1.5;font-family:var(--system-mono-font,monospace)}
+.unifiedSettingFields>.check{grid-template-columns:minmax(0,1fr) auto;align-content:center;align-items:center;min-height:54px;cursor:pointer;gap:4px 8px}
+.unifiedSettingFields>.check>span{grid-column:1;grid-row:1}
+.unifiedSettingFields>.check>input{grid-column:2;grid-row:1;margin:0!important;align-self:center;justify-self:end}
+.unifiedSettingFields>.check>.syncUnavailableHint{grid-column:1/-1;grid-row:2;margin:0}
+.unifiedSettingFields>:is(.unifiedSettingFull,.field:has(textarea)){grid-column:1/-1}
+.unifiedSettingFields>:last-child:nth-child(odd):not(.unifiedSettingFull){grid-column:1/-1}
+.unifiedSettingCommands .unifiedSettingFields>.field:has(textarea){grid-column:auto}
+.unifiedSettingFields>.check:has(input:checked:not(:disabled)){border-color:color-mix(in srgb,var(--accent) 40%,var(--line));background:color-mix(in srgb,var(--accent) 5%,var(--surface))}
+.unifiedSettingFields>:has(:disabled){background:var(--surface2);opacity:.7;cursor:default}
+.unifiedSettingFields .syncUnavailableHint{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted);line-height:1.35}
+.unifiedSettingDanger .unifiedSettingSectionHead h3{color:var(--warn)}
+.unifiedSettingDanger .check:has(input:checked:not(:disabled)){border-color:var(--warn);background:var(--warnBg)}
+.unifiedTargetsPanel>.actions{display:flex;justify-content:flex-end;margin:0}
+.unifiedTargetsPanel>.actions>button{min-height:32px;padding:5px 10px}
+.unifiedTargetsPanel>.unifiedEndpointGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0}
+.unifiedTargetsPanel>.unifiedEndpointGrid:empty::before{content:'暂无附加目标';grid-column:1/-1;padding:18px 10px;color:var(--muted);text-align:center;border:1px dashed var(--line);border-radius:8px;font-size:calc(12px * var(--system-font-scale,1))}
+.unifiedTargetsPanel .unifiedEndpointForm{padding:9px;display:grid;gap:6px;align-content:start;background:var(--surface2);border-radius:8px}
+.unifiedTargetsPanel .unifiedEndpointHeading{display:flex;align-items:center;gap:5px;margin:0;min-width:0}
+.unifiedTargetsPanel .unifiedEndpointHeading h3{flex:1;margin:0;min-width:0;font-size:calc(12px * var(--system-font-scale,1))}
+.unifiedTargetsPanel .unifiedEndpointHeading button{min-height:28px;padding:3px 7px;font-size:calc(11px * var(--system-font-scale,1))}
+.unifiedTargetsPanel .unifiedFormGrid{margin:0;gap:6px}
+.unifiedTargetsPanel :is(.field input,.field select){font-size:calc(12px * var(--system-font-scale,1));min-height:31px;padding:5px 7px;min-width:0}
+.unifiedTargetsPanel .unifiedPathRow{align-items:end;min-width:0}
+.unifiedTargetsPanel .unifiedPathRow button{min-height:31px;flex:none}
+.unifiedTargetsPanel .unifiedEndpointForm>small{overflow-wrap:anywhere;line-height:1.4}
+.unifiedSettingDialog .taskOptionGrid{gap:6px}
+.unifiedSettingDialog .taskOptionCard .field input,.unifiedSettingDialog .taskOptionCard .field select{min-height:32px;padding:5px 8px}
+dialog.unifiedSettingDialog>.externalEditorFoot{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:8px 12px;border-top:1px solid var(--line);background:var(--surface)}
+.unifiedSettingDraftNote{flex:1;min-width:0;color:var(--muted);font-size:calc(11px * var(--system-font-scale,1));line-height:1.4}
+dialog.unifiedSettingDialog>.externalEditorFoot>button{min-width:100px;min-height:32px;padding:5px 12px;flex:0 0 auto}
+.unifiedParallelChoices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.unifiedParallelChoice{position:relative;display:grid;place-items:center;gap:3px;padding:12px 5px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.unifiedParallelChoice strong{font-size:calc(22px * var(--system-font-scale,1))}
+.unifiedParallelChoice small{font-size:calc(11px * var(--system-font-scale,1));color:var(--muted)}
+.unifiedParallelChoice input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+.unifiedParallelChoice:has(input:checked){border-color:var(--accent);background:var(--soft);color:var(--accent)}
+.unifiedParallelChoice:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.modernUnifiedDialog .archiveSettingsTiles .taskSettingTile{padding:7px 10px;gap:8px;min-height:52px;border-radius:9px}
+.modernUnifiedDialog .archiveSettingsTiles .taskSettingInfo strong{font-size:calc(13px * var(--system-font-scale,1));line-height:1.35}
+.modernUnifiedDialog .archiveSettingsTiles .taskSettingInfo small{font-size:calc(11px * var(--system-font-scale,1));line-height:1.35}
+@media(max-width:680px){
+ dialog.unifiedSettingDialog[open]>.externalEditorBody{padding:8px;gap:6px}
+ .unifiedSettingPanel{gap:6px}
+ .unifiedSettingSection,.unifiedSettingDialog .taskOptionCard{padding:9px;gap:6px}
+ .unifiedSettingSectionHead p{text-align:left;flex-basis:100%}
+ .unifiedSettingFields,.unifiedTargetsPanel>.unifiedEndpointGrid{grid-template-columns:1fr;gap:5px}
+ .unifiedSettingCommands .unifiedSettingFields>.field:has(textarea){grid-column:1/-1}
+ .unifiedSettingFields>.field,.unifiedSettingFields>.check{padding:7px 8px}
+ .unifiedSettingFields>.check{min-height:42px}
+ .unifiedSettingFields>.field>:is(input,select,textarea){font-size:max(14px,calc(12px * var(--system-font-scale,1)))}
+ dialog.unifiedSettingDialog>.externalEditorFoot{padding:8px 10px}
+ dialog.unifiedSettingDialog>.externalEditorFoot>button{min-width:76px}
+}
+.unifiedSettingDialog .unifiedSettingFields>.check.syncOptionUnavailable{grid-template-columns:minmax(0,1fr) auto;align-content:center}
+.unifiedSettingDialog .unifiedSettingFields>.check.syncOptionUnavailable>.syncUnavailableHint{grid-column:1/-1}
