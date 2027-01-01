@@ -5974,3 +5974,11 @@ dialog :is(.unifiedSettingSectionHead,.archiveSettingsSectionHead){justify-conte
  .unifiedArchiveTransfer>.unifiedSettingFields{grid-template-columns:1fr}
  .unifiedArchiveTransfer>.unifiedSettingFields>*{grid-column:1/-1}
 }
+
+/* All app modal window chrome is control-only. Preserve the spacer as the drag
+   handle and the accessible dialog name; functional document paths are not titles. */
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowCaption{visibility:hidden!important;text-shadow:none!important}
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowCaption::before,
+dialog.windowedDialog>.dialogWindowBar>.dialogWindowCaption::after{display:none!important;content:none!important}
+dialog.windowedDialog.fileTabWorkspace>.dialogWindowBar>.dialogWindowCaption>.fileTabWindowTitle{display:none!important}
+dialog.windowedDialog.fileTabWorkspace>.dialogWindowBar>.dialogWindowCaption>.fileTabWindowPath{visibility:visible!important}

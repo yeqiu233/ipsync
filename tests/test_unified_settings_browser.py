@@ -39,11 +39,15 @@ def test_unified_settings_all_panels():
                 view(name)
                 page.locator('#unifiedContent>.unifiedCard').get_by_role('button',name='编辑',exact=True).click()
                 parent=page.locator('dialog.unifiedDialog[open]');expect(parent).to_be_visible()
+                expect(parent.locator('.dialogWindowCaption')).not_to_be_visible()
+                expect(parent.locator('.dialogWindowClose')).to_be_visible()
                 return parent
             def open_panel(parent,title):
                 parent.locator('.taskSettingTile').filter(has=page.get_by_text(title,exact=True)).click()
                 child=page.locator('dialog.unifiedSettingDialog[open]')
                 expect(child).to_be_visible()
+                expect(child.locator('.dialogWindowCaption')).not_to_be_visible()
+                expect(child.locator('.dialogWindowClose')).to_be_visible()
                 expect(child.locator('.unifiedSettingSection').first).to_be_visible()
                 expect(child.locator('.unifiedSettingIntro')).to_have_count(0)
                 expect(child.locator('.unifiedSettingSectionHead>p')).to_have_count(0)

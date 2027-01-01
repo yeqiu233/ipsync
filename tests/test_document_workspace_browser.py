@@ -54,6 +54,8 @@ def main():
             assert page.locator('.fileTabWindowHeader').count() == 0
             assert page.locator('.dialogWindowBar .fileTabMinimize').is_visible()
             assert page.locator('.fileTabWindowPath').text_content() == 'hello.txt'
+            assert page.locator('.fileTabWindowPath').is_visible()
+            assert not page.locator('.fileTabWindowTitle').is_visible()
             assert page.locator('.fileTabNativeEditor .fileWorkspaceFooter .fileWorkspaceBadge').is_visible()
             page.locator('.fileTabMinimize').click()
             page.locator('.fmFileName').filter(has_text='.env').first.dblclick()
@@ -64,8 +66,11 @@ def main():
             assert 'SAMPLE=example' in page.locator('.fileTabPane:not([hidden])').inner_text()
             page.locator('.fileTabSelect').filter(has_text='hello.txt').click()
             assert page.locator('.fileTabWindowPath').text_content() == 'hello.txt'
+            assert page.locator('.fileTabWindowPath').is_visible()
+            assert not page.locator('.fileTabWindowTitle').is_visible()
             page.locator('.fileTabPane:not([hidden])').get_by_role('button', name='替换', exact=True).click()
             search = page.locator('.fileSearchDialog[open]')
+            assert not search.locator('.dialogWindowCaption').is_visible()
             search.get_by_label('查找内容', exact=True).fill('synthetic TXT content')
             search.get_by_label('替换为', exact=True).fill('updated synthetic')
             search.get_by_role('button', name='查找全部', exact=True).click()
@@ -80,6 +85,7 @@ def main():
             pane = page.locator('.fileTabPane:not([hidden])')
             pane.get_by_role('button', name='替换', exact=True).click()
             search = page.locator('.fileSearchDialog[open]')
+            assert not search.locator('.dialogWindowCaption').is_visible()
             search.get_by_label('查找内容', exact=True).fill('foo')
             search.get_by_label('替换为', exact=True).fill('bar')
             search.get_by_role('button', name='全部替换', exact=True).click()

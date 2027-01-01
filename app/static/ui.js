@@ -1120,7 +1120,7 @@ function enhanceDialogWindow(d){
     if(actions){actions.classList.add('dnsReadGroupFooter');d.append(actions);}
   }
   const windowTitle=heading?.textContent?.trim()||document.getElementById(d.getAttribute('aria-labelledby')||'')?.textContent?.trim()||d.getAttribute('aria-label')||d.title||'窗口';
-  caption.textContent=windowTitle;caption.title=windowTitle;caption.dataset.mobileTitle=windowTitle;caption.setAttribute('aria-hidden','true');
+  caption.textContent=windowTitle;caption.setAttribute('aria-hidden','true');
   if(!decision){bar.append(caption,fit,maximize);bar.append(closeButton);d.prepend(bar);}d.append(resize);d.classList.add('windowedDialog');
   // Normalize only generic confirmation labels, leaving destructive and specific actions explicit.
   const normalize=()=>{for(const b of d.querySelectorAll('button'))if(/^(确定|确认)$/.test(b.textContent.trim()))b.textContent='完成';};

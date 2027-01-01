@@ -63,6 +63,7 @@ def test_unified_history_tables_pagination_details_and_mobile():
             card.get_by_role('button',name='备份历史').click()
             hist=page.locator('dialog.unifiedHistoryResult[aria-label="备份历史"][open]')
             expect(hist.locator('tbody tr')).to_have_count(10)
+            expect(hist.locator('.dialogWindowCaption')).not_to_be_visible()
             expect(hist.locator('.historyPager')).to_contain_text('第 1 / 2 页')
             expect(hist.get_by_text('完成（有警告）',exact=True)).to_be_visible()
             table=hist.locator('table')
@@ -79,6 +80,7 @@ def test_unified_history_tables_pagination_details_and_mobile():
             hist.get_by_role('button',name='备份明细').first.click()
             detail=page.locator('dialog.unifiedHistoryResult[aria-label="备份明细"][open]')
             expect(detail.locator('tbody tr')).to_have_count(12)
+            expect(detail.locator('.dialogWindowCaption')).not_to_be_visible()
             assert detail.locator('table th,table td').evaluate_all("xs=>xs.every(x=>getComputedStyle(x).textAlign==='left')")
             if os.environ.get('IPSYNC_HISTORY_SHOT'):page.screenshot(path='/tmp/archive-detail155.png')
             expect(detail.get_by_role('columnheader',name='操作',exact=True)).to_have_count(0)
@@ -146,6 +148,7 @@ def test_unified_history_tables_pagination_details_and_mobile():
             execution.locator('.heading').get_by_role('button',name='关闭',exact=True).click()
             card.get_by_role('button',name='备份历史').click()
             expect(hist.locator('tbody tr')).to_have_count(10)
+            expect(hist.locator('.dialogWindowCaption')).not_to_be_visible()
             expect(hist.get_by_role('button',name='恢复记录',exact=True)).to_have_count(0)
             expect(page.locator('#unifiedRestores')).to_have_count(0)
             assert not errors,errors
