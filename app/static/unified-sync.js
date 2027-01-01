@@ -389,6 +389,32 @@
   },'danger');
   footer.append(button('取消',()=>d.close()),clear);
  }
+ // A warning should not inflate every backup row. The popover escapes the
+ // scrollable history table, and is also available on focus or touch.
+ let warningHintSerial=0;
+ function archiveWarningHint(label,warning){
+  const wrap=el('span',undefined,'archiveWarningWrap'),trigger=el('button',label,'tag warn archiveWarningTrigger'),tip=el('div',String(warning),'archiveWarningPopover');
+  trigger.type='button';trigger.setAttribute('data-no-help','');tip.id='archive-warning-'+(++warningHintSerial);tip.setAttribute('role','tooltip');
+  trigger.setAttribute('aria-describedby',tip.id);wrap.append(trigger,tip);
+  if(typeof tip.showPopover!=='function'){trigger.title=String(warning);tip.hidden=true;return wrap;}
+  tip.setAttribute('popover','auto');trigger.setAttribute('aria-expanded','false');let timer;
+  function close(){clearTimeout(timer);if(tip.matches(':popover-open'))tip.hidePopover();}
+  function later(){clearTimeout(timer);timer=setTimeout(close,160);}
+  function open(){
+   clearTimeout(timer);if(!trigger.isConnected)return;
+   if(!tip.matches(':popover-open'))tip.showPopover();
+   const anchor=trigger.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight,margin=8;
+   const left=Math.max(margin,Math.min(anchor.left,innerWidth-w-margin)),below=anchor.bottom+6;
+   const top=below+h<=innerHeight-margin?below:Math.max(margin,anchor.top-h-6);
+   tip.style.left=left+'px';tip.style.top=top+'px';
+  }
+  trigger.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'||e.pointerType==='pen')open();});
+  trigger.addEventListener('pointerleave',later);trigger.addEventListener('focus',open);trigger.addEventListener('blur',later);
+  trigger.addEventListener('click',open);
+  tip.addEventListener('pointerenter',()=>clearTimeout(timer));tip.addEventListener('pointerleave',later);
+  tip.addEventListener('toggle',()=>trigger.setAttribute('aria-expanded',String(tip.matches(':popover-open'))));
+  return wrap;
+ }
  function openArchiveRunDetail(j,item,history,parent,refreshParent){
   const shell=historyShell('archive-detail','备份明细',j.name+' · '+historyDate(item.time),
    '源文件清理 '+(item.source_removed??0)+' 个 · 保留 '+(item.source_retained??0)+' 个。失败项可单独重新压缩上传。');
@@ -425,9 +451,9 @@
    const src=el('strong',name);src.title=name;pathCell.append(src);
    for(const path of paths){const line=el('small',path,'muted');line.title=path;pathCell.append(line);}
    const info=historyCell('', 'historyDetail unifiedHistoryDetail');
-   if(f)info.append(el('div',f.direct?'直接上传':'压缩上传'));
-   const warning=slot?.warning||f?.warning;
-   if(warning)info.append(el('p',warning,'unifiedBackupWarning'));
+   const warning=slot?.warning||f?.warning,uploadLabel=f?.direct?'直接上传':'压缩上传';
+   if(warning)info.append(archiveWarningHint(uploadLabel,warning));
+   else if(f)info.append(el('div',uploadLabel));
    if(slot?.compression_retry)info.append(el('small','重新压缩后上传成功','muted'));
    if(slot?.retry_count)info.append(el('small','已重试 '+slot.retry_count+' 次','muted'));
    if(slot?.detail&&(!f||!['verified','uploaded'].includes(slot.state)))info.append(el('div',(slot.state==='error'&&slot.stage?slot.stage+'：':'')+slot.detail,slot.state==='error'?'errorText':'muted'));
@@ -440,7 +466,8 @@
    }
    if(actions.childElementCount)info.append(actions);
    if(!info.childElementCount)info.append(el('span','—','muted'));
-   return historyRow(historyNum(key),pathCell,historyState(activeSlot===key&&working?'running':warning?'warning':slot?.state||(f?'uploaded':'partial'),activeSlot===key&&working?'重试中':warning?'已上传（有警告）':undefined),historyCell(historySize(f?.size),'historyNumber'),info);
+   const state=slot?.state||(f?'uploaded':'partial'),retrying=activeSlot===key&&working,warningUploaded=!!warning&&['uploaded','verified'].includes(state);
+   return historyRow(historyNum(key),pathCell,historyState(retrying?'running':warningUploaded?'warning':state,retrying?'重试中':warningUploaded?'已上传':undefined),historyCell(historySize(f?.size),'historyNumber'),info);
   });
   const targetRows=Object.values(item.target_states||{}).map(x=>historyRow(historyNum(x.target+1),historyCell(x.path,'unifiedHistoryPath'),historyState(x.state),historyNoteCell([x.error,x.retry_at?'下次重试 '+historyDate(x.retry_at):''].filter(Boolean).join(' · '),x.state==='error')));
 

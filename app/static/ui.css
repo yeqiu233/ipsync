@@ -5760,11 +5760,14 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
 .unifiedArchiveTable col:nth-child(7){width:12%}
 .unifiedArchiveTable col:nth-child(8){width:15%}
 .unifiedHistoryResult .unifiedArchiveFiles{min-width:calc(740px * var(--system-font-scale,1))}
-.unifiedArchiveFiles col:nth-child(1){width:7%}
-.unifiedArchiveFiles col:nth-child(2){width:35%}
-.unifiedArchiveFiles col:nth-child(3){width:18%}
-.unifiedArchiveFiles col:nth-child(4){width:12%}
-.unifiedArchiveFiles col:nth-child(5){width:28%}
+/* Keep sequence, status and size compact; the source and destination paths get the extra width. */
+.unifiedArchiveFiles col:nth-child(1){width:calc(56px * var(--system-font-scale,1))}
+.unifiedArchiveFiles col:nth-child(3){width:calc(114px * var(--system-font-scale,1))}
+.unifiedArchiveFiles col:nth-child(4){width:calc(118px * var(--system-font-scale,1))}
+.unifiedArchiveFiles col:nth-child(5){width:25%}
+.unifiedArchiveFiles :is(th,td){padding-inline:10px}
+.unifiedArchiveFiles .unifiedHistoryPath strong{line-height:1.35}
+.unifiedArchiveFiles .unifiedHistoryPath small{line-height:1.4}
 .unifiedArchiveTargetTable col:nth-child(1){width:10%}
 .unifiedArchiveTargetTable col:nth-child(2){width:44%}
 .unifiedArchiveTargetTable col:nth-child(3){width:18%}
@@ -5795,7 +5798,12 @@ dialog.windowedDialog.fmTransferCenterDialog[open]>.dialogWindowBar>.dialogWindo
  .unifiedHistoryResult .historyNote{padding-inline:10px}
  .unifiedHistoryResult .unifiedHistoryTable th,.unifiedHistoryResult .unifiedHistoryTable td{padding:7px 8px}
 }
-.unifiedBackupWarning{color:var(--warn);margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+.archiveWarningWrap{display:inline-flex;max-width:100%;align-items:center}
+button.archiveWarningTrigger.tag{font:inherit;font-weight:600;line-height:1.45;padding:4px 9px;min-height:0;border:1px solid transparent;border-radius:7px;cursor:help;white-space:nowrap;box-shadow:none}
+button.archiveWarningTrigger.tag:hover,button.archiveWarningTrigger.tag:focus-visible{border-color:var(--warn);color:var(--warn)}
+.archiveWarningPopover{position:fixed;inset:auto;margin:0;width:min(440px,calc(100vw - 16px));max-height:min(320px,calc(100dvh - 16px));overflow:auto;overscroll-behavior:contain;padding:11px 13px;border:1px solid var(--line);border-radius:9px;color:var(--text);background:var(--surface);box-shadow:0 6px 24px #0002;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:calc(12px * var(--system-font-scale,1));text-align:left}
+.archiveWarningPopover::backdrop{background:transparent}
+.archiveWarningPopover[hidden]{display:none!important}
 
 /* Archive-history cleanup is a compact, self-contained confirmation form. */
 dialog.windowedDialog.archiveHistoryClearDialog[open]:not(.dialogSized),

@@ -8,13 +8,18 @@ import test_webui
 from test_unified_task_cards import call, new
 
 
+WARNING_TEXT="压缩期间部分源文件发生变化，备份不保证为同一时刻的完整快照；tar: ./mysql/date/binlog.000125: file changed as we read it"
+
+
 def fixture(case):
     job=new(case,'历史测试')
     manager=case.console.unified
     files=[dict(slot=i,path=f'backups/server-{i:02}.tar.gz',targets=[f'backups/server-{i:02}.tar.gz'],size=1024*i,digest='a'*64,direct=False,verification='submitted') for i in range(1,15)]
     slot_results={str(i):dict(slot=i,source=f'源文件 {i}',state='uploaded',path=f['path'],detail='上传完成') for i,f in enumerate(files,1)}
-    slot_results['15']=dict(slot=15,source='失败文件',state='error',stage='上传',detail='HTTP 403',path='backups/failed.tar.gz')
-    history=[dict(time=int(time.time())-i*60,stamp=f'20261231-2200{i:02}',files=files if i==0 else files[:1],slot_results=slot_results if i==0 else {},complete=i!=0,failed=1 if i==0 else 0,elapsed_seconds=4,direct_run=True) for i in reversed(range(12))]
+    files[0]['warning']=WARNING_TEXT
+    slot_results['1']['warning']=WARNING_TEXT
+    slot_results['15']=dict(slot=15,source='失败文件',state='error',stage='上传',detail='HTTP 403',path='backups/failed.tar.gz',warning=WARNING_TEXT)
+    history=[dict(time=int(time.time())-i*60,stamp=f'20261231-2200{i:02}',files=files if i==0 else [{k:v for k,v in files[0].items() if k!='warning'}],slot_results=slot_results if i==0 else {},complete=i!=0,failed=1 if i==0 else 0,elapsed_seconds=4,direct_run=True) for i in reversed(range(12))]
     history[-2]['warning_count']=1
     with manager.lock:
         manager.jobs[job['id']]['archive_history']=history
@@ -81,9 +86,28 @@ def test_unified_history_tables_pagination_details_and_mobile():
             for action in ('一键恢复','查看内容','修复副本'):
                 expect(detail.get_by_role('button',name=action,exact=True)).to_have_count(0)
             expect(detail.get_by_text('压缩上传',exact=True)).to_have_count(12)
+            first=detail.locator('tbody tr').first
+            expect(first.locator('.tag.warn').first).to_have_text('已上传')
+            expect(first.get_by_text('已上传（有警告）',exact=True)).to_have_count(0)
+            trigger=first.locator('.archiveWarningTrigger')
+            tip=first.locator('.archiveWarningPopover')
+            expect(tip).not_to_be_visible()
+            trigger.hover()
+            expect(tip).to_be_visible()
+            expect(tip).to_have_text(WARNING_TEXT)
+            box=tip.bounding_box();assert box['x']>=0 and box['x']+box['width']<=1441 and box['y']>=0 and box['y']+box['height']<=901,box
+            page.mouse.move(10,10)
+            expect(tip).not_to_be_visible()
+            trigger.dispatch_event('click')
+            expect(tip).to_be_visible()
+            page.keyboard.press('Escape')
+            expect(tip).not_to_be_visible()
+            widths=detail.locator('thead th').evaluate_all("xs=>xs.map(x=>x.getBoundingClientRect().width)")
+            assert widths[0]<widths[2] and widths[1]>widths[2]+widths[3] and widths[4]>widths[3],widths
             detail.get_by_role('button',name='下一页').click()
             expect(detail.locator('tbody tr')).to_have_count(3)
             expect(detail.get_by_text('上传：HTTP 403')).to_be_visible()
+            expect(detail.locator('tbody tr').last.locator('.tag.bad')).to_have_text('执行失败')
             expect(detail.locator('.unifiedHistoryDetail').get_by_role('button',name='重试',exact=True)).to_be_visible()
             detail.locator('.heading').get_by_role('button',name='关闭',exact=True).click()
             hist.locator('.heading').get_by_role('button',name='执行记录').click()
