@@ -4,7 +4,7 @@ const netdiskRoots={baidu:'/',tianyi:'-11',quark:'0',uc:'0','115':'0',aliyun:'ro
 const netdiskOrder=['baidu','tianyi','quark','uc','115','aliyun'];
 const netdiskCall=(action,extra={})=>api('/api/netdisk',{action,...extra});
 function netdiskRequireSecureCredentials(){if(location.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(location.hostname))throw Error('远程设置或查看凭据请先启用 HTTPS');}
-let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0,netdiskRenewalState=null;
+let netdiskEntries=[],netdiskGeneration=0,netdiskListGeneration=0,netdiskPage=0,netdiskRenewalState=null,netdiskRenewalPolling=false;
 // Pagination is account-based (4 × 3 on desktop), not viewport-based.
 const netdiskPageSize=12;
 // UC, 115 and Aliyun marks are locally bundled PNG conversions of the official site favicons.
@@ -123,19 +123,29 @@ async function netdiskRenewalSettings(){
  const {d,body,footer}=editorModal('自动续期设置','后台维护网盘登录状态',false,'netdiskRenewalDialog');
  const enabled=el('input');enabled.type='checkbox';enabled.className='switchControl';enabled.setAttribute('role','switch');enabled.checked=state.enabled;enabled.setAttribute('aria-label','启用后台自动续期');
  const hours=el('input');hours.type='number';hours.min='1';hours.max='168';hours.step='1';hours.value=String(state.hours);hours.setAttribute('aria-label','检查间隔（小时）');
- const top=el('section',undefined,'netdiskRenewalPolicy'),toggle=el('label',undefined,'netdiskRenewalToggle'),text=el('span');text.append(el('strong','自动续期'),el('small','IP Sync 后台定期检查，不读取或刷新容量。','muted'));toggle.append(text,enabled);
+ const top=el('section',undefined,'netdiskRenewalPolicy'),toggle=el('label',undefined,'netdiskRenewalToggle'),text=el('span');text.append(el('strong','自动续期'),el('small','定期检查登录状态，发现异常立即自动恢复。','muted'));toggle.append(text,enabled);
  const cadence=el('label',undefined,'field netdiskRenewalInterval'),unit=el('div',undefined,'netdiskRenewalUnit');unit.append(hours,el('span','小时','muted'));cadence.append(el('span','检查间隔'),unit);top.append(toggle,cadence);
  const dates=el('section',undefined,'netdiskRenewalDates');
  function dateCard(label,value){const n=el('div');n.append(el('small',label,'muted'),el('strong',value));return n;}
  dates.append(dateCard('上次检查',state.running?'检查中…':netdiskRenewalTime(state.last_at)),dateCard('下次检查',state.enabled?netdiskRenewalTime(state.next_at):'已关闭'));
- const count=Object.values(state.entries||{}),needs=count.filter(r=>r.state==='reauth'),overview=el('p',count.length?'登录正常 / 已续期 '+count.filter(r=>['ok','renewed'].includes(r.state)).length+' · 需重新授权 '+needs.length+' · 检查未完成 '+count.filter(r=>['error','busy'].includes(r.state)).length:'尚未进行后台检查','muted');
- const compact=el('p','天翼支持已保存账号的自动重登；夸克、UC 仅保存网盘返回的新 Cookie。遇到验证码或登录失效时，需要手动授权。','muted');compact.className='netdiskRenewalNote muted';
+ const count=Object.values(state.entries||{}),needs=count.filter(r=>r.state==='reauth'),overview=el('p',count.length?'登录正常 / 已续期 '+count.filter(r=>['ok','renewed'].includes(r.state)).length+' · 需重新授权 '+needs.length+' · 检查未完成 '+count.filter(r=>['error','busy','recovering'].includes(r.state)).length:'尚未进行后台检查','muted');
+ const compact=el('p','天翼使用已保存账号自动重登；百度、115、阿里令牌自动续期；夸克、UC 保存网盘返回的新 Cookie。遇到验证码或凭据彻底失效时需手动授权。','muted');compact.className='netdiskRenewalNote muted';
  body.append(top,dates,overview);
- const problem=Object.entries(state.entries||{}).filter(([,r])=>r.state==='reauth'||r.state==='error');if(problem.length){const list=el('div',undefined,'netdiskRenewalProblems');for(const [id,r] of problem){const x=netdiskEntries.find(e=>e.id===id);if(x){const row=el('div');row.append(el('strong',x.label),el('small',r.message,'muted'));list.append(row);}}body.append(list);}
+ const problem=Object.entries(state.entries||{}).filter(([,r])=>['reauth','error','busy','recovering'].includes(r.state));if(problem.length){const list=el('div',undefined,'netdiskRenewalProblems');for(const [id,r] of problem){const x=netdiskEntries.find(e=>e.id===id);if(x){const row=el('div');row.append(el('strong',x.label),el('small',r.message,'muted'));list.append(row);}}body.append(list);}
  body.append(compact);
  enabled.onchange=()=>{hours.disabled=!enabled.checked;};enabled.onchange();
  const save=button('保存',async()=>{const input=Number(hours.value),valid=Number.isInteger(input)&&input>=1&&input<=168,h=valid?input:state.hours;if(enabled.checked&&!valid){hours.reportValidity();return;}save.disabled=true;try{const next=await netdiskCall('renewal_save',{enabled:enabled.checked,hours:h});netdiskRenewalButton(next);d.close();notice(next.enabled?'自动续期已设置为每 '+next.hours+' 小时检查':'后台自动续期已关闭');}finally{save.disabled=false;}},'primary');footer.append(save);
 }
+async function netdiskPollRenewal(){
+ if(netdiskRenewalPolling||activeSetting!=='netdisk'||document.hidden||!$('netdiskTool').getClientRects().length)return;
+ netdiskRenewalPolling=true;
+ try{
+  const state=await netdiskCall('renewal_status');netdiskRenewalButton(state);
+  for(const card of $('netdiskConnections').querySelectorAll('[data-netdisk-id]'))card.applyRenewal?.(state);
+ }catch(_){/* Keep previous observed state if IP Sync is temporarily unreachable. */}
+ finally{netdiskRenewalPolling=false;}
+}
+setInterval(netdiskPollRenewal,5000);
 async function loadNetdisks(force=false,selectId=null){
  const gen=++netdiskListGeneration,r=await netdiskCall('connections');if(gen!==netdiskListGeneration)return;
  netdiskEntries=r.entries||[];if(r.renewal)netdiskRenewalButton(r.renewal);window.dispatchEvent(new CustomEvent('ipNetdiskConnectionsChanged',{detail:netdiskEntries}));
@@ -191,14 +201,31 @@ function renderNetdiskPage(force=false){
   let busy=false,checking=false;
   const active=()=>gen===netdiskGeneration&&card.isConnected;
   function setConnection(state,text){x.connectionState=state;if(active()){status.textContent=text;status.dataset.state=state;}}
-  const renewal=netdiskRenewalState?.entries?.[x.id];
-  function showConnection(){if(x.connectionState==='ok')setConnection('ok','连接正常');else if(x.connectionState==='warning')setConnection('warning',renewal?.state==='reauth'?'待重新授权':'连接异常');else if(renewal?.state==='reauth'){status.textContent='待重新授权';status.dataset.state='warning';status.title=renewal.message;}}
+  let renewal=netdiskRenewalState?.entries?.[x.id],renewalStamp=null;
+  card.applyRenewal=state=>{
+   if(!active()||!state)return;
+   const next=state.entries?.[x.id];renewal=next;
+   if(!next)return;
+   const stamp=[next.state,next.checked_at,next.retry_at,state.enabled].join(':');
+   if(stamp===renewalStamp)return;
+   renewalStamp=stamp;
+   if(next.state==='reauth'){setConnection('warning','待重新授权');status.title=next.message;}
+   else if(state.enabled&&next.state==='recovering'){setConnection('saved','自动恢复中');status.title=next.message;}
+   else if(state.enabled&&['error','busy'].includes(next.state)&&next.retry_at){setConnection('warning','等待重试');status.title=next.message+' · '+netdiskRenewalTime(next.retry_at);}
+   else if(['ok','renewed'].includes(next.state)&&!checking){setConnection('ok','连接正常');status.title=next.message;}
+   else if(!state.enabled&&['recovering','error','busy'].includes(next.state)){setConnection('warning','连接异常');status.title='自动恢复已关闭';}
+  };
+  function showConnection(){
+   if(x.connectionState==='ok')setConnection('ok','连接正常');
+   else if(x.connectionState==='warning')setConnection('warning','连接异常');
+   card.applyRenewal(netdiskRenewalState);
+  }
   async function checkConnection(){
    if(checking||busy||!active())return;
    checking=true;status.textContent='检测中';status.dataset.state='saved';
-   try{await netdiskCall('connection_status',{id:x.id});if(active())setConnection('ok','连接正常');}
-   catch(e){if(active()){setConnection('warning',renewal?.state==='reauth'?'待重新授权':'连接异常');status.title=renewal?.state==='reauth'?renewal.message:e.message;}}
-   finally{checking=false;}
+   try{await netdiskCall('connection_status',{id:x.id});if(active()){setConnection('ok','连接正常');status.removeAttribute('title');}}
+   catch(e){if(active()){setConnection('warning',renewal?.state==='reauth'?'待重新授权':'连接异常');status.title=e.message;}}
+   finally{checking=false;if(active())void netdiskPollRenewal();}
   }
   function renderQuota(q){
    const total=q.total_bytes,taken=q.used_bytes,available=q.free_bytes;
@@ -212,7 +239,7 @@ function renderNetdiskPage(force=false){
    busy=true;refreshBtn.disabled=true;capStatus.removeAttribute('title');capStatus.textContent='正在读取真实容量…';
    try{const q=await netdiskCall('quota',{id:x.id});x.quota=q;if(!active())return;renderQuota(q);setConnection('ok','连接正常');status.removeAttribute('title');}
    catch(e){if(active()){if(x.quota){renderQuota(x.quota);capStatus.textContent='刷新失败 · '+capStatus.textContent;}else{capStatus.textContent='容量暂不可用';progress.hidden=true;free.textContent='可用 —';pct.textContent='—';}capStatus.title=e.message;}}
-   finally{busy=false;refreshBtn.disabled=false;if(active()&&!x.connectionState)void checkConnection();}
+   finally{busy=false;refreshBtn.disabled=false;if(active()){if(!x.connectionState)void checkConnection();else void netdiskPollRenewal();}}
   }
   if(x.needs_reauth||!x.has_credential){refreshBtn.disabled=true;progress.hidden=true;capStatus.textContent='授权完成后显示容量';}
   else{
@@ -221,7 +248,7 @@ function renderNetdiskPage(force=false){
    else progress.hidden=true;
    showConnection();
    if(force)queue.push(requestQuota);
-   else if(!x.connectionState)queue.push(checkConnection);
+   else if(!['recovering','error','busy','reauth'].includes(renewal?.state)||!netdiskRenewalState?.enabled)queue.push(checkConnection);
   }
  }
  // Don't block rendering or the settings navigation while providers respond.

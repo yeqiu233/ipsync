@@ -434,6 +434,12 @@ class Client:
             if uploads is not None:uploads.close()
 
     def refresh_openlist(self):
+        try:return self._refresh_openlist()
+        except Exception as exc:
+            self.recovery_failure(exc)
+            raise
+
+    def _refresh_openlist(self):
         if not self.online:fail('当前连接未启用 OpenList 公共授权')
         endpoint=OPENLIST_ENDPOINTS.get(self.cfg.get('openlist_region'))
         if not endpoint:fail('OpenList 授权区无效')
@@ -450,6 +456,12 @@ class Client:
         return self.cfg
 
     def refresh_access(self):
+        try:return self._refresh_access()
+        except Exception as exc:
+            self.recovery_failure(exc)
+            raise
+
+    def _refresh_access(self):
         if self.online:return self.refresh_openlist()
         provider=self.provider
         refresh=opaque_token(self.cfg.get('refresh_token',''),'Refresh Token')
@@ -476,7 +488,23 @@ class Client:
         if not self.cfg.get('credential') or isinstance(expires,(int,float)) and 0<expires<=time.time()+60:
             self.refresh_access()
 
+    def bind_recovery(self,console,ident,original):
+        manager=getattr(console,'netdisk_renewal',None)
+        self._recovery_failure=(lambda exc:manager.report_failure(ident,original,exc)) if manager else None
+
+    def recovery_failure(self,exc):
+        callback=getattr(self,'_recovery_failure',None)
+        if callback:
+            try:callback(exc)
+            except Exception:core.LOG.warning('网盘恢复计划登记失败')
+
     def request(self,method,url,params=None,data=None,json_data=None,auth=True,retried=False,timeout=(10,45),read_only=False):
+        try:return self._request(method,url,params,data,json_data,auth,retried,timeout,read_only)
+        except AuthExpired as exc:
+            if auth:self.recovery_failure(exc)
+            raise
+
+    def _request(self,method,url,params=None,data=None,json_data=None,auth=True,retried=False,timeout=(10,45),read_only=False):
         if self._cancel_list() or getattr(self,'_unified_control',lambda:False)():fail('读取已取消')
         headers={}
         params=dict(params or {})
@@ -563,7 +591,7 @@ class Client:
                 fail('百度令牌已续期，请刷新目录后重新确认操作（未自动重试写入）')
             # The 189 web driver uses InvalidSessionKey for an expired web session:
             # https://github.com/OpenListTeam/OpenList/blob/main/drivers/189/util.go
-            if (self.provider=='tianyi' and any(str(result.get(k,'')).lower() in ('invalidsessionkey','userinvalidopentoken','sessionexpired','notlogin','loginexpired','401') for k in ('res_code','errorCode','error_code','code'))) or (self.provider=='baidu' and number(code) in BAIDU_EXPIRED) or (self.provider in ('quark','uc') and (number(code)==401 or number(result.get('status'))==401)):
+            if (self.provider=='tianyi' and any(str(result.get(k,'')).lower() in ('invalidsessionkey','userinvalidopentoken','sessionexpired','notlogin','loginexpired','notloggedin','usernotlogin','usernotloggedin','loginrequired','invalidsession','unauthorized','401','未登录','未登陆','用户未登录','登录已失效','登录已过期','登录超时','请先登录','请重新登录') for k in ('res_code','errorCode','error_code','code','res_message','errorMsg','message'))) or (self.provider=='baidu' and number(code) in BAIDU_EXPIRED) or (self.provider in ('quark','uc') and (number(code)==401 or number(result.get('status'))==401)):
                 raise AuthExpired(PROVIDERS[self.provider]+' 登录已失效（'+code_text(code if number(code) not in (None,0) else result.get('errorCode',result.get('status',code)))+'），请重新授权')
             if number(code)!=0 or self.provider in ('quark','uc') and number(result.get('status'),200)>=400:
                 fail(PROVIDERS[self.provider]+' 接口失败（'+code_text(code if code is not None else result.get('errorCode','unknown'))+'）；请检查权限、登录状态和网盘限制')
@@ -1214,6 +1242,7 @@ def browse_page(console,ident,cfg,obj,stop):
         cfg=fresh;key=(id(console),ident,revision(cfg))
         if refresh and cursor is None:_browse_clear(console,ident,ids_only=True)
         with Client(cfg,browsing=True) as c:
+            c.bind_recovery(console,ident,cfg)
             c._cancel_list=stop or (lambda:False)
             try:
                 if cursor:
@@ -1337,9 +1366,14 @@ def manage(console,obj,stop=None,*,login_credentials=None):
         if revision(fresh)!=revision(cfg):fail('连接配置已变化，请重新操作')
         cfg=fresh
         with Client(cfg) as c:
+            c.bind_recovery(console,ident,cfg)
             if action=='list' and stop is not None:c._cancel_list=stop
             try:
-                if action=='connection_status':return c.connection_status()
+                if action=='connection_status':
+                    result=c.connection_status()
+                    manager=getattr(console,'netdisk_renewal',None)
+                    if manager:manager.report_success(ident,cfg)
+                    return result
                 if action=='quota':
                     q=c.quota()
                     c.cfg['quota_snapshot']=q
@@ -1361,6 +1395,10 @@ def manage(console,obj,stop=None,*,login_credentials=None):
                 if action not in ('mkdir','rename','move','delete') or obj.get('confirm') is not True:fail('请确认网盘文件操作')
                 if action=='mkdir':c.mkdir(obj.get('path'));return {'submitted':True}
                 return c.mutate(action,obj.get('path'),obj.get('item_id'),obj.get('target'))
+            except Exception as exc:
+                if action in ('connection_status','quota','test','refresh_token') and not (stop and stop()):
+                    c.recovery_failure(exc)
+                raise
             finally:
                 if c.cfg!=cfg:
                     with console.lock:

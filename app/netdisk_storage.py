@@ -28,6 +28,7 @@ class NetdiskStorage:
             self.original=dict(cfg);self.cfg={**cfg,'_profile_id':self.ident}
         transport=getattr(self,'media_transport',None)
         self.client=nd.Client(self.original,browsing=True) if transport is not None else nd.Client(self.original)
+        self.client.bind_recovery(self.console,self.ident,self.original)
         if transport is not None:self.client._downloads=transport
         control=getattr(self,'_unified_control',None)
         if control:control.bind_client(self.client)
@@ -348,7 +349,7 @@ class NetdiskStorage:
         self.check_binding()
         cfg=dict(self.client.cfg);workers=nd.transfer_workers(self.client)
         self.client.__exit__(None,None,None)
-        self.client=nd.Client(cfg);self.client._transfer_workers=workers
+        self.client=nd.Client(cfg);self.client.bind_recovery(self.console,self.ident,self.original);self.client._transfer_workers=workers
         control=getattr(self,'_unified_control',None)
         if control:control.bind_client(self.client)
         self.client.__enter__()

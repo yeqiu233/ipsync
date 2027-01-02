@@ -380,6 +380,11 @@ def _tianyi_portal(client,url,stop):
              'Accept':'application/json;charset=UTF-8','User-Agent':client.cfg.get('user_agent') or TIANYI_UA}
     result=_tianyi_transport(client,'GET',url,domains=('cloud.189.cn',),headers=headers,params={'noCache':str(time.time_ns())},want_json=True,stop=stop)
     if nd.number(result.get('res_code'),0)!=0 or result.get('errorCode') not in (None,'',0,'0'):
+        if any(str(result.get(k,'')).lower() in ('invalidsessionkey','userinvalidopentoken','sessionexpired','notlogin','loginexpired','401') for k in ('res_code','errorCode','error_code','code')):
+            exc=nd.AuthExpired('天翼上传会话已失效，请重新授权')
+            observe=getattr(client,'recovery_failure',None)
+            if observe:observe(exc)
+            raise exc
         _fail('天翼网盘上传授权无效，请更新登录态')
     return result
 
@@ -911,6 +916,9 @@ def upload(client,path,file,size,*,stop=lambda:False,progress=lambda n:None):
     if not action:_fail('当前网盘不支持上传')
     try:action(client,path,file,size,target,stop,progress)
     except UploadHTTPError as exc:
+        if client.provider=='tianyi' and exc.stage in ('获取上传会话','获取上传密钥','初始化上传','提交文件') and exc.status in (401,403,511):
+            observe=getattr(client,'recovery_failure',None)
+            if observe:observe(nd.AuthExpired('天翼上传会话已失效') if exc.status==401 or exc.code.lower() in ('invalidsessionkey','userinvalidopentoken','sessionexpired') else exc)
         hint='；分片已传输或已命中秒传，但天翼最终提交接口拒绝；已尝试兼容提交，请检查网页登录授权、目标权限或使用 OpenList WebDAV 备用线路' if client.provider=='tianyi' and exc.stage=='提交文件' and exc.status in (400,401,403) and size else '；上传会话授权被拒绝（非文件分片传输错误），请重新授权并检查服务器时间或网络认证' if exc.status==511 else '；网盘拒绝 0 字节文件请求，未写入替代内容' if not size else '；请检查网盘授权、上传权限和服务器时间' if exc.status in (401,403) else '；请刷新确认后重试'
         message=nd.PROVIDERS[client.provider]+'：'+str(exc)+hint
         if client.provider=='tianyi' and exc.status in (401,403,511):raise UploadUnavailable(message)

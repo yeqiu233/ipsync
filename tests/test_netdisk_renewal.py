@@ -21,7 +21,7 @@ class RenewalTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.console=SimpleNamespace(data=Path(self.tmp.name),lock=threading.RLock(),file_write_lock=StorageLocks(),stop=threading.Event())
-        self.manager=renewal.Manager(self.console)
+        self.manager=renewal.Manager(self.console);self.console.netdisk_renewal=self.manager
 
     def account(self,provider,login=False):
         cfg=nd.validate({'provider':provider,'credential':'__pus=old-cookie; __puus=old-session'}, {},
@@ -66,7 +66,9 @@ class RenewalTests(unittest.TestCase):
 
     def test_tianyi_relogin_only_expired_and_saved(self):
         ident,cfg=self.account('tianyi',True)
-        def check(c):raise nd.AuthExpired('expired')
+        def check(c):
+            if c.cfg['credential']==cfg['credential']:raise nd.AuthExpired('expired')
+            return {'ok':True}
         with patch.object(nd.Client,'connection_status',autospec=True,side_effect=check),patch.object(renewal,'tianyi_login',return_value={**cfg,'credential':'session=new-cookie'}) as login:
             self.manager.check_one(ident,cfg)
             login.assert_called_once()
@@ -86,6 +88,76 @@ class RenewalTests(unittest.TestCase):
         with patch.object(nd.Client,'connection_status',side_effect=nd.AuthExpired('expired')),patch.object(renewal,'tianyi_login') as login:
             self.manager.check_one(no_login,c);login.assert_not_called()
         self.assertEqual(self.manager.status()['entries'][no_login]['state'],'reauth')
+
+    def test_failure_triggers_immediate_nonperiodic_recovery_and_updates_cookie(self):
+        ident,cfg=self.account('tianyi',True)
+        next_at=self.manager.status()['next_at']
+        def request(client,method,url,**kw):
+            if kw['headers'].get('Cookie')==cfg['credential']:
+                return Response({'errorCode':'InvalidSessionKey'})
+            return Response({'res_code':0,'fileListAO':{'folderList':[],'fileList':[]}})
+        with patch.object(nd.requests.Session,'request',autospec=True,side_effect=request),patch.object(renewal,'tianyi_login',return_value={**cfg,'credential':'session=new-cookie'}) as login:
+            with self.assertRaises(nd.AuthExpired):nd.manage(self.console,{'action':'connection_status','id':ident})
+            self.assertEqual(self.manager.status()['entries'][ident]['state'],'recovering')
+            self.manager.tick();self.manager.tick()
+            login.assert_called_once()
+            self.assertEqual(nd.manage(self.console,{'action':'connection_status','id':ident}),{'ok':True})
+        state=self.manager.status()
+        self.assertEqual(state['next_at'],next_at)
+        self.assertEqual(state['entries'][ident]['state'],'renewed')
+        self.assertEqual(revision(nd.saved(self.console,ident)),revision(cfg))
+        self.assertNotIn('new-cookie',json.dumps(state))
+
+    def test_queued_failure_persists_and_backs_off_without_password_spam(self):
+        ident,cfg=self.account('tianyi',True)
+        with patch.object(renewal.time,'time',return_value=1000):
+            self.manager.status();self.manager.report_failure(ident,cfg,nd.core.SyncError('network'))
+            self.manager.report_failure(ident,cfg,nd.core.SyncError('network'))
+            m=renewal.Manager(self.console)
+            with patch.object(nd.Client,'connection_status',side_effect=nd.core.SyncError('network')) as probe,patch.object(renewal,'tianyi_login') as login:
+                m.tick();m.tick()
+                self.assertEqual(probe.call_count,1);login.assert_not_called()
+            row=m.status()['entries'][ident]
+            self.assertEqual(row['state'],'error');self.assertEqual(row['retry_at'],1030)
+        with patch.object(renewal.time,'time',return_value=1030),patch.object(nd.Client,'connection_status',side_effect=nd.AuthExpired('expired')),patch.object(renewal,'tianyi_login',side_effect=netdisk_auth.LoginRejected('challenge')) as login:
+            m.tick();m.report_failure(ident,cfg,nd.AuthExpired('expired'));m.tick()
+            login.assert_called_once()
+            self.assertEqual(m.status()['entries'][ident]['state'],'reauth')
+            self.assertIsNone(m.status()['entries'][ident]['retry_at'])
+
+    def test_disabled_and_stale_cookie_dont_trigger_recovery(self):
+        ident,cfg=self.account('tianyi',True)
+        self.manager.handle({'action':'renewal_save','enabled':False,'hours':12})
+        self.manager.report_failure(ident,cfg,nd.AuthExpired('expired'))
+        self.assertFalse(self.manager.status()['entries'])
+        self.manager.handle({'action':'renewal_save','enabled':True,'hours':12})
+        nd.persist(self.console,{ident:{**cfg,'credential':'session=new-cookie'}})
+        self.manager.report_failure(ident,cfg,nd.AuthExpired('old cookie'))
+        self.assertFalse(self.manager.status()['entries'])
+
+    def test_browse_and_storage_expiry_report_without_retrying_mutation(self):
+        from netdisk_storage import NetdiskStorage
+        ident,cfg=self.account('tianyi',True)
+        with patch.object(nd.requests.Session,'request',return_value=Response({'errorCode':'InvalidSessionKey'})) as req:
+            with self.assertRaises(nd.AuthExpired):nd.manage(self.console,{'action':'list','id':ident,'path':'','browse':True})
+            self.assertEqual(self.manager.status()['entries'][ident]['state'],'recovering')
+            with NetdiskStorage(self.console,{**cfg,'_profile_id':ident}) as st:
+                with self.assertRaises(nd.AuthExpired):st.client.tianyi('POST','file/deleteFile')
+            self.assertEqual(req.call_count,2)
+
+    def test_baidu_http401_token_refresh_fallback(self):
+        ident='f'*20
+        cfg=nd.validate({'provider':'baidu','auth_mode':'openlist','refresh_token':'old-refresh'},{})
+        cfg.update(credential='old-access',workspace_revision='b'*32)
+        nd.persist(self.console,{ident:cfg})
+        self.manager.report_failure(ident,cfg,nd.AuthExpired('expired'))
+        def probe(c):
+            if c.cfg['credential']=='old-access':raise nd.AuthExpired('HTTP401')
+        def refresh(c):c.cfg.update(credential='new-access',refresh_token='new-refresh')
+        with patch.object(nd.Client,'connection_status',autospec=True,side_effect=probe),patch.object(nd.Client,'refresh_access',autospec=True,side_effect=refresh) as token:
+            self.manager.tick();token.assert_called_once()
+        self.assertEqual(nd.saved(self.console,ident)['refresh_token'],'new-refresh')
+        self.assertEqual(self.manager.status()['entries'][ident]['state'],'renewed')
 
     def test_token_rotation_saved_even_when_post_refresh_read_fails(self):
         ident='f'*20

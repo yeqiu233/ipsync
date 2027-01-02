@@ -1,5 +1,8 @@
 """The real netdisk control persists the backend policy and toolbar state."""
 import os
+from unittest.mock import patch
+import netdisk as nd
+import netdisk_renewal as renewal
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 import test_webui
@@ -22,6 +25,25 @@ def main():
             b=page.locator('#netdiskRenewal')
             expect(b).to_have_text('自动续期 · 12h')
             assert page.locator('#netdiskRefreshAll + #netdiskRenewal + #netdiskAdd').count()==1
+            # Save a fixture bound to its original account. Only the login
+            # service is simulated; the web API, recovery worker and UI are real.
+            cfg=nd.validate({'provider':'tianyi','label':'恢复测试','credential':'session=old-cookie'}, {},
+                            login_credentials={'login_username':'fixture-user','login_password':'fixture-password'})
+            cfg['workspace_revision']='a'*32;ident='a'*20
+            nd.persist(case.console,{ident:cfg})
+            manager=case.console.netdisk_renewal
+            def probe(client):
+                if client.cfg['credential']==cfg['credential']:raise nd.AuthExpired('expired')
+                return {'ok':True}
+            with patch.object(nd.Client,'connection_status',autospec=True,side_effect=probe),patch.object(renewal,'tianyi_login',return_value={**cfg,'credential':'session=fresh-cookie'}) as login:
+                page.evaluate('loadNetdisks()')
+                card=page.locator('[data-netdisk-id="'+ident+'"]')
+                expect(card).to_be_visible()
+                expect(card.locator('.netdiskCardStatus')).to_have_text('自动恢复中')
+                manager.tick()
+                page.evaluate('netdiskPollRenewal()')
+                expect(card.locator('.netdiskCardStatus')).to_have_text('连接正常')
+                assert login.call_count==1
             b.click()
             d=page.locator('dialog.netdiskRenewalDialog[open]')
             expect(d.get_by_label('启用后台自动续期')).to_be_checked()
@@ -51,5 +73,5 @@ def main():
             expect(b).to_have_text('自动续期 · 已关闭')
             browser.close()
     finally:case.doCleanups()
-    print('Browser: default 12h, toolbar placement, custom 24h, disable and reload passed')
+    print('Browser: automatic recovery badge, default 12h, custom 24h, disable and reload passed')
 if __name__=='__main__':main()
